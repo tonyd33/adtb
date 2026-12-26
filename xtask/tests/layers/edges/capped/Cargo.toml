@@ -1,0 +1,10 @@
+[package]
+name = "capped"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+testing = ["dep:adtb-heap-cap"]
+
+[dependencies]
+adtb-heap-cap = { path = "../adtb-heap-cap", optional = true }

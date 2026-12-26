@@ -1,15 +1,11 @@
-//! Record what the scheduler's test calls did, and run a test body on the simulator.
+//! Record what the scheduler's test calls did.
 
 #[cfg(not(test))]
 mod instances;
 
-use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::task::Waker;
 use std::time::Duration;
-
-use adtb_sim::{Config, Outcome, Sim, SimRuntime};
-use adtb_testkit::seeds::sweep;
 
 use crate::exec::{Caller, Entry, Priority, Resumable, Step, Stopped};
 use crate::runtime::{FatalIo, Instant, Io, Op, Runtime, ThreadId};
@@ -121,25 +117,4 @@ pub fn entry(priority: Priority, start: u64, bytes: usize, deadline: Option<Inst
 
 pub fn plain(start: u64) -> Entry {
     entry(Priority::Regular, start, 0, None)
-}
-
-/// Run `body` in a simulator of each seed of `seeds`, its threads switching often.
-pub fn switching(name: &str, seeds: Range<u64>, body: impl Fn(&SimRuntime)) {
-    for seed in sweep(seeds) {
-        let mut sim = Sim::new(
-            seed,
-            Config {
-                switch_rate: 0.3,
-                ..Config::default()
-            },
-        );
-        let outcome = sim.run(|rt| body(&rt));
-        assert_eq!(Outcome::Finished, outcome, "{name}, seed {seed}");
-    }
-}
-
-/// Run `body` in one simulator.
-pub fn once(body: impl Fn(&SimRuntime)) {
-    let mut sim = Sim::new(0, Config::default());
-    assert_eq!(Outcome::Finished, sim.run(|rt| body(&rt)));
 }

@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use crate::runtime::Runtime;
-use crate::{AdHocTransaction, Database, Log, OpenOptions, TxnCallOptions, TxnOptions};
+use adtb::runtime::Runtime;
+use adtb::{AdHocTransaction, Database, Log, OpenOptions, TxnCallOptions, TxnOptions};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 use adtb_reference::Value;
@@ -13,7 +13,7 @@ use adtb_sim::SimRuntime;
 use adtb_testkit::corpus::migration;
 use adtb_testkit::load::{self, Files, Made, Running, Session, convert};
 
-use super::open::{self, FILE};
+use crate::open::{self, FILE};
 
 /// Open the database in [`FILE`] whose first migration adds module `app` with `decls`, creating
 /// it if it does not exist.

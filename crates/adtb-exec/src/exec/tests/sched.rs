@@ -14,7 +14,8 @@ use super::super::{
 };
 use crate::mvcc::{Waits, Watch, Xid};
 use crate::runtime::{FatalIo, Instant, Runtime, ThreadId};
-use crate::test_world::{entry, note, once, plain, sleep, switching};
+use crate::test_world::{entry, note, plain, sleep};
+use adtb_testkit::process::{once, switching};
 
 type Event = crate::test_world::Event<Infallible>;
 type Log<R> = crate::test_world::Log<R, Infallible>;
@@ -581,7 +582,9 @@ fn held_calls_count_until_woken_and_stop_as_queued_ones_sim() {
 
 #[test]
 fn a_call_is_refused_too_large_overloaded_or_after_shutdown_with_no_worker() {
-    once(a_call_is_refused_too_large_overloaded_or_after_shutdown);
+    once(0, |rt| {
+        a_call_is_refused_too_large_overloaded_or_after_shutdown(&rt);
+    });
 }
 
 #[test]
@@ -743,5 +746,5 @@ fn an_alarm_wakes_a_waiting_call_sim() {
 
 /// Run `body` in a simulator of each seed of [`SEEDS`], its threads switching often.
 fn sim_seeds(name: &str, body: impl Fn(&SimRuntime)) {
-    switching(name, SEEDS, body);
+    switching(name, SEEDS, &body);
 }

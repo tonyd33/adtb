@@ -260,9 +260,11 @@ The `xtask` crate's commands and the conformance runner:
   or `use` of `include` that `[unresolved]` in `lint/size.toml` does not list, a `#[path]` on or
   inside an inline module and a module declared in a block fail it. It also fails when the build of
   a package without `test-support = true`, with its default features or any other feature but
-  `testing` and `test-heap-cap`, reaches through its dependencies other than development ones a
-  test-support package or a feature `testing` or `test-heap-cap` of any package, read from `cargo
-  metadata --offline`. With REVSET it also fails on an entry above the one at the parent of REVSET's
+  `testing`, reaches through its dependencies other than development ones a
+  test-support package or a feature `testing` of any package, read from `cargo
+  metadata --offline`. With `testing` on it may reach `adtb-sim` alone, which may depend on `adtb-sys`
+  alone of the workspace, but that `adtb-shell` and `adtb-codegen` each link `adtb-heap-cap`: the
+  entries of `EXCEPTIONS` in `xtask/src/layers/edges.rs`. With REVSET it also fails on an entry above the one at the parent of REVSET's
   root. `cargo xtask layers [--against REV] [--counts]` runs the stage alone; `--counts` prints the
   file for the tree.
 - `cargo xtask check` runs the damage search under `--profile damage`: one case of each page

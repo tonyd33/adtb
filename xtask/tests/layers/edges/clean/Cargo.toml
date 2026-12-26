@@ -4,11 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-extra = ["kit?/x"]
-testing = ["dep:kit"]
+extra = ["adtb-sim?/x"]
+testing = ["dep:adtb-sim"]
 
 [dependencies]
-kit = { path = "../kit", optional = true }
+adtb-sim = { path = "../adtb-sim", optional = true }
 
 [dev-dependencies]
 kit = { path = "../kit" }

@@ -1,0 +1,17 @@
+[package]
+name = "adtb-sim"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+x = []
+
+[dependencies]
+adtb-sys = { path = "../adtb-sys" }
+kit = { path = "../kit", optional = true }
+
+[dev-dependencies]
+clean = { path = "../clean" }
+
+[package.metadata.adtb]
+test-support = true

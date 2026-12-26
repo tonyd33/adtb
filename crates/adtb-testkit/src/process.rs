@@ -1,5 +1,7 @@
 //! Run a process of a simulation that must finish.
 
+use std::ops::Range;
+
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 
 /// Run `body` as one process of `sim` and return what it returns.
@@ -13,6 +15,23 @@ pub fn run<T>(sim: &mut Sim, body: impl FnOnce(SimRuntime) -> T) -> T {
 pub fn once<T>(seed: u64, body: impl FnOnce(SimRuntime) -> T) -> T {
     let mut sim = Sim::new(seed, Config::default());
     ran(&mut sim, Box::new(body), &format!("the run of seed {seed}"))
+}
+
+/// Run `body` as the one process of a simulation of each seed [`crate::profile::sweep`] keeps of
+/// `seeds`, its threads switching often.
+pub fn switching(name: &str, seeds: Range<u64>, body: &dyn Fn(&SimRuntime)) {
+    for seed in crate::profile::sweep(seeds) {
+        let config = Config {
+            switch_rate: 0.3,
+            ..Config::default()
+        };
+        let mut sim = Sim::new(seed, config);
+        ran(
+            &mut sim,
+            Box::new(|rt| body(&rt)),
+            &format!("{name}, seed {seed}"),
+        );
+    }
 }
 
 /// Run `body` as a process of `sim` that must finish.

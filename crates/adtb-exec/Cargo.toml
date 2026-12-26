@@ -9,11 +9,9 @@ publish.workspace = true
 [dependencies]
 adtb-heap.workspace = true
 adtb-lang.workspace = true
-adtb-reference = { workspace = true, optional = true }
 adtb-sim = { workspace = true, optional = true }
 adtb-store.workspace = true
 adtb-sys.workspace = true
-adtb-testkit = { workspace = true, features = ["testing"], optional = true }
 icu_casemap = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_collator = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_locale_core = { version = "2.4.0", default-features = false }
@@ -26,9 +24,7 @@ testing = [
     "adtb-heap/testing",
     "adtb-lang/testing",
     "adtb-store/testing",
-    "dep:adtb-reference",
     "dep:adtb-sim",
-    "dep:adtb-testkit",
 ]
 
 [lints]

@@ -3,11 +3,8 @@
 pub mod api;
 #[cfg(test)]
 pub(crate) mod grants;
-pub mod load;
 pub mod open;
 pub mod quarantine;
-pub mod support;
-pub mod verify;
 #[cfg(test)]
 pub(crate) mod write_path;
 

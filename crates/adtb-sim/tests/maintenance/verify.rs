@@ -10,11 +10,11 @@ use adtb::{CallOptions, Capability, Database, Fault, Log, RejectReason};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_testkit::process;
 
-use adtb::test_world::verify::{
-    APP, NAME, PAGE_SIZE, run_text, seed_app, stressed, stressed_db, verified,
-};
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_simkit::verify::{
+    APP, NAME, PAGE_SIZE, run_text, seed_app, stressed, stressed_db, verified,
+};
 use adtb_sys::runtime::Faults;
 use adtb_testkit::crash;
 use adtb_testkit::damage::DataFile;

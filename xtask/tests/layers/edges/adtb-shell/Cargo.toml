@@ -1,0 +1,11 @@
+[package]
+name = "adtb-shell"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+testing = ["clean/testing", "dep:adtb-heap-cap"]
+
+[dependencies]
+adtb-heap-cap = { path = "../adtb-heap-cap", optional = true }
+clean = { path = "../clean" }

@@ -15,11 +15,15 @@ use adtb::{
 use adtb_sim::{Config, Match, Sim, SimRuntime};
 
 use adtb::test_world::quarantine::{
-    ALL, API_PAGE, APP, DATA, FILE, app_db, churn_lists, failed_on, heap_page, mark_named, marks,
+    ALL, API_PAGE, APP, FILE, app_db, churn_lists, failed_on, heap_page, mark_named, marks,
     quarantined, reads, real_lists, seed,
 };
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_testkit::damage::DataFile;
+use adtb_testkit::scratch::Scratch;
+
+const DATA: DataFile = DataFile::new(FILE, API_PAGE);
 
 const BY_USER: &str = "from i in identities.Google where i.user == users.key(3) select i.gid";
 const ROWS: &str = "from i in identities select i";
@@ -537,7 +541,8 @@ fn writers_and_vacuum_under_verify_set_no_false_mark() {
 
 #[test]
 fn verify_of_indexes_that_are_changing_finds_and_marks_nothing() {
-    let (_dir, rt, db) = real_lists("verify");
+    let dir = Scratch::new("quarantine", "verify");
+    let (rt, db) = real_lists(dir.path());
     let stop = Arc::new(AtomicBool::new(false));
     let writers: Vec<_> = (0..3)
         .map(|writer| {

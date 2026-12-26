@@ -22,14 +22,16 @@ use adtb_testkit::profile::assert_reached;
 use crate::test_world as harness;
 use crate::test_world::api;
 use crate::test_world::quarantine::{
-    ALL, API_PAGE, DATA, FILE, app_db, churn_lists, failed_on, heap_page, mark_named, marks,
-    quarantined, real_lists, seed,
+    ALL, API_PAGE, FILE, app_db, churn_lists, failed_on, heap_page, mark_named, marks, quarantined,
+    real_lists, seed,
 };
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::damage::DataFile;
 use adtb_testkit::scratch::Scratch;
 
 use harness::{NAME, PAGE};
+
+const DATA: DataFile = DataFile::new(FILE, API_PAGE);
 
 fn options() -> Options {
     Options {
@@ -385,7 +387,8 @@ fn mapping_a_page_of_a_changing_tree_finds_that_tree_or_nothing() {
 
 #[test]
 fn mapping_a_damaged_heap_page_never_marks_an_index_that_is_changing() {
-    let (_dir, rt, db) = real_lists("engine");
+    let dir = Scratch::new("quarantine", "engine");
+    let (rt, db) = real_lists(dir.path());
     db.query_text(
         r#"insert us { id: us.key(1), name: "a" }"#,
         &[],

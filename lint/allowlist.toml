@@ -271,7 +271,6 @@
 "crates/adtb-heap/src/test_world/fixture.rs" = 1
 "crates/adtb-sim/tests/maintenance/reindex_review.rs" = 1
 "crates/adtb-store/src/test_world/mod.rs" = 1
-"crates/adtb/src/test_world/load.rs" = 2
 "crates/adtb/src/test_world/open.rs" = 2
 "crates/adtb/src/test_world/write_path.rs" = 1
 
@@ -306,10 +305,10 @@
 "crates/adtb-exec/src/exec/sched.rs" = 1
 "crates/adtb-exec/src/exec/store.rs" = 2
 "crates/adtb-exec/src/lib.rs" = 1
-"crates/adtb-exec/src/plan/fixture.rs" = 20
+"crates/adtb-exec/src/plan/fixture.rs" = 17
 "crates/adtb-exec/src/plan/mod.rs" = 4
 "crates/adtb-exec/src/plan/validate.rs" = 7
-"crates/adtb-exec/src/test_world/mod.rs" = 15
+"crates/adtb-exec/src/test_world/mod.rs" = 13
 "crates/adtb-heap/src/heap/dir.rs" = 2
 "crates/adtb-heap/src/heap/dir_planted.rs" = 8
 "crates/adtb-heap/src/heap/handle/mod.rs" = 2
@@ -414,12 +413,9 @@
 "crates/adtb/src/sequence.rs" = 1
 "crates/adtb/src/test_world/api.rs" = 14
 "crates/adtb/src/test_world/grants.rs" = 6
-"crates/adtb/src/test_world/load.rs" = 6
-"crates/adtb/src/test_world/mod.rs" = 6
+"crates/adtb/src/test_world/mod.rs" = 3
 "crates/adtb/src/test_world/open.rs" = 4
-"crates/adtb/src/test_world/quarantine.rs" = 15
-"crates/adtb/src/test_world/support.rs" = 3
-"crates/adtb/src/test_world/verify.rs" = 8
+"crates/adtb/src/test_world/quarantine.rs" = 14
 "crates/adtb/src/testing/control.rs" = 27
 "crates/adtb/src/testing/layout.rs" = 4
 "crates/adtb/src/testing/mod.rs" = 122

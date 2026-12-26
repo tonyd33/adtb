@@ -13,3 +13,4 @@ mod vacuum_budget;
 mod vacuum_exclusion;
 mod vacuum_progress;
 mod verify;
+mod verify_live;

@@ -175,9 +175,10 @@ enum Task {
     /// Print each crate with more than two top-level modules whose modules differ from its order
     /// in `lint/layers.toml`, each pair of layers whose references from the lower to the higher
     /// differ from its entry there, a missing entry counting as 0, each macro it cannot place and
-    /// each `include!` the size stage does not list, and each such package whose build without a
-    /// test feature reaches a test-support crate or a test feature, read from
-    /// `cargo metadata --offline`. Fails when it prints.
+    /// each `include!` the size stage does not list, each such package whose build without the
+    /// feature `testing` reaches a test-support crate or a feature `testing`, or with it a
+    /// test-support crate but the ones it may, and each workspace crate one of those may not be
+    /// built with, read from `cargo metadata --offline`. Fails when it prints.
     Layers {
         /// Also fail when an entry of the counts is above the one of the counts at REV.
         #[arg(long, value_name = "REV")]

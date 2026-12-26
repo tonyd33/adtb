@@ -1,0 +1,10 @@
+[package]
+name = "over"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+testing = ["adtb-shell/testing"]
+
+[dependencies]
+adtb-shell = { path = "../adtb-shell" }

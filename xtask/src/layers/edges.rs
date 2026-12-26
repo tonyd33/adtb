@@ -10,8 +10,35 @@ use super::STEP;
 use crate::step;
 use crate::workspace::Workspace;
 
-/// The features through which a shipped package may depend on a test-support crate.
-const TEST_FEATURES: [&str; 2] = ["testing", "test-heap-cap"];
+/// The feature that adds what tests need to a shipped package.
+const TESTING: &str = "testing";
+
+/// A test-support package the feature [`TESTING`] of a shipped one may link.
+struct Exception {
+    package: &'static str,
+    /// The shipped packages that may link it, each by itself; any one, through any other, when
+    /// none is named.
+    of: &'static [&'static str],
+    /// Each workspace package it may itself be built with.
+    built_with: &'static [&'static str],
+}
+
+const EXCEPTIONS: [Exception; 2] = [
+    // Each engine crate compiles itself at the simulator's runtime, whose instances its dependents
+    // link in place of compiling their own.
+    Exception {
+        package: "adtb-sim",
+        of: &[],
+        built_with: &["adtb-sys"],
+    },
+    // A program a test starts has the heap cap only when it links the allocator itself, and a
+    // program is built without development dependencies.
+    Exception {
+        package: "adtb-heap-cap",
+        of: &["adtb-codegen", "adtb-shell"],
+        built_with: &[],
+    },
+];
 
 #[derive(Deserialize)]
 struct Metadata {
@@ -99,13 +126,18 @@ pub(super) fn packages(workspace: &Workspace) -> Result<Vec<Package>, String> {
 }
 
 /// The fix each line of `problems` names.
-const FIX: &str = "enable a test-support crate or a test feature only from the feature testing or test-heap-cap, or from a development dependency";
+const FIX: &str = "enable the feature testing only from a feature testing or a development dependency, and name a test-support crate only in a development dependency";
+
+/// The fix of a dependency an exception may not have.
+const APART: &str = "make it a development dependency, or drop it";
 
 type Packages<'p> = BTreeMap<&'p str, &'p Package>;
 
-/// Returns a line for each test-support package and each test feature a shipped package's build
-/// reaches through its dependencies other than development ones: with its default features, with
-/// each other feature but a test feature, and with all of those together.
+/// Returns a line for each test-support package and each feature [`TESTING`] a shipped package's
+/// build reaches through its dependencies other than development ones: with its default features,
+/// with each other feature but [`TESTING`], and with all of those together. With [`TESTING`] on, and
+/// with every feature on, returns one for each test-support package that no [`EXCEPTIONS`] entry
+/// lets it link. Returns one also for each workspace package an exception is built with and may not be.
 pub(super) fn problems(packages: &[Package]) -> Vec<String> {
     let by_name: Packages = packages.iter().map(|p| (p.name.as_str(), p)).collect();
     let mut problems = Vec::new();
@@ -121,7 +153,7 @@ pub(super) fn problems(packages: &[Package]) -> Vec<String> {
             .features
             .keys()
             .map(String::as_str)
-            .filter(|f| *f != "default" && !TEST_FEATURES.contains(f))
+            .filter(|f| *f != "default" && *f != TESTING)
             .collect();
         let mut builds = vec![("its default build".to_owned(), base.clone())];
         for feature in &others {
@@ -131,21 +163,40 @@ pub(super) fn problems(packages: &[Package]) -> Vec<String> {
         }
         let mut all = base.clone();
         all.extend(others.iter().copied());
-        builds.push((
-            "its features but testing and test-heap-cap together".to_owned(),
-            all,
-        ));
+        builds.push(("its features but testing together".to_owned(), all.clone()));
+        let plain = builds.len();
+        if let Some((testing, _)) = package.features.get_key_value(TESTING) {
+            let mut start = base.clone();
+            start.insert(testing);
+            builds.push(("the feature testing".to_owned(), start));
+            all.insert(testing);
+            builds.push(("its features together".to_owned(), all));
+        }
         let mut known = BTreeSet::new();
-        for (shown, start) in builds {
+        for (at, (shown, start)) in builds.into_iter().enumerate() {
             match Build::reach(&by_name, name, start) {
                 Ok(build) => {
-                    for line in build.findings(&by_name) {
+                    for line in build.findings(&by_name, at >= plain) {
                         if known.insert(line.clone()) {
                             problems.push(format!("{name}: {shown} {line}: {FIX}"));
                         }
                     }
                 }
                 Err(e) => problems.push(format!("{name}: {shown}: {e}")),
+            }
+        }
+    }
+    for exception in &EXCEPTIONS {
+        let Some(package) = by_name.get(exception.package) else {
+            continue;
+        };
+        for dependency in package.built() {
+            let name = dependency.name.as_str();
+            if by_name.contains_key(name) && !exception.built_with.contains(&name) {
+                problems.push(format!(
+                    "{}: shipped crates link it under the feature testing, and it depends on {name}: {APART}",
+                    exception.package
+                ));
             }
         }
     }
@@ -247,21 +298,31 @@ impl<'p> Build<'p> {
         Ok(changed)
     }
 
-    /// Returns a line for each test-support package the build reaches and each test feature it
-    /// enables on a package.
-    fn findings(&self, packages: &Packages<'p>) -> Vec<String> {
+    /// Returns a line for each test-support package the build reaches and each package it enables
+    /// the feature [`TESTING`] on, or, `testing`, for each test-support package it reaches that no
+    /// exception lets it.
+    fn findings(&self, packages: &Packages<'p>, testing: bool) -> Vec<String> {
         let mut lines = Vec::new();
         for (&name, features) in &self.on {
             let through = self.through(name);
             if packages[name].test_support() {
-                lines.push(format!("links the test-support crate {name}{through}"));
-            } else {
-                for feature in TEST_FEATURES.iter().filter(|f| features.contains(*f)) {
-                    lines.push(format!("enables the feature {feature} of {name}{through}"));
+                if !(testing && self.excepted(name)) {
+                    lines.push(format!("links the test-support crate {name}{through}"));
                 }
+            } else if !testing && features.contains(TESTING) {
+                lines.push(format!("enables the feature {TESTING} of {name}{through}"));
             }
         }
         lines
+    }
+
+    /// Returns whether an exception lets the root's feature [`TESTING`] link `name`.
+    fn excepted(&self, name: &str) -> bool {
+        EXCEPTIONS.iter().any(|exception| {
+            exception.package == name
+                && (exception.of.is_empty()
+                    || exception.of.contains(&self.root) && self.via.get(name) == Some(&self.root))
+        })
     }
 
     /// Returns the packages from the root to `name`, each reaching the next, none for the root.

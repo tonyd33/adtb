@@ -21,9 +21,10 @@ The harness the simulator's tests share is two crates (§5):
 `adtb-testkit`, which names no engine type, holds the crash loop,
 failure searches, byte damage, the loading of rows through a session,
 runs of a simulation and the isolation checker; `adtb-simkit` holds the isolation
-workload over the engine and passes on the opens, the loading of rows through the public API
-and the query helpers of `adtb`'s `test_world`. The component world, a pager and structures a
-test builds without a catalog, is the rest of `test_world`, for `adtb`'s unit tests.
+workload over the engine, the loading of rows through the public API and the database of the
+`verify` tests, and passes on the opens and the query helpers of `adtb`'s `test_world`. The
+component world, a pager and structures a test builds without a catalog, is the rest of
+`test_world`, for `adtb`'s unit tests.
 
 ## 1. Entry points
 
@@ -289,19 +290,37 @@ through the store `store` answers.
 
 ## 5. Harness
 
+A test-support crate, one whose manifest says `test-support = true`,
+imports the crates that ship, and no crate that ships imports one: it
+names one only in `[dev-dependencies]`. `cargo xtask layers` fails on a
+shipped crate that reaches one with any of its features on, `testing`
+among them. Two exceptions, each an entry of `xtask/src/layers/edges.rs`:
+
+- `adtb-sim`, under the feature `testing` of any shipped crate.
+  `adtb-store`, `adtb-heap`, `adtb-exec` and `adtb` each compile
+  themselves at the simulator's runtime in `test_world/instances.rs` and
+  `api/instances.rs`, and their dependents link those instances in place
+  of compiling their own. `adtb-sim` in turn depends on `adtb-sys` alone
+  of the workspace outside its `[dev-dependencies]`, and the same stage
+  fails otherwise.
+- `adtb-heap-cap`, under the feature `testing` of `adtb-shell` and of
+  `adtb-codegen`, each directly: the programs tests start hold their heap
+  to the cap, and a program is built without `[dev-dependencies]`.
+
 `adtb-testkit` holds what the simulator's tests share above `adtb_sim`
 that names no engine type: the crash loop, the failure searches, byte
 damage over the file layout, the loading of rows through any session
 that runs ad hoc statements, and runs of a simulation. It depends on
 `adtb-sim`, `adtb-sys`, `adtb-lang` and
 `adtb-reference` only, so `adtb`'s unit tests use it as `adtb-sim`'s
-tests do. The opens, the loading of rows and the query helpers over
-the public API are `adtb::test_world::{open, load, api}`, built under
+tests do. The opens and the query helpers over the public API are
+`adtb::test_world::{open, api}`, built under
 `cfg(test)` and the feature `testing`, one copy that `adtb`'s unit tests
 use and `adtb-simkit` re-exports: a unit test of `adtb` cannot depend on
 `adtb-simkit`, which links a second `adtb`. `adtb-simkit` holds what
 else names the engine, through the public API and `adtb::testing` only:
-the isolation workload over the engine
+the loading of rows, the database of the `verify` tests and the
+isolation workload over the engine
 ([runtime.md §6](runtime.md#6-isolation-histories)).
 Only unit tests of `adtb`, beside the layer they test, build a pager
 or a structure below the public API, with the rest of `test_world`,
@@ -348,7 +367,8 @@ Checked::{crashed(), allowed() -> &[Violation], reopened() -> &T}
 Round::crash(body) -> bool; Round::crash_after_setup(setup, body: FnOnce(rt, T)) -> bool
 Round::{seed, index, ledger, sim}
 Reopened::{allows(&Violation), settle(&Ledger), last()}
-process::{run(&mut sim, body) -> T, once(seed, body) -> T, finished(&mut sim, body)}
+process::{run(&mut sim, body) -> T, once(seed, body) -> T, finished(&mut sim, body),
+         switching(name, seeds, body)}
 load::{Session, load(&session, &schema, &rows, Running) -> Option<Txn>,
        running(&session, &schema, &rows) -> Txn, rows_of(to, from, &rows),
        relation_of(to, from, rel), staged(&mut to, from),
@@ -359,8 +379,8 @@ damage::DataFile::{new(name, page_size), range(page), bytes, page, page_mut,
                                              // page: impl Into<u64>, a Pid among them
 ```
 
-`adtb::test_world`, under `cfg(test)` and the feature `testing`, re-exported as
-`adtb_simkit::{open, load, api}`:
+`adtb::test_world::{open, api}`, under `cfg(test)` and the feature `testing`, re-exported by
+`adtb_simkit`, and `adtb_simkit::load`:
 
 ```text
 open::{FILE, options(workers), open, opened}
@@ -372,7 +392,7 @@ api::{printed, sorted, result, query, results, last, failure, is_invalid,
       in_txn_results, in_txn, task, task_rows, task_bound, damaged_dump_part}
 ```
 
-`adtb`'s `test_world`, under `cfg(test)` but `open`, `load` and `api`:
+`adtb`'s `test_world`, under `cfg(test)` but `open`, `api` and `quarantine`:
 
 ```text
 PAGE, NAME, options(pool_frames), reopen(rt, &Options) -> Result<Pager, OpenError>
@@ -383,7 +403,8 @@ recovery::verify_after_crash(&pager, &inventory)
 rows::{row_type, key_of, pair, replay, Op, Rows, Live}
 grants::{catalog_relation, deploy_fields, create_role, deployment_grant,
          DeploymentRow, deployment_row}      // catalog rows of grants and roles
-support::{stored, to_val, to_ref, row_ty}
+quarantine::{app_db, seed, real_lists, churn_lists, ...}
+                                             // the database of the quarantine tests
 write_path::{write_files(&fixture), sim(seed, config, &fixture)}
 write_path::WritePath::{of(rt, &fixture, pool), loaded(rt, &fixture, pool), reopen(rt, pool),
                         db, schema, program, into_db, ty, prepare}

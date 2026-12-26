@@ -4,16 +4,17 @@ use std::sync::Arc;
 
 use crate::exec::{self, Val};
 use crate::mvcc::{Status, Xid};
-use crate::test_world::support::{to_ref, to_val};
 use crate::test_world::write_path::{self, WritePath};
 use crate::write::{self, Database, Rejection as WRejection, Rows};
 use adtb_lang::kernel::{Terms, Tm, Var};
 use adtb_lang::schema::Schema;
+use adtb_lang::textual::{self, Form};
 use adtb_lang::types::{KeyCtors, RelRef, Ty};
 use adtb_reference::Value;
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_store::storage::Position;
 use adtb_testkit::fixture::Fixture;
+use adtb_testkit::load::convert;
 use adtb_testkit::profile::deep;
 use adtb_testkit::seeds::{assert_reached, share, sweep};
 
@@ -54,9 +55,7 @@ fn engine_error(schema: &Schema, e: &write::Error) -> Failed {
                     rel: RelRef::Declared(*relation),
                     ctors: KeyCtors::All,
                 };
-                let printed =
-                    adtb_reference::textual::print(schema, &to_ref(schema, &ty, key), &ty)
-                        .expect("a key prints");
+                let printed = textual::print(key, &Form::of(schema, &ty)).expect("a key prints");
                 plain(format!(
                     "KeyViolation {} {printed}",
                     schema.relation(*relation).name
@@ -113,7 +112,7 @@ fn prepare(w: &WritePath<SimRuntime>, s: &Step) -> Prepared {
     let params = typed
         .iter()
         .zip(&s.params)
-        .map(|((var, ty), (_, _, v))| (*var, to_val(w.schema(), ty, v)))
+        .map(|((var, ty), (_, _, v))| (*var, convert(w.schema(), ty, v)))
         .collect();
     Prepared {
         item,

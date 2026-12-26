@@ -2,13 +2,12 @@
 //! seeded, and lists churned on real threads.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adtb_sim::SimRuntime;
 use adtb_store::storage::{Pid, Quarantine};
 use adtb_sys::os::{Backend, OsRuntime};
-use adtb_testkit::damage::DataFile;
-use adtb_testkit::scratch::Scratch;
 
 use crate::runtime::Runtime;
 use crate::{
@@ -43,7 +42,6 @@ add constraint no_apple_tags =
 
 pub const FILE: &str = "quarantine.adt";
 pub const API_PAGE: usize = 8192;
-pub const DATA: DataFile = DataFile::new(FILE, API_PAGE);
 pub const ALL: &str = "from i in identities select i.id";
 
 pub fn reads() -> Registration {
@@ -150,16 +148,15 @@ pub fn churn_lists(db: &Database, writer: i64, stop: &AtomicBool) {
     }
 }
 
-/// Returns a scratch directory labelled `name`, a runtime on real threads over it and a database
-/// of [`LISTS`] in it. The database must not outlive the directory.
-pub fn real_lists(name: &str) -> (Scratch, OsRuntime, Database) {
-    let dir = Scratch::new("quarantine", name);
-    let rt = OsRuntime::new(dir.path(), Backend::Pool { threads: 4 });
+/// Returns a runtime on real threads over `dir` and a database of [`LISTS`] in it, which must not
+/// outlive the directory.
+pub fn real_lists(dir: &Path) -> (OsRuntime, Database) {
+    let rt = OsRuntime::new(dir, Backend::Pool { threads: 4 });
     let options = OpenOptions {
         create: Some(CreateOptions::default()),
         workers: Some(2),
         ..OpenOptions::default()
     };
     let db = open::open(&rt, "f.adt", &Log::new([LISTS]), &options).unwrap();
-    (dir, rt, db)
+    (rt, db)
 }

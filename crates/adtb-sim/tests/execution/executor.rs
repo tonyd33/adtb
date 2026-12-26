@@ -1,5 +1,3 @@
-use adtb_exec::plan::fixture;
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Bound, ControlFlow};
@@ -29,10 +27,11 @@ use adtb_store::mvcc::{Conflict, ScanId, Scope, Writers};
 use adtb_store::storage::Pid;
 use adtb_testkit::uuid;
 
-use fixture::{Fixture, variants};
+use adtb_exec::plan::fixture::variants;
+use adtb_simkit::{load, open};
 
-use adtb::test_world::support::{row_ty, to_ref, to_val};
-use adtb::test_world::{load, open};
+use crate::filled::{self, Fixture};
+use crate::values::{row_ty, to_ref, to_val};
 use adtb_exec::exec::field_type;
 use adtb_testkit::process::finished;
 use adtb_testkit::seeds::{assert_reached, sweep};
@@ -84,7 +83,7 @@ pub(crate) fn read_only() -> TxnOptions {
 }
 
 fn running() -> Fixture {
-    planned(&fixture::running())
+    planned(&filled::running())
 }
 
 /// One plan to run, with what the reference interpreter says it computes.

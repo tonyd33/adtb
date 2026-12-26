@@ -73,7 +73,7 @@ impl Layers {
 
 /// Fail on a crate whose top-level modules differ from its order in `lint/layers.toml`, on a pair
 /// of top-level modules whose upward references differ from its entry, and on a shipped package
-/// depending on a test-support crate other than through a test feature. With `against`, also fail
+/// depending on a test-support crate, but for the ones the feature `testing` may link. With `against`, also fail
 /// on an entry above the one `lint/layers.toml` holds at that revision. With `counts`, print the
 /// file for the tree instead.
 pub(crate) fn run(

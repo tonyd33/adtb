@@ -1,14 +1,15 @@
-//! A run of `verify` beside writers of hot chains, some rolled back, finds nothing.
+//! A run of `verify` beside writers of hot chains, some rolled back, finds nothing, and the relation
+//! it is given is one name.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::runtime::Threads;
-use crate::{CallOptions, Error, RejectReason};
+use adtb::runtime::Threads;
+use adtb::{CallOptions, Error, RejectReason};
 use adtb_sim::SimRuntime;
 
-use crate::test_world::api;
-use crate::test_world::verify::{run_text, seed_app, stressed, stressed_db, verified};
+use adtb_simkit::api;
+use adtb_simkit::verify::{run_text, seed_app, stressed, stressed_db, verified};
 
 #[test]
 fn a_run_finds_nothing_under_writers_of_hot_chains_some_rolled_back() {
@@ -27,9 +28,9 @@ fn a_run_finds_nothing_under_writers_of_hot_chains_some_rolled_back() {
                         );
                         let mut n = 0;
                         while !stop.load(Ordering::Relaxed) {
-                            let mut t = db.begin(&crate::TxnOptions::default()).unwrap();
-                            let run = |t: &mut crate::AdHocTransaction<'_, SimRuntime>| {
-                                t.query_text(&text, &[], &crate::TxnCallOptions::default())
+                            let mut t = db.begin(&adtb::TxnOptions::default()).unwrap();
+                            let run = |t: &mut adtb::AdHocTransaction<'_, SimRuntime>| {
+                                t.query_text(&text, &[], &adtb::TxnCallOptions::default())
                                     .is_ok()
                             };
                             if run(&mut t) && run(&mut t) && n % 2 == 0 {
@@ -51,7 +52,7 @@ fn a_run_finds_nothing_under_writers_of_hot_chains_some_rolled_back() {
             for t in workers {
                 rt.join(t);
             }
-            let mut t = db.begin(&crate::TxnOptions::default()).unwrap();
+            let mut t = db.begin(&adtb::TxnOptions::default()).unwrap();
             api::in_txn_results(
                 &mut t,
                 r#"update i in identities where key i == identities.key(1)

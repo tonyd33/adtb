@@ -12,11 +12,9 @@ adtb-file.workspace = true
 adtb-heap.workspace = true
 adtb-lang.workspace = true
 adtb-store.workspace = true
-adtb-reference = { workspace = true, optional = true }
 adtb-sim = { workspace = true, optional = true }
 adtb-sys.workspace = true
 adtb-wire.workspace = true
-adtb-testkit = { workspace = true, features = ["testing"], optional = true }
 blake3 = { version = "1.8.3", default-features = false }
 unicode-normalization = { version = "0.1.26", default-features = false }
 
@@ -26,9 +24,7 @@ testing = [
   "adtb-heap/testing",
   "adtb-lang/testing",
   "adtb-store/testing",
-  "dep:adtb-reference",
   "dep:adtb-sim",
-  "dep:adtb-testkit",
 ]
 
 [lints]

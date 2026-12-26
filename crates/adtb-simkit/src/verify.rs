@@ -4,9 +4,9 @@
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process;
 
-use crate::{CallOptions, Database, Log, OpenOptions};
+use adtb::{CallOptions, Database, Log, OpenOptions};
 
-use super::{api, open};
+use crate::{api, open};
 
 pub const APP: &str = r"module app
 add module app
@@ -45,7 +45,12 @@ pub fn verified(db: &Database<SimRuntime>, relation: Option<&str>) -> Vec<String
 }
 
 /// Run `body` as the one process of a simulation that switches threads often inside page memory.
+#[inline]
 pub fn stressed(seed: u64, body: impl FnOnce(SimRuntime)) {
+    stressed_boxed(seed, Box::new(body));
+}
+
+fn stressed_boxed(seed: u64, body: Box<dyn FnOnce(SimRuntime) + '_>) {
     let config = Config {
         switch_rate: 0.3,
         ..Config::default()

@@ -2,8 +2,9 @@
 //! production that stops at the handoff, snapshots held until drained, and the outcome of
 //! cancel, idle expiry and drop against commit.
 
-use adtb_exec::test_world::{once as sim_once, sleep, switching};
+use adtb_exec::test_world::sleep;
 use adtb_simkit::open;
+use adtb_testkit::process::{once, switching};
 use adtb_testkit::scratch::Scratch;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -328,8 +329,12 @@ pub(super) fn wait_for<R: Runtime>(rt: &R, done: impl Fn() -> bool) {
     }
 }
 
+fn sim_once(body: impl Fn(&SimRuntime)) {
+    once(0, |rt| body(&rt));
+}
+
 fn sim_seeds(name: &str, body: impl Fn(&SimRuntime)) {
-    switching(name, SEEDS, body);
+    switching(name, SEEDS, &body);
 }
 
 pub(super) fn sim_seeds_in(seeds: Range<u64>, body: impl Fn(&SimRuntime)) {
