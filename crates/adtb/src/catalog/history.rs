@@ -225,16 +225,6 @@ impl Kept {
         self.heaps.values().map(|(heap, _)| heap)
     }
 
-    /// Returns every history key index.
-    pub(super) fn indexes(&self) -> impl Iterator<Item = &Index> {
-        self.indexes.values().map(|(index, _)| index)
-    }
-
-    /// Returns the tree of the record of commit times.
-    pub(super) fn commit_times(&self) -> BTree {
-        self.record
-    }
-
     /// Returns the heap id or page owner of each history structure of a relation `of` holds.
     #[cfg(any(test, feature = "testing"))]
     pub(super) fn ids(&self, of: impl Fn(RelId) -> bool) -> Vec<u32> {

@@ -1050,26 +1050,9 @@ impl Catalog {
     }
 
     /// Returns whether this catalog holds every structure of `before`, each by its root page.
-    fn holds_every(&self, before: &Catalog) -> bool {
-        self.structure_roots()
-            .is_superset(&before.structure_roots())
-    }
-
-    /// Returns the root page of each heap, large-value store and tree of this catalog, current
-    /// and history, and its page of id counters.
-    fn structure_roots(&self) -> BTreeSet<Pid> {
-        let rows = self.roots.verified();
-        let heaps = self.every_heap().chain([&rows]);
-        let indexes = (self.indexes.values()).map(|HeldIndex { index, .. }| index);
-        let trees = indexes
-            .chain(self.kept.indexes())
-            .map(|i| i.tree().root())
-            .chain([self.kept.commit_times().root()]);
-        heaps
-            .flat_map(|h| [h.root(), h.large().root()])
-            .chain(trees)
-            .chain(self.sequences())
-            .collect()
+    fn holds_every<R: Runtime>(&self, before: &Catalog) -> bool {
+        let roots = |c: &Catalog| c.structures().inventory::<R>(None).roots();
+        roots(self).is_superset(&roots(before))
     }
 
     /// Returns the mark of each heap and index of this catalog that `next` does not hold, and of

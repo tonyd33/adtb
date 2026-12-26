@@ -39,6 +39,25 @@ pub struct Inventory<'a, R: Runtime> {
     pub pages: Vec<Pid>,
 }
 
+impl<R: Runtime> Inventory<'_, R> {
+    /// Returns the root page of each heap, large-value store, index and tree listed, and `pages`.
+    pub fn roots(&self) -> BTreeSet<Pid> {
+        let Inventory {
+            transactions: _,
+            sums,
+            trees,
+            pages,
+        } = self;
+        let mut out: BTreeSet<Pid> = pages.iter().copied().collect();
+        out.extend(trees.iter().map(BTree::root));
+        for Sum { heaps, indexes } in sums {
+            out.extend(heaps.iter().flat_map(|(_, h)| [h.root(), h.large().root()]));
+            out.extend(indexes.iter().map(|i| i.tree().root()));
+        }
+        out
+    }
+}
+
 impl<R: Runtime> Default for Inventory<'_, R> {
     fn default() -> Self {
         Inventory {

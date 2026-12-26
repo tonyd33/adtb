@@ -178,7 +178,7 @@ impl Catalog {
                     return Err(e);
                 }
             };
-        let grown = c.holds_every(self);
+        let grown = c.holds_every::<R>(self);
         *self = c;
         if let Some(ledger) = self.ledger.as_ref().filter(|_| !stamp.is_empty()) {
             ledger.landed(pager.rt());
