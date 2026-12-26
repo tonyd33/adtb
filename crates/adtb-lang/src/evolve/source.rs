@@ -214,7 +214,7 @@ impl Source {
             && failing.is_none()
             && let Ok(checked) = checked
         {
-            next.log.push(Logged::new(
+            let logged = Logged::new(
                 next.version,
                 m.module.text.clone(),
                 text.to_string(),
@@ -223,7 +223,11 @@ impl Source {
                     memo: memo::BuiltMemo::default(),
                     ..self.clone()
                 }),
-            ));
+            );
+            next.log.push(match got.names() {
+                Some(Ok(names)) => logged.resolved_as(got.resolved(), names.clone()),
+                Some(Err(_)) | None => logged,
+            });
             return Ok(Migrating {
                 source: next,
                 compiled: checked,

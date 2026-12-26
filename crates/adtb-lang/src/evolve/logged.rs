@@ -13,8 +13,8 @@ pub struct Logged {
     operators: Vec<Operator>,
     before: Arc<Source>,
     /// The migration applied again to `before`: its operators resolved and the names of its
-    /// text, or why it does not apply. Filled from this migration's own fields only, and shared
-    /// by every clone. Assumes no `limit::Limit` a `testing` build holds changes while it
+    /// text, or why it does not apply. Filled from this migration's own fields only, or by its
+    /// one application, and shared by every clone. Assumes no `limit::Limit` a `testing` build holds changes while it
     /// lives.
     resolution: Arc<OnceLock<Replaying<Resolution>>>,
 }
@@ -49,6 +49,16 @@ impl Logged {
             operators,
             before,
             resolution: Arc::default(),
+        }
+    }
+
+    /// Returns this migration, holding `operators` and `names` as what applying it again gives.
+    ///
+    /// Precondition: applying it once gave them.
+    pub(super) fn resolved_as(self, operators: Vec<ResolvedOp>, names: Names) -> Logged {
+        Logged {
+            resolution: Arc::new(OnceLock::from(Ok((operators, names)))),
+            ..self
         }
     }
 
