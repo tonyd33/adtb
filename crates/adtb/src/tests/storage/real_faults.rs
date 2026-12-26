@@ -1,5 +1,5 @@
 //! A database on real files under injected device faults, judged against the damage the
-//! injector reports.
+//! injector reports. The files lie in memory, since the injector above them draws every fault.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
@@ -98,7 +98,7 @@ mod uring {
 }
 
 fn scratch(backend: Backend, seed: u64) -> Scratch {
-    Scratch::new("real_file", &format!("db-faults-{}-{seed}", label(backend)))
+    Scratch::in_memory("real_file", &format!("db-faults-{}-{seed}", label(backend)))
 }
 
 /// Returns the options creating each run's database, with a pool small enough that the reads of

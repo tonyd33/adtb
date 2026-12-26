@@ -24,6 +24,18 @@ impl Scratch {
         Self::under(&parent, label)
     }
 
+    /// Create a new directory in the host's shared memory, unique across processes and calls, for
+    /// a test whose contract does not depend on the device: its forces and reads cost no device
+    /// time. Where the host has none, as [`Scratch::new`].
+    pub fn in_memory(group: &str, label: &str) -> Self {
+        let memory = Path::new("/dev/shm");
+        if memory.is_dir() {
+            Self::under(memory, &format!("adtb-{group}-{label}"))
+        } else {
+            Self::new(group, label)
+        }
+    }
+
     /// Create a new directory under the host's temporary directory, unique across processes and
     /// calls, whose path is short enough for a Unix socket's in it.
     pub fn short(label: &str) -> Self {
