@@ -3,7 +3,6 @@ mod arrows;
 mod closed_file;
 mod coded;
 pub(super) mod dump;
-mod entry_fault;
 mod error_wire;
 mod failure;
 mod maintenance;

@@ -3,6 +3,7 @@ mod crash_images;
 mod damage_search;
 mod directory_damage;
 mod dump_checks;
+mod entry_fault;
 mod faults;
 mod heap_kind;
 mod interleavings;
