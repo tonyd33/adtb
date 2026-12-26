@@ -994,11 +994,13 @@ fn judge_requests(seed: u64, run: &Run, reached: &mut Reached) {
             ),
             Got::Refused(TRANSACTION_EXPIRED) => {
                 let idle = idled(s);
+                // A connection that drops what is sent stalls, then resets, and the write is resent.
+                let stalled = !cut.is_zero() || s.resends > 0;
                 assert!(
-                    !cut.is_zero() && idle >= TXN_IDLE,
+                    stalled && idle >= TXN_IDLE,
                     "{at}: TransactionExpired idle at most {idle:?} with the network cut {cut:?}"
                 );
-                reached.past_idle += usize::from(s.ask.interactive());
+                reached.past_idle += usize::from(s.ask.interactive() && !cut.is_zero());
             }
             Got::Committed if s.ask.interactive() => {
                 let short = (run.partitions.iter()).any(|&(a, b)| {
