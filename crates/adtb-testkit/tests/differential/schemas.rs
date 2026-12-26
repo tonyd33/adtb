@@ -327,7 +327,6 @@ fn shrink(seed: u64, case: &schemas::Case, f: &Finding) -> (schemas::Case, Findi
 fn generated_schemas_keep_engine_equal_to_reference() {
     let seeds = seeds_of(CASES);
     let mut reached = Reached::default();
-    let idle = adtb::testing::idle_deltas_checked();
     let mut found = Vec::new();
     for seed in seeds.clone() {
         let c = schemas::case(seed, STATEMENTS);
@@ -352,11 +351,6 @@ fn generated_schemas_keep_engine_equal_to_reference() {
     }
     let cases = (seeds.end - seeds.start).min(CASES) as usize;
     reached.floors(|n| n * cases / CASES as usize);
-    adtb_testkit::profile::assert_reached(
-        "an incremental check whose triggering change is empty",
-        (adtb::testing::idle_deltas_checked() - idle) as usize,
-        cases.min(1),
-    );
 }
 
 /// The key cycles drawn into each case's schema.

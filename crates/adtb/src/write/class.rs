@@ -120,7 +120,6 @@ impl Broken {
             | Broken::DuplicateKey(_)
             | Broken::UnsortedBuild(_)
             | Broken::DenialNotSet(_)
-            | Broken::IdleDeltaReports(_)
             | Broken::CommitRow(_)
             | Broken::CommitChanges(_)
             | Broken::UniqueUnindexed { .. }

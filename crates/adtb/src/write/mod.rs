@@ -86,8 +86,6 @@ pub(crate) use crate::mvcc::Underway;
 pub(crate) use activity::Activity;
 pub(crate) use bounds::{Bounds, OnWait, Stop};
 pub(crate) use broken::{Broken, TermKind, detail};
-#[cfg(any(test, feature = "testing"))]
-pub use check::idle_deltas_checked;
 pub(crate) use class::Met;
 #[cfg(test)]
 pub(crate) use compacting::KEPT_LIMIT;

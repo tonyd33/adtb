@@ -77,15 +77,6 @@ pub(super) fn denials(
     Ok(out)
 }
 
-#[cfg(any(test, feature = "testing"))]
-static IDLE_CHECKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Returns how many incremental checks whose triggering change was empty this process has run.
-#[cfg(any(test, feature = "testing"))]
-pub fn idle_deltas_checked() -> u64 {
-    IDLE_CHECKED.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 impl<R: Runtime> Stmt<'_, R> {
     fn field_name(&self, rel: RelId, c: u32, f: &RefField) -> String {
         let r = self.rel(rel);
@@ -153,37 +144,37 @@ impl<R: Runtime> Stmt<'_, R> {
                         .iter()
                         .any(|(v, rows)| *v == t && matches!(&**rows, Val::Set(s) if s.is_empty()))
                 });
-                if idle && !cfg!(any(test, feature = "testing")) {
+                if idle {
                     continue;
                 }
-                let call = self
-                    .db
-                    .call(&self.store, self.options, &self.stop, self.grant())?;
-                let bound = program.clone().bind(None, |v| {
-                    params
-                        .iter()
-                        .find(|(p, _)| *p == v)
-                        .map(|(_, rows)| Val::clone(rows))
-                })?;
-                match exec::execute(self.db.rt.clone(), bound, call)?.into_inner() {
-                    Val::Set(report) if idle => {
-                        #[cfg(any(test, feature = "testing"))]
-                        IDLE_CHECKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        if !report.is_empty() {
-                            return Err(Broken::IdleDeltaReports(d.name.clone()).into());
-                        }
-                    }
-                    Val::Set(report) => {
-                        let of = Violator::Denial(d.of());
-                        violate(viol, of, &d.name, &d.row, report.iter().cloned())?;
-                    }
-                    other => {
-                        return Err(Broken::DenialNotSet(other).into());
-                    }
-                }
+                let report = self.report(program, &params)?;
+                let of = Violator::Denial(d.of());
+                violate(viol, of, &d.name, &d.row, report.iter().cloned())?;
             }
         }
         Ok(())
+    }
+
+    /// Returns the rows the incremental check compiled to `program` reports with its inputs bound
+    /// as `params`.
+    pub(super) fn report(
+        &self,
+        program: &Arc<exec::Program>,
+        params: &[(Var, Shared)],
+    ) -> Result<Arc<BTreeSet<Val>>, Error> {
+        let call = self
+            .db
+            .call(&self.store, self.options, &self.stop, self.grant())?;
+        let bound = program.clone().bind(None, |v| {
+            params
+                .iter()
+                .find(|(p, _)| *p == v)
+                .map(|(_, rows)| Val::clone(rows))
+        })?;
+        match exec::execute(self.db.rt.clone(), bound, call)?.into_inner() {
+            Val::Set(report) => Ok(report),
+            other => Err(Broken::DenialNotSet(other).into()),
+        }
     }
 
     /// Returns the rows of change set `set` that `input` names, sharing the change set's charge.

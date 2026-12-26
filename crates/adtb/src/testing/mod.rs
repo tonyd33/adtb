@@ -34,7 +34,6 @@ pub use crate::plan::{
 };
 pub use crate::steps::{Change, Checkpoint, Map, Reindex, Retire, Step, StepFn, Vacuum};
 pub use crate::vacuum::Charged;
-pub use crate::write::idle_deltas_checked;
 pub use adtb_store::panic_text;
 pub use adtb_store::storage::{
     Damage, Finding, LogFinding, LogProblem, Lsn, PageError, PageKind, Pid,
