@@ -321,7 +321,7 @@ fn sparse(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut f = fs::File::create(path).map_err(failed)?;
     f.set_len(bytes.len() as u64).map_err(failed)?;
     for (i, block) in bytes.chunks(BLOCK).enumerate() {
-        if block.iter().any(|b| *b != 0) {
+        if *block != [0; BLOCK][..block.len()] {
             f.seek(SeekFrom::Start((i * BLOCK) as u64))
                 .map_err(failed)?;
             f.write_all(block).map_err(failed)?;
