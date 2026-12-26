@@ -919,46 +919,12 @@ impl BTree {
         Ok(added)
     }
 
-    /// Delete `entry`. Returns false if it was not in the tree.
-    ///
-    /// A leaf the delete empties is unlinked and freed when it has a left
-    /// sibling under the same parent and is not the rightmost of its level.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn delete<R: Runtime>(&self, pager: &Pager<R>, entry: &[u8]) -> Result<bool, Error> {
-        self.deleted(pager, entry)
-            .map_err(|e| self.refused(pager, e))
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    fn deleted<R: Runtime>(&self, pager: &Pager<R>, entry: &[u8]) -> Result<bool, Error> {
-        let leaf = self.descend(pager, self.root, entry, 0)?.pid;
-        let (mut g, passed) = self.claim(pager, leaf, entry, 0)?;
-        let pid = g.pid();
-        let malformed = node_fault(pid);
-        let n = latched(&g, pid, self.owner)?;
-        let place = leaf::find(&n, entry).map_err(malformed)?;
-        if !place.found {
-            drop(g);
-            self.finish_all(pager, passed)?;
-            return Ok(false);
-        }
-        let last = leaf::len(&n).map_err(malformed)? == 1;
-        let emptied = last.then(|| n.low().map(|l| l.map(<[u8]>::to_vec)));
-        g.try_update(|p| leaf::remove(&mut NodeMut::new(p)?, place))
-            .map_err(malformed)?;
-        drop(g);
-        if let Some(low) = emptied.transpose().map_err(malformed)? {
-            self.unlink(pager, low.as_deref(), 0)?;
-        }
-        self.finish_all(pager, passed)?;
-        Ok(true)
-    }
-
     /// Delete every entry `keep` refuses, walking the leaves left to right and changing each in
     /// one update. Returns the number of entries deleted, and whether it stopped early.
     ///
     /// Each leaf is judged and changed under its exclusive latch, which is released before the
-    /// next leaf's is taken; a leaf left empty is unlinked as [`BTree::delete`] unlinks one. An
+    /// next leaf's is taken. A leaf left empty is unlinked and freed unless it is the root or
+    /// the rightmost of its level, lacks its downlink, or neither sibling can take its range. An
     /// entry a concurrent writer inserts during the walk may be left unjudged. After each leaf,
     /// holding no latch, it calls `between` and ends once that returns false.
     pub fn retain<R: Runtime>(

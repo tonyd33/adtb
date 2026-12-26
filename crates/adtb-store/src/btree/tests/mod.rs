@@ -314,7 +314,6 @@ fn a_posting_stands_for_its_key_followed_by_each_remainder() {
     let n = Node::new(&p).unwrap();
     assert_eq!(n.count(), 3);
     assert_eq!(n.item(1), Ok(posting(b"k", &[b"1", b"3"])));
-    assert_eq!(leaf::len(&n), Ok(4));
     assert_eq!(all(&p), strings(&[b"a", b"k1", b"k3", b"z"]));
     let at = |x: &[u8]| leaf::find(&n, x).unwrap();
     assert_eq!(
@@ -369,19 +368,6 @@ fn a_full_posting_is_cut_around_an_entry_inside_it() {
     expected.insert(101, vec![b'k', 100, 1]);
     assert_eq!(entries, expected);
     assert!(items.iter().all(|it| it.cost() <= cap));
-}
-
-#[test]
-fn removing_a_postings_last_remainder_removes_its_cell() {
-    let mut p = leaf_of(&[posting(b"k", &[b"1", b"2"]), leaf(b"z")]);
-    let find = |p: &[u8], x: &[u8]| leaf::find(&Node::new(p).unwrap(), x).unwrap();
-    let at = find(&p, b"k2");
-    leaf::remove(&mut NodeMut::new(&mut p).unwrap(), at).unwrap();
-    assert_eq!(all(&p), strings(&[b"k1", b"z"]));
-    let at = find(&p, b"k1");
-    leaf::remove(&mut NodeMut::new(&mut p).unwrap(), at).unwrap();
-    assert_eq!(all(&p), strings(&[b"z"]));
-    assert_eq!(Node::new(&p).unwrap().count(), 1);
 }
 
 #[test]

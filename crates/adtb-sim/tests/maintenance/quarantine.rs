@@ -18,7 +18,7 @@ use adtb_store::btree::{self, BTree};
 use adtb_store::storage::ordered_for_test;
 use adtb_store::storage::{
     Damage, Fault, HEADER_LEN, Holder, Mark, MarkFailure, Options, PageError, Pager, Phase, Pid,
-    Quarantine, Stopped,
+    Quarantine, Stopped, Walk,
 };
 use adtb_testkit::profile::assert_reached;
 
@@ -302,7 +302,7 @@ fn mapping_a_page_of_one_tree_never_marks_a_tree_changing_beside_it() {
     assert!(got.contains_key("Some({Index(43)})"), "{got:?}");
 }
 
-/// Delete and insert the entries of `a`, with `b` taking the pages freed, until `limit` from now.
+/// Delete, twenty in a pass, and insert the entries of `a`, with `b` taking the pages freed, until `limit` from now.
 fn churn_tree(
     rt: &OsRuntime,
     limit: Duration,
@@ -315,9 +315,11 @@ fn churn_tree(
     move || {
         let mut n = 0;
         while rt.now() < deadline {
-            for i in 0..400 {
-                a.delete(&*p, &entry(i)).unwrap();
-                if i % 2 == 0 {
+            for first in (0..400).step_by(20) {
+                let run: BTreeSet<_> = (first..first + 20).map(entry).collect();
+                let walk = a.retain(&*p, |e| !run.contains(e), &mut || true);
+                assert_eq!(walk, Ok(Walk::Done(20)));
+                for _ in 0..10 {
                     b.insert(&*p, &entry(n)).unwrap();
                     n += 1;
                 }
@@ -359,11 +361,9 @@ fn mapping_a_page_of_a_changing_tree_finds_that_tree_or_nothing() {
         let rt = rt.clone();
         move || {
             while rt.now() < deadline {
-                for i in 0..400 {
-                    match a.delete(&*p, &entry(i)) {
-                        Ok(_) | Err(btree::Error::Page(_)) => {}
-                        Err(e) => panic!("delete {i}: {e:?}"),
-                    }
+                match a.retain(&*p, |_| false, &mut || true) {
+                    Ok(_) | Err(btree::Error::Page(_)) => {}
+                    Err(e) => panic!("retain: {e:?}"),
                 }
                 for i in 0..400 {
                     match a.insert(&*p, &entry(i)) {

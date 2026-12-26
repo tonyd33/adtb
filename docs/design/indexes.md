@@ -399,13 +399,13 @@ Invariants:
 
 Postconditions:
 
-- An insert or delete descends optimistically, then takes the
-  exclusive latch on the leaf and moves right, releasing each latch
-  before taking the next, until the leaf's range holds the key; a page
-  found unlinked, or whose low key is above the key, sends it back to
-  the root. It decides whether the entry is present under that latch,
-  so each insert, delete and lookup takes effect at one instant between
-  its call and its return.
+- An insert descends optimistically, then takes the exclusive latch on
+  the leaf and moves right, releasing each latch before taking the
+  next, until the leaf's range holds the key; a page found unlinked,
+  or whose low key is above the key, sends it back to the root. It
+  decides whether the entry is present under that latch, so each
+  insert and lookup takes effect at one instant between its call and
+  its return.
 - A scan holds a key between leaves, the high key of the last leaf it
   read, and never a page id.
 - A pass that deletes entries by a predicate walks the leaves left to

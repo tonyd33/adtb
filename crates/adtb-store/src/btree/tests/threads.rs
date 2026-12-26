@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::{Bound, Range};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 
 use crate::btree::node::{self, Item};
@@ -193,6 +193,22 @@ fn linearizable(events: &[Event]) -> bool {
     )
 }
 
+/// Delete the entries `doomed` holds of from `tree`, in one pass. Returns each entry the pass met
+/// and deleted, in the order it met them.
+fn remove(pager: &Pager<SimRuntime>, tree: &BTree, doomed: impl Fn(&[u8]) -> bool) -> Vec<Vec<u8>> {
+    let mut met = Vec::new();
+    let keep = |e: &[u8]| {
+        let doomed = doomed(e);
+        if doomed {
+            met.push(e.to_vec());
+        }
+        !doomed
+    };
+    let walk = tree.retain(pager, keep, &mut || true).expect("retain");
+    assert_eq!(walk, Walk::Done(met.len()));
+    met
+}
+
 /// How a worker picks the keys it changes.
 #[derive(Clone, Copy, Debug)]
 enum Keys {
@@ -201,6 +217,26 @@ enum Keys {
     /// The runs of this many consecutive keys, inserted or deleted together, so
     /// that leaves fill and empty.
     Runs(u32),
+}
+
+impl Keys {
+    /// Returns the ids of one change among `keys`.
+    fn draw(self, rt: &SimRuntime, keys: u32) -> Range<u32> {
+        let (first, n) = match self {
+            Keys::Hot(hot) if rt.next_u64().is_multiple_of(2) => (below(rt, hot as usize), 1),
+            Keys::Hot(_) => (below(rt, keys as usize), 1),
+            Keys::Runs(n) => (below(rt, (keys / n) as usize) * n as usize, n),
+        };
+        first as u32..first as u32 + n
+    }
+
+    /// Returns how many changes one deleting pass makes.
+    fn in_a_pass(self) -> usize {
+        match self {
+            Keys::Hot(_) => 48,
+            Keys::Runs(_) => 8,
+        }
+    }
 }
 
 /// What each worker of a run does.
@@ -212,7 +248,7 @@ struct Work {
     steps: usize,
 }
 
-/// Run random operations over the keys of `work`, recording each in `history`.
+/// Run random inserts and reads over the keys of `work`, recording each in `history`.
 fn worker(rt: &SimRuntime, pager: &Pager<SimRuntime>, tree: BTree, history: &History, work: Work) {
     let Work {
         keys,
@@ -221,30 +257,18 @@ fn worker(rt: &SimRuntime, pager: &Pager<SimRuntime>, tree: BTree, history: &His
         steps,
     } = work;
     for _ in 0..steps {
-        let (id, run) = match how {
-            Keys::Hot(hot) if rt.next_u64().is_multiple_of(2) => {
-                (below(rt, hot as usize) as u32, 1)
-            }
-            Keys::Hot(_) => (below(rt, keys as usize) as u32, 1),
-            Keys::Runs(n) => (below(rt, (keys / n) as usize) as u32 * n, n),
-        };
+        let run = how.draw(rt, keys);
+        let id = run.start;
         let e = shape.encode(id);
         let call = history.now();
         match below(rt, 10) {
-            0..=4 => {
-                for k in id..id + run {
+            0..=6 => {
+                for k in run {
                     let call = history.now();
                     let r = tree
                         .insert_with(pager, &shape.encode(k), &mut shape)
                         .expect("insert");
                     history.record(k, Kind::Insert, r, call, history.now());
-                }
-            }
-            5 | 6 => {
-                for k in id..id + run {
-                    let call = history.now();
-                    let r = tree.delete(pager, &shape.encode(k)).expect("delete");
-                    history.record(k, Kind::Delete, r, call, history.now());
                 }
             }
             7 => {
@@ -271,9 +295,32 @@ fn worker(rt: &SimRuntime, pager: &Pager<SimRuntime>, tree: BTree, history: &His
     }
 }
 
-/// Run `threads` workers over one tree and check every key's history, then
-/// the tree's structure and contents, and that every page allocated is a
-/// page of the tree. Returns the events recorded and the pairs of events on
+/// Delete random keys of `work` pass by pass until no worker is `left`, recording in `history`
+/// each entry a pass deletes.
+fn remover(
+    rt: &SimRuntime,
+    pager: &Pager<SimRuntime>,
+    tree: BTree,
+    history: &History,
+    work: Work,
+    left: &AtomicUsize,
+) {
+    while left.load(Relaxed) > 0 {
+        let doomed: BTreeSet<u32> = (0..work.how.in_a_pass())
+            .flat_map(|_| work.how.draw(rt, work.keys))
+            .collect();
+        let call = history.now();
+        let met = remove(pager, &tree, |e| doomed.contains(&work.shape.decode(e)));
+        let ret = history.now();
+        for e in met {
+            history.record(work.shape.decode(&e), Kind::Delete, true, call, ret);
+        }
+    }
+}
+
+/// Run `threads` threads over one tree, one deleting and the others inserting and reading, and
+/// check every key's history, then the tree's structure and contents, and that every page
+/// allocated is a page of the tree. Returns the events recorded and the pairs of events on
 /// one key that overlapped in time.
 fn concurrent_run(
     seed: u64,
@@ -290,20 +337,26 @@ fn concurrent_run(
     finished(&mut sim, move |rt| {
         let pager = Pager::create(rt.clone(), &options(pool)).expect("create");
         let tree = BTree::create(&pager, OWNER).expect("create tree");
-        let workers: Vec<_> = (0..threads)
+        let work = Work {
+            keys,
+            how,
+            shape,
+            steps,
+        };
+        let left = Arc::new(AtomicUsize::new(threads - 1));
+        let mut workers: Vec<_> = (1..threads)
             .map(|i| {
-                let (pager, rt2, h) = (pager.clone(), rt.clone(), h.clone());
+                let (pager, rt2, h, left) = (pager.clone(), rt.clone(), h.clone(), left.clone());
                 rt.spawn(&format!("worker {i}"), move || {
-                    let work = Work {
-                        keys,
-                        how,
-                        shape,
-                        steps,
-                    };
                     worker(&rt2, &pager, tree, &h, work);
+                    left.fetch_sub(1, Relaxed);
                 })
             })
             .collect();
+        let (p, rt2, h2) = (pager.clone(), rt.clone(), h.clone());
+        workers.push(rt.spawn("remover", move || {
+            remover(&rt2, &p, tree, &h2, work, &left);
+        }));
         for w in workers {
             rt.join(w);
         }
@@ -432,9 +485,16 @@ struct World {
     spans: Vec<(usize, usize)>,
     /// Each thread's operations made durable in the last run, after how many recorded events.
     forced: Vec<Vec<(usize, usize)>>,
+    /// The runs begun; the threads take turns at being the one that deletes in a run.
+    runs: usize,
 }
 
 const THREADS: usize = 4;
+/// The changes each thread makes in a run of the crash search.
+const STEPS: usize = 28;
+/// The runs of 16 keys of its own that a thread that only inserts draws from in one run of the
+/// crash search, none of them drawn from before.
+const FRESH: usize = 10;
 const SEEK: usize = 32;
 
 fn crash_worker(
@@ -442,22 +502,31 @@ fn crash_worker(
     pager: &Pager<SimRuntime>,
     world: &Mutex<World>,
     t: usize,
+    round: usize,
     mut shape: Shape,
 ) {
+    let deletes = t == round % THREADS;
     let tree = BTree::open(world.lock().unwrap().root.unwrap(), OWNER);
-    for _ in 0..80 {
-        let insert = below(rt, 10) < 6;
-        let first = ((t as u32) << 24) | (below(rt, 25) as u32 * 16);
-        for id in first..first + 16 {
-            world.lock().unwrap().ops[t].push((insert, id));
-            let e = shape.encode(id);
-            if insert {
+    for _ in 0..STEPS {
+        let run = if deletes {
+            below(rt, FRESH * (round + 1))
+        } else {
+            FRESH * round + below(rt, FRESH)
+        };
+        let first = ((t as u32) << 24) | (run as u32 * 16);
+        if !deletes || below(rt, 6) > 0 {
+            for id in first..first + 16 {
+                world.lock().unwrap().ops[t].push((true, id));
                 let start = rt.recorded();
+                let e = shape.encode(id);
                 tree.insert_with(pager, &e, &mut shape).expect("insert");
                 world.lock().unwrap().spans.push((start, rt.recorded()));
-            } else {
-                tree.delete(pager, &e).expect("delete");
             }
+        } else {
+            let run = first..first + 256;
+            let begun = run.clone().map(|id| (false, id));
+            world.lock().unwrap().ops[t].extend(begun);
+            remove(pager, &tree, |e| run.contains(&shape.decode(e)));
         }
         match below(rt, 30) {
             0..=2 => {
@@ -479,11 +548,16 @@ fn crash_worker(
 
 fn crash_run(rt: SimRuntime, world: &Arc<Mutex<World>>, shape: Shape) {
     let (pager, _) = Pager::open(rt.clone(), &options(24)).expect("open");
+    let round = {
+        let mut w = world.lock().unwrap();
+        w.runs += 1;
+        w.runs - 1
+    };
     let workers: Vec<_> = (0..THREADS)
         .map(|t| {
             let (pager, rt2, w) = (pager.clone(), rt.clone(), world.clone());
             rt.spawn(&format!("worker {t}"), move || {
-                crash_worker(&rt2, &pager, &w, t, shape);
+                crash_worker(&rt2, &pager, &w, t, round, shape);
             })
         })
         .collect();
@@ -829,8 +903,10 @@ fn emptied_leaves_are_unlinked_freed_and_reused() {
             assert_eq!(tree.insert(pager, &entry(id)), Ok(true));
         }
         let before = allocated(pager);
-        for id in 0..n {
-            assert_eq!(tree.delete(pager, &entry(id)), Ok(true));
+        for first in (0..n).step_by(250) {
+            let run = first..first + 250;
+            let met = remove(pager, &tree, |e| run.contains(&id_of(e)));
+            assert_eq!(met, run.map(entry).collect::<Vec<_>>());
         }
         assert_eq!(tree.verify(pager), Ok(Vec::new()));
         let pages: BTreeSet<Pid> = tree.pages(pager).unwrap().into_iter().collect();
@@ -941,11 +1017,17 @@ fn held(pager: &Pager<SimRuntime>, tree: &BTree) -> (usize, usize) {
     (pages.len(), full)
 }
 
+/// One change of a churned tree.
+enum Churn {
+    Insert(u32),
+    Remove(BTreeSet<u32>),
+}
+
 /// A tree whose key range churns holds pages bounded by its live entries, not by the entries it
 /// ever held: at most one page per level of the tree for each leaf holding an entry and one
 /// more. Space: n and 2n keys inserted ascending, descending and in a fixed scattered order, each
-/// deleted once 40 later keys are in, and n and 2n keys inserted ascending then deleted in the
-/// scattered order down to 40; every way an unlink takes is reached.
+/// deleted, forty in a pass, once 40 to 79 later keys are in, and n and 2n keys inserted ascending
+/// then deleted in the scattered order, 800 in a pass, down to 40; every way an unlink takes is reached.
 #[test]
 fn a_churned_tree_holds_pages_bounded_by_its_live_leaves() {
     use super::super::unlink::{ABOVE_ONE, ACROSS_PARENTS, ONTO_LEFT, UNLINKED};
@@ -954,27 +1036,30 @@ fn a_churned_tree_holds_pages_bounded_by_its_live_leaves() {
         e.extend_from_slice(&id.to_be_bytes());
         e
     };
-    let window = 40;
+    let long_id = |e: &[u8]| u32::from_be_bytes(e[600..].try_into().unwrap());
+    let (window, pass) = (40, 40);
     let kinds = [ONTO_LEFT, ACROSS_PARENTS, ABOVE_ONE];
     let counted = || kinds.map(|k| UNLINKED[k].load(Relaxed));
     let before = counted();
     for n in [3000_u32, 6000] {
         let scattered: Vec<u32> = (0..n).map(|i| i * 7919 % n).collect();
-        let churn = |ids: Vec<u32>| -> Vec<(bool, u32)> {
+        let churn = |ids: Vec<u32>| -> Vec<Churn> {
             let mut ops = Vec::new();
             for (i, &id) in ids.iter().enumerate() {
-                ops.push((true, id));
-                if i >= window {
-                    ops.push((false, ids[i - window]));
+                ops.push(Churn::Insert(id));
+                let due = (i + 1).saturating_sub(window);
+                if due > 0 && due.is_multiple_of(pass) {
+                    ops.push(Churn::Remove(
+                        ids[due - pass..due].iter().copied().collect(),
+                    ));
                 }
             }
             ops
         };
-        let drain = (0..n).map(|id| (true, id));
-        let drain = drain.chain(
+        let drain = (0..n).map(Churn::Insert).chain(
             scattered[..n as usize - window]
-                .iter()
-                .map(|&id| (false, id)),
+                .chunks(800)
+                .map(|ids| Churn::Remove(ids.iter().copied().collect())),
         );
         let cases = [
             churn((0..n).collect()),
@@ -985,15 +1070,19 @@ fn a_churned_tree_holds_pages_bounded_by_its_live_leaves() {
         for (o, ops) in cases.iter().enumerate() {
             with_tree(36, |pager, tree| {
                 let mut live = BTreeSet::new();
-                for &(insert, id) in ops {
-                    let done = if insert {
-                        live.insert(id);
-                        tree.insert(pager, &long(id))
-                    } else {
-                        live.remove(&id);
-                        tree.delete(pager, &long(id))
-                    };
-                    assert_eq!(done, Ok(true), "n {n} case {o}");
+                for op in ops {
+                    match op {
+                        Churn::Insert(id) => {
+                            live.insert(*id);
+                            assert_eq!(tree.insert(pager, &long(*id)), Ok(true), "n {n} case {o}");
+                        }
+                        Churn::Remove(ids) => {
+                            live.retain(|id| !ids.contains(id));
+                            let met = remove(pager, &tree, |e| ids.contains(&long_id(e)));
+                            let all: Vec<_> = ids.iter().copied().map(long).collect();
+                            assert_eq!(met, all, "n {n} case {o}");
+                        }
+                    }
                 }
                 let live = live.into_iter().map(long).collect();
                 assert_eq!(tree.verify(pager), Ok(live), "n {n} case {o}");
@@ -1044,31 +1133,56 @@ fn a_live_tree_check_finds_nothing_while_writers_split_and_unlink_pages() {
         stressed(seed, |rt| {
             let (pager, tree) = checked_tree(rt.clone());
             let stop = Arc::new(AtomicBool::new(false));
-            let workers: Vec<_> = (0..3u64)
+            let written: Arc<[AtomicU64; 3]> = Arc::default();
+            let removed: Arc<[AtomicU64; 3]> = Arc::default();
+            let mut workers: Vec<_> = (0..3)
                 .map(|w| {
                     let (rt2, pager, stop) = (rt.clone(), pager.clone(), stop.clone());
+                    let (written, removed) = (written.clone(), removed.clone());
                     rt.spawn(&format!("tree writer {w}"), move || {
-                        let mut n = 0u64;
                         while !stop.load(Relaxed) {
-                            let keys = (0..80).map(|i| (w, n, i));
-                            for (a, b, c) in keys.clone() {
-                                let key = format!("{a:03}-{b:06}-{c:03}-{:0200}", 0);
-                                tree.insert(&pager, key.as_bytes()).unwrap();
+                            let n = written[w].load(Relaxed);
+                            if removed[w].load(Relaxed) == n {
+                                for i in 0..80 {
+                                    let key = format!("{w:03}-{n:06}-{i:03}-{:0200}", 0);
+                                    tree.insert(&pager, key.as_bytes()).unwrap();
+                                }
+                                written[w].store(n + 1, Relaxed);
                             }
-                            for (a, b, c) in keys {
-                                let key = format!("{a:03}-{b:06}-{c:03}-{:0200}", 0);
-                                tree.delete(&pager, key.as_bytes()).unwrap();
-                            }
-                            n += 1;
                             rt2.yield_now();
                         }
                     })
                 })
                 .collect();
+            let (rt2, p, stopped, gone) =
+                (rt.clone(), pager.clone(), stop.clone(), removed.clone());
+            workers.push(rt.spawn("tree remover", move || {
+                while !stopped.load(Relaxed) {
+                    let before = written.each_ref().map(|n| n.load(Relaxed));
+                    let finished = |e: &[u8]| {
+                        let key = std::str::from_utf8(e).ok().filter(|k| k.len() > 200);
+                        key.is_some_and(|k| {
+                            let (w, n) = (k[..3].parse::<usize>(), k[4..10].parse::<u64>());
+                            n.unwrap() < before[w.unwrap()]
+                        })
+                    };
+                    let left: u64 = (0..3).map(|w| before[w] - gone[w].load(Relaxed)).sum();
+                    assert_eq!(remove(&p, &tree, finished).len() as u64, 80 * left);
+                    for (gone, before) in gone.iter().zip(before) {
+                        gone.store(before, Relaxed);
+                    }
+                    rt2.yield_now();
+                }
+            }));
             for round in 0..100 {
                 let found = tree.check_live(&pager).unwrap();
                 assert!(found.is_empty(), "seed {seed} round {round}: {found:?}");
             }
+            let removed: u64 = removed.iter().map(|n| n.load(Relaxed)).sum();
+            assert!(
+                removed >= 3,
+                "seed {seed}: {removed} batches deleted beside the checks"
+            );
             stop.store(true, Relaxed);
             for t in workers {
                 rt.join(t);
@@ -1095,7 +1209,7 @@ fn a_tree_check_out_of_retries_goes_on_past_the_changing_pair() {
                 while !stopped.load(Relaxed) {
                     let k = format!("001-{n:06}-{:0200}", 0);
                     tree.insert(&hot, k.as_bytes()).unwrap();
-                    tree.delete(&hot, k.as_bytes()).unwrap();
+                    assert_eq!(remove(&hot, &tree, |e| e == k.as_bytes()).len(), 1);
                     n = (n + 1) % 40;
                     rt2.yield_now();
                 }

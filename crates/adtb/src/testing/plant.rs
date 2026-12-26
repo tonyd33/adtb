@@ -135,7 +135,9 @@ impl<R: Runtime> Testing<'_, R> {
             }
             Plant::AddRawEntry { index, entry } => self.add_raw_entry(index, &entry)?,
             Plant::DropEntry { index, entry } => {
-                changed(self.index_object(index)?.delete(pager, &entry)?)?;
+                let index = self.index_object(index)?;
+                let kept = index.retain(pager, |e| *e != entry, &mut || true)?;
+                changed(kept.count() > 0)?;
             }
             Plant::MisorderLeaf { index, page } => self.tree(index)?.misorder_leaf(pager, page)?,
             Plant::EndLeftmostLeaf { index } => {

@@ -13,7 +13,7 @@ use adtb_sim::{Config, Match, Recording, Sim, SimRuntime};
 use adtb_store::btree::BuildError;
 use adtb_store::btree::{BTree, Cursor, Error, Index, Rot};
 use adtb_store::steps::{Judging, Step};
-use adtb_store::storage::{Options, Pager, Pid};
+use adtb_store::storage::{Options, Pager, Pid, Walk};
 
 use crate::test_world as harness;
 use crate::test_world::recovery;
@@ -116,12 +116,40 @@ fn scan(
     .expect("scan")
 }
 
+/// Delete the entries of `doomed` from `tree`, in one pass. Returns each entry the pass met and
+/// deleted, in the order it met them, and how many leaves it visited.
+fn remove(
+    pager: &Pager<SimRuntime>,
+    tree: &BTree,
+    doomed: &BTreeSet<Vec<u8>>,
+) -> (Vec<Vec<u8>>, usize) {
+    let (mut met, mut leaves) = (Vec::new(), 1);
+    let keep = |e: &[u8]| {
+        let doomed = doomed.contains(e);
+        if doomed {
+            met.push(e.to_vec());
+        }
+        !doomed
+    };
+    let mut between = || {
+        leaves += 1;
+        true
+    };
+    let walk = tree.retain(pager, keep, &mut between).expect("retain");
+    assert_eq!(walk, Walk::Done(met.len()));
+    (met, leaves)
+}
+
 const WINDOW: usize = 2000;
 
-/// Run a random workload of `ops` operations against a `BTreeSet` model.
+/// The entries a deleting pass of a random workload is given.
+const DOOMED: usize = 100;
+
+/// Run a random workload of `ops` operations against a `BTreeSet` model, an operation that
+/// deletes giving an entry to the next deleting pass.
 ///
-/// Every window of operations must average at most one page read per level,
-/// with the pool far smaller than the tree.
+/// Every window of operations must average at most one page read per level, a pass counted as an
+/// operation for each leaf it visits, with the pool far smaller than the tree.
 fn model_run(seed: u64, ops: usize, expected_height: u16) {
     let mut sim = Sim::new(seed, Config::default());
     finished(&mut sim, |rt| {
@@ -131,7 +159,8 @@ fn model_run(seed: u64, ops: usize, expected_height: u16) {
         let tree = BTree::create(pager, OWNER).expect("create tree");
         let max = BTree::max_entry_len(PAGE);
         let mut model: BTreeSet<Vec<u8>> = BTreeSet::new();
-        let mut window_reads = 0;
+        let mut doomed = BTreeSet::new();
+        let (mut window_reads, mut visited) = (0, 0);
         for op in 0..ops {
             let before = reads.get();
             match below(rt, 20) {
@@ -149,9 +178,17 @@ fn model_run(seed: u64, ops: usize, expected_height: u16) {
                     } else {
                         gen_stemmed(rt, max)
                     };
-                    let present = model.remove(&e);
-                    assert_eq!(tree.delete(pager, &e), Ok(present), "delete {e:x?}");
-                    assert_eq!(tree.contains(pager, &e), Ok(false));
+                    doomed.insert(e);
+                    if doomed.len() == DOOMED {
+                        let (met, leaves) = remove(pager, &tree, &doomed);
+                        let present: Vec<_> = model.intersection(&doomed).cloned().collect();
+                        assert_eq!(met, present, "op {op}");
+                        for e in std::mem::take(&mut doomed) {
+                            model.remove(&e);
+                            assert_eq!(tree.contains(pager, &e), Ok(false), "{e:x?}");
+                        }
+                        visited += leaves;
+                    }
                 }
                 16 | 17 => {
                     let (lo, hi) = (gen_bound(rt, max), gen_bound(rt, max));
@@ -185,13 +222,14 @@ fn model_run(seed: u64, ops: usize, expected_height: u16) {
                 }
             }
             window_reads += reads.get() - before;
+            visited += 1;
             if (op + 1) % WINDOW == 0 || op + 1 == ops {
                 let height = usize::from(tree.height(pager).unwrap());
                 assert!(
-                    window_reads <= ((height + 1) * WINDOW) as u64,
-                    "{window_reads} page reads in the window of at most {WINDOW} operations to {op}, height {height}"
+                    window_reads <= ((height + 1) * visited) as u64,
+                    "{window_reads} page reads in the window of {visited} leaves visited to {op}, height {height}"
                 );
-                window_reads = 0;
+                (window_reads, visited) = (0, 0);
                 let all: Vec<Vec<u8>> = model.iter().cloned().collect();
                 assert_eq!(tree.verify(pager).expect("verify"), all, "op {op}");
             }
@@ -242,9 +280,9 @@ fn ascending_and_descending_inserts_split_cleanly() {
         assert_eq!(up.verify(pager).unwrap(), all);
         assert_eq!(down.verify(pager).unwrap(), all);
         assert!(up.height(pager).unwrap() >= 2);
-        for i in (0..3000).step_by(2) {
-            assert_eq!(up.delete(pager, &entry(i)), Ok(true));
-        }
+        let even: BTreeSet<Vec<u8>> = (0..3000).step_by(2).map(entry).collect();
+        let (met, _) = remove(pager, &up, &even);
+        assert!(met.iter().eq(&even));
         let odd: Vec<Vec<u8>> = (0..3000).filter(|i| i % 2 == 1).map(entry).collect();
         assert_eq!(up.verify(pager).unwrap(), odd);
         let from = entry(1001);
@@ -318,8 +356,15 @@ fn entries_order_by_key_then_constructor_then_tid() {
             Ok(between)
         );
         let first = model.iter().next().map(to_entry).unwrap();
-        assert_eq!(index.delete(pager, &first), Ok(true));
-        assert_eq!(index.delete(pager, &first), Ok(false));
+        for deleted in [1, 0] {
+            let walk = index.retain(pager, |e| *e != first, &mut || true);
+            assert_eq!(walk, Ok(Walk::Done(deleted)));
+        }
+        let left = model.iter().skip(1).map(to_entry).collect();
+        assert_eq!(
+            index.range(pager, Bound::Unbounded, Bound::Unbounded),
+            Ok(left)
+        );
     });
 }
 
@@ -361,35 +406,41 @@ fn crash_options() -> Options {
     }
 }
 
-/// Run `steps` random inserts and deletes, forcing the log now and then. When `prefixed`, the
-/// inserted entries are `split_entry`s, which share a long prefix.
+/// The inserts and passes of a run of a crash workload.
+const STEPS: usize = 440;
+
+/// The entries a deleting pass of a crash workload is given.
+const RUN: usize = 20;
+
+/// Run `steps` random inserts and passes deleting up to [`RUN`] entries inserted before, forcing
+/// the log now and then. When `prefixed`, the inserted entries are `split_entry`s, which share a
+/// long prefix.
 fn crash_workload(rt: SimRuntime, world: &Mutex<World>, steps: usize, prefixed: bool) {
     let (pager, _) = Pager::open(rt.clone(), &crash_options()).expect("open");
     let tree = BTree::open(world.lock().unwrap().root.unwrap(), OWNER);
     let max = 200;
     for _ in 0..steps {
-        let insert = below(&rt, 10) < 7;
-        let e = if insert && prefixed {
-            split_entry(below(&rt, 1 << 20) as u32)
-        } else if insert {
-            gen_entry(&rt, max)
+        if below(&rt, 50) > 0 {
+            let e = if prefixed {
+                split_entry(below(&rt, 1 << 20) as u32)
+            } else {
+                gen_entry(&rt, max)
+            };
+            world.lock().unwrap().ops.push((true, e.clone()));
+            let start = rt.recorded();
+            tree.insert(&pager, &e).expect("insert");
+            world.lock().unwrap().spans.push((start, rt.recorded()));
         } else {
-            let w = world.lock().unwrap();
-            let inserts: Vec<&Vec<u8>> = w.ops.iter().filter(|o| o.0).map(|o| &o.1).collect();
+            let mut w = world.lock().unwrap();
+            let inserts: BTreeSet<&Vec<u8>> = w.ops.iter().filter(|o| o.0).map(|o| &o.1).collect();
             if inserts.is_empty() {
                 continue;
             }
-            inserts[below(&rt, inserts.len())].clone()
-        };
-        world.lock().unwrap().ops.push((insert, e.clone()));
-        let start = rt.recorded();
-        if insert {
-            tree.insert(&pager, &e).expect("insert");
-        } else {
-            tree.delete(&pager, &e).expect("delete");
-        }
-        if insert {
-            world.lock().unwrap().spans.push((start, rt.recorded()));
+            let first = below(&rt, inserts.len());
+            let run: BTreeSet<_> = inserts.into_iter().skip(first).take(RUN).cloned().collect();
+            w.ops.extend(run.iter().map(|e| (false, e.clone())));
+            drop(w);
+            remove(&pager, &tree, &run);
         }
         match below(&rt, 30) {
             0..=2 => {
@@ -441,7 +492,7 @@ fn crash_at_a_flush(sim: &mut Sim, world: &Arc<Mutex<World>>, seed: u64, prefixe
     };
     sim.record();
     let w = world.clone();
-    finished(sim, move |rt| crash_workload(rt, &w, 600, prefixed));
+    finished(sim, move |rt| crash_workload(rt, &w, STEPS, prefixed));
     let recording = sim.recording();
     let flushes = recording.flushes();
     let mut w = world.lock().unwrap();
@@ -559,7 +610,7 @@ fn crash_rounds(seed: u64, rounds: usize) -> Reached {
             let prefixed = round < 2;
             if round % 2 == 0 {
                 let w = world.clone();
-                r.crash(Box::new(move |rt| crash_workload(rt, &w, 600, prefixed)));
+                r.crash(Box::new(move |rt| crash_workload(rt, &w, STEPS, prefixed)));
             } else {
                 let sim = r.sim();
                 sim.set_faults(crash_config().faults);
@@ -733,6 +784,7 @@ fn an_index_keeps_the_entries_of_one_key_as_postings() {
             ctor: *c,
             tid: *t,
         };
+        let mut doomed = BTreeSet::new();
         for step in 0..12_000 {
             let key = [-7, 0, 1, 2, 9_000_000_000][below(rt, 5)];
             let ctor = ctor_list[below(rt, ctor_list.len())];
@@ -743,8 +795,26 @@ fn an_index_keeps_the_entries_of_one_key_as_postings() {
                     .range(probe..)
                     .next()
                     .unwrap_or(model.iter().next().unwrap());
-                assert_eq!(index.delete(pager, &to_entry(&victim)), Ok(true));
-                model.remove(&victim);
+                doomed.insert(victim);
+                if doomed.len() == DOOMED {
+                    let mut met = Vec::new();
+                    let keep = |e: &Entry| {
+                        let Value::I64(key) = e.key[0] else {
+                            panic!("an entry of another schema: {e:?}");
+                        };
+                        let e = (key, e.ctor, e.tid);
+                        let doomed = doomed.contains(&e);
+                        if doomed {
+                            met.push(e);
+                        }
+                        !doomed
+                    };
+                    let walk = index.retain(pager, keep, &mut || true);
+                    assert_eq!(walk, Ok(Walk::Done(DOOMED)));
+                    assert!(met.iter().eq(&doomed));
+                    model.retain(|e| !doomed.contains(e));
+                    doomed.clear();
+                }
             } else {
                 let e = (key, ctor, t);
                 assert_eq!(index.insert(pager, &to_entry(&e)), Ok(model.insert(e)));

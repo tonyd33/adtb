@@ -69,16 +69,6 @@ pub(super) fn contains(n: &Node, x: &[u8]) -> Result<bool, Malformed> {
     Ok(find(n, x)?.found)
 }
 
-/// Returns the number of entries of leaf `n`, counting each of a posting's.
-#[cfg(any(test, feature = "testing"))]
-pub(super) fn len(n: &Node) -> Result<usize, Malformed> {
-    let mut total = 0;
-    for i in 0..n.count() {
-        total += n.rest(i)?.map_or(1, |r| r.len());
-    }
-    Ok(total)
-}
-
 /// Returns the entries of leaf `n` at or after `place`, in order.
 pub(super) fn entries_from(n: &Node, place: Place) -> Result<Vec<Vec<u8>>, Malformed> {
     let mut out = Vec::new();
@@ -258,23 +248,6 @@ pub(super) fn insert(n: &mut NodeMut, x: &[u8]) -> Result<bool, Malformed> {
     }
     n.rebuild(&items)?;
     Ok(true)
-}
-
-/// Remove the entry at `place`, which leaf `n` holds.
-///
-/// Panics:
-/// - The leaf holds no entry there.
-#[cfg(any(test, feature = "testing"))]
-pub(super) fn remove(n: &mut NodeMut, place: Place) -> Result<(), Malformed> {
-    let it = n.view().item(place.cell)?;
-    let gone = it.entries().swap_remove(place.at);
-    match it.retained(&mut |e| e != gone.as_slice()).0 {
-        Some(kept) => n.replace(place.cell, &kept),
-        None => {
-            n.remove(place.cell);
-            Ok(())
-        }
-    }
 }
 
 /// Returns `items` with the entries `keep` refuses removed, postings left

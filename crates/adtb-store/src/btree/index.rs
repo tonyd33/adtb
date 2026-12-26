@@ -106,15 +106,6 @@ impl Index {
         self.tree.fill(pager, encoded)
     }
 
-    /// Delete `entry`. Returns false if it was not in the index.
-    ///
-    /// Panics:
-    /// - Its constructor is not in the index's set.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn delete<R: Runtime>(&self, pager: &Pager<R>, entry: &Entry) -> Result<bool, Error> {
-        self.tree.delete(pager, &self.encode(entry)?)
-    }
-
     /// Delete every entry `keep` refuses, one leaf at a time, calling `between` after each leaf
     /// and ending once it returns false. Returns the number deleted, and whether it stopped early.
     pub fn retain<R: Runtime>(
