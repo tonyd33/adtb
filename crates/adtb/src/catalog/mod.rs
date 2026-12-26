@@ -76,12 +76,14 @@ use adtb_lang::kernel::IndexFieldAt;
 use adtb_store::storage::{self, Lsn, PageError, PageKind, Pager, Pid, Quarantine};
 
 pub(crate) use crate::exec::OrderKeys;
+#[cfg(test)]
+pub(crate) use audit::AuditRow;
 pub(crate) use audit::{
-    AuditRow, Author, CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, COMMIT_CHANGES, COMMIT_HEAD,
+    Author, CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, COMMIT_CHANGES, COMMIT_HEAD,
     COMMIT_ORIGIN, COMMIT_POSITION, DENIED_HEAD, DENIED_ORIGIN, EXPORT_DIGEST, EXPORT_HEAD,
     GRANT_HEAD, GRANT_STATEMENT, Head, LOGIN_HEAD, LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE,
     Numbered, REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION, RETIRE_BUNDLE, RETIRE_HEAD,
-    Rewritten, TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_REACHED, TRUNCATE_THROUGH,
+    Rewritten, TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_REACHED, TRUNCATE_THROUGH, audit_codec,
 };
 use broken::refusal;
 pub(crate) use broken::{Broken, model_fault, refused_by, unresolved};

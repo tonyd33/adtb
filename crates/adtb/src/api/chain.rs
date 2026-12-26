@@ -10,7 +10,7 @@ use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_store::storage::{self, Pager};
 
 use crate::catalog::{
-    At, AuditRow, COMMIT_POSITION, Catalog, Codec, Descriptor, LedgerRead, Seal, SealedEntry,
+    At, COMMIT_POSITION, Catalog, Descriptor, LedgerRead, Seal, SealedEntry, audit_codec,
 };
 use crate::exec::Val;
 use crate::runtime::Runtime;
@@ -225,7 +225,7 @@ fn joined<'v>(
     archives: &'v [(Vec<Val>, LedgerRead)],
     out: &mut Vec<String>,
 ) -> Joined<'v> {
-    let mut rows = by_seq(schema, &file.rows);
+    let mut rows = by_seq(&file.rows);
     let unnumbered = |n: usize, of: &str| format!("{n} rows of {of} hold no sequence number");
     if rows.len() != file.rows.len() {
         out.push(unnumbered(file.rows.len() - rows.len(), "the file"));
@@ -259,7 +259,7 @@ fn joined<'v>(
         }
     }
     for (archived, _) in archives {
-        let numbered = by_seq(schema, archived);
+        let numbered = by_seq(archived);
         if numbered.len() != archived.len() {
             out.push(unnumbered(archived.len() - numbered.len(), "an archive"));
         }
@@ -298,7 +298,7 @@ fn verified(
             )),
         }
     }
-    let truncated = last_truncate(schema, &file.rows);
+    let truncated = last_truncate(&file.rows);
     let anchor = match truncated {
         None | Some((_, [])) => None,
         Some((_, bytes)) => {
@@ -314,7 +314,7 @@ fn verified(
     let start = anchor.filter(|_| archives.is_empty());
     let excused = Excused {
         covered: digest.number,
-        reaches: (truncates(schema, &file.rows))
+        reaches: (truncates(&file.rows))
             .filter(|_| archives.is_empty())
             .map(|t| Reach {
                 block: block_of(&j, t.seq),
@@ -324,7 +324,7 @@ fn verified(
             .collect(),
     };
     if let Some(a) = start {
-        let covered = (truncates(schema, &file.rows))
+        let covered = (truncates(&file.rows))
             .filter(|t| block_of(&j, t.seq) <= digest.number)
             .max_by_key(|t| t.seq)
             .and_then(|Truncated { digest: bytes, .. }| Digest::read(bytes))
@@ -336,7 +336,7 @@ fn verified(
             ));
         }
     }
-    walk(schema, &j, start, &excused, &mut out);
+    walk(&j, start, &excused, &mut out);
     if let Some(a) = anchor.filter(|_| !archives.is_empty()) {
         let reached = j.seals.iter().find(|s| s.number == a.number);
         if reached.is_none_or(|s| Digest::of(s) != a) {
@@ -448,13 +448,7 @@ impl Excused {
 ///
 /// An entry whose every row is gone and which `excused` holds archived counts by the hash of its
 /// rows in the seal.
-fn walk(
-    schema: &CommittedSchema,
-    j: &Joined<'_>,
-    start: Option<Digest>,
-    excused: &Excused,
-    out: &mut Vec<String>,
-) {
+fn walk(j: &Joined<'_>, start: Option<Digest>, excused: &Excused, out: &mut Vec<String>) {
     let (mut next, mut previous) = start.map_or((0, [0; 32]), |a| (a.number + 1, a.hash));
     let mut before = start.map(|a| a.last);
     let mut held = BTreeSet::new();
@@ -503,7 +497,7 @@ fn walk(
         } else {
             let mut uncovered = Vec::new();
             for (d, stored) in entries.iter().zip(&s.entries) {
-                uncovered.extend(entry(schema, j, b, d, stored, excused, out));
+                uncovered.extend(entry(j, b, d, stored, excused, out));
             }
             if let Some(first) = uncovered.iter().min() {
                 out.push(format!(
@@ -543,7 +537,7 @@ fn walk(
                 "the commit at {}: its entry lies in no sealed block",
                 at(d.position)
             ));
-        } else if misplaced(schema, j, d) {
+        } else if misplaced(j, d) {
             out.push(format!(
                 "the commit at {}: its `Commit` row holds another position",
                 at(d.position)
@@ -564,7 +558,6 @@ fn listed(seqs: impl IntoIterator<Item = i64>) -> String {
 /// stored hash and `excused` holds the rows all archived. Returns a row gone that only a
 /// `Truncate` row past the digest's block accounts for.
 fn entry(
-    schema: &CommittedSchema,
     j: &Joined<'_>,
     b: u64,
     d: &Descriptor,
@@ -624,7 +617,7 @@ fn entry(
         )),
         Ok(_) => {}
     }
-    if misplaced(schema, j, d) {
+    if misplaced(j, d) {
         out.push(format!(
             "block {b}: the `Commit` row of the commit at {p} holds another position"
         ));
@@ -633,8 +626,8 @@ fn entry(
 }
 
 /// Returns whether a `Commit` row of `j` that `d` names holds a position other than that of `d`.
-fn misplaced(schema: &CommittedSchema, j: &Joined<'_>, d: &Descriptor) -> bool {
-    let (ctor, field) = Codec::<AuditRow>::new(schema).place(COMMIT_POSITION);
+fn misplaced(j: &Joined<'_>, d: &Descriptor) -> bool {
+    let (ctor, field) = audit_codec().place(COMMIT_POSITION);
     (d.seqs.iter()).any(|seq| match j.rows.get(seq) {
         Some(Val::Ctor(c, fields)) if *c == ctor => {
             fields.get(field).and_then(position_of) != Some(d.position)

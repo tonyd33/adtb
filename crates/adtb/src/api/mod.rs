@@ -379,7 +379,6 @@ struct Engine<R: Runtime> {
     rt: R,
     compiled: Compiled,
     sums: error_value::Sums,
-    audit: catalog::Codec<catalog::AuditRow>,
     /// The source of the version the database is at.
     source: Source,
     /// The hash of each version up to the one the database is at.
@@ -1216,7 +1215,6 @@ impl<R: Runtime> Engine<R> {
             sealer: ledger::Sealer::started(&verifier, shared, options),
             rt,
             sums: error_value::Sums::new(parts.compiled.committed()),
-            audit: catalog::Codec::new(parts.compiled.committed()),
             compiled: parts.compiled,
             source: catalog.source().clone(),
             hash,

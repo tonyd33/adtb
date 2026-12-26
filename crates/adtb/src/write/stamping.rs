@@ -6,7 +6,7 @@ use adtb_lang::ids::engine_rel;
 use adtb_lang::types::RelId;
 use adtb_store::storage::Stamp;
 
-use crate::catalog::{AuditRow, COMMIT_HEAD, COMMIT_POSITION, Codec, engine_relation};
+use crate::catalog::{COMMIT_HEAD, COMMIT_POSITION, audit_codec, engine_relation};
 use crate::exec::Val;
 use crate::heap::Heap;
 use crate::key::Tid;
@@ -120,7 +120,7 @@ impl<R: Runtime> Database<R> {
     /// or the database holds no ledger.
     pub(super) fn described(&self, tx: &Txn) -> Result<Option<Stamp>, Error> {
         let audit = engine_relation(&self.schema, engine_rel::AUDIT);
-        let (_, at) = Codec::<AuditRow>::new(&self.schema).place(COMMIT_HEAD.seq);
+        let (_, at) = audit_codec().place(COMMIT_HEAD.seq);
         let mut seqs = Vec::new();
         for ChangedRows {
             rel: r, inserted, ..
@@ -179,7 +179,7 @@ impl<R: Runtime> Database<R> {
             }
             _ => return Ok(None),
         };
-        let (ctor, field) = Codec::<AuditRow>::new(&self.schema).place(COMMIT_POSITION);
+        let (ctor, field) = audit_codec().place(COMMIT_POSITION);
         let heap = (self.rels.get(&audit))
             .and_then(|r| r.ctors.get(ctor as usize))
             .ok_or(Broken::CommitRow(

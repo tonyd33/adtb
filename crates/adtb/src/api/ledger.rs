@@ -12,8 +12,8 @@ use adtb_store::daemon::{Daemon, Role, Running};
 use adtb_sys::lock::Lock;
 
 use crate::catalog::{
-    At, AuditRow, COMMIT_HEAD, Codec, Descriptor, EXPORT_DIGEST, EXPORT_HEAD, LedgerRead, Seal,
-    SealedEntry, TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_REACHED, TRUNCATE_THROUGH,
+    At, COMMIT_HEAD, Descriptor, EXPORT_DIGEST, EXPORT_HEAD, LedgerRead, Seal, SealedEntry,
+    TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_REACHED, TRUNCATE_THROUGH, audit_codec,
     engine_relation,
 };
 use crate::exec::Val;
@@ -182,7 +182,7 @@ pub(super) fn unsealable(
     ledger: &LedgerRead,
     after: Option<At>,
 ) -> Result<(), write::Error> {
-    let (rows, audit) = (by_seq(schema, stored), audit_encoding(schema));
+    let (rows, audit) = (by_seq(stored), audit_encoding(schema));
     let mut open: Vec<&Descriptor> = (ledger.descriptors.iter())
         .filter(|d| after.is_none_or(|a| d.position > a))
         .collect();
@@ -214,8 +214,8 @@ pub(super) fn rows_hash<'v>(
 }
 
 /// Returns each of `stored`, rows of `catalog::audit` of `schema`, by `seq`.
-pub(super) fn by_seq<'v>(schema: &CommittedSchema, stored: &'v [Val]) -> BTreeMap<i64, &'v Val> {
-    let (_, at) = Codec::<AuditRow>::new(schema).place(COMMIT_HEAD.seq);
+pub(super) fn by_seq(stored: &[Val]) -> BTreeMap<i64, &Val> {
+    let (_, at) = audit_codec().place(COMMIT_HEAD.seq);
     (stored.iter())
         .filter_map(|v| match v {
             Val::Ctor(_, fields) => match fields.get(at) {
@@ -229,11 +229,8 @@ pub(super) fn by_seq<'v>(schema: &CommittedSchema, stored: &'v [Val]) -> BTreeMa
 
 /// Returns the `Truncate` row of `stored`, rows of `catalog::audit` of `schema`, with the
 /// greatest `seq`, as its `through` and `digest`.
-pub(super) fn last_truncate<'v>(
-    schema: &CommittedSchema,
-    stored: &'v [Val],
-) -> Option<(i64, &'v [u8])> {
-    (truncates(schema, stored)).max_by_key(|t| t.seq).map(
+pub(super) fn last_truncate(stored: &[Val]) -> Option<(i64, &[u8])> {
+    (truncates(stored)).max_by_key(|t| t.seq).map(
         |Truncated {
              through, digest, ..
          }| (through, digest),
@@ -262,11 +259,8 @@ pub(super) fn position_of(v: &Val) -> Option<At> {
 }
 
 /// Returns each `Truncate` row of `stored`, rows of `catalog::audit` of `schema`.
-pub(super) fn truncates<'v>(
-    schema: &CommittedSchema,
-    stored: &'v [Val],
-) -> impl Iterator<Item = Truncated<'v>> {
-    let codec = Codec::<AuditRow>::new(schema);
+pub(super) fn truncates<'v>(stored: &'v [Val]) -> impl Iterator<Item = Truncated<'v>> {
+    let codec = audit_codec();
     let (ctor, seq) = codec.place(TRUNCATE_HEAD.seq);
     let (_, through) = codec.place(TRUNCATE_THROUGH);
     let (_, digest) = codec.place(TRUNCATE_DIGEST);
@@ -292,11 +286,8 @@ pub(super) fn truncates<'v>(
 
 /// Returns the `Export` row of `stored`, rows of `catalog::audit` of `schema`, with the greatest
 /// `seq`, as its `seq` and `digest`.
-pub(super) fn last_export<'v>(
-    schema: &CommittedSchema,
-    stored: &'v [Val],
-) -> Option<(i64, &'v [u8])> {
-    let codec = Codec::<AuditRow>::new(schema);
+pub(super) fn last_export(stored: &[Val]) -> Option<(i64, &[u8])> {
+    let codec = audit_codec();
     let (ctor, seq) = codec.place(EXPORT_HEAD.seq);
     let (_, digest) = codec.place(EXPORT_DIGEST);
     (stored.iter())
@@ -314,8 +305,8 @@ pub(super) fn last_export<'v>(
 /// of `stored`, rows of `catalog::audit` of `schema`, states it; `None` when no row states one.
 ///
 /// Fail with `Corrupt` when its digest is neither empty nor a head digest.
-fn anchor(schema: &CommittedSchema, stored: &[Val]) -> Result<Option<Digest>, write::Error> {
-    match last_truncate(schema, stored) {
+fn anchor(stored: &[Val]) -> Result<Option<Digest>, write::Error> {
+    match last_truncate(stored) {
         None | Some((_, [])) => Ok(None),
         Some((_, bytes)) => Digest::read(bytes).map(Some).ok_or_else(|| {
             write::Error::from(write::Rot::Catalog(crate::catalog::Rot::CatalogRow {
@@ -716,10 +707,7 @@ impl<R: Runtime> Sealer<R> {
         let mut stored = None;
         let anchor = match seen.seals.iter().max_by_key(|s| s.number) {
             Some(last) => Some(Digest::of(last)),
-            None => anchor(
-                &self.schema,
-                stored.insert(self.db.relation_rows(tx, audit, None)?),
-            )?,
+            None => anchor(stored.insert(self.db.relation_rows(tx, audit, None)?))?,
         };
         let after = anchor.map(|a| a.last);
         let mut open: Vec<&Descriptor> = (seen.descriptors.iter())
@@ -734,7 +722,7 @@ impl<R: Runtime> Sealer<R> {
             Some(stored) => stored,
             None => self.db.relation_rows(tx, audit, None)?,
         };
-        let rows = by_seq(&self.schema, &stored);
+        let rows = by_seq(&stored);
         let encoding = audit_encoding(&self.schema);
         let mut entries = Vec::with_capacity(open.len());
         for d in &open {

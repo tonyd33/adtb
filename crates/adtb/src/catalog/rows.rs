@@ -131,14 +131,13 @@ pub(super) fn recorded(
     hash: oplog::Hash,
     applied: i64,
 ) -> Rows {
-    let log = oplog::Log::new(schema);
     let rows = applied_hash(schema, source, hash, applied);
     let mut b = Builder {
         schema,
         source,
         rows,
     };
-    b.migration(&log, source.version(), ops);
+    b.migration(oplog::log(), source.version(), ops);
     b.rows
 }
 

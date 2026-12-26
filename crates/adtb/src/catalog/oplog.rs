@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use adtb_lang::evolve::{
     ArmTarget, Clause, IndexKind, Place, Replaying, Resolved, ResolvedBody, ResolvedCtor,
@@ -217,7 +217,7 @@ pub(super) fn chain(
 ///
 /// Fail as [`version_hash`] does on the last migration of the log.
 pub(crate) fn chained_last(previous: Hash, source: &Source) -> Replaying<Hash> {
-    let log = Log::new(super::engine_declarations());
+    let log = log();
     let ops = log.rows(&source.resolved(source.version())?);
     Ok(log.chained(previous, &ops))
 }
@@ -274,6 +274,13 @@ pub(super) fn operators(log: &Log, source: &Source, number: u64) -> Vec<Operator
 pub(super) struct Log {
     ops: Codec<MigrationOpRow>,
     clauses: Codec<OpClauseRow>,
+}
+
+/// Returns the codecs over every schema, each of which holds the engine's declarations first and
+/// alike.
+pub(super) fn log() -> &'static Log {
+    static LOG: LazyLock<Log> = LazyLock::new(|| Log::new(super::engine_declarations()));
+    &LOG
 }
 
 impl Log {

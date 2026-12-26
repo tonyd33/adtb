@@ -7,8 +7,7 @@ use adtb_wire::wire::{self, Type};
 use adtb_lang::ids::engine_ctor as k;
 
 use crate::catalog::{
-    AuditRow, COMMIT_CHANGES, COMMIT_HEAD, COMMIT_ORIGIN, COMMIT_POSITION, Codec, Numbered,
-    Rewritten,
+    COMMIT_CHANGES, COMMIT_HEAD, COMMIT_ORIGIN, COMMIT_POSITION, Numbered, Rewritten, audit_codec,
 };
 use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
@@ -367,6 +366,6 @@ pub(in crate::api) fn migration_commit_row(
             Val::Bytes(Arc::from(&digest.as_bytes()[..])),
         ),
     ];
-    let (c, fields) = Codec::<AuditRow>::new(rewrite.after).encode(k::AUDIT_COMMIT, fields);
+    let (c, fields) = audit_codec().encode(k::AUDIT_COMMIT, fields);
     Ok(Val::ctor(c, fields))
 }

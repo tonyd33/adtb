@@ -231,7 +231,7 @@ impl Catalog {
             self.sequences = self.counter_page(m.pager)?;
         }
         let operators = match recordable(&next, &compiled, &recorded, &file) {
-            Ok(ops) => oplog::Log::new(compiled.schema()).rows(ops),
+            Ok(ops) => oplog::log().rows(ops),
             Err(why) => return Err(refused_at(&file, text, why)),
         };
         let next = Checked::new(next, compiled)?;
@@ -838,7 +838,7 @@ impl Catalog {
             return Ok(None);
         }
         let previous = self.stored_hash(m)?;
-        let hash = oplog::Log::new(next.schema()).chained(previous, b.operators);
+        let hash = oplog::log().chained(previous, b.operators);
         for (r, rows) in rows::recorded(
             next.schema(),
             &next.source,

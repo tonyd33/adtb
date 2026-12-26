@@ -236,13 +236,13 @@ impl<R: Runtime> Entered<'_, R> {
                 .map_err(failed)?;
             let ledger = self.db.ledger_seen(&tx).map_err(failed)?;
             let schema = self.schema();
-            let by_seq = by_seq(schema, &stored);
-            let last = last_truncate(schema, &stored);
+            let by_seq = by_seq(&stored);
+            let last = last_truncate(&stored);
             let anchor = match last {
                 None | Some((_, [])) => None,
                 Some((_, bytes)) => Some(head_digest(bytes, "Truncate")?),
             };
-            let exported = match last_export(schema, &stored) {
+            let exported = match last_export(&stored) {
                 None => None,
                 Some((seq, bytes)) => Some((seq, head_digest(bytes, "Export")?)),
             };
@@ -329,7 +329,7 @@ impl<R: Runtime> Entered<'_, R> {
                 .map_err(failed)?;
             let head = match ledger.seals.iter().max_by_key(|s| s.number) {
                 Some(last) => Some(Digest::of(last)),
-                None => match last_truncate(self.schema(), &stored) {
+                None => match last_truncate(&stored) {
                     None | Some((_, [])) => None,
                     Some((_, bytes)) => Some(head_digest(bytes, "Truncate")?),
                 },
