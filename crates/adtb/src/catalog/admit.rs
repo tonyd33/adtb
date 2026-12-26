@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use adtb_lang::ids::CatIndexId;
 use adtb_lang::norm::NormalProgram;
-use adtb_lang::schema::{Schema, TypeDef, TypeDefKind};
+use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::btree;
@@ -167,7 +167,7 @@ const EXPANSION: u64 = 16;
 fn expansion(schema: &Schema) -> Result<(), Error> {
     let mut todo: Vec<TypeId> = (schema.types.iter())
         .filter(|d| !schema.module(d.module).engine)
-        .map(TypeDef::id)
+        .map(|d| d.id())
         .collect();
     let mut seen = BTreeSet::new();
     let (mut memo, mut declared) = (HashMap::new(), Some(0u64));

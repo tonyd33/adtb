@@ -50,6 +50,7 @@ impl Catalog {
         let mut modules: Vec<&ModuleDef> = schema
             .modules
             .iter()
+            .map(|m| &**m)
             .filter(|m| m.engine == engine)
             .collect();
         modules.sort_by(|a, b| a.name.cmp(&b.name));

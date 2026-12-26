@@ -312,7 +312,7 @@ impl Builder<'_> {
                 }
             }
         };
-        self.schema.defs_mut().types[id.0 as usize].kind = kind;
+        Arc::make_mut(&mut self.schema.defs_mut().types[id.0 as usize]).kind = kind;
     }
 }
 

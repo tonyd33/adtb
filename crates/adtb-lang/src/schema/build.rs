@@ -1,5 +1,87 @@
 use super::*;
 
+/// Returns the declarations of `files`, the prelude and the engine's modules, and the prelude's
+/// type former `Tag` after them, as every schema holds them.
+///
+/// # Panics
+///
+/// When a declaration but the prelude's own names `Principal`, which a schema may declare anew.
+pub(super) fn built_in_defs(
+    files: &[(FileId, ast::SchemaFile)],
+) -> Result<Arc<SchemaDefs>, Vec<FileDiag>> {
+    let none = SchemaDefs {
+        modules: Vec::new(),
+        types: Vec::new(),
+        relations: Vec::new(),
+        functions: Vec::new(),
+        constraints: Vec::new(),
+        checks: Vec::new(),
+        aggregates: Vec::new(),
+        principal: TypeId(0),
+        ahead: Vec::new(),
+        late_sels: Vec::new(),
+        poisoned: BTreeSet::new(),
+        poisoned_types: BTreeSet::new(),
+        prelude: None,
+        engine_ctors: None,
+        engine_ids: None,
+    };
+    let mut b = Builder::over(Arc::new(none), files, &[]);
+    let d = b.collect();
+    b.declare_tag_former();
+    b.schema.defs_mut().prelude = Some(Prelude::of(&b.schema));
+    b.resolve(d);
+    if !b.diags.is_empty() {
+        return Err(b.diags);
+    }
+    let defs = b.schema.defs;
+    let mut named = Vec::new();
+    for t in &defs.types {
+        match &t.kind {
+            TypeDefKind::Sum { header, ctors, .. } => (header.iter())
+                .chain(ctors.iter().flat_map(|c| &c.fields))
+                .for_each(|f| collect_defs(&f.ty, &mut named)),
+            TypeDefKind::Newtype { base, .. } => collect_defs(base, &mut named),
+        }
+    }
+    for r in &defs.relations {
+        collect_defs(&r.elem, &mut named);
+    }
+    assert!(
+        !named.contains(&defs.principal),
+        "no built-in declaration names `Principal`"
+    );
+    Ok(defs)
+}
+
+impl<'a> Builder<'a> {
+    /// Returns the builder of `files` after `defs`, whose declarations are checked.
+    pub(super) fn over(
+        defs: Arc<SchemaDefs>,
+        files: &'a [(FileId, ast::SchemaFile)],
+        ahead: &'a [Ahead],
+    ) -> Builder<'a> {
+        Builder {
+            before: Before {
+                types: defs.types.len(),
+                relations: defs.relations.len(),
+                aggregates: defs.aggregates.len(),
+            },
+            schema: Schema {
+                defs,
+                ids: Arc::default(),
+                stages: BTreeMap::new(),
+                value_stages: BTreeMap::new(),
+                temps: BTreeMap::new(),
+            },
+            diags: Vec::new(),
+            files,
+            ahead,
+            ordered_args: Vec::new(),
+        }
+    }
+}
+
 impl Builder<'_> {
     pub(super) fn err(&mut self, file: FileId, span: Span, msg: impl Into<String>) {
         self.diags.push(FileDiag {
@@ -13,19 +95,22 @@ impl Builder<'_> {
         if let Some(m) = self.schema.module_named(name) {
             return m;
         }
-        self.schema.defs_mut().modules.push(ModuleDef {
+        self.schema.defs_mut().modules.push(Arc::new(ModuleDef {
             name: name.to_string(),
             engine,
             types: BTreeMap::new(),
             values: BTreeMap::new(),
-        });
+        }));
         ModuleId(self.schema.modules.len() as u32 - 1)
     }
 
     pub(super) fn run(&mut self) {
         let d = self.collect();
-        let prelude = Prelude::of(&self.schema);
-        self.schema.defs_mut().prelude = Some(prelude);
+        self.resolve(d);
+    }
+
+    fn resolve(&mut self, d: Declared<'_>) {
+        let prelude = self.schema.prelude();
         self.declare_ahead();
         self.schema.defs_mut().principal = match d.principal {
             Some(PrincipalAt { def: id, .. }) => id,
@@ -74,7 +159,7 @@ impl Builder<'_> {
         {
             self.fn_signature(file, module, id, f);
         }
-        for i in 0..self.schema.aggregates.len() {
+        for i in self.before.aggregates..self.schema.aggregates.len() {
             self.aggregate_signature(i);
         }
         for DeclaredIn {
@@ -196,7 +281,7 @@ impl Builder<'_> {
     }
 
     fn declare_value(&mut self, file: FileId, module: ModuleId, name: &ast::Ident, v: ValueDef) {
-        let m = &mut self.schema.defs_mut().modules[module.0 as usize];
+        let m = Arc::make_mut(&mut self.schema.defs_mut().modules[module.0 as usize]);
         if m.values.insert(name.text.clone(), v).is_some() {
             let msg = format!("`{}` is declared twice in module `{}`", name.text, m.name);
             self.err(file, name.span, msg);
@@ -370,7 +455,7 @@ impl Builder<'_> {
             elem_def,
         ) in d.relations.iter().zip(heads)
         {
-            self.schema.defs_mut().relations.push(RelationDef {
+            self.schema.defs_mut().relations.push(Arc::new(RelationDef {
                 name: r.name.name.text.clone(),
                 module: home,
                 elem: Ty::Unit,
@@ -384,7 +469,7 @@ impl Builder<'_> {
                 volatile: false,
                 file,
                 span: r.span,
-            });
+            }));
         }
         true
     }
@@ -423,6 +508,7 @@ impl Builder<'_> {
     fn check_recursion(&mut self) {
         let n = self.schema.types.len();
         let mut state = vec![0u8; n];
+        state[..self.before.types].fill(2);
         let mut errs = Vec::new();
         fn reached(ty: &Ty, out: &mut Vec<TypeId>) {
             match ty {
@@ -463,7 +549,7 @@ impl Builder<'_> {
             }
             state[t] = 2;
         }
-        for t in 0..n {
+        for t in self.before.types..n {
             visit(&self.schema, t, &mut state, &mut errs);
         }
         errs.sort_unstable();
@@ -501,7 +587,7 @@ impl Builder<'_> {
             })
             .collect();
         let mut errs = Vec::new();
-        for (i, r) in s.relations.iter().enumerate() {
+        for (i, r) in s.relations.iter().enumerate().skip(self.before.relations) {
             let mut path = Vec::new();
             if cycle(&held, i, i, &mut vec![false; held.len()], &mut path) {
                 let steps: Vec<String> = path
@@ -530,18 +616,13 @@ impl Builder<'_> {
     /// References are direct fields, `Key r.S` or `Option (Key r.S)`, of types used only as relation element types.
     fn check_references(&mut self) {
         let mut errs = Vec::new();
-        let has_refs: Vec<bool> = self
-            .schema
-            .types
-            .iter()
-            .map(|t| match &t.kind {
-                TypeDefKind::Sum { header, ctors, .. } => header
-                    .iter()
-                    .chain(ctors.iter().flat_map(|c| c.fields.iter()))
-                    .any(|f| mentions_key(&f.ty)),
-                TypeDefKind::Newtype { .. } => false,
-            })
-            .collect();
+        let has_refs = |def: TypeId| match &self.schema.ty(def).kind {
+            TypeDefKind::Sum { header, ctors, .. } => header
+                .iter()
+                .chain(ctors.iter().flat_map(|c| c.fields.iter()))
+                .any(|f| mentions_key(&f.ty)),
+            TypeDefKind::Newtype { .. } => false,
+        };
         let field_errs = |ty: &Ty,
                           file: FileId,
                           span: Span,
@@ -558,7 +639,7 @@ impl Builder<'_> {
             let mut inner = Vec::new();
             collect_defs(ty, &mut inner);
             for d in inner {
-                if has_refs[d.0 as usize] {
+                if has_refs(d) {
                     errs.push((
                         file,
                         span,
@@ -570,7 +651,7 @@ impl Builder<'_> {
                 }
             }
         };
-        for t in &self.schema.types {
+        for t in &self.schema.types[self.before.types..] {
             let TypeDefKind::Sum { header, ctors, .. } = &t.kind else {
                 continue;
             };
@@ -581,7 +662,7 @@ impl Builder<'_> {
                 field_errs(&f.ty, t.file, f.span, &mut errs);
             }
         }
-        for r in &self.schema.relations {
+        for r in &self.schema.relations[self.before.relations..] {
             let Ty::Data { args, .. } = &r.elem else {
                 continue;
             };
@@ -613,7 +694,8 @@ impl Builder<'_> {
                 owner.insert(r.elem_def, id);
             }
         }
-        for (i, r) in self.schema.relations.iter().enumerate() {
+        let after = self.before.relations;
+        for (i, r) in self.schema.relations.iter().enumerate().skip(after) {
             if let Some(&o) = owner.get(&r.elem_def)
                 && o.0 as usize != i
             {
@@ -636,7 +718,7 @@ impl Builder<'_> {
 
     fn check_ordered(&mut self) {
         let mut errs = Vec::new();
-        for t in &self.schema.types {
+        for t in &self.schema.types[self.before.types..] {
             if !t.ordered {
                 continue;
             }
@@ -722,15 +804,10 @@ struct Declared<'a> {
 }
 
 impl<'a> Builder<'a> {
-    /// Declare every name of the files, so later passes may refer forward, and the prelude's
-    /// type former `Tag` after the engine's files and before the user's.
+    /// Declare every name of the files, so later passes may refer forward.
     fn collect(&mut self) -> Declared<'a> {
         let mut d = Declared::default();
-        let built_in = self.files.iter().take_while(|(f, _)| f.is_engine()).count();
-        for (i, (file, sf)) in self.files.iter().enumerate() {
-            if i == built_in {
-                self.declare_tag_former();
-            }
+        for (file, sf) in self.files {
             let file = *file;
             let engine = file.is_engine();
             let module = self.module_id(&sf.module.text, engine);
@@ -742,9 +819,6 @@ impl<'a> Builder<'a> {
                 self.declare(file, module, decl, &mut d);
             }
         }
-        if built_in == self.files.len() {
-            self.declare_tag_former();
-        }
         d
     }
 
@@ -752,7 +826,7 @@ impl<'a> Builder<'a> {
     /// scope holds it: the name `Tag` resolves to the former, never to this declaration.
     fn declare_tag_former(&mut self) {
         let id = TypeId(self.schema.types.len() as u32);
-        self.schema.defs_mut().types.push(TypeDef {
+        self.schema.defs_mut().types.push(Arc::new(TypeDef {
             id,
             name: "Tag".to_string(),
             module: PRELUDE,
@@ -765,7 +839,7 @@ impl<'a> Builder<'a> {
             },
             file: FileId::PRELUDE,
             span: Span::default(),
-        });
+        }));
     }
 
     fn declare(
@@ -817,7 +891,7 @@ impl<'a> Builder<'a> {
                 });
             }
             ast::Decl::Check(c) => {
-                let id = d.checks.len() as u32;
+                let id = (self.schema.checks.len() + d.checks.len()) as u32;
                 self.declare_value(file, module, &c.name, ValueDef::Check(id));
                 d.checks.push(DeclaredIn {
                     file,
@@ -864,7 +938,7 @@ impl<'a> Builder<'a> {
                 file,
                 span: t.name.span,
             });
-        } else if self.schema.defs_mut().modules[module.0 as usize]
+        } else if Arc::make_mut(&mut self.schema.defs_mut().modules[module.0 as usize])
             .types
             .insert(t.name.text.clone(), id)
             .is_some()
@@ -876,7 +950,7 @@ impl<'a> Builder<'a> {
             );
         }
         let skeleton = self.type_skeleton(id, module, file, t);
-        self.schema.defs_mut().types.push(skeleton);
+        self.schema.defs_mut().types.push(Arc::new(skeleton));
         d.types.push(DeclaredAs {
             file,
             module,
@@ -893,7 +967,7 @@ impl<'a> Builder<'a> {
         d: &mut Declared<'a>,
     ) {
         let engine = file.is_engine();
-        let id = RelId(d.relations.len() as u32);
+        let id = RelId((self.schema.relations.len() + d.relations.len()) as u32);
         let home = match &r.name.module {
             Some(m) if engine => self.module_id(&m.text, true),
             Some(_) => {

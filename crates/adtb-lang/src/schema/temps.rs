@@ -46,12 +46,12 @@ impl Schema {
         let temp = TEMP_MODULE;
         let module = out.module_named(temp).unwrap_or_else(|| {
             let defs = out.defs_mut();
-            defs.modules.push(ModuleDef {
+            defs.modules.push(Arc::new(ModuleDef {
                 name: temp.to_string(),
                 engine: false,
                 types: BTreeMap::new(),
                 values: BTreeMap::new(),
-            });
+            }));
             ModuleId(defs.modules.len() as u32 - 1)
         });
         let mut declared = Vec::new();
@@ -86,7 +86,7 @@ impl Schema {
                 ),
             };
             let rel = RelId(defs.relations.len() as u32);
-            defs.relations.push(RelationDef {
+            defs.relations.push(Arc::new(RelationDef {
                 name: t.name.clone(),
                 module,
                 elem,
@@ -100,8 +100,8 @@ impl Schema {
                 volatile: false,
                 file: FileId::FIRST,
                 span: t.span,
-            });
-            defs.modules[module.0 as usize]
+            }));
+            Arc::make_mut(&mut defs.modules[module.0 as usize])
                 .values
                 .insert(t.name.clone(), ValueDef::Relation(rel));
             out.temps.insert(rel, TempRelId::fresh());

@@ -1,4 +1,5 @@
 use std::ops::Deref;
+use std::sync::Arc;
 
 use super::{Schema, TEMP_MODULE, Temp, TypeDefKind};
 use crate::refs::CtorRef;
@@ -35,6 +36,7 @@ impl Committed {
         let mut schema = self.0.clone();
         let ids = schema.ids.clone();
         for td in &mut schema.defs_mut().types {
+            let td = Arc::make_mut(td);
             let refs: Vec<CtorRef> = td.ctor_refs().collect();
             let TypeDefKind::Sum { ctors, .. } = &mut td.kind else {
                 continue;

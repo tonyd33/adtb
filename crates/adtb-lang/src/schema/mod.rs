@@ -445,9 +445,9 @@ pub struct AheadRelation {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SchemaDefs {
-    pub modules: Vec<ModuleDef>,
-    pub types: Vec<TypeDef>,
-    pub relations: Vec<RelationDef>,
+    pub modules: Vec<Arc<ModuleDef>>,
+    pub types: Vec<Arc<TypeDef>>,
+    pub relations: Vec<Arc<RelationDef>>,
     pub functions: Vec<FunctionDef>,
     pub constraints: Vec<ConstraintDef>,
     pub checks: Vec<CheckDef>,
@@ -491,7 +491,7 @@ impl SchemaDefs {
         span: Span,
     ) -> TypeId {
         let id = TypeId(self.types.len() as u32);
-        self.types.push(TypeDef {
+        self.types.push(Arc::new(TypeDef {
             id,
             name: name.to_string(),
             module,
@@ -508,7 +508,7 @@ impl SchemaDefs {
             },
             file: FileId::FIRST,
             span,
-        });
+        }));
         id
     }
 }
@@ -1406,11 +1406,21 @@ pub struct OrderedArg {
 
 struct Builder<'a> {
     schema: Schema,
+    /// What the schema held, checked, before this builder.
+    before: Before,
     diags: Vec<FileDiag>,
-    files: &'a [(FileId, &'a ast::SchemaFile)],
+    files: &'a [(FileId, ast::SchemaFile)],
     /// Spans of `Span a` uses whose argument must be ordered, checked once every type is known.
     ordered_args: Vec<OrderedArg>,
     ahead: &'a [Ahead],
+}
+
+/// How many types, relations and aggregates a schema holds.
+#[derive(Clone, Copy, Debug, Default)]
+struct Before {
+    types: usize,
+    relations: usize,
+    aggregates: usize,
 }
 
 /// Build the schema the given module files declare, over the prelude.
@@ -1467,41 +1477,7 @@ fn build_over(
     files: &[(FileId, ast::SchemaFile)],
     ahead: &[Ahead],
 ) -> Result<Schema, Vec<FileDiag>> {
-    let all: Vec<_> = built_in
-        .files()
-        .iter()
-        .chain(files)
-        .map(|(id, f)| (*id, f))
-        .collect();
-    let mut b = Builder {
-        schema: Schema {
-            defs: Arc::new(SchemaDefs {
-                modules: Vec::new(),
-                types: Vec::new(),
-                relations: Vec::new(),
-                functions: Vec::new(),
-                constraints: Vec::new(),
-                checks: Vec::new(),
-                aggregates: Vec::new(),
-                principal: TypeId(0),
-                ahead: Vec::new(),
-                late_sels: Vec::new(),
-                poisoned: BTreeSet::new(),
-                poisoned_types: BTreeSet::new(),
-                prelude: None,
-                engine_ctors: None,
-                engine_ids: None,
-            }),
-            ids: Arc::default(),
-            stages: BTreeMap::new(),
-            value_stages: BTreeMap::new(),
-            temps: BTreeMap::new(),
-        },
-        diags: Vec::new(),
-        files: &all,
-        ahead,
-        ordered_args: Vec::new(),
-    };
+    let mut b = Builder::over(built_in.defs()?, files, ahead);
     b.run();
     if !b.diags.is_empty() {
         return Err(b.diags);

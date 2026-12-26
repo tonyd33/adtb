@@ -675,7 +675,7 @@ fn commanded(schema: &Schema, items: &[AdhocItem]) -> Vec<RelId> {
                     .module_named(&m.text)
                     .and_then(|id| denoted(schema.module(id))),
             ),
-            None => out.extend(schema.modules.iter().filter_map(denoted)),
+            None => out.extend(schema.modules.iter().filter_map(|m| denoted(m))),
         }
     }
     out

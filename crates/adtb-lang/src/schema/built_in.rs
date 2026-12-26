@@ -1,19 +1,21 @@
 use std::sync::{Arc, LazyLock, OnceLock};
 
-use super::{ENGINE_SRC, PRELUDE_SRC, Schema};
+use super::build::built_in_defs;
+use super::{ENGINE_SRC, PRELUDE_SRC, Schema, SchemaDefs};
 use crate::ast;
 use crate::ids::CatalogIds;
 use crate::parse::{self, Options};
-use crate::span::FileId;
+use crate::span::{FileDiag, FileId};
 
 /// The prelude and the engine's own module files, parsed once.
 pub(super) static BUILT_IN: LazyLock<BuiltIn> =
     LazyLock::new(|| BuiltIn::new(PRELUDE_SRC, ENGINE_SRC));
 
-/// The prelude and the engine's module files, parsed, with the fixed ids of the engine's objects
-/// once a build over them computed them.
+/// The prelude and the engine's module files, parsed, with what they declare and the fixed ids of the
+/// engine's objects, each once a build over them computed it.
 pub(super) struct BuiltIn {
     files: Vec<(FileId, ast::SchemaFile)>,
+    defs: OnceLock<Result<Arc<SchemaDefs>, Vec<FileDiag>>>,
     engine_ids: OnceLock<Arc<CatalogIds>>,
 }
 
@@ -32,12 +34,14 @@ impl BuiltIn {
         );
         BuiltIn {
             files,
+            defs: OnceLock::new(),
             engine_ids: OnceLock::new(),
         }
     }
 
-    pub(super) fn files(&self) -> &[(FileId, ast::SchemaFile)] {
-        &self.files
+    /// Returns what the files declare, which every schema built over them holds first.
+    pub(super) fn defs(&self) -> Result<Arc<SchemaDefs>, Vec<FileDiag>> {
+        self.defs.get_or_init(|| built_in_defs(&self.files)).clone()
     }
 
     /// Returns the engine's fixed ids in `schema`, a build over these files.

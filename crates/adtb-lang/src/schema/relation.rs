@@ -69,7 +69,7 @@ impl Builder<'_> {
                 format!("`{}` is already a constructor name", s.name.text),
             );
         }
-        let r = &mut self.schema.defs_mut().relations[rel.0 as usize];
+        let r = Arc::make_mut(&mut self.schema.defs_mut().relations[rel.0 as usize]);
         if r.sets.iter().any(|x| x.name == s.name.text) {
             let msg = format!("`{}` declares set `{}` twice", r.name, s.name.text);
             return self.err(file, s.name.span, msg);
@@ -124,7 +124,7 @@ impl Builder<'_> {
             names: None,
         };
         if let Some(elem) = self.resolve_type(file, &scope, &r.ty, FnTypes::Refused(FN_RELATION)) {
-            self.schema.defs_mut().relations[id.0 as usize].elem = elem;
+            Arc::make_mut(&mut self.schema.defs_mut().relations[id.0 as usize]).elem = elem;
         }
         let mut cx = Clauses {
             schema: &self.schema,
@@ -245,7 +245,7 @@ impl Builder<'_> {
         if key.is_none() {
             cx.err(r.name.span(), "a relation declares exactly one key");
         }
-        let rel = &mut self.schema.defs_mut().relations[id.0 as usize];
+        let rel = Arc::make_mut(&mut self.schema.defs_mut().relations[id.0 as usize]);
         rel.key = key.unwrap_or_default();
         rel.generate = generate;
         rel.indexes = indexes;
