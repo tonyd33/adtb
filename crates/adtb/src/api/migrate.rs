@@ -10,9 +10,8 @@ use adtb_lang::parse::parse_migration;
 use crate::catalog::{self, Catalog, GrantOf};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
-use crate::write;
-use adtb_store::storage::Pageless;
-use adtb_store::storage::{MarkFailure, Opening, Pager, Quarantine};
+use crate::write::{self, Met};
+use adtb_store::storage::{Opening, Pageless, Pager, Quarantine};
 
 use super::cause::{Broken, Failure, corrupt};
 use super::server::migration_commit_row;
@@ -21,8 +20,8 @@ use super::{Engine, Error, FatalReason, Log, OpenError, Opened, TxnId, diverged,
 
 /// Apply the migrations of `log` beyond the file's own, each as its own schema change, stopping
 /// at the first refused one or the first across which a bundle of `live` has no translation. A
-/// migration failing on damage that marks a constructor relation or an index is refused with the
-/// quarantine of what it marked.
+/// migration failing on damage that marks the database, a constructor relation or an index is
+/// refused with the quarantine of what that damage marks.
 pub(super) fn migrate<R: Runtime>(
     catalog: &mut Catalog,
     pager: &Pager<R>,
@@ -44,7 +43,6 @@ pub(super) fn migrate<R: Runtime>(
             .transpose()
             .map_err(|why| refused(Error::schema_refused(String::new(), vec![("", why)])))?;
         registered::recheck(catalog, text, live, &deployed).map_err(refused)?;
-        let marked = pager.quarantined();
         let applied = if let Some(held) = replay {
             catalog.replay_holding(pager, txns, text, held).map(drop)
         } else {
@@ -80,12 +78,9 @@ pub(super) fn migrate<R: Runtime>(
             e @ (catalog::Error::Page(_)
             | catalog::Error::Heap(_)
             | catalog::Error::Index(_)
-            | catalog::Error::Txn(_)) => {
-                quarantined(catalog, pager, txns, opening, &marked, BTreeMap::new())
-                    .map_or(corrupt(e), refused)
-            }
-            e @ catalog::Error::Corrupt(catalog::Rot::Orphaned(owner)) => {
-                orphaned(catalog, pager, txns, opening, &marked, owner).map_or(corrupt(e), refused)
+            | catalog::Error::Txn(_)
+            | catalog::Error::Corrupt(catalog::Rot::Orphaned(_))) => {
+                quarantined(catalog, pager, txns, opening, met(&e)).map_or(corrupt(e), refused)
             }
             e @ (catalog::Error::Missing(_)
             | catalog::Error::Corrupt(_)
@@ -99,51 +94,49 @@ pub(super) fn migrate<R: Runtime>(
     Ok(())
 }
 
-/// Mark the index whose tree `owner` owns, which holds an entry naming no version, then refuse as
-/// [`quarantined`] does. Returns `None` when no index of `catalog` has that tree.
-fn orphaned<R: Runtime>(
-    catalog: &Catalog,
-    pager: &Pager<R>,
-    txns: &Transactions<R>,
-    opening: &Opening,
-    marked: &BTreeSet<Quarantine>,
-    owner: u32,
-) -> Option<Error> {
-    let holder = catalog.structures().tree_holder(owner)?;
-    let set = pager
-        .map_pageless(Pageless::Finding, holder, opening)
-        .ok()?;
-    let failed = set
-        .into_iter()
-        .filter_map(|(object, set)| set.err().map(|e| (object, e)))
-        .collect();
-    quarantined(catalog, pager, txns, opening, marked, failed)
+/// Returns the damage `e`, the failure of a migration, met.
+fn met(e: &catalog::Error) -> Option<Met> {
+    match e {
+        catalog::Error::Corrupt(catalog::Rot::Orphaned(owner)) => Some(Met::Orphan(*owner)),
+        e => write::Error::from(e.clone()).met(),
+    }
 }
 
-/// Map the damage the open recorded. Returns the refusal naming what it or `failed`, the marks set
-/// before it that failed, marked that `marked` lacks, the database alone when it marked the
-/// database, each with why its mark holds only in memory if it does; `None` when it marked
-/// nothing new.
+/// Map the damage the open recorded, and mark the index holding an entry `met` found naming no
+/// version. Returns the refusal naming what the damage `met` is marks, each with why its mark
+/// holds only in memory if it does, the database alone once it is marked; `None` when it marks
+/// nothing, as a page the device failed to read does not, whatever else the mapping marked.
 fn quarantined<R: Runtime>(
     catalog: &Catalog,
     pager: &Pager<R>,
     txns: &Transactions<R>,
     opening: &Opening,
-    marked: &BTreeSet<Quarantine>,
-    mut failed: BTreeMap<Quarantine, MarkFailure>,
+    met: Option<Met>,
 ) -> Option<Error> {
-    failed.extend(super::mark_open_damage(pager, opening, catalog, txns));
-    let mut new: BTreeSet<Quarantine> = pager.quarantined();
-    new.extend(failed.keys());
-    new.retain(|m| !marked.contains(m));
-    if new.contains(&Quarantine::Database) {
-        new = BTreeSet::from([Quarantine::Database]);
+    let structures = catalog.structures();
+    let mut objects = BTreeSet::new();
+    let mut failed = BTreeMap::new();
+    if let Some(Met::Orphan(owner)) = met {
+        let holder = structures.tree_holder(owner)?;
+        for (object, kept) in pager
+            .map_pageless(Pageless::Finding, holder, opening)
+            .ok()?
+        {
+            objects.insert(object);
+            failed.extend(kept.err().map(|e| (object, e)));
+        }
     }
-    let objects: BTreeMap<_, _> = new
+    failed.extend(super::mark_open_damage(pager, opening, catalog, txns));
+    if let Some(Met::Page(page)) = met {
+        objects = write::marked_by(pager, page);
+    }
+    if pager.database_marked() {
+        objects = BTreeSet::from([Quarantine::Database]);
+    }
+    let objects: BTreeMap<_, _> = objects
         .into_iter()
         .map(|m| (m, failed.get(&m).copied()))
         .collect();
-    let structures = catalog.structures();
     let what = write::named(&objects, |m| structures.client_name(m));
     (!objects.is_empty()).then_some(Error::Fatal {
         reason: FatalReason::Quarantined { what },

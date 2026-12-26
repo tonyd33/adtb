@@ -16,7 +16,7 @@ use crate::plan::{Catalog, IndexId};
 use crate::ranks;
 use crate::runtime::Runtime;
 use adtb_store::storage::{
-    Damage, HeldBy, MapPoint, MarkFailure, Ordered, Orders, Pid, Quarantine,
+    Damage, HeldBy, MapPoint, MarkFailure, Ordered, Orders, PageError, Pager, Pid, Quarantine,
 };
 use adtb_store::storage::{Holder, Pageless, Phase};
 
@@ -111,6 +111,15 @@ pub(crate) fn named(
         .collect();
     names.sort_unstable();
     names.join(", ")
+}
+
+/// Returns what the damage of the page a failure met marks, once the damage recorded is mapped:
+/// nothing for a page the device failed to read.
+pub(crate) fn marked_by<R: Runtime>(pager: &Pager<R>, met: PageError) -> BTreeSet<Quarantine> {
+    match met.damage {
+        Damage::Unreadable => BTreeSet::new(),
+        _ => pager.marked_to(met.pid).unwrap_or_default(),
+    }
 }
 
 /// What a call reads and writes, by constructor.
@@ -699,12 +708,12 @@ impl<R: Runtime> Mapping<'_, R> {
                 by,
             };
         Mapped(match (e.class(), e.met()) {
-            (Class::Damage, Some(Met::Page(p))) if p.damage != Damage::Unreadable => {
-                match self.db.pager.marked_to(p.pid) {
-                    Some(objects) if !objects.is_empty() => {
-                        quarantined_as(&objects, &failed, By::Met)
-                    }
-                    _ => e,
+            (Class::Damage, Some(Met::Page(p))) => {
+                let objects = marked_by(&self.db.pager, p);
+                if objects.is_empty() {
+                    e
+                } else {
+                    quarantined_as(&objects, &failed, By::Met)
                 }
             }
             (Class::Damage, Some(Met::Absent(holder))) => {

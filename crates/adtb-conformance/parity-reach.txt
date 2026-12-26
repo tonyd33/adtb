@@ -512,6 +512,7 @@ scripts/faults/marked/dump-reading-a-missing-migrations-row-quarantines-the-data
 scripts/faults/marked/host-functions-bound-under-damaged-mark.test: up to line 19: after a Fault step
 scripts/faults/marked/lease-renewal-meeting-damage-of-the-bundles-heap-is-refused-naming-the-database.test: up to line 10: after a Fault step
 scripts/faults/marked/migration-dropping-a-marked-index-takes-its-mark.test: up to line 6: after a Mark step
+scripts/faults/marked/migration-failing-on-an-unreadable-page-is-no-refusal-by-other-damage-its-open-marks.test: up to line 18: after a Fault step
 scripts/faults/marked/migration-meeting-damage-of-the-catalog-is-refused-naming-the-database.test: up to line 13: after a Fault step
 scripts/faults/marked/migration-meeting-damage-refused-with-the-quarantine.test: up to line 22: after a Fault step
 scripts/faults/marked/migration-reading-a-marked-constructor-relation-is-refused.test: up to line 20: after a Mark step

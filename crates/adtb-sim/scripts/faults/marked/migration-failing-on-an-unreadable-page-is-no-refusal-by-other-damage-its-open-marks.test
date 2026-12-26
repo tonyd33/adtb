@@ -1,0 +1,45 @@
+# A migration whose open the device fails to read a page of the rows it maps fails as a storage
+# failure naming that page, though the walk after it meets and marks damage of a constructor
+# relation the migration does not read. Once the page reads, the migration applies under that mark.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  add type Doc = { id: Key docs, title: Text }
+  add relation docs : Doc key id generate sequence
+
+run
+  insert users { name: "a" }
+
+run
+  insert docs { title: "t" }
+
+flip directory app::users User
+
+fail page heap app::docs Doc
+
+migrate refused Io { kind: "Other", detail: "page heap app::docs Doc is unreadable" }
+  module app
+  add field Doc.size: I64 fill 0
+
+heal
+
+reopen
+
+probe marks
+----
+app::users.User
+
+migrate
+  module app
+  add field Doc.size: I64 fill 0
+
+query
+  from d in docs select d.size
+----
+0
+
+probe marks
+----
+app::users.User

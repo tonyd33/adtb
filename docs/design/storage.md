@@ -1353,7 +1353,11 @@ A settled status page, a stale log block, `Damage::Unreadable` and
 mark their index at the call or pass that finds them. The failure a call
 or pass ends with is built as it ends, after its mapping, and names what
 its page's record was mapped to, and a failure of the
-transactions layer names the database once the database is marked. A
+transactions layer names the database once the database is marked. The
+failure of a migration an open applies is built so too, once the open has
+mapped its damage, and names the database alone once the database is
+marked. Else a page the device cannot read fails the open with that read,
+whatever other damage the open marks. A
 failure reaches the client once, after the write path maps it. It ends the
 transaction when the call failed on a page, an index finding refused it
 or the transactions layer failed; a call a mark refused before it read

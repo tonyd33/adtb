@@ -102,7 +102,7 @@ use holders::Tag;
 pub(crate) use input::Local;
 pub(crate) use items::Items;
 pub(crate) use past::position;
-pub(crate) use quarantine::{By, Mapped, Mapping, named};
+pub(crate) use quarantine::{By, Mapped, Mapping, marked_by, named};
 pub(crate) use query_stats::QueryTally;
 pub(crate) use query_windows::{WindowLayout, WindowRow, WindowSource};
 pub(crate) use reindex::{
