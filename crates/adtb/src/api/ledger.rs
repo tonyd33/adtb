@@ -23,7 +23,7 @@ use crate::write::{self, Recorded, Txn};
 use super::backup::CATALOG_VERSION;
 use super::cause::Failure;
 use super::verify::Verifier;
-use super::wire::{Unencoded, row_encoding};
+use super::wire::{RowEncoding, Unencoded};
 use super::{Entered, Error, OpenOptions};
 
 /// The most entries a block holds. It bounds the memory a verify holds for one block.
@@ -145,12 +145,12 @@ pub(super) fn entry_hash(position: At, seqs: &[i64], rows: &[u8; 32]) -> [u8; 32
 }
 
 /// Returns the hash by [`rows_hash`] of the rows `d` names, `rows` holding each row of
-/// `catalog::audit` of `schema` by `seq`.
+/// `catalog::audit`, which `audit` encodes, by `seq`.
 ///
 /// Fail with `Corrupt` naming the entry's commit position and the row when a row it names is not
 /// in `rows` or has no wire encoding.
 fn named_hash(
-    schema: &CommittedSchema,
+    audit: &RowEncoding<'_>,
     rows: &BTreeMap<i64, &Val>,
     d: &Descriptor,
 ) -> Result<[u8; 32], write::Error> {
@@ -169,7 +169,7 @@ fn named_hash(
             .ok_or_else(|| rot(seq, "which is gone".to_owned()))
     });
     let named = named.collect::<Result<Vec<_>, _>>()?;
-    rows_hash(schema, named)
+    rows_hash(audit, named)
         .map_err(|(seq, why)| rot(seq, format!("which has no wire encoding: {why}")))
 }
 
@@ -182,29 +182,33 @@ pub(super) fn unsealable(
     ledger: &LedgerRead,
     after: Option<At>,
 ) -> Result<(), write::Error> {
-    let rows = by_seq(schema, stored);
+    let (rows, audit) = (by_seq(schema, stored), audit_encoding(schema));
     let mut open: Vec<&Descriptor> = (ledger.descriptors.iter())
         .filter(|d| after.is_none_or(|a| d.position > a))
         .collect();
     open.sort_by_key(|d| d.position);
     for d in open {
-        named_hash(schema, &rows, d)?;
+        named_hash(&audit, &rows, d)?;
     }
     Ok(())
 }
 
-/// Returns the BLAKE3-256 of the wire encoding of each of `rows`, rows of `catalog::audit` of
-/// `schema` by `seq`, one after another.
+/// Returns the encoding of the rows of `catalog::audit` of `schema`.
+pub(super) fn audit_encoding(schema: &CommittedSchema) -> RowEncoding<'_> {
+    RowEncoding::of(schema, engine_relation(schema, engine_rel::AUDIT))
+}
+
+/// Returns the BLAKE3-256 of the wire encoding of each of `rows`, rows of `catalog::audit` by
+/// `seq`, which `audit` encodes, one after another.
 ///
 /// Fail with the `seq` of the first that has no wire encoding, and why.
 pub(super) fn rows_hash<'v>(
-    schema: &CommittedSchema,
+    audit: &RowEncoding<'_>,
     rows: impl IntoIterator<Item = (i64, &'v Val)>,
 ) -> Result<[u8; 32], (i64, Unencoded)> {
-    let audit = engine_relation(schema, engine_rel::AUDIT);
     let mut h = blake3::Hasher::new();
     for (seq, row) in rows {
-        h.update(&row_encoding(schema, audit, row).map_err(|why| (seq, why))?);
+        h.update(&audit.row(row).map_err(|why| (seq, why))?);
     }
     Ok(*h.finalize().as_bytes())
 }
@@ -715,9 +719,10 @@ impl<R: Runtime> Sealer<R> {
             None => self.db.relation_rows(tx, audit, None)?,
         };
         let rows = by_seq(&self.schema, &stored);
+        let encoding = audit_encoding(&self.schema);
         let mut entries = Vec::with_capacity(open.len());
         for d in &open {
-            let rows = named_hash(&self.schema, &rows, d)?;
+            let rows = named_hash(&encoding, &rows, d)?;
             entries.push(SealedEntry {
                 hash: entry_hash(d.position, &d.seqs, &rows),
                 rows,
@@ -755,7 +760,7 @@ mod tests {
     use crate::exec::Val;
     use crate::write;
 
-    use super::{merkle_root, named_hash};
+    use super::{audit_encoding, merkle_root, named_hash};
 
     /// An entry naming a row with no wire encoding cannot be sealed: the failure is damage naming
     /// the entry's commit and the row.
@@ -769,7 +774,7 @@ mod tests {
             seqs: vec![5],
         };
         let Err(write::Error::Corrupt(write::Rot::Catalog(Rot::CatalogRow { row, detail }))) =
-            named_hash(&schema, &rows, &d)
+            named_hash(&audit_encoding(&schema), &rows, &d)
         else {
             panic!("an entry with a row of no wire encoding is damage");
         };

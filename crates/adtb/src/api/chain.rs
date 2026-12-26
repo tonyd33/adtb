@@ -22,10 +22,11 @@ use super::dump::sections;
 use super::entered::Enters;
 use super::failed_open::failed_create;
 use super::ledger::{
-    Digest, Truncated, block_hash, by_seq, entry_hash, last_truncate, merkle_root, position_of,
-    read_ledger_text, rows_hash, truncates,
+    Digest, Truncated, audit_encoding, block_hash, by_seq, entry_hash, last_truncate, merkle_root,
+    position_of, read_ledger_text, rows_hash, truncates,
 };
 use super::sized::Sized;
+use super::wire::RowEncoding;
 use super::{Database, Entered, Error, OpenError, TxnId, VerifyFileError, migrate, setup_of};
 
 /// What a verify of a ledger answers.
@@ -180,9 +181,8 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the wire encoding of `row`, a row of `catalog::audit`.
     pub(crate) fn audit_encoding(&self, row: &Val) -> Vec<u8> {
-        let schema = self.tested().schema();
-        let audit = crate::catalog::engine_relation(schema, engine_rel::AUDIT);
-        super::wire::row_encoding(schema, audit, row).expect("the row encodes")
+        let encoding = audit_encoding(self.tested().schema());
+        encoding.row(row).expect("the row encodes")
     }
 }
 
@@ -212,6 +212,7 @@ fn read_archive(schema: &CommittedSchema, text: &str) -> Option<(Vec<Val>, Ledge
 /// The ledger and rows of a file and its archives, joined.
 struct Joined<'v> {
     rows: BTreeMap<i64, &'v Val>,
+    encoding: RowEncoding<'v>,
     descriptors: Vec<Descriptor>,
     seals: Vec<Seal>,
 }
@@ -219,7 +220,7 @@ struct Joined<'v> {
 /// Returns `file` and `archives` joined, each finding in `out`: a row two of them hold, a
 /// commit two descriptors describe and a block two seals number differently.
 fn joined<'v>(
-    schema: &CommittedSchema,
+    schema: &'v CommittedSchema,
     file: &'v Gathered,
     archives: &'v [(Vec<Val>, LedgerRead)],
     out: &mut Vec<String>,
@@ -272,6 +273,7 @@ fn joined<'v>(
     }
     Joined {
         rows,
+        encoding: audit_encoding(schema),
         descriptors: descriptors.into_values().collect(),
         seals: seals.into_values().collect(),
     }
@@ -613,7 +615,7 @@ fn entry(
         }
         return None;
     }
-    match rows_hash(schema, rows.iter().copied()) {
+    match rows_hash(&j.encoding, rows.iter().copied()) {
         Err(_) => out.push(format!(
             "block {b}: a row the commit at {p} wrote has no wire encoding"
         )),

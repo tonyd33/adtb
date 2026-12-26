@@ -23,9 +23,20 @@ use super::error_value::unwired;
 /// rules do not define, and `Wire` when the codec refuses the value.
 fn encode(schema: &Schema, ty: &Ty, v: &Val, out: &mut Vec<u8>) -> Result<(), Unencoded> {
     let wty = result_type(schema, ty).ok_or(Unencoded::NoType)?;
-    let v = value(schema, ty, &[], &wty, v).ok_or(Unencoded::NotOfType)?;
+    encode_as(schema, ty, &wty, v, out)
+}
+
+/// Append `v`, a value of `ty` at `schema`, as [`encode`] does, `wty` the wire type of `ty`.
+fn encode_as(
+    schema: &Schema,
+    ty: &Ty,
+    wty: &Type,
+    v: &Val,
+    out: &mut Vec<u8>,
+) -> Result<(), Unencoded> {
+    let v = value(schema, ty, &[], wty, v).ok_or(Unencoded::NotOfType)?;
     let mut w = Writer::new();
-    wire::encode(&wty, &v, &mut w).map_err(Unencoded::Wire)?;
+    wire::encode(wty, &v, &mut w).map_err(Unencoded::Wire)?;
     out.extend(w.into_bytes());
     Ok(())
 }
@@ -320,18 +331,34 @@ fn entries<'v>(
     Ok(())
 }
 
-/// Returns the wire encoding of `v`, a row of relation `r` of `schema`, as a value of the
-/// relation's element type.
-///
-/// Fail with why when the row has no wire encoding.
-pub(in crate::api) fn row_encoding(
-    schema: &Schema,
-    r: RelId,
-    v: &Val,
-) -> Result<Vec<u8>, Unencoded> {
-    let mut out = Vec::new();
-    encode(schema, &schema.relation(r).elem, v, &mut out)?;
-    Ok(out)
+/// The wire encoding of the rows of one relation, each as a value of its element type.
+#[derive(Debug)]
+pub(in crate::api) struct RowEncoding<'s> {
+    schema: &'s Schema,
+    elem: &'s Ty,
+    wire: Option<Type>,
+}
+
+impl<'s> RowEncoding<'s> {
+    /// Returns the encoding of the rows of relation `r` of `schema`.
+    pub(in crate::api) fn of(schema: &'s Schema, r: RelId) -> RowEncoding<'s> {
+        let elem = &schema.relation(r).elem;
+        RowEncoding {
+            schema,
+            elem,
+            wire: result_type(schema, elem),
+        }
+    }
+
+    /// Returns the wire encoding of the row `v`.
+    ///
+    /// Fail with why when the row has no wire encoding.
+    pub(in crate::api) fn row(&self, v: &Val) -> Result<Vec<u8>, Unencoded> {
+        let wire = self.wire.as_ref().ok_or(Unencoded::NoType)?;
+        let mut out = Vec::new();
+        encode_as(self.schema, self.elem, wire, v, &mut out)?;
+        Ok(out)
+    }
 }
 
 /// Returns `out` in the encoding of [`change_set`].
