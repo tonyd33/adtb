@@ -157,6 +157,8 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>, all: bool) -> Res
     }
     let launch = Launch {
         program,
+        root: workspace.root.clone(),
+        target: workspace.target.clone(),
         logs,
         base,
         replay: match (all, nodes.runs(nodes::REPLAY)) {
@@ -185,7 +187,8 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>, all: bool) -> Res
         let ended = collect(workspace, launch, ended, &mut times)?;
         ending.store(true, Ordering::Release);
         (watcher.join()).map_err(|_| "xtask check: the signal watcher panicked".to_owned())??;
-        for stage in BUILT.into_iter().filter(|s| !ended.stages.contains(s)) {
+        let runs = |stage: &Stage| launch.nodes.runs(stage.name());
+        for stage in (BUILT.into_iter()).filter(|s| runs(s) && !ended.stages.contains(s)) {
             say(format_args!("xtask check: {} did not run", stage.name()))?;
             times.unrun(stage.name());
         }
@@ -274,10 +277,7 @@ fn start_stages<'scope>(
     launch: &'scope Launch,
     sender: &mpsc::Sender<Ran>,
 ) {
-    for stage in FREE
-        .into_iter()
-        .filter(|stage| launch.nodes.runs(stage.name()))
-    {
+    for stage in FREE {
         let sender = sender.clone();
         s.spawn(move || launch.run(stage, &[]).map(|ran| sender.send(ran)));
     }
@@ -317,7 +317,9 @@ fn start_stages<'scope>(
                     }
                 }
                 for stage in TESTS {
-                    sender.send(launch.run(stage, &[])?).ok()?;
+                    if let Some(ran) = launch.run(stage, &[]) {
+                        sender.send(ran).ok()?;
+                    }
                 }
                 Some(())
             });
@@ -342,7 +344,9 @@ fn collect(
     let mut failed = Vec::new();
     for ran in ended {
         ran.report()?;
-        times.ended(ran.stage.name(), ran.word(), ran.took, ran.count);
+        let part = ran.stage == Stage::Tests && ran.passed() && !launch.skipped_suite().is_empty();
+        let word = if part { "partial" } else { ran.word() };
+        times.ended(ran.stage.name(), word, ran.took, ran.count);
         if ran.stage == Stage::Clippy && !ran.passed() {
             launch.stop(&BUILT, "clippy failed")?;
         }
@@ -357,10 +361,11 @@ fn collect(
         }
         if ran.passed() {
             let names = match ran.stage {
-                Stage::Sdk => nodes::REPLAY,
-                stage => stage.name(),
+                Stage::Sdk => vec![nodes::REPLAY],
+                Stage::Tests => launch.nodes.suite(),
+                stage => vec![stage.name()],
             };
-            launch.nodes.passed(workspace, &[names])?;
+            launch.nodes.passed(workspace, &names)?;
         }
         stages.push(ran.stage);
     }
@@ -396,7 +401,8 @@ fn overlap() -> Option<usize> {
 /// stage checks the allowlist, the size stage the budget and the layers stage the upward references
 /// against those at that revision.
 /// With `threads`, the tests and the damage search run that many test threads. With `own_target`,
-/// clippy builds into `clippy` under the target directory. The tests write the traces
+/// clippy builds into `clippy` under the target directory. The tests are those of every binary but
+/// `skipped`, by their nextest ids. They write the traces
 /// and the `sdk` stage replays them as `replay` says.
 pub(crate) fn stage(
     workspace: &Workspace,
@@ -404,12 +410,11 @@ pub(crate) fn stage(
     base: Option<&str>,
     threads: Option<usize>,
     own_target: bool,
+    skipped: &[String],
     replay: &Replay,
 ) -> Result<(), String> {
     let name = stage.name();
-    let threads: Vec<OsString> = threads
-        .map(|n| vec!["--test-threads".into(), n.to_string().into()])
-        .unwrap_or_default();
+    let threads = test_threads(threads);
     match stage {
         Stage::Clippy => clippy(workspace, name, own_target),
         Stage::Lint => lint::run(&workspace.root, base, false),
@@ -420,9 +425,9 @@ pub(crate) fn stage(
         }),
         Stage::Sdk => sdk::run(workspace, replay),
         Stage::Tests => match replay {
-            Replay::LeftOut(_) => test::run_built(workspace, &threads, None),
+            Replay::LeftOut(_) => test::run_built(workspace, &threads, skipped, None),
             Replay::All | Replay::Sdks => {
-                test::run_built(workspace, &threads, Some(&sdk::traces(workspace)))
+                test::run_built(workspace, &threads, skipped, Some(&sdk::traces(workspace)))
                     .and_then(|()| sdk::tell_suite_passed(workspace))
             }
         },
@@ -430,12 +435,7 @@ pub(crate) fn stage(
             (commands(workspace, stage)?.iter_mut())
                 .try_for_each(|command| step::run(name, command))
         }
-        Stage::Damage => step::run(
-            name,
-            test::reuse(workspace)
-                .args(["--profile", "damage"])
-                .args(&threads),
-        ),
+        Stage::Damage => step::run(name, damage(workspace).args(&threads)),
         Stage::Size => size::run(workspace, base, false),
         Stage::Layers => layers::run(workspace, base, false),
         Stage::Repo => repo::run(&workspace.root),
@@ -443,10 +443,12 @@ pub(crate) fn stage(
     }
 }
 
-/// How a stage starts: this program, the directory of the stages' logs, the allowlist base, what
+/// How a stage starts: this program, the workspace, the directory of the stages' logs, the allowlist base, what
 /// the check replays, its nodes and the stages running.
 struct Launch {
     program: PathBuf,
+    root: PathBuf,
+    target: PathBuf,
     logs: PathBuf,
     base: Option<String>,
     replay: Replay,
@@ -493,12 +495,15 @@ enum Outcome {
 
 impl Launch {
     /// Run `stage` in a process of its own with `args`, its output in its log. Returns `None` for a
-    /// stage `stop` named and, once the check is interrupted, for each.
+    /// skipped node, a stage `stop` named and, once the check is interrupted, for each.
     #[expect(
         clippy::disallowed_methods,
         reason = "goes if the check stops reporting each stage's wall time"
     )]
     fn run(&self, stage: Stage, args: &[String]) -> Option<Ran> {
+        if !self.nodes.runs(stage.name()) {
+            return None;
+        }
         let log = self.logs.join(format!("{}.log", stage.name()));
         let started = Instant::now();
         let mut counter = Counter::start();
@@ -532,7 +537,24 @@ impl Launch {
         if !AS_BUILT.contains(&stage) {
             nodes::confine(&mut command);
         }
-        command.args(["stage", stage.name()]);
+        match stage {
+            Stage::Lint | Stage::Docs | Stage::TreeSitter => {
+                command.args(["watch", "--node", stage.name(), "--"]);
+                command.arg(&self.program);
+            }
+            Stage::Tests => self.watch_tests(&mut command, "")?,
+            Stage::Damage | Stage::Loom => {
+                self.watch_tests(&mut command, &format!(" --node {}", stage.name()))?;
+            }
+            _ => {}
+        }
+        command.args(["stage", stage.name(), "--at"]);
+        command.args([&self.root, &self.target]);
+        if stage == Stage::Tests {
+            for binary in self.skipped_suite() {
+                command.args(["--skip", binary]);
+            }
+        }
         if let Some(base) = &self.base {
             command.args(["--base", base]);
         }
@@ -564,6 +586,23 @@ impl Launch {
                 Err(format!("{e}; the stage then ended: {waited:?}"))
             }
         }
+    }
+
+    /// Returns the test binaries the suite leaves out, by their nextest ids.
+    fn skipped_suite(&self) -> Vec<&str> {
+        let mut suite = self.nodes.suite();
+        suite.retain(|name| !self.nodes.runs(name));
+        suite
+    }
+
+    /// Have nextest under `command` start each test binary by `xtask watch ARGS`.
+    fn watch_tests(&self, command: &mut Command, args: &str) -> Result<(), String> {
+        let program = self.program.to_str().filter(|path| !path.contains(' '));
+        let program = program.ok_or("the path of xtask holds a space or is no UTF-8")?;
+        let arch = std::env::consts::ARCH.to_uppercase();
+        let runner = format!("CARGO_TARGET_{arch}_UNKNOWN_LINUX_GNU_RUNNER");
+        command.env(runner, format!("{program} watch{args} --"));
+        Ok(())
     }
 
     /// Wait for `stage` to exit, take it from the running stages, then reap it. A stage is reaped
@@ -731,6 +770,18 @@ fn clippy(workspace: &Workspace, name: &str, own_target: bool) -> Result<(), Str
     tested.and(plain).judge(name)
 }
 
+fn test_threads(threads: Option<usize>) -> Vec<OsString> {
+    threads
+        .map(|n| vec!["--test-threads".into(), n.to_string().into()])
+        .unwrap_or_default()
+}
+
+fn damage(workspace: &Workspace) -> Command {
+    let mut damage = test::reuse(workspace);
+    damage.args(["--profile", "damage"]);
+    damage
+}
+
 /// Returns the commands `stage` runs one after another, none for a stage that does more.
 fn commands(workspace: &Workspace, stage: Stage) -> Result<Vec<Command>, String> {
     Ok(match stage {
@@ -749,7 +800,8 @@ fn commands(workspace: &Workspace, stage: Stage) -> Result<Vec<Command>, String>
 }
 
 /// Returns the command line of each node: the commands of a stage that is no more than these, else
-/// the stage's own, whose code is among the node's inputs.
+/// the stage's own, whose code is among the node's inputs. A node that runs test binaries has the
+/// command line of their build too.
 fn command_lines(workspace: &Workspace) -> BTreeMap<String, String> {
     let mut lines = BTreeMap::new();
     for stage in FREE {
@@ -765,6 +817,15 @@ fn command_lines(workspace: &Workspace) -> BTreeMap<String, String> {
             };
             lines.insert(stage.name().to_owned(), line);
         }
+    }
+    let build = step::shown(&test::build_command(workspace));
+    let mut damage = damage(workspace);
+    damage.args(test_threads(overlap()));
+    for (name, run) in [
+        (nodes::SUITE, test::suite(workspace)),
+        (Stage::Damage.name(), damage),
+    ] {
+        lines.insert(name.to_owned(), format!("{build}\n{}", step::shown(&run)));
     }
     lines.insert(nodes::REPLAY.to_owned(), "xtask stage sdk".to_owned());
     lines

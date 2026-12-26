@@ -799,8 +799,9 @@ its trace. The tests of the runner run the few cases they name once
 more, and write no trace the stage reads. The check replays the corpus unless a replay
 passed on the same inputs in the same target directory, and always with
 `--all`, which CI passes. The engine's sources below the wire, the
-simulator's, those of the crates no replay links, the documentation and
-the lint rules are no input of it. When it does not replay, the suite writes no trace, the stage
+simulator's, those of the crates no replay links, the test targets of the
+crates it links, the documentation and the lint rules are no input of it,
+but for the tests that write the traces. When it does not replay, the suite writes no trace, the stage
 runs each SDK's type check, unit and end-to-end tests and compares the
 edition descriptors, and both the check's output and the stage's log say
 that the replay was left out and why. An engine change that alters what

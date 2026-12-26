@@ -12,6 +12,7 @@ use std::process::Command;
 use serde_json::Value;
 
 use super::{Input, Node, STEP, Table};
+use crate::sets::binary_id;
 use crate::workspace::Workspace;
 use crate::{ratchet, step};
 
@@ -53,7 +54,9 @@ pub(super) fn let_in() -> impl Iterator<Item = (OsString, OsString)> {
 }
 
 /// The packages of the workspace's build, resolved with the features of all of it.
-struct Packages {
+pub(super) struct Packages {
+    /// The nextest id of each test binary, with its member.
+    pub(super) tests: Vec<(String, String)>,
     /// The directory from the root of each member, by its id.
     members: BTreeMap<String, PathBuf>,
     /// The id of each member by its name.
@@ -65,7 +68,7 @@ struct Packages {
 }
 
 impl Packages {
-    fn read(workspace: &Workspace) -> Result<Self, String> {
+    pub(super) fn read(workspace: &Workspace) -> Result<Self, String> {
         let metadata = step::output(
             STEP,
             workspace
@@ -80,6 +83,7 @@ impl Packages {
 
     fn of(root: &Path, metadata: &Value) -> Option<Self> {
         let mut packages = Self {
+            tests: Vec::new(),
             members: BTreeMap::new(),
             ids: BTreeMap::new(),
             features: BTreeMap::new(),
@@ -94,6 +98,13 @@ impl Packages {
             let dir = Path::new(package["manifest_path"].as_str()?).parent()?;
             let dir = dir.strip_prefix(root).ok()?.to_path_buf();
             let name = package["name"].as_str()?.to_owned();
+            for target in package["targets"].as_array()? {
+                if target["test"].as_bool()? {
+                    let kind = target["kind"][0].as_str()?;
+                    let id = binary_id(&name, kind, target["name"].as_str()?);
+                    packages.tests.push((id, name.clone()));
+                }
+            }
             packages.ids.insert(name, id.to_owned());
             packages.members.insert(id.to_owned(), dir);
         }
@@ -116,6 +127,15 @@ impl Packages {
     fn id(&self, name: &str) -> Result<&str, String> {
         (self.ids.get(name).map(String::as_str))
             .ok_or_else(|| format!("the workspace has no member {name}"))
+    }
+
+    /// Returns the names of the members the tests of `member` build with, `member` among them.
+    pub(super) fn linked_members(&self, member: &str) -> Result<BTreeSet<&str>, String> {
+        let linked = self.linked(self.id(member)?)?;
+        Ok((self.ids.iter())
+            .filter(|(_, id)| linked.contains(id.as_str()))
+            .map(|(name, _)| name.as_str())
+            .collect())
     }
 
     /// Returns the ids of the package `id` and of each it builds with, its own tests' among them.
@@ -226,6 +246,19 @@ impl Snapshot {
         Ok(lines)
     }
 
+    /// Returns the files `node` does not declare, none for a node that has no key to record.
+    pub(super) fn undeclared(&self, node: &Node) -> Vec<&PathBuf> {
+        let mut declared: BTreeSet<&PathBuf> = self.common.iter().collect();
+        for input in &node.inputs {
+            match self.of(input) {
+                Ok(files) => declared.extend(files),
+                Err(_) => return Vec::new(),
+            }
+        }
+        let files = self.files.keys();
+        files.filter(|file| !declared.contains(file)).collect()
+    }
+
     /// Returns the files of `input`, or why it has none.
     fn of<'a>(&'a self, input: &'a Input) -> Result<BTreeSet<&'a PathBuf>, String> {
         let files: BTreeSet<_> = match input {
@@ -238,11 +271,10 @@ impl Snapshot {
                     let Some(dir) = packages.members.get(id) else {
                         continue;
                     };
+                    let is = |name: &String| packages.id(name) == Ok(id);
                     let left_out = |file: &Path| {
-                        (apart.iter()).any(|name| packages.id(name) == Ok(id))
-                            && ["src", "tests"]
-                                .iter()
-                                .any(|d| file.starts_with(dir.join(d)))
+                        (!is(member) || apart.iter().any(is)) && file.starts_with(dir.join("tests"))
+                            || apart.iter().any(is) && file.starts_with(dir.join("src"))
                     };
                     files.extend(self.inside(dir).filter(|file| !left_out(file)));
                 }

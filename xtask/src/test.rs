@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use crate::listing;
+use crate::nodes;
 use crate::scope;
 use crate::sets::{self, Builds};
 use crate::step::{self, say};
@@ -45,19 +46,33 @@ pub(crate) fn run(workspace: &Workspace, args: &[OsString]) -> Result<(), String
 }
 
 /// Run the test binaries `build` last built with `cargo nextest run --no-fail-fast ARGS`, building
-/// none, as `run` does, the parity tests writing each case's trace under `traces` when it is one.
+/// none, as `run` does, but for the binaries `skipped` names by their nextest ids, the parity tests writing each
+/// case's trace under `traces` when it is one.
 pub(crate) fn run_built(
     workspace: &Workspace,
     args: &[OsString],
+    skipped: &[String],
     traces: Option<&Path>,
 ) -> Result<(), String> {
     let (out, mut log) = create_log(workspace)?;
-    let mut nextest = reuse(workspace);
-    nextest.arg("--no-fail-fast").args(args);
+    let mut nextest = suite(workspace);
+    nextest.args(args);
+    if !skipped.is_empty() {
+        let skipped = skipped.iter().map(|id| format!("binary_id(={id})"));
+        let skipped = skipped.collect::<Vec<_>>().join(" | ");
+        nextest.args(["-E", &format!("not ({skipped})")]);
+    }
     if let Some(traces) = traces {
         nextest.env(listing::PARITY_TRACES, traces);
     }
     record(workspace, nextest, &out, &mut log)
+}
+
+/// Returns the run of every test of the suite in the binaries `build` last built.
+pub(crate) fn suite(workspace: &Workspace) -> Command {
+    let mut nextest = reuse(workspace);
+    nextest.arg("--no-fail-fast");
+    nextest
 }
 
 /// Returns `cargo nextest run` of the test binaries `build` last built, building none.
@@ -75,24 +90,14 @@ pub(crate) fn reuse(workspace: &Workspace) -> Command {
 
 /// Build every test binary of the workspace and each program its tests start, in one graph, with
 /// `adtb serve --only-asked`, which the replays of the `sdk` stage serve with. Fails when a member
-/// is built for more sets of features than [`Builds::judge`] allows. Write nextest's listing of them, the workspace's
+/// is built for more sets of features than [`Builds::judge`] allows, or from a file a node that
+/// links it does not declare. Write nextest's listing of them, the workspace's
 /// metadata and the binaries' listing under `test-binaries` in the target directory. Returns
 /// cargo's output. On a build failure, write cargo's output to `target/test.txt`, marked as a
 /// build failure, and print it.
 pub(crate) fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
     let built = Built::of(workspace);
-    let mut list = workspace.cargo(&["nextest", "list"]);
-    list.args([
-        "--workspace",
-        "--list-type",
-        "binaries-only",
-        "--message-format",
-        "json",
-        "--cargo-message-format",
-        sets::MESSAGES,
-        "--features",
-        "adtb-shell/testing",
-    ]);
+    let mut list = build_command(workspace);
     let meter = step::Meter::start();
     let listed = list
         .output()
@@ -120,6 +125,7 @@ pub(crate) fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
     let mut builds = Builds::default();
     let others = builds.count(BUILD, &listed.stdout)?;
     builds.judge(BUILD)?;
+    nodes::built_from(workspace, &builds.sources(BUILD)?)?;
     let [nextest_listing] = others.as_slice() else {
         return Err(format!("{STEP}: nextest wrote no one listing: {others:?}"));
     };
@@ -139,6 +145,23 @@ pub(crate) fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
         write(path, bytes)?;
     }
     Ok(listed.stderr)
+}
+
+/// Returns the build [`build`] makes, which writes nextest's listing and cargo's messages.
+pub(crate) fn build_command(workspace: &Workspace) -> Command {
+    let mut list = workspace.cargo(&["nextest", "list"]);
+    list.args([
+        "--workspace",
+        "--list-type",
+        "binaries-only",
+        "--message-format",
+        "json",
+        "--cargo-message-format",
+        sets::MESSAGES,
+        "--features",
+        "adtb-shell/testing",
+    ]);
+    list
 }
 
 /// The files `build` and `run` write under `test-binaries` in the target directory.

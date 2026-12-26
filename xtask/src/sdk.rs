@@ -8,6 +8,7 @@ use std::process::Command;
 use std::thread;
 use std::time::Instant;
 
+use crate::nodes;
 use crate::step::{self, Cost};
 use crate::workspace::Workspace;
 
@@ -105,7 +106,7 @@ pub(crate) fn run(workspace: &Workspace, replay: &Replay) -> Result<(), String> 
     let corpus = |args: &[&str]| {
         let mut command = Command::new(&runner);
         command.args(args).current_dir(&workspace.root);
-        grouped(command)
+        replayed(command)
     };
     let compared = |lang| corpus(&["--parity", "--compare", dir, "--observed", lang]);
     corpus(&["certs", dir])?;
@@ -121,12 +122,12 @@ pub(crate) fn run(workspace: &Workspace, replay: &Replay) -> Result<(), String> 
             replay
                 .args(["-m", "tests.corpus.replay"])
                 .args(["--traces", dir, "--until", passed, "--adtb", server]);
-            grouped(replay)?;
+            replayed(replay)?;
             let mut types = mypy(workspace);
             types
                 .args(["--disallow-any-expr", "--follow-imports=silent"])
                 .arg(traces.join("generated-python"));
-            grouped(types)?;
+            replayed(types)?;
             compared("python")
         });
         let typescript = s.spawn(|| {
@@ -138,10 +139,10 @@ pub(crate) fn run(workspace: &Workspace, replay: &Replay) -> Result<(), String> 
             node.arg("test/corpus/replay.ts")
                 .args(["--traces", dir, "--until", passed, "--adtb", server])
                 .current_dir(sources(workspace));
-            grouped(node)?;
+            replayed(node)?;
             let mut types = Command::new("tsc");
             types.args(["-p", dir]).current_dir(sources(workspace));
-            grouped(types)?;
+            replayed(types)?;
             compared("typescript")
         });
         let rust = match replay {
@@ -257,6 +258,11 @@ fn editions(dir: &Path, adtb: &Path) -> Result<(), String> {
         return Err(format!("{STEP}: {} holds no edition", dir.display()));
     }
     Ok(())
+}
+
+/// Run `command` as [`grouped`] does, failing when it opens a file the replays do not declare.
+fn replayed(command: Command) -> Result<(), String> {
+    grouped(nodes::watched(nodes::REPLAY, &command)?)
 }
 
 /// Run `command` as a process group of its own, then kill what is left of the group, whether it

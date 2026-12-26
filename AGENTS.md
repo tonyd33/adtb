@@ -67,16 +67,21 @@ For a fresh clone, host prerequisites and optional editor setup, read
   messages and fail past the number `xtask/src/sets.rs` states, one in the build stage and two in
   clippy, and one more in each for a member that a build script links; the suite, the damage profile and the `sdk` stage run them and build nothing, so
   no build runs in the target while a test runs. A node is work the check
-  skips when it passed on the same inputs: lint, docs, tree-sitter, loom, miri and the replay of the
-  corpus through the TypeScript and the Python client. `xtask/src/nodes/table.rs` states the inputs of
-  each: the files it declares, those of the crates it links, and for every node the toolchain, the lock
-  file, the configuration of cargo and nextest and any file no node claims. A node sees only the
-  variables `xtask/src/nodes/inputs.rs` lets in. These, its command line, its number in the table,
-  the kernel and the core count are its key, and `target/nodes/NODE` holds the key it last passed on. The check
-  writes that record only when the node passed and its inputs are the same after the run as before
-  the check, removes it when the node starts, and runs a node with no record, one it cannot read or an input it
-  cannot place. It prints which nodes it skips and why each other one runs, and `times.tsv` marks a skipped
-  one `skipped`, with no cost. Raise a node's number to void its records in every workspace.
+  skips when it passed on the same inputs: lint, docs, tree-sitter, loom, miri, each test binary but xtask's, whose
+  heap cap test starts every binary, the damage profile and the replay of the
+  corpus through the TypeScript and the Python client, which makes the binaries that write its traces run. `xtask/src/nodes/table.rs` states the inputs of
+  each: the files it declares, those of the crates it links but the `tests` directories of all but its own, and for every node the toolchain, the lock
+  file, the configuration of cargo and nextest and any file no node claims. These, the variables `xtask/src/nodes/inputs.rs` lets it
+  see, its command line, its number in the table, the kernel and the core count are its key, and `target/nodes/NODE` holds
+  the key it last passed on. The check
+  writes that record only when the node passed, for a test binary when the whole suite did, and its inputs are the same after the run as before
+  the check. It removes the record when the node starts, and runs a node with no record, one it cannot read or an input it
+  cannot place. It prints which nodes it skips and why each other one runs. In `times.tsv` a skipped
+  one has a row `skipped` with no cost, and a suite that skipped a binary is `partial`. Raise a node's number to void its records in every workspace.
+  A test that reads a file of the checkout outside the crates it links names it in its binary's row there:
+  `xtask watch`, which starts each test binary, the lint, docs and tree-sitter stages and each step of the replay, fails it by the file's name when a
+  process of it opens an undeclared file or a directory over one, and the build stage fails on a source or an input of a build script no linking node declares.
+  Nothing finds a file reached only by its metadata or through io_uring, or a source rustc reads only under Loom or Miri.
   An engine change below the wire that alters what a TypeScript or Python client sees is no input of the replay, so CI finds it
   and not the local check: CI passes `--all`, which uses no record, runs every node and replays the corpus through all
   three clients. When the check replays, and only then, the suite's parity tests

@@ -27,6 +27,7 @@ mod workspace;
 
 use std::ffi::OsString;
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -71,6 +72,8 @@ enum Task {
     },
     /// Run every check of the workspace in one memory-limited scope, as `test` does.
     ///
+    /// Skip each node of the node table that passed here on the same inputs, and print why each other
+    /// one runs.
     /// Clippy lints the workspace with every target, then each member but two that need test features
     /// without test targets or any feature of a member.
     /// Build the test binaries and the programs they start in one build stage; the tests and the damage profile run them and
@@ -104,6 +107,9 @@ enum Task {
     Stage {
         #[arg(value_parser = check::Stage::parse)]
         stage: check::Stage,
+        /// The root of the workspace and its target directory, by default those cargo reports.
+        #[arg(long, num_args = 2, value_names = ["ROOT", "TARGET"])]
+        at: Option<Vec<PathBuf>>,
         /// Check the lint allowlist, the size budget or the upward references against those at
         /// this revision.
         #[arg(long, value_name = "REV")]
@@ -114,9 +120,21 @@ enum Task {
         /// Build clippy into `clippy` under the target directory.
         #[arg(long)]
         own_target: bool,
+        /// Leave the test binary of this nextest id out of the tests.
+        #[arg(long, value_name = "ID")]
+        skip: Vec<String>,
         /// Write the traces or replay them: `all`, `sdks` or `none: WHY`.
         #[arg(long, value_parser = Replay::parse, default_value = "none: this stage runs alone")]
         replay: Replay,
+    },
+    /// Run a command and fail when it opens a file its node does not declare.
+    #[command(hide = true)]
+    Watch {
+        /// The node, by default the test binary nextest names.
+        #[arg(long)]
+        node: Option<String>,
+        #[arg(last = true, required = true)]
+        command: Vec<OsString>,
     },
     /// Run the TQL rules `lint/rules.toml` declares, with `tql` from PATH.
     ///
@@ -181,18 +199,28 @@ fn main() -> ExitCode {
             .and_then(|()| check::run(&Workspace::find()?, revset.as_deref(), all)),
         Task::Stage {
             stage,
+            at,
             base,
             test_threads,
             own_target,
+            skip,
             replay,
         } => check::stage(
-            &Workspace::find()?,
+            &match at.as_deref() {
+                Some([root, target]) => Workspace {
+                    root: root.clone(),
+                    target: target.clone(),
+                },
+                _ => Workspace::find()?,
+            },
             stage,
             base.as_deref(),
             test_threads,
             own_target,
+            &skip,
             &replay,
         ),
+        Task::Watch { node, command } => nodes::watch(node, &command),
         Task::Lint { against, counts } => {
             lint::run(&Workspace::find()?.root, against.as_deref(), counts)
         }

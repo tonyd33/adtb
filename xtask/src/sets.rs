@@ -1,6 +1,7 @@
 //! How many builds of one member a stage makes, counted from cargo's own messages.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -20,10 +21,32 @@ const IN_A_BUILD_SCRIPT: [&str; 3] = ["adtb-codegen", "adtb-heap-cap", "adtb-lan
 /// diagnostics on standard error.
 pub(crate) const MESSAGES: &str = "json-render-diagnostics";
 
+/// Returns the id nextest gives the test binary of the target `name` of `member`.
+pub(crate) fn binary_id(member: &str, kind: &str, name: &str) -> String {
+    match kind {
+        "test" => format!("{member}::{name}"),
+        "bin" | "example" | "bench" => format!("{member}::{kind}/{name}"),
+        _ => member.to_owned(),
+    }
+}
+
 /// The builds one stage made, by member and target of it.
 #[derive(Debug, Default)]
 pub(crate) struct Builds {
     made: BTreeMap<(String, String), BTreeSet<String>>,
+    /// The file cargo or rustc wrote of what each build read, with the build's member and the
+    /// test binary it made.
+    read: Vec<(PathBuf, String, Option<String>)>,
+}
+
+/// A file a member was built from.
+#[derive(Debug)]
+pub(crate) struct Source {
+    pub member: String,
+    /// The nextest id of the test binary built, `None` for a build that others link or start.
+    pub test: Option<String>,
+    /// The file, from the root of the workspace or absolute.
+    pub file: PathBuf,
 }
 
 impl Builds {
@@ -53,6 +76,7 @@ impl Builds {
                 .map_err(|e| format!("{stage}: cargo wrote a line that is no JSON: {e}: {line}"))?;
             match message["reason"].as_str() {
                 Some("compiler-artifact") => self.artifact(stage, &message)?,
+                Some("build-script-executed") => self.script(stage, &message)?,
                 Some(_) => {}
                 None => others.push(line.to_owned()),
             }
@@ -60,19 +84,56 @@ impl Builds {
         Ok(others)
     }
 
-    fn artifact(&mut self, stage: &str, message: &Value) -> Result<(), String> {
+    /// Returns the member whose build `message` tells of, `None` for a package of no member.
+    fn member<'a>(stage: &str, message: &'a Value) -> Result<Option<&'a str>, String> {
         let unread = || format!("{stage}: cargo names no build in {message}");
         let package = message["package_id"].as_str().ok_or_else(unread)?;
         let Some(path) = package.strip_prefix("path+file://") else {
+            return Ok(None);
+        };
+        let member = path
+            .split('#')
+            .next()
+            .and_then(|dir| dir.rsplit('/').next());
+        member.map(Some).ok_or_else(unread)
+    }
+
+    /// Note the output of a build script, which names what it read.
+    fn script(&mut self, stage: &str, message: &Value) -> Result<(), String> {
+        if let Some(member) = Self::member(stage, message)? {
+            let out = message["out_dir"].as_str().map(Path::new);
+            let output = (out.and_then(Path::parent))
+                .ok_or_else(|| format!("{stage}: cargo names no directory in {message}"))?
+                .join("output");
+            self.read.push((output, member.to_owned(), None));
+        }
+        Ok(())
+    }
+
+    fn artifact(&mut self, stage: &str, message: &Value) -> Result<(), String> {
+        let unread = || format!("{stage}: cargo names no build in {message}");
+        let Some(member) = Self::member(stage, message)? else {
             return Ok(());
         };
-        let member = (path.split('#').next())
-            .and_then(|dir| dir.rsplit('/').next())
-            .ok_or_else(unread)?;
         let [target, features, files] = ["target", "features", "filenames"].map(|k| &message[k]);
         let test = &message["profile"]["test"];
         if !target.is_object() || !test.is_boolean() || !features.is_array() || !files.is_array() {
             return Err(unread());
+        }
+        let file = files[0].as_str().map(Path::new).ok_or_else(unread)?;
+        let kind = target["kind"][0].as_str().ok_or_else(unread)?;
+        // cargo writes no list of what a program was built from: its test binary has the same source.
+        if kind != "custom-build" && (kind != "bin" || test == true) {
+            let name = file.file_stem().and_then(|name| name.to_str());
+            let name = name.ok_or_else(unread)?;
+            let name = match file.extension() {
+                Some(_) => name.strip_prefix("lib").unwrap_or(name),
+                None => name,
+            };
+            let written = file.with_file_name(format!("{name}.d"));
+            let of = target["name"].as_str().ok_or_else(unread)?;
+            let tested = (test == true).then(|| binary_id(member, kind, of));
+            self.read.push((written, member.to_owned(), tested));
         }
         let target = format!("{} {} test={test}", target["kind"], target["name"]);
         let builds = self.made.entry((member.to_owned(), target)).or_default();
@@ -80,11 +141,40 @@ impl Builds {
         Ok(())
     }
 
+    /// Returns the files the builds read, as rustc and the build scripts named them.
+    pub(crate) fn sources(&self, stage: &str) -> Result<Vec<Source>, String> {
+        let mut sources = Vec::new();
+        for (written, member, test) in &self.read {
+            let failed = |why: &str| format!("{stage}: {} {why}", written.display());
+            let text = std::fs::read_to_string(written)
+                .map_err(|e| failed(&format!("does not read: {e}")))?;
+            let files: Vec<PathBuf> = if written.ends_with("output") {
+                (text.lines())
+                    .filter_map(|line| line.split_once("rerun-if-changed="))
+                    .map(|(_, file)| Path::new("crates").join(member).join(file))
+                    .collect()
+            } else {
+                let files = (text.lines().next())
+                    .and_then(|line| line.split_once(": "))
+                    .ok_or_else(|| failed("names no source"))?;
+                let files = files.1.replace("\\ ", "\0");
+                (files.split(' ').map(|file| file.replace('\0', " ").into())).collect()
+            };
+            sources.extend(files.into_iter().map(|file| Source {
+                member: member.clone(),
+                test: test.clone(),
+                file,
+            }));
+        }
+        Ok(sources)
+    }
+
     /// Returns the builds of both.
     pub(crate) fn and(mut self, other: Self) -> Self {
         for (target, builds) in other.made {
             self.made.entry(target).or_default().extend(builds);
         }
+        self.read.extend(other.read);
         self
     }
 

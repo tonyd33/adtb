@@ -149,6 +149,8 @@ type Declared = (Vec<String>, Vec<(usize, Vec<usize>)>);
 struct World {
     links: Vec<Vec<(usize, bool)>>,
     nodes: Vec<Declared>,
+    /// The node each needs, if any.
+    needs: Vec<Option<usize>>,
     every_check: String,
 }
 
@@ -185,6 +187,9 @@ impl World {
         Self {
             links,
             nodes,
+            needs: (0..NODES)
+                .map(|_| draw.one_in(4).then_some(draw.below(NODES)))
+                .collect(),
             every_check: format!("d{}", draw.below(DIRS)),
         }
     }
@@ -202,13 +207,15 @@ impl World {
                     name: format!("n{i}"),
                     number: 1,
                     inputs: paths.chain(members).collect(),
+                    needs: self.needs[i].iter().map(|of| format!("n{of}")).collect(),
+                    in_suite: false,
                 }
             })
             .collect();
         Table {
             nodes,
             every_key: vec!["Cargo.toml".to_owned(), "d0/a".to_owned()],
-            every_check: vec![self.every_check.clone()],
+            every_check: vec![self.every_check.clone(), "checked".to_owned()],
         }
     }
 
@@ -229,35 +236,51 @@ impl World {
         paths.iter().any(|dir| under(dir))
             || members.iter().any(|(member, apart)| {
                 self.reached(*member, true).into_iter().any(|of| {
-                    let left_out = ["src", "tests"].map(|d| under(&format!("crates/m{of}/{d}")));
+                    let [src, tests] =
+                        ["src", "tests"].map(|d| under(&format!("crates/m{of}/{d}")));
+                    let apart = apart.contains(&of);
                     under(&format!("crates/m{of}"))
-                        && !(apart.contains(&of) && left_out.contains(&true))
+                        && !(apart && src)
+                        && !((apart || of != *member) && tests)
                 })
             })
     }
 
-    /// Returns the nodes a change of the file at `path` runs: all where no node declares it.
+    /// Returns the nodes a change of the file at `path` runs: all where no node declares it, else
+    /// those that do and what they need.
     fn must_run(&self, path: &str) -> BTreeSet<String> {
-        let checked = path.starts_with(&format!("{}/", self.every_check));
+        let checked =
+            path.starts_with(&format!("{}/", self.every_check)) || path.starts_with("checked/");
         let every = path == "Cargo.toml"
             || path == "d0/a"
             || !checked && !(0..NODES).any(|i| self.declares(i, path));
-        (0..NODES)
+        let mut run: BTreeSet<usize> = (0..NODES)
             .filter(|&i| every || self.declares(i, path))
-            .map(|i| format!("n{i}"))
-            .collect()
+            .collect();
+        for _ in 0..NODES {
+            run.extend(run.clone().into_iter().filter_map(|i| self.needs[i]));
+        }
+        run.into_iter().map(|i| format!("n{i}")).collect()
     }
 }
 
 #[test]
-fn a_changed_file_runs_the_nodes_that_declare_or_link_it_and_an_unclaimed_one_runs_all() {
+fn a_changed_file_runs_what_declares_or_links_it_and_an_unclaimed_one_runs_all() {
     let (mut some, mut all, mut none) = (0, 0, 0);
     for seed in 1..=TREES {
         let draw = &mut Draw(0x9e37_79b9_7f4a_7c15 ^ seed);
         let world = World::drawn(draw);
         let checkout = Checkout::new(&format!("nodes-{seed}"));
         checkout.write_members(&world.links);
-        let mut files = vec!["Cargo.toml".to_owned(), "stray/a".to_owned()];
+        let mut files = [
+            "Cargo.toml",
+            "stray/a",
+            "checked/a",
+            "checked/b",
+            "checked/c",
+        ]
+        .map(str::to_owned)
+        .to_vec();
         files.extend((0..DIRS).flat_map(|d| ["a", "sub/b"].map(|file| format!("d{d}/{file}"))));
         files.extend((0..MEMBERS).flat_map(|m| {
             ["Cargo.toml", "src/lib.rs", "tests/t.rs"].map(|file| format!("crates/m{m}/{file}"))
@@ -316,7 +339,7 @@ fn a_changed_file_runs_the_nodes_that_declare_or_link_it_and_an_unclaimed_one_ru
         }
     }
     println!("{some} changes ran some nodes, {all} all and {none} none");
-    assert!(some >= 10 && all >= 5 && none >= 1);
+    assert!(some >= 10 && all >= 5 && none >= 5);
 }
 
 fn one_node(number: u32) -> Table {
@@ -325,6 +348,8 @@ fn one_node(number: u32) -> Table {
             name: "n".to_owned(),
             number,
             inputs: vec![Input::Path("a".to_owned())],
+            needs: Vec::new(),
+            in_suite: false,
         }],
         every_key: Vec::new(),
         every_check: Vec::new(),
@@ -375,4 +400,52 @@ fn a_node_is_skipped_only_on_the_whole_record_of_a_pass_on_the_same_key() {
         .passed(&checkout.0, &["n"])
         .expect("an edit is no error");
     assert!(runs(one_node(1)), "an input changed while it ran");
+}
+
+#[test]
+fn a_watched_command_fails_naming_each_undeclared_file_a_process_of_it_opens() {
+    let checkout = Checkout::new("nodes-watch");
+    for file in ["dir/held", "dir/sub/free", "free/file"] {
+        checkout.write(file, "text");
+    }
+    let root = &checkout.0.root;
+    std::os::unix::fs::symlink("dir/held", root.join("link")).expect("a link is made");
+    std::fs::create_dir_all(root.join("target")).expect("a directory is made");
+    let list = root.join("target/list");
+    let text = Undeclared::text(root, &[&PathBuf::from("dir/held")]);
+    std::fs::write(&list, text).expect("the list is written");
+    let undeclared = Undeclared::read(&list).expect("the list is read");
+    let opens = |script: &str| {
+        let script = format!("cd {root:?} && {script}");
+        let command = ["sh", "-c", &script].map(OsString::from);
+        watch::run("n", &command, &undeclared).map(|status| status.code())
+    };
+    let refused = |files: usize| {
+        Err(format!(
+            "n opened {files} files it does not declare: add them to its row of \
+             xtask/src/nodes/table.rs; the command ended with exit status: 0"
+        ))
+    };
+    for script in [
+        "cat dir/held",
+        "cat dir/held >target/copy",
+        "sh -c 'sh -c \"cat dir/sub/../held\"'",
+        "cat link",
+        "cd dir && cat ./held",
+        "cat /proc/self/cwd/dir/held",
+        "cat dir/held 2>/dev/null; true",
+        "ls dir",
+        "ls .",
+    ] {
+        assert_eq!(opens(script), refused(1), "{script}");
+    }
+    assert_eq!(opens("cat dir/held && ls dir"), refused(2));
+    for script in [
+        "cat dir/sub/free free/file",
+        "ls free dir/sub",
+        "cat dir/gone; true",
+    ] {
+        assert_eq!(opens(script), Ok(Some(0)), "{script}");
+    }
+    assert_eq!(opens("exit 3"), Ok(Some(3)));
 }
