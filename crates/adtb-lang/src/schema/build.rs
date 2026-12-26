@@ -1,7 +1,8 @@
 use super::*;
 
 /// Returns the declarations of `files`, the prelude and the engine's modules, and the prelude's
-/// type former `Tag` after them, as every schema holds them.
+/// type former `Tag` after them, as every schema holds them, with the fixed ids of the engine's
+/// objects.
 ///
 /// # Panics
 ///
@@ -34,6 +35,8 @@ pub(super) fn built_in_defs(
     if !b.diags.is_empty() {
         return Err(b.diags);
     }
+    let ids = engine(&b.schema);
+    b.schema.defs_mut().engine_ids = Some(Arc::new(ids));
     let defs = b.schema.defs;
     let mut named = Vec::new();
     for t in &defs.types {

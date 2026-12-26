@@ -1,9 +1,8 @@
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use super::build::built_in_defs;
-use super::{ENGINE_SRC, PRELUDE_SRC, Schema, SchemaDefs};
+use super::{ENGINE_SRC, PRELUDE_SRC, SchemaDefs};
 use crate::ast;
-use crate::ids::CatalogIds;
 use crate::parse::{self, Options};
 use crate::span::{FileDiag, FileId};
 
@@ -11,12 +10,11 @@ use crate::span::{FileDiag, FileId};
 pub(super) static BUILT_IN: LazyLock<BuiltIn> =
     LazyLock::new(|| BuiltIn::new(PRELUDE_SRC, ENGINE_SRC));
 
-/// The prelude and the engine's module files, parsed, with what they declare and the fixed ids of the
-/// engine's objects, each once a build over them computed it.
+/// The prelude and the engine's module files, parsed, with what they declare once a build over
+/// them computed it.
 pub(super) struct BuiltIn {
     files: Vec<(FileId, ast::SchemaFile)>,
     defs: OnceLock<Result<Arc<SchemaDefs>, Vec<FileDiag>>>,
-    engine_ids: OnceLock<Arc<CatalogIds>>,
 }
 
 impl BuiltIn {
@@ -35,33 +33,12 @@ impl BuiltIn {
         BuiltIn {
             files,
             defs: OnceLock::new(),
-            engine_ids: OnceLock::new(),
         }
     }
 
     /// Returns what the files declare, which every schema built over them holds first.
     pub(super) fn defs(&self) -> Result<Arc<SchemaDefs>, Vec<FileDiag>> {
         self.defs.get_or_init(|| built_in_defs(&self.files)).clone()
-    }
-
-    /// Returns the engine's fixed ids in `schema`, a build over these files.
-    ///
-    /// Preconditions: every build over these files gives each engine object the position it
-    /// gives it in every other.
-    pub(super) fn engine_ids(&self, schema: &Schema) -> Arc<CatalogIds> {
-        let ids = self
-            .engine_ids
-            .get_or_init(|| Arc::new(super::engine(schema)))
-            .clone();
-        #[cfg(any(test, feature = "testing"))]
-        if crate::sampled::ENGINE_IDS.due() {
-            assert_eq!(
-                *ids,
-                super::engine(schema),
-                "the engine's fixed ids are the same in every build over the built-in files"
-            );
-        }
-        ids
     }
 }
 

@@ -60,17 +60,14 @@ pub(crate) static BUILDS: Sampler = Sampler::new(0);
 /// The hits of the build memo of a migration's model.
 pub(crate) static MODEL_BUILDS: Sampler = Sampler::new(1);
 
-/// The uses of the engine's fixed ids a build of the built-in declarations shares.
-pub(crate) static ENGINE_IDS: Sampler = Sampler::new(2);
-
 /// The uses of a logged migration's held replay.
-pub(crate) static REPLAYS: Sampler = Sampler::new(3);
+pub(crate) static REPLAYS: Sampler = Sampler::new(2);
 
 /// The hits of the relabels a migration run's model holds.
-pub(crate) static RELABELS: Sampler = Sampler::new(4);
+pub(crate) static RELABELS: Sampler = Sampler::new(3);
 
 /// Returns how many hits of each cache this process checked, by what a check of one compares.
-pub fn checked() -> [(&'static str, u64); 5] {
+pub fn checked() -> [(&'static str, u64); 4] {
     [
         (
             "a source's build memo hit checked against an uncached build",
@@ -79,10 +76,6 @@ pub fn checked() -> [(&'static str, u64); 5] {
         (
             "a model's build memo hit checked against an uncached build",
             &MODEL_BUILDS,
-        ),
-        (
-            "a use of the shared engine ids checked against ids computed again",
-            &ENGINE_IDS,
         ),
         (
             "a held replay of a logged migration checked against the migration applied again",

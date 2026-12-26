@@ -1483,7 +1483,6 @@ fn build_over(
         return Err(b.diags);
     }
     b.schema.defs_mut().engine_ctors = Some(EngineCtors::of(&b.schema));
-    b.schema.defs_mut().engine_ids = Some(built_in.engine_ids(&b.schema));
     b.schema.ids = Arc::new(declared(&b.schema, files));
     Ok(b.schema)
 }
