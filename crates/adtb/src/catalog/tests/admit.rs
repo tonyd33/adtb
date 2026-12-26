@@ -422,22 +422,30 @@ const EXPANSION: u64 = 16;
 /// The links of the shorter chain measured; the profile `deep` measures chains twice as long.
 const LINKS: u32 = 10;
 
-/// The most a migration of a chain of twice the links may allocate past the migration of no
+/// The most a migration of a chain of twice the links may allocate past the refused one of no
 /// links, as a multiple of the shorter chain's.
 const WORK_RATIO: usize = 4;
 
 /// Admitting a schema costs work polynomial in its declarations however often its types nest one
 /// another, for chains of fixed-width keys, variable-width keys and records alike: past a chain
-/// of no links, a chain of 2n links allocates at most [`WORK_RATIO`] times a chain of n, each
-/// refused naming every relation whose row expands past [`EXPANSION`] times the type nodes the
+/// of no links, refused as they are, a chain of 2n links allocates at most [`WORK_RATIO`] times a
+/// chain of n, each refused naming every relation whose row expands past [`EXPANSION`] times the type nodes the
 /// schema declares, with its count.
 #[test]
 fn chains_cost_polynomial_work_and_name_each_row_past_the_expansion_bound() {
     let short = if every_case() { 2 * LINKS } else { LINKS };
-    let mut failed = Vec::new();
     for chain in [Chain::Keys("I64"), Chain::Keys("Text"), Chain::Records] {
-        let mut work = Vec::new();
-        for links in [0, short, 2 * short] {
+        let empty = chain.migration(0).0;
+        let (refused, none) = migrated(0, &format!("{empty}drop relation absent\n"));
+        assert_eq!(
+            Err(Error::RefusedBy {
+                operator: "drop relation absent".to_owned(),
+                why: vec!["module `app` declares no relation `absent`".to_owned()],
+            }),
+            refused,
+            "{chain:?} of no links"
+        );
+        let [n, twice] = [short, 2 * short].map(|links| {
             let (text, declared, rows) = chain.migration(links);
             let (out, w) = migrated(u64::from(links), &text);
             let past: Vec<String> = rows
@@ -448,24 +456,15 @@ fn chains_cost_polynomial_work_and_name_each_row_past_the_expansion_bound() {
                 ))
                 .collect();
             assert!(
-                links == 0 || !past.is_empty(),
+                !past.is_empty(),
                 "{chain:?} of {links} links reaches the bound"
             );
-            let expected = if past.is_empty() {
-                Ok(())
-            } else {
-                Err(Error::Refused(past))
-            };
-            assert_eq!(expected, out, "{chain:?} of {links} links");
-            work.push(w);
-        }
-        let (n, twice) = (work[1] - work[0], work[2] - work[0]);
-        if twice > WORK_RATIO * n {
-            failed.push(format!(
-                "{chain:?}: {n} allocations past no links at {short} links, {twice} at {}",
-                2 * short
-            ));
-        }
+            assert_eq!(Err(Error::Refused(past)), out, "{chain:?} of {links} links");
+            w - none
+        });
+        assert!(
+            twice <= WORK_RATIO * n,
+            "{chain:?}: {n} allocations past no links at {short} links, {twice} at twice as many"
+        );
     }
-    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
