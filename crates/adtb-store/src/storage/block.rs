@@ -237,13 +237,12 @@ impl<S: LogSource> LogImage<S> {
         self.source.blank_run(base, at, self.block)
     }
 
-    /// Returns the first LSN of every block at or after `from`, in every segment present.
-    pub(crate) fn blocks_from(&self, from: Lsn) -> impl Iterator<Item = Lsn> + use<S> {
-        let (block, segment) = (self.block, self.segment);
-        self.bases.clone().into_iter().flat_map(move |base| {
-            let first = from.get().max(base).next_multiple_of(block as u64);
-            (first..base + segment).step_by(block).map(Lsn::from_raw)
-        })
+    /// Returns the first LSN of the first block at or after `from`, in the segments present.
+    pub(crate) fn block_from(&self, from: Lsn) -> Option<Lsn> {
+        let first = from.get().next_multiple_of(self.block as u64);
+        let past = self.bases.partition_point(|b| b + self.segment <= first);
+        let base = self.bases.get(past)?;
+        Some(Lsn::from_raw(first.max(*base)))
     }
 
     pub(crate) fn first(&self) -> Option<Lsn> {
@@ -620,11 +619,15 @@ fn landed_at<S: LogSource>(img: &mut LogImage<S>, at: Lsn, end: Lsn) -> Option<L
 /// Returns the first block there the device failed to read, when no gap precedes it.
 fn misplaced_below<S: LogSource>(img: &mut LogImage<S>, from: Lsn, end: Lsn) -> Option<LogFinding> {
     let base = end.get() - end.get() % img.segment;
-    let below: Vec<Lsn> = img
-        .blocks_from(Lsn::from_raw(base))
-        .take_while(|at| at.get() < from.get().min(base + img.segment))
-        .collect();
-    below.into_iter().find_map(|at| landed_at(img, at, end))
+    let below = from.get().min(base + img.segment);
+    let mut next = img.block_from(Lsn::from_raw(base));
+    while let Some(at) = next.filter(|at| at.get() < below) {
+        if let Some(found) = landed_at(img, at, end) {
+            return Some(found);
+        }
+        next = img.block_from(at.plus(img.block as u64));
+    }
+    None
 }
 
 /// The log recovery replays: an image and what recovery's own scan of it accepted.
@@ -746,20 +749,18 @@ pub(super) fn scan<S: LogSource>(
             break;
         }
         let mut resume = None;
-        let mut blank_to = pos;
+        let mut next = img.block_from(pos);
         let mut unread = false;
-        for at in img.blocks_from(pos) {
-            if at < blank_to {
-                continue;
-            }
+        while let Some(at) = next {
             if blank_is_zero {
                 let run = img.blank_run(at);
                 if run > 0 {
-                    blank_to = at.plus(run);
+                    next = img.block_from(at.plus(run));
                     unread = false;
                     continue;
                 }
             }
+            next = img.block_from(at.plus(img.block as u64));
             let slot = img.slot(at);
             let in_segment = at.get() / img.segment == pos.get() / img.segment;
             if let Slot::Bytes(b) = &slot

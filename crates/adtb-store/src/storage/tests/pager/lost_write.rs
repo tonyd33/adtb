@@ -255,7 +255,9 @@ pub(super) fn lost_batches<R: Runtime>(
     };
     let block = img.block() as u64;
     let mut spans = Vec::new();
-    for at in img.blocks_from(Lsn::from_raw(0)).collect::<Vec<_>>() {
+    let mut next = img.block_from(Lsn::from_raw(0));
+    while let Some(at) = next {
+        next = img.block_from(at.plus(block));
         if let Slot::Bytes(b) = img.slot(at)
             && let BlockState::Valid(h, _) = read_block(at, &b)
             && h.file_id == header.file_id
