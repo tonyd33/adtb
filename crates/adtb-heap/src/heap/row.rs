@@ -1,4 +1,4 @@
-use std::cmp::Reverse;
+use std::ops::Range;
 
 use crate::key::{CtorId, F32, F64, Scalar, Tid, Value};
 use crate::runtime::Runtime;
@@ -73,7 +73,7 @@ impl Pointer {
     }
 }
 
-/// A variable-width field as a row stores it.
+/// A variable-width field as a row stores it, its inline bytes held as `B`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
     not(any(test, feature = "testing")),
@@ -82,19 +82,22 @@ impl Pointer {
         reason = "goes if the testing feature stops exposing it"
     )
 )]
-pub enum Stored {
-    Inline(Vec<u8>),
+pub enum Stored<B = Vec<u8>> {
+    Inline(B),
     Out(Pointer),
 }
 
-impl Stored {
+impl<B: AsRef<[u8]>> Stored<B> {
     pub(super) fn len(&self) -> usize {
         match self {
-            Stored::Inline(b) => b.len(),
+            Stored::Inline(b) => b.as_ref().len(),
             Stored::Out(_) => POINTER_LEN,
         }
     }
 }
+
+/// The fixed part of a row's body and its variable-width fields.
+type Split<'b> = (&'b [u8], Vec<Stored<&'b [u8]>>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Fixed {
@@ -133,31 +136,29 @@ fn tag_width(ctors: &[CtorType]) -> usize {
     }
 }
 
-/// Shapes placed by decreasing alignment.
-struct Packed {
-    align: usize,
-    /// Each one's offset.
-    offsets: Vec<usize>,
-    /// The end of the last before padding.
-    end: usize,
+/// Returns the bytes each of `shapes` takes, placed by decreasing alignment: after each of a greater
+/// alignment and each earlier one of its own. The size of each is a multiple of its alignment, one
+/// of 1, 2, 4, 8 and 16, so they leave no gap.
+fn place(shapes: impl Iterator<Item = Fixed> + Clone) -> impl Iterator<Item = Range<usize>> {
+    let class = |s: Fixed| s.align.trailing_zeros() as usize;
+    // Where the next shape of each alignment lies, by the power of two it is.
+    let mut next = [0; 5];
+    for s in shapes.clone() {
+        for at in &mut next[..class(s)] {
+            *at += s.size;
+        }
+    }
+    shapes.map(move |s| {
+        let at = &mut next[class(s)];
+        let start = *at;
+        *at += s.size;
+        start..*at
+    })
 }
 
-/// Returns `shapes` placed by decreasing alignment.
-fn pack(shapes: &[Fixed]) -> Packed {
-    let mut order: Vec<usize> = (0..shapes.len()).collect();
-    order.sort_by_key(|&i| Reverse(shapes[i].align));
-    let mut offsets = vec![0; shapes.len()];
-    let mut end = 0;
-    for i in order {
-        end = align_up(end, shapes[i].align);
-        offsets[i] = end;
-        end += shapes[i].size;
-    }
-    Packed {
-        align: shapes.iter().map(|s| s.align).max().unwrap_or(1),
-        offsets,
-        end,
-    }
+/// Returns the shape of each of `fields`, those of a record stored whole.
+fn shapes(fields: &[FieldType]) -> impl Iterator<Item = Fixed> + Clone {
+    (fields.iter()).map(|t| fixed_of(t).expect("a fixed record"))
 }
 
 fn fixed_of(t: &FieldType) -> Option<Fixed> {
@@ -168,8 +169,7 @@ fn fixed_of(t: &FieldType) -> Option<Fixed> {
     }
 }
 
-/// Returns the shape of a record of `fields` as [`pack`] places them: each one's size is a multiple
-/// of its alignment, so placed by decreasing alignment they leave no gap.
+/// Returns the shape of a record of `fields`, each placed by [`place`].
 fn record_fixed(fields: &[FieldType]) -> Option<Fixed> {
     let (mut size, mut align) = (0, 1);
     for t in fields {
@@ -178,12 +178,6 @@ fn record_fixed(fields: &[FieldType]) -> Option<Fixed> {
     }
     size = align_up(size, align);
     Some(Fixed { size, align })
-}
-
-/// Returns the offset of each of `fields` in a record stored whole.
-fn offsets(fields: &[FieldType]) -> Option<Vec<usize>> {
-    let shapes: Vec<Fixed> = fields.iter().map(fixed_of).collect::<Option<_>>()?;
-    Some(pack(&shapes).offsets)
 }
 
 /// Returns the shape of a sum stored whole in the fixed part and the offset of its payload.
@@ -335,24 +329,18 @@ fn ctor_index(ctors: &[CtorType], id: u64) -> Result<u32, Undecoded> {
 }
 
 fn put_record_fixed(fields: &[FieldType], vs: &[Value], out: &mut [u8]) -> Result<(), Unencodable> {
-    let offsets = offsets(fields).expect("a fixed record");
-    for ((t, v), at) in fields.iter().zip(vs).zip(offsets) {
-        let size = fixed_of(t).unwrap().size;
-        put_fixed(t, v, &mut out[at..at + size])?;
+    for ((t, v), at) in fields.iter().zip(vs).zip(place(shapes(fields))) {
+        put_fixed(t, v, &mut out[at])?;
     }
     Ok(())
 }
 
 fn get_record_fixed(fields: &[FieldType], b: &[u8]) -> Result<Vec<Value>, Undecoded> {
-    let offsets = offsets(fields).expect("a fixed record");
-    fields
-        .iter()
-        .zip(offsets)
-        .map(|(t, at)| {
-            let size = fixed_of(t).unwrap().size;
-            get_fixed(t, b.get(at..at + size).ok_or(Undecoded::Cut)?)
-        })
-        .collect()
+    let mut vs = Vec::with_capacity(fields.len());
+    for (t, at) in fields.iter().zip(place(shapes(fields))) {
+        vs.push(get_fixed(t, b.get(at).ok_or(Undecoded::Cut)?)?);
+    }
+    Ok(vs)
 }
 
 fn put_tag(width: usize, id: u32, out: &mut [u8]) {
@@ -581,7 +569,11 @@ fn get_packed(t: &FieldType, r: &mut Reader) -> Result<Value, Undecoded> {
 }
 
 fn get_payload(fields: &[FieldType], r: &mut Reader) -> Result<Vec<Value>, Undecoded> {
-    fields.iter().map(|t| get_packed(t, r)).collect()
+    let mut vs = Vec::with_capacity(fields.len());
+    for t in fields {
+        vs.push(get_packed(t, r)?);
+    }
+    Ok(vs)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -657,21 +649,17 @@ impl Layout {
             }
             vars += 1;
         }
-        let Packed {
-            align,
-            offsets,
-            end,
-        } = pack(&shapes);
+        let at: Vec<Range<usize>> = place(shapes.iter().copied()).collect();
         let places = placed
             .into_iter()
             .map(|p| match p {
                 (Some(s), None) => Place::Fixed {
-                    at: offsets[s],
-                    size: shapes[s].size,
+                    at: at[s].start,
+                    size: at[s].len(),
                 },
                 (Some(s), Some(var)) => Place::Split {
-                    at: offsets[s],
-                    tag: shapes[s].size,
+                    at: at[s].start,
+                    tag: at[s].len(),
                     var,
                 },
                 (None, Some(var)) => Place::Var { var },
@@ -681,8 +669,8 @@ impl Layout {
         Layout {
             fields,
             places,
-            fixed_len: end,
-            align,
+            fixed_len: shapes.iter().map(|s| s.size).sum(),
+            align: shapes.iter().map(|s| s.align).max().unwrap_or(1),
             vars,
         }
     }
@@ -716,9 +704,8 @@ impl Layout {
             FieldType::Scalar(Scalar::I64),
             FieldType::Scalar(Scalar::I64),
         ];
-        let offsets = offsets(fields)?;
         match self.places[field] {
-            Place::Fixed { at, size: 16 } if *fields == i64s && offsets == [0, 8] => Some(at),
+            Place::Fixed { at, size: 16 } if *fields == i64s => Some(at),
             Place::Fixed { .. } | Place::Split { .. } | Place::Var { .. } => None,
         }
     }
@@ -806,7 +793,7 @@ impl Layout {
             reason = "goes if the testing feature stops exposing it"
         )
     )]
-    pub fn body_len(&self, vars: &[Stored]) -> usize {
+    pub fn body_len(&self, vars: &[Stored<impl AsRef<[u8]>>]) -> usize {
         if self.vars == 0 {
             return self.fixed_len;
         }
@@ -838,7 +825,7 @@ impl Layout {
             reason = "goes if the testing feature stops exposing it"
         )
     )]
-    pub fn assemble(&self, fixed: &[u8], vars: &[Stored]) -> Vec<u8> {
+    pub fn assemble(&self, fixed: &[u8], vars: &[Stored<impl AsRef<[u8]>>]) -> Vec<u8> {
         assert_eq!(self.vars, vars.len(), "body has the wrong number of fields");
         let mut out = fixed.to_vec();
         if self.vars == 0 {
@@ -847,7 +834,7 @@ impl Layout {
         out.resize(self.vars_at(), 0);
         for (j, v) in vars.iter().enumerate() {
             match v {
-                Stored::Inline(b) => out.extend_from_slice(b),
+                Stored::Inline(b) => out.extend_from_slice(b.as_ref()),
                 Stored::Out(p) => {
                     out.extend_from_slice(&p.encode());
                     out[self.bitmap_at() + j / 8] |= 1 << (j % 8);
@@ -868,7 +855,7 @@ impl Layout {
             reason = "goes if the testing feature stops exposing it"
         )
     )]
-    pub fn split<'b>(&self, body: &'b [u8]) -> Result<(&'b [u8], Vec<Stored>), Undecoded> {
+    pub fn split<'b>(&self, body: &'b [u8]) -> Result<Split<'b>, Undecoded> {
         if body.len() < self.least_body_len() {
             return Err(Undecoded::Cut);
         }
@@ -882,7 +869,7 @@ impl Layout {
             vars.push(if body[self.bitmap_at() + j / 8] >> (j % 8) & 1 == 1 {
                 Stored::Out(Pointer::decode(bytes)?)
             } else {
-                Stored::Inline(bytes.to_vec())
+                Stored::Inline(bytes)
             });
             start = end;
         }
@@ -900,11 +887,10 @@ impl Layout {
             reason = "goes if the testing feature stops exposing it"
         )
     )]
-    pub fn decode(&self, fixed: &[u8], vars: &[Vec<u8>]) -> Result<Vec<Value>, Failed> {
-        let vars: Vec<Option<&[u8]>> = vars.iter().map(|v| Some(v.as_slice())).collect();
+    pub fn decode(&self, fixed: &[u8], vars: &[impl AsRef<[u8]>]) -> Result<Vec<Value>, Failed> {
         let mut row = Vec::with_capacity(self.fields.len());
         for (t, &place) in self.fields.iter().zip(&self.places) {
-            row.extend(self.field(t, place, fixed, &vars)?);
+            row.extend(self.field(t, place, fixed, |j| Some(vars[j].as_ref()))?);
         }
         Ok(row)
     }
@@ -918,28 +904,25 @@ impl Layout {
             reason = "goes if the testing feature stops exposing it"
         )
     )]
-    pub fn check(&self, fixed: &[u8], stored: &[Stored]) -> Result<(), Undecoded> {
-        let vars: Vec<Option<&[u8]>> = stored
-            .iter()
-            .map(|s| match s {
-                Stored::Inline(b) => Some(b.as_slice()),
-                Stored::Out(_) => None,
-            })
-            .collect();
+    pub fn check(&self, fixed: &[u8], stored: &[Stored<&[u8]>]) -> Result<(), Undecoded> {
+        let inline = |j: usize| match stored[j] {
+            Stored::Inline(b) => Some(b),
+            Stored::Out(_) => None,
+        };
         for (t, &place) in self.fields.iter().zip(&self.places) {
-            self.field(t, place, fixed, &vars).map_err(Failed::cause)?;
+            self.field(t, place, fixed, inline).map_err(Failed::cause)?;
         }
         Ok(())
     }
 
     /// Returns the value of field `t` at `place`, `None` when the variable-width field it needs
     /// is not given in `vars`.
-    fn field(
+    fn field<'v>(
         &self,
         t: &FieldType,
         place: Place,
         fixed: &[u8],
-        vars: &[Option<&[u8]>],
+        vars: impl Fn(usize) -> Option<&'v [u8]>,
     ) -> Result<Option<Value>, Failed> {
         match place {
             Place::Fixed { at, size } => fixed
@@ -957,7 +940,7 @@ impl Layout {
                     .ok_or(Undecoded::Cut)
                     .and_then(|b| ctor_of(cs, b))
                     .map_err(Failed::Fixed)?;
-                let Some(bytes) = vars[var] else {
+                let Some(bytes) = vars(var) else {
                     return Ok(None);
                 };
                 let mut r = Reader::new(bytes);
@@ -971,7 +954,7 @@ impl Layout {
                 Ok(Some(Value::Sum { ctor, fields }))
             }
             Place::Var { var } => {
-                let Some(bytes) = vars[var] else {
+                let Some(bytes) = vars(var) else {
                     return Ok(None);
                 };
                 let mut r = Reader::new(bytes);

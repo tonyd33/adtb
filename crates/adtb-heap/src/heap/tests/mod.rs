@@ -219,10 +219,10 @@ fn fixed_fields_are_placed_by_decreasing_alignment() {
     assert_eq!((-2i64).to_le_bytes(), fixed[16..24]);
     assert_eq!([2, 1], fixed[24..26]);
     assert_eq!(2, fixed[26]);
-    let body = layout.assemble(&fixed, &[]);
+    let body = layout.assemble(&fixed, &inline(&vars));
     let (f, v) = layout.split(&body).unwrap();
     assert!(v.is_empty());
-    assert_eq!(row, layout.decode(f, &[]).unwrap());
+    assert_eq!(row, layout.decode(f, &vars).unwrap());
 }
 
 fn status_type() -> FieldType {
@@ -336,9 +336,10 @@ fn a_sum_with_a_variable_payload_keeps_its_tag_fixed() {
     payload.extend_from_slice("héllo".as_bytes());
     payload.extend_from_slice(&7i32.to_le_bytes());
     assert_eq!(vec![payload], vars);
-    let body = layout.assemble(&fixed, &inline(vars.clone()));
+    let held = inline(&vars);
+    let body = layout.assemble(&fixed, &held);
     let (f, stored) = layout.split(&body).unwrap();
-    assert_eq!(inline(vars.clone()), stored);
+    assert_eq!(held, stored);
     assert_eq!(row, layout.decode(f, &vars).unwrap());
 }
 
@@ -444,8 +445,8 @@ fn every_value(n: i64) -> Vec<Value> {
     ]
 }
 
-fn inline(vars: Vec<Vec<u8>>) -> Vec<Stored> {
-    vars.into_iter().map(Stored::Inline).collect()
+fn inline(vars: &[Vec<u8>]) -> Vec<Stored<&[u8]>> {
+    vars.iter().map(|v| Stored::Inline(&v[..])).collect()
 }
 
 #[test]
@@ -454,10 +455,11 @@ fn every_field_type_round_trips() {
     for n in 0..20 {
         let row = every_value(n);
         let (fixed, vars) = layout.encode(&row).unwrap();
-        let body = layout.assemble(&fixed, &inline(vars.clone()));
-        assert_eq!(layout.body_len(&inline(vars.clone())), body.len());
+        let held = inline(&vars);
+        let body = layout.assemble(&fixed, &held);
+        assert_eq!(layout.body_len(&held), body.len());
         let (f, stored) = layout.split(&body).unwrap();
-        assert_eq!(inline(vars.clone()), stored);
+        assert_eq!(held, stored);
         assert_eq!(row, layout.decode(f, &vars).unwrap(), "row {n}");
     }
 }
@@ -535,9 +537,9 @@ fn out_of_line_fields_are_marked_and_keep_their_neighbours() {
         first: Tid::new(77, 3).unwrap(),
     };
     let stored = vec![
-        Stored::Inline(vars[0].clone()),
+        Stored::Inline(&vars[0][..]),
         Stored::Out(p),
-        Stored::Inline(vars[2].clone()),
+        Stored::Inline(&vars[2]),
     ];
     let body = layout.assemble(&fixed, &stored);
     assert_eq!(8 + 6 + 1 + 1 + 16 + 1, body.len());

@@ -43,7 +43,7 @@
 "crates/adtb-heap/src/heap/page.rs" = 1
 "crates/adtb-heap/src/heap/prune.rs" = 3
 "crates/adtb-heap/src/heap/rooted.rs" = 2
-"crates/adtb-heap/src/heap/row.rs" = 13
+"crates/adtb-heap/src/heap/row.rs" = 10
 "crates/adtb-heap/src/heap/slotted.rs" = 2
 "crates/adtb-heap/src/heap/stage.rs" = 3
 "crates/adtb-heap/src/heap/version.rs" = 1

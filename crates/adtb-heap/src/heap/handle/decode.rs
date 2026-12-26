@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::*;
 use crate::heap::row::Failed;
 use crate::steps::{Judging, Step};
@@ -129,15 +131,15 @@ impl Heap {
         let mut vars = Vec::with_capacity(stored.len());
         let mut pointers = Vec::new();
         for s in &stored {
-            match s {
-                Stored::Inline(b) => vars.push(b.clone()),
+            match *s {
+                Stored::Inline(b) => vars.push(Cow::Borrowed(b)),
                 Stored::Out(p) => {
-                    pointers.push(*p);
-                    let Ok(value) = self.large.read(pager, *p)? else {
+                    pointers.push(p);
+                    let Ok(value) = self.large.read(pager, p)? else {
                         let version = version.to_vec();
                         return Ok(Err(Bad::Pointer { version }));
                     };
-                    vars.push(value);
+                    vars.push(Cow::Owned(value));
                 }
             }
         }
