@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 
 use adtb_lang::ids::{CatIndexId, Rule, Stored};
 use adtb_lang::norm::NormalProgram;
@@ -6,7 +7,7 @@ use adtb_lang::schema::{Committed, FieldRef, Generator, OnDelete, ReferenceIndex
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
-use crate::catalog::{IndexKeys, IndexSpec};
+use crate::catalog::{IndexKeys, IndexSpec, engine_declarations};
 use crate::exec::ctors;
 use crate::exec::{Conv, Routes, Val, conv};
 use crate::plan::{Catalog, HeapId, IndexDesc, IndexId};
@@ -55,7 +56,7 @@ impl RefField {
 pub(super) struct Ctor {
     pub name: String,
     pub heap: HeapId,
-    pub convs: Vec<Conv>,
+    pub convs: Arc<[Conv]>,
     pub refs: Vec<RefField>,
     /// The position of each key field, in name order.
     pub key_at: Vec<usize>,
@@ -153,6 +154,23 @@ fn refs(schema: &Committed, rel: RelId, c: u32, indexes: &[IndexDesc]) -> Vec<Re
         .collect()
 }
 
+/// How the fields of a stored row of each constructor relation convert.
+type Convs = BTreeMap<(RelId, u32), Arc<[Conv]>>;
+
+/// The conversions of the engine's own relations, which every schema holds alike.
+static ENGINE: LazyLock<Convs> = LazyLock::new(|| {
+    let schema = engine_declarations();
+    let mut out = Convs::new();
+    for (rel, _) in schema.ids().relation_ids() {
+        let cs = ctors(schema, &schema.relation(rel).elem).expect("a relation's element is a sum");
+        for (c, fields) in (0..).zip(cs) {
+            let convs = fields.iter().map(|(_, t)| conv(schema, t)).collect();
+            out.insert((rel, c), convs);
+        }
+    }
+    out
+});
+
 fn qualified(schema: &Schema, rel: RelId) -> String {
     let r = schema.relation(rel);
     format!("{}::{}", schema.module(r.module).name, r.name)
@@ -181,7 +199,10 @@ pub(super) fn rels(
                 Ctor {
                     name: def.ctors()[c as usize].name.clone(),
                     heap: desc.heaps[&c],
-                    convs: fields.iter().map(|(_, t)| conv(schema, t)).collect(),
+                    convs: match ENGINE.get(&(*rel, c)) {
+                        Some(convs) if schema.is_engine(*rel) => convs.clone(),
+                        _ => fields.iter().map(|(_, t)| conv(schema, t)).collect(),
+                    },
                     refs: refs(schema, *rel, c, &desc.indexes),
                     key_at: key
                         .iter()

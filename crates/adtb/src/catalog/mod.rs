@@ -319,7 +319,7 @@ pub(crate) fn engine_schema() -> Committed {
 ///
 /// Preconditions:
 /// - No `adtb_lang::limit::Limit` a `testing` build holds changes while the process lives.
-fn engine_declarations() -> &'static Committed {
+pub(crate) fn engine_declarations() -> &'static Committed {
     static SCHEMA: LazyLock<Committed> =
         LazyLock::new(|| schema::build(&[]).expect("the engine's declarations build"));
     &SCHEMA
@@ -1197,9 +1197,9 @@ impl Catalog {
         let heaps = self
             .heaps
             .iter()
-            .map(|(&(r, c), heap)| {
+            .map(|(&(r, _), heap)| {
                 let stored = StoredHeap {
-                    row: row_type(schema, r, c),
+                    row: heap.row_type(),
                     heap: heap.clone(),
                     sum: sum_of(&self.heaps, r),
                 };
