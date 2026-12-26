@@ -21,7 +21,7 @@ scribble index app::notes index (tag)
 command rowsort
   verify links
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.650793Z, where: "constraint 1029: an entry of app::notes index (tag) names no version" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.525742Z, where: "constraint 1029: an entry of app::notes index (tag) names no version" }
 
 probe marks
 ----

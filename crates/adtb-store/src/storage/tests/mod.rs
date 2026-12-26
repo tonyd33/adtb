@@ -997,13 +997,17 @@ fn tailed(len: usize, batches: u64, planted: Planted, at: u64) -> Vec<u8> {
 /// Returns what a scan in `mode` of a log of `batches` one-block batches followed by blank blocks
 /// up to `planted` at block `at` finds, from the log format: a torn block is damage only to
 /// verify, a stale or foreign block is reported to both, a foreign one stops recovery, and a
-/// misplaced one stops recovery at a gap at the end of the log and is damage to verify.
+/// misplaced one stops recovery at a gap at the end of the log and is damage to verify. A scan
+/// before an LSN past the log's end finds what verify does, and one before its end nothing.
 fn tail_expected(mode: Mode, batches: u64, planted: Planted, at: u64) -> Scanned {
     let block = TAIL_BLOCK as u64;
     let lsn = Lsn::from_raw(at * block);
     let finding = match (planted, mode) {
+        (_, Mode::Before(end)) if end.get() <= batches * block => None,
         (Planted::Torn, Mode::Recovery) => None,
-        (Planted::Torn | Planted::Misplaced, Mode::Verify) => Some(found(lsn, LogProblem::Damaged)),
+        (Planted::Torn | Planted::Misplaced, Mode::Verify | Mode::Before(_)) => {
+            Some(found(lsn, LogProblem::Damaged))
+        }
         (Planted::Stale, _) => Some(found(lsn, LogProblem::Stale)),
         (Planted::Foreign, _) => Some(found(lsn, LogProblem::Foreign)),
         (Planted::Misplaced, Mode::Recovery) => {
@@ -1050,7 +1054,8 @@ const PLANTED: [Planted; 4] = [
 
 /// Space: each kind of block a scan reports, after a blank run of every length from one block to
 /// past a chunk's end, at a chunk's first, middle and last block and at the segment's last, read
-/// from memory and from segment files, scanned for recovery and verify; and the tail clear of
+/// from memory and from segment files, scanned for recovery and verify, and from memory before
+/// the log's end and before the LSN past it; and the tail clear of
 /// each file whose log recovery accepts, which leaves the log's batches and zeros every byte
 /// after them.
 #[test]
@@ -1084,7 +1089,9 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
         let seg = tailed(segment as usize, batches, planted, at);
         let mut img =
             LogImage::in_memory(TAIL_BLOCK, segment, 4096, BTreeMap::from([(0, Some(seg))]));
-        for mode in [Mode::Recovery, Mode::Verify] {
+        let end = Lsn::from_raw(batches * block);
+        let bounded = [Mode::Before(end), Mode::Before(end.plus(1))];
+        for mode in [Mode::Recovery, Mode::Verify].into_iter().chain(bounded) {
             got.push((planted, at, batches, mode, tail_scanned(&mut img, mode)));
             want.push((
                 planted,
@@ -1160,7 +1167,7 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
         cases.len(),
         PLANTED.len() * (chunk - 1 + 3 * (chunk + 2)) as usize
     );
-    assert_eq!(4 * cases.len(), got.len());
+    assert_eq!(6 * cases.len(), got.len());
     assert_eq!(want, got);
     assert_eq!([cases.len() / 2; 2], [cleared, refused]);
     assert_eq!(

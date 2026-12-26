@@ -307,7 +307,7 @@ fn retained<S: LogSource>(
     };
     let block = img.block();
     let mut undecoded = None;
-    let s = scan(img, first, Mode::Verify, |batch, after_gap| {
+    let s = scan(img, first, Mode::Before(end), |batch, after_gap| {
         reading.visit(batch, after_gap, block);
         if batch.start() >= end || undecoded.is_some() {
             return;

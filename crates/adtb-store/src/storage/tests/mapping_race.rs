@@ -17,7 +17,7 @@ use crate::storage::{Holder, Phase};
 use crate::test_world as harness;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::damage::Files;
-use adtb_testkit::seeds::{assert_reached, share, sweep_until};
+use adtb_testkit::seeds::{assert_reached, draw_until, share, sweep};
 
 use harness::finished;
 
@@ -245,7 +245,8 @@ fn a_change_racing_the_mapper_leaves_no_mark_set_after_it() {
     for racer in RACERS {
         let (mut marked, mut unmarked) = (0, 0);
         let floor = share(SEEDS, 4);
-        sweep_until(SEEDS, &mut |seed| {
+        let more = SEEDS.end..4 * SEEDS.end;
+        draw_until(sweep(SEEDS), more, &mut |seed| {
             let r = race(seed, &files, pages, racer);
             if let Racer::Swap = racer {
                 assert_eq!(BTreeSet::new(), r.marks, "seed {seed}: {r:?}");

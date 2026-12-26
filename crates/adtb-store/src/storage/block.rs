@@ -432,6 +432,8 @@ pub(super) enum Mode {
     Recovery,
     /// Report a gap and continue at the next batch found after it.
     Verify,
+    /// As [`Mode::Verify`], reading nothing past the first batch not accepted at or past an LSN.
+    Before(Lsn),
 }
 
 #[derive(Debug)]
@@ -740,6 +742,9 @@ pub(super) fn scan<S: LogSource>(
             out.end = pos;
             out.last_seq = prev;
         }
+        if matches!(mode, Mode::Before(end) if pos >= end) {
+            break;
+        }
         let mut resume = None;
         let mut blank_to = pos;
         let mut unread = false;
@@ -807,7 +812,7 @@ pub(super) fn scan<S: LogSource>(
                                     problem: LogProblem::Gap,
                                 });
                             }
-                            if mode == Mode::Verify && h.index == 0 && at > pos {
+                            if mode != Mode::Recovery && h.index == 0 && at > pos {
                                 resume = Some(at);
                                 break;
                             }
@@ -845,7 +850,7 @@ pub(super) fn scan<S: LogSource>(
             // At one LSN, name a foreign block before the gap it opens.
             .min_by_key(|f| (f.lsn, f.problem != LogProblem::Foreign))
             .copied(),
-        Mode::Verify => None,
+        Mode::Verify | Mode::Before(_) => None,
     };
     out
 }
@@ -885,7 +890,7 @@ pub(super) fn resolutions_from<S: LogSource>(
     let block = img.block;
     let mut out = Resolutions::default();
     let mut broken = None;
-    let s = scan(img, from, Mode::Verify, |batch, _| {
+    let s = scan(img, from, Mode::Before(end), |batch, _| {
         for record in batch.records(block) {
             let Ok((_, record)) = record else {
                 broken = broken.or(Some(batch.start));
