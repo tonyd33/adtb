@@ -90,6 +90,6 @@ impl Catalog {
             .expect("a row of catalog::migrations has a hash");
         let mut restamped = row;
         restamped[at] = Value::Bytes(hash.to_vec());
-        self.insert_all(m, &self.admitted(m.pager, r, c, [restamped])?)
+        self.insert(m, r, c, &restamped)
     }
 }

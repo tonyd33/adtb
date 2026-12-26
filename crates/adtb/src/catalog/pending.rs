@@ -198,7 +198,7 @@ pub(super) fn rewrite<R: Runtime>(
         .collect();
     roots.delete(m, &gone)?;
     let added = after.into_iter().filter(|r| !before.contains(r));
-    roots.insert(m.pager, m.txns, m.x, &roots.admit(added)?)
+    roots.insert(m.pager, m.txns, m.x, roots.admit(added)?)
 }
 
 impl Readers {

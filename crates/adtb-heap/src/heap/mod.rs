@@ -30,7 +30,7 @@ pub use dir::planted::create_directories_with_fanout;
 pub use handle::Laid;
 #[cfg(test)]
 pub use handle::Pruned;
-pub use handle::{Headed, Heap, HeapNo, Link, Oversize, RowLimits, Slots, Version};
+pub use handle::{EncodedRow, Headed, Heap, HeapNo, Link, Oversize, RowLimits, Slots, Version};
 pub use large::{LargeStore, OvercountedHead};
 pub use named::{OrphanEntry, refuse_named, vacant};
 #[cfg(any(test, feature = "testing"))]

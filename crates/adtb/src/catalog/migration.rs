@@ -739,7 +739,7 @@ impl Catalog {
         }
         self.roots.delete(m, &gone)?;
         let named = self.roots.admit(named)?;
-        self.roots.insert_all(m, &named)?;
+        self.roots.insert_all(m, named)?;
         next.insert_all(m, b.data)?;
         if let Some(hash) = self.write_rows(m, &next, b)? {
             next.hash = self.hash.after(hash);
@@ -812,13 +812,13 @@ impl Catalog {
             let fresh = rows.iter().copied().filter(|&row| !had.contains(row));
             let mut parts = Vec::new();
             for (c, rows) in by_ctor(fresh) {
-                parts.push(next.admitted(pager, r, c, rows.into_iter().cloned())?);
+                parts.push(next.admitted(pager, r, c, rows)?);
             }
             if b.rewritten.contains(&rid) && !b.data.rows().contains_key(&rid) {
-                next.insert_filling(m, r, &parts)?;
+                next.insert_filling(m, r, parts)?;
             } else {
-                for part in &parts {
-                    next.insert_all(m, part)?;
+                for part in parts {
+                    next.insert_entering(m, part)?;
                 }
             }
             if before.is_empty() {
@@ -845,7 +845,7 @@ impl Catalog {
             micros(pager.wall()),
         ) {
             for (c, rows) in by_ctor(&rows) {
-                next.insert_all(m, &next.admitted(pager, r, c, rows.into_iter().cloned())?)?;
+                next.insert_entering(m, next.admitted(pager, r, c, rows)?)?;
             }
         }
         Ok(Some(hash))
@@ -868,10 +868,8 @@ impl Catalog {
 }
 
 /// Returns `rows` by constructor, each constructor's in order.
-fn by_ctor<'a>(
-    rows: impl IntoIterator<Item = &'a StoredRow>,
-) -> BTreeMap<u32, Vec<&'a Vec<Value>>> {
-    let mut out: BTreeMap<u32, Vec<&Vec<Value>>> = BTreeMap::new();
+fn by_ctor<'a>(rows: impl IntoIterator<Item = &'a StoredRow>) -> BTreeMap<u32, Vec<&'a [Value]>> {
+    let mut out: BTreeMap<u32, Vec<&[Value]>> = BTreeMap::new();
     for (c, row) in rows {
         out.entry(*c).or_default().push(row);
     }

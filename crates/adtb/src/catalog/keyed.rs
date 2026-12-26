@@ -116,7 +116,7 @@ pub(super) fn put<R: Runtime>(
         roots.delete_version(pager, v, w.x)?;
     }
     let fresh = (after.into_iter()).filter(|r| !held.iter().any(|(_, h)| h == r));
-    roots.insert(pager, txns, w.x, &roots.admit(fresh)?)?;
+    roots.insert(pager, txns, w.x, roots.admit(fresh)?)?;
     unrivalled(pager, &reader, roots, w.x, keys)
 }
 

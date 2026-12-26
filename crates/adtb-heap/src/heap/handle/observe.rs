@@ -116,7 +116,8 @@ impl Heap {
         xid: Xid,
         row: &[Value],
     ) -> Result<Tid, Error> {
-        self.put_version(pager, xid, row, None)?.kept(&Tested)
+        self.put_version(pager, xid, self.encoded(row)?, None)?
+            .kept(&Tested)
     }
 
     /// Move the row whose version is at `at` into heap `to` as [`Heap::retag_pruning`] does,

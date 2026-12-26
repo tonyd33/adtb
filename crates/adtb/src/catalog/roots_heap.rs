@@ -188,12 +188,13 @@ impl Roots {
         pager: &Pager<R>,
         txns: &Transactions<R>,
         x: Xid,
-        rows: &RootsAdmitted,
+        rows: RootsAdmitted,
     ) -> Result<(), Error> {
-        self.count(rows.rows().len());
-        for row in rows.rows() {
+        let rows = rows.rows();
+        self.count(rows.len());
+        for row in rows {
             let mut judge = txns.judge_now(pager, self.id());
-            let put = self.0.insert_pruning(pager, x, row, &mut judge);
+            let put = self.0.insert_encoded(pager, x, row, &mut judge);
             put.kept(&Abandoning(()))?;
         }
         Ok(())
@@ -203,10 +204,15 @@ impl Roots {
     pub(super) fn insert_all<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
-        rows: &RootsAdmitted,
+        rows: RootsAdmitted,
     ) -> Result<(), Error> {
-        self.count(rows.rows().len());
-        m.insert_all(&self.0, rows.rows().iter().map(Ok), |_, _| Ok(()))
+        let rows = rows.rows();
+        self.count(rows.len());
+        m.insert_all(
+            &self.0,
+            rows.into_iter().map(|row| Ok((row, ()))),
+            |(), _| Ok(()),
+        )
     }
 
     /// Delete, as `m.x`, one version the snapshot of `m.hold` sees of each of `rows`.

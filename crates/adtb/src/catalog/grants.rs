@@ -359,7 +359,7 @@ impl Catalog {
                     version: into.source.version(),
                     role,
                 });
-                (self.roots).insert(m.pager, m.txns, m.x, &self.roots.admit(marks)?)?;
+                (self.roots).insert(m.pager, m.txns, m.x, self.roots.admit(marks)?)?;
             }
         }
         let mut deleted = Vec::new();

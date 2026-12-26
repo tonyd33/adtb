@@ -67,7 +67,7 @@ use adtb_lang::types::{KeyForm, RelId, Ty};
 use crate::btree::{self, BTree, Index};
 use crate::exec::{self, IndexedRows, StoredHeap, StoredIndex};
 use crate::faults;
-use crate::heap::{self, FieldType, Heap, LargeStore};
+use crate::heap::{self, EncodedRow, FieldType, Heap, LargeStore};
 use crate::key::{CtorId, Dir, KeySchema, OrderKey, Tid, Value};
 use crate::mvcc::{self, Hold, Scope, Transactions, Xid};
 use crate::plan::{self, HeapId, IndexDesc, IndexId, RelationDesc};
@@ -1394,11 +1394,12 @@ struct Freed {
 
 impl<R: Runtime> Migrating<'_, R> {
     /// Insert the rows of `rows` into `heap` as `self.x`, in order, as
-    /// [`Heap::insert_all_pruning`] does, calling `placed` with each row and its TID.
-    fn insert_all<V: AsRef<[Value]>>(
+    /// [`Heap::insert_all_pruning`] does, calling `placed` with what `rows` gives beside each row
+    /// and its TID.
+    fn insert_all<V>(
         &self,
         heap: &Heap,
-        rows: impl IntoIterator<Item = Result<V, Error>>,
+        rows: impl IntoIterator<Item = Result<(EncodedRow, V), Error>>,
         placed: impl FnMut(V, Tid) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let mut judge = self.txns.judge_now(self.pager, heap.id().get());

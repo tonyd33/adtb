@@ -82,28 +82,32 @@ impl RowLimits {
     /// Refuse a row with a field whose whole value's stored length passes the value limit, or
     /// else a row whose smallest version passes the largest version a page holds.
     pub fn check(&self, row: &[Value]) -> Result<(), Oversize> {
-        oversize(
+        within(
             &self.layout,
             self.arrangement,
             self.page_size,
             self.value_limit,
             row,
         )
+        .map(drop)
     }
 }
 
-/// Refuse a row of `layout` with a field whose whole value's stored length passes `value_limit`,
-/// or else a row whose smallest version passes the largest version a page of `arrangement` holds.
-pub(super) fn oversize(
+/// Returns the parts of `row` as [`Layout::encode`] does. Refuse a row of `layout` with a field
+/// whose whole value's stored length passes `value_limit`, or else a row whose smallest version
+/// passes the largest version a page of `arrangement` holds.
+pub(super) fn within(
     layout: &Layout,
     arrangement: Arrangement,
     page_size: usize,
     value_limit: u64,
     row: &[Value],
-) -> Result<(), Oversize> {
-    let (_, vars) = layout.encode(row).map_err(Oversize::Unencodable)?;
-    let mut lengths = layout.field_lengths(&vars);
-    if let Some(len) = lengths.find(|&len| len as u64 > value_limit) {
+) -> Result<(Vec<u8>, Vec<Vec<u8>>), Oversize> {
+    let (fixed, vars) = layout.encode(row).map_err(Oversize::Unencodable)?;
+    let past = layout
+        .field_lengths(&vars)
+        .find(|&len| len as u64 > value_limit);
+    if let Some(len) = past {
         return Err(Oversize::Value {
             len,
             limit: value_limit as usize,
@@ -111,7 +115,8 @@ pub(super) fn oversize(
     }
     let lengths = vars.iter().map(Vec::len);
     smallest(layout, arrangement, page_size, lengths)
-        .map_err(|TooLong { len, limit }| Oversize::Row { len, limit })
+        .map_err(|TooLong { len, limit }| Oversize::Row { len, limit })?;
+    Ok((fixed, vars))
 }
 
 /// A version longer than its page holds.

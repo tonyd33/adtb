@@ -49,7 +49,7 @@ impl Heap {
             }
         };
         let keys_kept = indexed.iter().all(|&i| old_row[i] == row[i]);
-        let (body, held) = self.body(pager, xid, row, &pointers)?;
+        let (body, held) = self.body(pager, xid, self.encoded(row)?, &pointers)?;
         let version = version_bytes(Header::new(xid), &body);
         let o = Pid::of(at);
         let mut tries = 0;
@@ -172,7 +172,7 @@ impl Heap {
         } = succ;
         let at = target.tid;
         target.check(self.id(), self.raw(pager, at)?, |v| Header::read(v))?;
-        let (body, held) = to.body(pager, xid, row, &[])?;
+        let (body, held) = to.body(pager, xid, to.encoded(row)?, &[])?;
         let version = version_bytes(Header::new(xid), &body);
         let o = Pid::of(at);
         loop {

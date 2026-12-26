@@ -11,7 +11,7 @@ use adtb_lang::types::{RelId, Ty, TypeId};
 use crate::btree;
 use crate::catalog::Judged;
 use crate::delta::NamedDenial;
-use crate::heap::{self, Heap, Oversize, RowLimits};
+use crate::heap::{self, EncodedRow, Heap, Oversize, RowLimits};
 use crate::key::{KeySchema, Value};
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
@@ -37,13 +37,36 @@ impl Admitted {
     }
 }
 
+/// A row encoded for its heap, with its key in each index that holds an entry for it.
+#[derive(Debug)]
+pub(super) struct Keyed {
+    pub(super) row: EncodedRow,
+    pub(super) keys: Vec<(CatIndexId, Vec<Value>)>,
+}
+
+/// Rows of one constructor relation, each within the row and value limits of its heap and the key
+/// limit of every index over its constructor. Only this module builds one.
+#[derive(Debug)]
+pub(super) struct Entering {
+    relation: RelId,
+    ctor: u32,
+    rows: Vec<Keyed>,
+}
+
+impl Entering {
+    /// Returns the relation, the constructor's index and the rows.
+    pub(super) fn parts(self) -> (RelId, u32, Vec<Keyed>) {
+        (self.relation, self.ctor, self.rows)
+    }
+}
+
 /// Rows of the roots heap, each within its row and value limits. Only this module builds one.
 #[derive(Debug)]
-pub(super) struct RootsAdmitted(Vec<Vec<Value>>);
+pub(super) struct RootsAdmitted(Vec<EncodedRow>);
 
 impl RootsAdmitted {
-    pub(super) fn rows(&self) -> &[Vec<Value>] {
-        &self.0
+    pub(super) fn rows(self) -> Vec<EncodedRow> {
+        self.0
     }
 }
 
@@ -57,9 +80,8 @@ pub(super) fn admit_roots(
     let mut why = Vec::new();
     let mut out = Vec::new();
     for row in rows {
-        let encoded = row.encode();
-        match roots.oversize(&encoded) {
-            Ok(()) => out.push(encoded),
+        match roots.admit(&row.encode()) {
+            Ok(encoded) => out.push(encoded),
             Err(Oversize::Value { len, limit }) => why.push(format!(
                 "the roots row holding {} is stored in {len} bytes, over the value limit of {limit}",
                 row.what()
@@ -377,17 +399,19 @@ impl Catalog {
     /// Admit `rows` of constructor `c` of relation `r` to the row and value limits of its heap and
     /// the key limit of each index over `c`, as heaps and indexes on `pager` store them. Fail at
     /// the first row in order past one.
-    pub(super) fn admitted<R: Runtime>(
+    pub(super) fn admitted<'v, R: Runtime>(
         &self,
         pager: &Pager<R>,
         r: RelId,
         c: u32,
-        rows: impl IntoIterator<Item = Vec<Value>>,
-    ) -> Result<Admitted, Error> {
-        let rows: Vec<Vec<Value>> = rows.into_iter().collect();
+        rows: impl IntoIterator<Item = &'v [Value]>,
+    ) -> Result<Entering, Error> {
+        let heap = self.heap(r, c);
         let cid = ctor_id(self.schema(), r, c);
-        for row in &rows {
-            self.heap(r, c).check_row(row)?;
+        let mut admitted = Vec::new();
+        for row in rows {
+            let encoded = heap.admit(row).map_err(heap::Error::from)?;
+            let mut entries = Vec::new();
             for HeldIndex { spec, index, keys } in self.indexes.of(r) {
                 let Some(key) = row_key(keys, index.schema(), c, row)? else {
                     continue;
@@ -396,13 +420,18 @@ impl Catalog {
                     let why = too_long(self.schema(), spec, index.schema(), &key, e)?;
                     return Err(Error::Refused(vec![why]));
                 }
+                entries.push((spec.id, key));
             }
+            admitted.push(Keyed {
+                row: encoded,
+                keys: entries,
+            });
         }
-        let ctors = BTreeMap::from([(cid, rows)]);
-        Ok(Admitted(BTreeMap::from([(
-            rel_id(self.schema(), r),
-            ctors,
-        )])))
+        Ok(Entering {
+            relation: r,
+            ctor: c,
+            rows: admitted,
+        })
     }
 }
 

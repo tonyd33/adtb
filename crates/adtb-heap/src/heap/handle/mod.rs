@@ -25,15 +25,17 @@ use super::{chain, prune};
 
 mod decode;
 mod deleters;
+mod encoded;
 mod heap_no;
 mod limits;
 mod put;
 mod successor;
 
 use decode::Bad;
+pub use encoded::EncodedRow;
 pub use heap_no::HeapNo;
 pub use limits::{Oversize, RowLimits};
-use limits::{TooLong, arrangement_of, oversize, smallest};
+use limits::{TooLong, arrangement_of, smallest};
 use put::Ready;
 
 #[cfg(any(test, feature = "testing"))]
@@ -488,14 +490,16 @@ impl Heap {
     ///
     /// A variable-width field equal to a value one of `reuse` points at keeps that pointer. Others
     /// move out of line, largest first, while the version exceeds a quarter of a page.
+    ///
+    /// Fail with [`super::Unencodable::Heap`] when another heap encoded `row`.
     fn body<R: Runtime>(
         &self,
         pager: &Pager<R>,
         xid: Xid,
-        row: &[Value],
+        row: EncodedRow,
         reuse: &[Pointer],
     ) -> Result<(Vec<u8>, Vec<Pointer>), Error> {
-        let (fixed_part, vars) = self.layout.encode(row).map_err(Error::Unencodable)?;
+        let (fixed_part, vars) = row.parts(self).map_err(Error::Unencodable)?;
         let mut known: Vec<Option<Option<Vec<u8>>>> = vec![None; reuse.len()];
         let mut stored = Vec::with_capacity(vars.len());
         for bytes in vars {
@@ -538,23 +542,6 @@ impl Heap {
             })
             .collect();
         Ok((self.layout.assemble(&fixed_part, &stored), held))
-    }
-
-    /// Refuse with `TooLarge` a row past a limit, as [`RowLimits::check`] judges it in the
-    /// heap's row format, `len` the length past the limit.
-    pub fn check_row(&self, row: &[Value]) -> Result<(), Error> {
-        Ok(self.oversize(row)?)
-    }
-
-    /// Refuse a row past a limit, as [`RowLimits::check`] judges it in the heap's row format.
-    pub fn oversize(&self, row: &[Value]) -> Result<(), Oversize> {
-        oversize(
-            &self.layout,
-            self.arrangement,
-            self.page_size,
-            self.value_limit,
-            row,
-        )
     }
 
     fn check_lengths(&self, lengths: impl Iterator<Item = usize>) -> Result<(), Error> {
@@ -893,6 +880,19 @@ impl Heap {
         row: &[Value],
         judge: &mut Judge<'_>,
     ) -> Undoable<Tid> {
+        self.encoded(row)
+            .and_then(|row| self.put_version(pager, xid, row, Some(judge)))
+            .unwrap_or_else(Undoable::failed)
+    }
+
+    /// Insert `row` as [`Heap::insert_pruning`] does. Fail when another heap encoded it.
+    pub fn insert_encoded<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        xid: Xid,
+        row: EncodedRow,
+        judge: &mut Judge<'_>,
+    ) -> Undoable<Tid> {
         (self.put_version(pager, xid, row, Some(judge))).unwrap_or_else(Undoable::failed)
     }
 
@@ -924,7 +924,7 @@ impl Heap {
         let mut header = v.header;
         header.next = None;
         let writer = header.writers.copy_writer();
-        let (body, held) = self.body(pager, writer, &v.row, &[])?;
+        let (body, held) = self.body(pager, writer, self.encoded(&v.row)?, &[])?;
         let version = version_bytes(header, &body);
         let o = Pid::of(v.tid);
         loop {
@@ -982,7 +982,7 @@ impl Heap {
         &self,
         pager: &Pager<R>,
         xid: Xid,
-        row: &[Value],
+        row: EncodedRow,
         judge: Option<&mut Judge<'_>>,
     ) -> Result<Undoable<Tid>, Error> {
         let (body, held) = self.body(pager, xid, row, &[])?;

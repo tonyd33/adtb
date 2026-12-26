@@ -1412,7 +1412,7 @@ fn insert(w: &Wide, fail: Option<(Site, usize)>, what: &str) -> (Vec<Run>, bool)
 }
 
 fn insert_all(w: &Wide, fail: Option<(Site, usize)>, _: &str) -> (Vec<Run>, bool) {
-    let rows = (WIDE_ROWS..WIDE_ROWS + 3).map(|k| Ok::<_, heap::Error>(wide_row(k)));
+    let rows = (WIDE_ROWS..WIDE_ROWS + 3).map(|k| Ok((w.heap.encoded(&wide_row(k))?, ())));
     let mut placed = 0;
     w.make_room(w.last());
     arm(fail);
@@ -1423,9 +1423,9 @@ fn insert_all(w: &Wide, fail: Option<(Site, usize)>, _: &str) -> (Vec<Run>, bool
             w.writer.xid(),
             rows,
             &mut w.removed(),
-            |_, _| {
+            |(), _| {
                 placed += 1;
-                Ok(())
+                Ok::<_, heap::Error>(())
             },
             &Tested,
         )

@@ -202,13 +202,15 @@ fn sum_fixed(ctors: &[CtorType]) -> Option<(Fixed, usize)> {
     ))
 }
 
-/// A row a layout cannot encode.
+/// A row a layout cannot encode, or whose encoding a heap cannot take.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unencodable {
     /// The row has `found` fields where the layout has `expected`.
     Arity { expected: usize, found: usize },
     /// A value, printed, is not of its field's type, printed, or lies out of its domain.
     Value { value: String, field: String },
+    /// Heap `by` encoded the row and heap `to` is given it.
+    Heap { by: u32, to: u32 },
 }
 
 impl std::fmt::Display for Unencodable {
@@ -216,6 +218,9 @@ impl std::fmt::Display for Unencodable {
         match self {
             Unencodable::Arity { expected, found } => {
                 write!(f, "a row of {found} fields where its layout has {expected}")
+            }
+            Unencodable::Heap { by, to } => {
+                write!(f, "a row heap {by} encoded, given to heap {to}")
             }
             Unencodable::Value { value, field } => {
                 write!(f, "value {value} is not of field type {field}")

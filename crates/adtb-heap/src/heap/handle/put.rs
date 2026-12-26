@@ -1,6 +1,6 @@
 use std::ops::Deref;
 
-use crate::key::{Tid, Value};
+use crate::key::Tid;
 use crate::mvcc::{Writers, Xid};
 use crate::runtime::Runtime;
 use crate::storage::{Pager, Stamp};
@@ -10,7 +10,7 @@ use super::super::row::Pointer;
 use super::super::version::{Flags, HEADER_LEN, Header};
 use super::super::write::{Failed, HeapWrite, Rank, Took};
 use super::super::{Abandons, Error, Refused};
-use super::{Heap, Judge, tid, version_bytes};
+use super::{EncodedRow, Heap, Judge, tid, version_bytes};
 
 /// A version ready to put, and the pointers of its out-of-line values.
 pub(super) struct Ready {
@@ -20,17 +20,17 @@ pub(super) struct Ready {
 
 impl Heap {
     /// Insert the rows of `rows` as `xid`, in order, each as [`Heap::insert_pruning`] inserts one,
-    /// writing the versions one page takes in turn in one update, and call `placed` with each row
-    /// and its TID once its page is written. Stop at the first error `rows` or `placed` gives,
-    /// taking nothing back, as `_writer` does.
+    /// writing the versions one page takes in turn in one update, and call `placed` with what
+    /// `rows` gives beside each row and its TID once its page is written. Stop at the first error
+    /// `rows` or `placed` gives, taking nothing back, as `_writer` does.
     ///
-    /// Postcondition: a row is taken from `rows` only once every row before it is encoded, and the
-    /// encoded versions waiting to be put are shorter than a page but for the last one encoded.
-    pub fn insert_all_pruning<R: Runtime, V: AsRef<[Value]>, E: From<Error>>(
+    /// Postcondition: a row is taken from `rows` only while the versions waiting to be put are
+    /// shorter than a page.
+    pub fn insert_all_pruning<R: Runtime, V, E: From<Error>>(
         &self,
         pager: &Pager<R>,
         xid: Xid,
-        rows: impl IntoIterator<Item = Result<V, E>>,
+        rows: impl IntoIterator<Item = Result<(EncodedRow, V), E>>,
         judge: &mut Judge<'_>,
         mut placed: impl FnMut(V, Tid) -> Result<(), E>,
         _writer: &impl Abandons,
@@ -42,12 +42,12 @@ impl Heap {
             let mut bytes: usize = ready.iter().map(|r| r.version.len()).sum();
             while bytes < self.page_size {
                 let Some(row) = rows.next() else { break };
-                let row = row?;
-                let (body, held) = self.body(pager, xid, row.as_ref(), &[])?;
+                let (row, beside) = row?;
+                let (body, held) = self.body(pager, xid, row, &[])?;
                 let version = version_bytes(Header::new(xid), &body);
                 bytes += version.len();
                 ready.push(Ready { version, held });
-                waiting.push(row);
+                waiting.push(beside);
             }
             let Some((first, rest)) = ready.split_first() else {
                 return Ok(());
@@ -55,8 +55,8 @@ impl Heap {
             let (tids, committed) = self.put_run(pager, first, rest, Some(&mut *judge))?;
             committed.map_err(|f| f.of_heap(self.id()))?;
             ready.drain(..tids.len());
-            for (row, t) in waiting.drain(..tids.len()).zip(tids) {
-                placed(row, t)?;
+            for (beside, t) in waiting.drain(..tids.len()).zip(tids) {
+                placed(beside, t)?;
             }
         }
     }
