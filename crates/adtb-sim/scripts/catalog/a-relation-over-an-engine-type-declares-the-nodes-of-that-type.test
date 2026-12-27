@@ -1,0 +1,13 @@
+# The type nodes a schema declares include those of each engine type the element type of one of
+# its relations names, directly or through another, so a schema with no type of its own holds a
+# relation over an engine type.
+schema
+  module app
+  relation ov : catalog::IndexCtor key (index, ctor)
+  relation ops : catalog::MigrationOp key (migration, ordinal)
+
+query rowsort
+  from r in catalog::relations where r.module == "app" select { r: r.name, s: r.sum.name }
+----
+{ r: "ops", s: "MigrationOp" }
+{ r: "ov", s: "IndexCtor" }

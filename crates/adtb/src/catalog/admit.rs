@@ -183,14 +183,19 @@ const EXPANSION: u64 = 16;
 
 /// Refuse each constructor relation of the schema's own modules whose row, its constructor with
 /// its fields, expands to more than [`EXPANSION`] times the type nodes the schema declares: those
-/// of the types of its own modules and of each type of the engine's modules they reach.
+/// of the types of its own modules and of each type of the engine's modules that they or the
+/// element types of its relations reach.
 ///
 /// Fail with [`Error::Refused`] naming each such relation, its row's nodes and the schema's.
 fn expansion(schema: &Schema) -> Result<(), Error> {
+    let rows = schema.ids().relation_ids().map(|(r, _)| r);
+    let rows = rows.filter(|r| !schema.is_engine(*r));
+    let mut tys: Vec<&Ty> = rows.map(|r| &schema.relation(r).elem).collect();
     let mut todo: Vec<TypeId> = (schema.types.iter())
         .filter(|d| !schema.module(d.module).engine)
         .map(|d| d.id())
         .collect();
+    named_types(&mut tys, &mut todo);
     let mut seen = BTreeSet::new();
     let (mut memo, mut declared) = (HashMap::new(), Some(0u64));
     while let Some(def) = todo.pop() {
@@ -215,12 +220,7 @@ fn expansion(schema: &Schema) -> Result<(), Error> {
         if let TypeDefKind::Newtype { base, .. } = &d.kind {
             tys.push(base);
         }
-        while let Some(t) = tys.pop() {
-            if let Ty::Data { def, .. } = t {
-                todo.push(*def);
-            }
-            tys.extend(t.children());
-        }
+        named_types(&mut tys, &mut todo);
     }
     let Some(limit) = declared.and_then(|d| d.checked_mul(EXPANSION)) else {
         let most = u64::MAX / EXPANSION;
@@ -248,6 +248,16 @@ fn expansion(schema: &Schema) -> Result<(), Error> {
         ));
     }
     why.is_empty().then_some(()).ok_or(Error::Refused(why))
+}
+
+/// Move each type `tys` name, at any depth, to `defs`, leaving `tys` empty.
+fn named_types(tys: &mut Vec<&Ty>, defs: &mut Vec<TypeId>) {
+    while let Some(t) = tys.pop() {
+        if let Ty::Data { def, .. } = t {
+            defs.push(*def);
+        }
+        tys.extend(t.children());
+    }
 }
 
 /// Refuse what [`expansion`] and [`nesting`] refuse, each with its reasons.

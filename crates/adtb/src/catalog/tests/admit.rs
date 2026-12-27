@@ -1,9 +1,12 @@
-use adtb_lang::schema::ValueDef;
+use adtb_lang::parse::Options;
+use adtb_lang::schema::{Committed, ValueDef, build};
+use adtb_lang::span::FileId;
 use adtb_lang::types::RelId;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::profile::every_case;
 
+use crate::catalog::admit::bounded;
 use crate::catalog::{Catalog, Error, Snapshot};
 use crate::key::Value;
 use crate::mvcc::{Scope, Transactions};
@@ -468,4 +471,39 @@ fn chains_cost_polynomial_work_and_name_each_row_past_the_expansion_bound() {
             "{chain:?}: {n} allocations past no links at {short} links, {twice} at twice as many"
         );
     }
+}
+
+/// Returns the schema of a module declaring one relation over `ty` keyed by `key` and nothing
+/// else, `None` when the checker refuses it.
+fn alone(ty: &str, key: &str) -> Option<Committed> {
+    let text = format!("module app\nrelation rs : {ty} key {key}\n");
+    let file = adtb_lang::parse::parse_schema(&text, Options::default()).ok();
+    let file = file.expect("the module parses");
+    build(&[(FileId::at(0), file)]).ok()
+}
+
+/// The fewest engine types the checker takes as the element type of a user's relation.
+const ELEMENTS: usize = 20;
+
+/// A schema whose one declaration is a relation over a type of the engine's is admitted, for
+/// every such type the checker takes at `Text`, as it declares the nodes of that type.
+#[test]
+fn a_relation_alone_over_any_engine_type_the_checker_takes_is_admitted() {
+    let engine = build(&[]).expect("the engine's declarations build");
+    let mut taken = 0;
+    for ty in &engine.types {
+        let fields = (ty.header().iter()).chain(ty.ctors().iter().flat_map(|c| &c.fields));
+        let module = &engine.module(ty.module).name;
+        let args = " Text".repeat(ty.params.len());
+        let name = match module.as_str() {
+            "prelude" => format!("{}{args}", ty.name),
+            module => format!("{module}::{}{args}", ty.name),
+        };
+        let found = (fields.into_iter()).find_map(|f| alone(&name, &f.name));
+        if let Some(schema) = found {
+            assert_eq!(Ok(()), bounded(&schema), "{name}");
+            taken += 1;
+        }
+    }
+    assert!(taken >= ELEMENTS, "{taken} types");
 }
