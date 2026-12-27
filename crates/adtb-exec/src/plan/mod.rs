@@ -35,6 +35,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use adtb_lang::kernel::{Agg, CaseArm, Terms, Tm, Var};
+use adtb_lang::limit::Spent;
 use adtb_lang::schema::{Committed, Schema, TypeDefKind};
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
@@ -458,6 +459,8 @@ pub enum Error {
     /// A read of the past typed at an earlier version reads this relation, which the database
     /// no longer stores with each constructor and key field that version gives it.
     Unstored { version: u64, rel: String },
+    /// Planning spent past the allowance of the text this thread compiles.
+    Spent(Spent),
 }
 
 impl Error {
@@ -490,6 +493,7 @@ impl std::fmt::Display for Error {
                 f,
                 "a read of the past of `{rel}` as version {version} declares it"
             ),
+            Error::Spent(spent) => spent.fmt(f),
         }
     }
 }

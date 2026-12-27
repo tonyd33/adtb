@@ -9,6 +9,7 @@ use adtb_lang::ast::{self, BundleName, ExprKind, KeyArgs, RecordExpr};
 use adtb_lang::check::{Command, Compiled, Explained};
 use adtb_lang::ids::engine_rel;
 use adtb_lang::kernel::{Build, IndexFieldAt, Terms, Tm, alpha_equal};
+use adtb_lang::limit;
 use adtb_lang::resolve::Visible;
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::textual::{Form, print};
@@ -955,13 +956,12 @@ impl<R: Runtime> Engine<R> {
             clock: self.clock(),
             caller: None,
         };
-        let ran = self.db.statements(
-            write::Leave::system(),
-            tx,
-            text,
-            &mut Local::default(),
-            Bounds::here(grant.clone()),
-        );
+        let local = &mut Local::default();
+        let bounds = Bounds::here(grant.clone());
+        // The rows are the engine's own: planning them charges no text.
+        let ran = limit::uncharged(|| {
+            (self.db).statements(write::Leave::system(), tx, text, local, bounds)
+        });
         ran.map(drop).map_err(|f| f.error)
     }
 }

@@ -1,9 +1,11 @@
 //! Contract: the spend of a new text bounds the work of compiling a chain of shared calls, nested
-//! reads under them included, through its plan, code and incremental checks. Each witness, at
+//! reads under them included, of fixpoints in fixpoints, of sums inferred in sums and of reads of
+//! one sum after another, through its plan, code and incremental checks. Each witness, at
 //! every length, is compiled within a stated multiple of its allowance in allocations, or refused
 //! naming the pass that ran out; each compiles at least once, then reaches its refusal.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use adtb_exec::exec;
 use adtb_lang::capability::RootKind;
@@ -24,6 +26,8 @@ relation raws : Raw key id generate sequence
   index (n)
 type Cnt = { n: I64 }
 relation cnts : Cnt key n
+type Step { id: I64, next: I64 } = Up | Down | Level
+relation steps : Step key id
 type Side = Low | High
 fn side (x: I64) -> Side = if x < 0 then Low else High
 ";
@@ -85,62 +89,112 @@ impl Chain {
     }
 }
 
-/// A text over a chain of `{n}` links, ad hoc or a constraint.
+/// A text over a chain of `{n}` links, ad hoc or a constraint, or an ad hoc text of `n` links.
 #[derive(Clone, Copy, Debug)]
 enum Witness {
     Adhoc(Chain, &'static str),
     Constraint(Chain, &'static str),
+    Links(fn(usize) -> String),
 }
 
+/// Returns fixpoints nested `links` deep, the rows of the first binder of each reaching its last
+/// a round for each of the others.
+fn nested_fixes(links: usize) -> String {
+    (0..links).fold("[1]".to_owned(), |inner, i| {
+        let binds = (0..6).map(|b| format!(", r{i}_{} = [] union r{i}_{b}", b + 1));
+        format!(
+            "(fix r{i}_0 = {inner}{} in r{i}_6)",
+            binds.collect::<String>()
+        )
+    })
+}
+
+/// Returns a text whose first sum, held twice by each of `links` sums in turn, gains a
+/// constructor that holds another such chain.
+fn grown_sum(links: usize) -> String {
+    let chain = |of: &str, first: &str| {
+        let next = |i: usize| {
+            let up = of.to_uppercase();
+            format!(
+                "  let {of}{} = {up}{i} {{ l: {of}{i}, r: {of}{i} }}\n",
+                i + 1
+            )
+        };
+        format!(
+            "  let {of}0 = {first}\n{}",
+            (0..links).map(next).collect::<String>()
+        )
+    };
+    format!(
+        "transact\n{}{}  let both = [a0, Big {{ held: b{links} }}]\n  return count(x for x in both)\n",
+        chain("a", "Zed"),
+        chain("b", "Yes")
+    )
+}
+
+/// Returns a query probing the key of a relation variable of a sum `links` times, each probe
+/// keyed by the row of the one before.
+fn probed_sums(links: usize) -> String {
+    let probe = |i: usize| format!(" from x{} in steps where x{}.id == x{i}.next", i + 1, i + 1);
+    let probes: String = (0..links).map(probe).collect();
+    format!("from x0 in steps where x0.id == 1{probes} select x{links}.id")
+}
+
+const CHECKING: &str = "the text spends past this build's limits checking it";
+const READING: &str = "the text spends past this build's limits judging what it reads";
+const PLANNING: &str = "the text spends past this build's limits planning it";
 const NORMALISING: &str = "the text spends past this build's limits normalising it";
 const DELTAS: &str =
     "the text spends past this build's limits building the incremental checks of its constraints";
 
-/// Each witness and its refusal.
-const WITNESSES: [(Witness, &str); 8] = [
+/// Each witness and its refusal, or each it may take first at one allowance or another.
+const WITNESSES: [(Witness, &[&str]); 11] = [
+    (Witness::Links(nested_fixes), &[CHECKING, READING]),
+    (Witness::Links(grown_sum), &[CHECKING]),
+    (Witness::Links(probed_sums), &[PLANNING]),
     (
         Witness::Adhoc(Chain::Sum, "from r in raws select d{n}(r.n)"),
-        NORMALISING,
+        &[NORMALISING, PLANNING],
     ),
     (
         Witness::Adhoc(Chain::Branch, "from r in raws, y in u{n}(r.n) select y"),
-        NORMALISING,
+        &[NORMALISING, PLANNING],
     ),
     (
         Witness::Adhoc(
             Chain::Branch,
             "from r in raws select count(y for y in u{n}(r.n))",
         ),
-        NORMALISING,
+        &[NORMALISING, PLANNING],
     ),
     (
         Witness::Adhoc(Chain::Union, "from r in raws, y in s{n}(r.n) select y"),
-        NORMALISING,
+        &[NORMALISING, PLANNING],
     ),
     (
         Witness::Adhoc(
             Chain::Map,
             "fix r = [1] union g{n}(r) in count(x for x in r)",
         ),
-        NORMALISING,
+        &[NORMALISING, PLANNING],
     ),
     (
         Witness::Constraint(Chain::Read, "from r in raws, k in h{n}(r.n) select r"),
-        DELTAS,
+        &[DELTAS, NORMALISING, PLANNING],
     ),
     (
         Witness::Constraint(
             Chain::Branch,
             "from r in raws, y in u{n}(r.n) where y < 0 select r",
         ),
-        DELTAS,
+        &[DELTAS, NORMALISING, PLANNING],
     ),
     (
         Witness::Constraint(
             Chain::Arms,
             "from r in raws, y in a{n}(r.n) where y < 0 select r",
         ),
-        DELTAS,
+        &[DELTAS, NORMALISING, PLANNING],
     ),
 ];
 
@@ -153,6 +207,12 @@ impl Witness {
                 let f = fixture::Fixture::new(&chain.decls(links));
                 let text = text.replace("{n}", &links.to_string());
                 spent(&text, || adhoc(&f, &text))
+            }
+            Witness::Links(text) => {
+                static F: LazyLock<fixture::Fixture> =
+                    LazyLock::new(|| fixture::Fixture::new(RAWS));
+                let (f, text) = (&*F, text(links));
+                spent(&text, || adhoc(f, &text))
             }
             Witness::Constraint(chain, text) => {
                 let text = format!(
@@ -199,7 +259,7 @@ fn adhoc(f: &fixture::Fixture, text: &str) -> Option<String> {
     };
     let reads = [permission::reads(f.schema(), &read)];
     permission::needs(f.schema(), normal.terms(), [*root], reads).expect("its writes are charged");
-    let planned = plan::plan(
+    let planned = match plan::plan(
         f.schema(),
         &f.normal,
         &f.catalog,
@@ -207,8 +267,13 @@ fn adhoc(f: &fixture::Fixture, text: &str) -> Option<String> {
         *root,
         RootKind::Adhoc,
         plan::Options::default(),
-    )
-    .expect("it plans");
+    ) {
+        Ok(planned) => planned,
+        Err(plan::Error::Spent(s)) => return Some(s.to_string()),
+        // A `transact` block is planned a statement at a time.
+        Err(plan::Error::NotAQuery(_)) => return None,
+        Err(e) => panic!("{text} has no plan: {e}"),
+    };
     exec::compile(f.schema(), &f.catalog, &planned).expect("it compiles");
     None
 }
@@ -238,7 +303,7 @@ fn constraint(text: &str) -> Option<String> {
 }
 
 /// The most allocations compiling a text makes per unit of its allowance, refused or not.
-const ALLOCATIONS_PER_SPEND: usize = 32;
+const ALLOCATIONS_PER_SPEND: usize = 16;
 
 /// The most links the search tries of a witness, by which it must have been refused.
 const MOST_LINKS: usize = 24;
@@ -246,7 +311,7 @@ const MOST_LINKS: usize = 24;
 #[test]
 fn every_chain_of_shared_calls_is_compiled_within_its_spend_or_refused_naming_the_pass() {
     let _base = (!every_case()).then(|| BASE_SPEND.hold(1 << 14));
-    for (witness, refusal) in WITNESSES {
+    for (witness, refusals) in WITNESSES {
         let mut refused = None;
         for links in 1..=MOST_LINKS {
             let (allowance, allocations, got) = witness.compile(links);
@@ -260,7 +325,11 @@ fn every_chain_of_shared_calls_is_compiled_within_its_spend_or_refused_naming_th
                 break;
             }
         }
-        assert_eq!(refused.as_deref(), Some(refusal), "{witness:?}");
+        let refused = refused.unwrap_or_else(|| panic!("{witness:?} is never refused"));
+        assert!(
+            refusals.iter().any(|r| *r == refused),
+            "{witness:?}: {refused}"
+        );
     }
 }
 

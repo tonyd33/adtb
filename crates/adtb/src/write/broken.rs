@@ -187,6 +187,7 @@ pub(super) fn detail_naming(e: &Error, name: impl Fn(Quarantine) -> String) -> S
         Error::Unread(unread) => unread.to_string(),
         Error::Corrupt(r) => r.to_string(),
         Error::Denied(detail) => detail.clone(),
+        Error::Spent(spent) => spent.to_string(),
         Error::SequenceExhausted => "the generated counter exhausted its integer range".to_owned(),
         Error::Internal(b) => b.to_string(),
         Error::Exec(e) => exec::detail(e),

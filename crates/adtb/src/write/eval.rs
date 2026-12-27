@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use adtb_file::Record;
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{CaseArm, Form, Kind, Terms, Tm, Valid, ValidTerms, Var};
+use adtb_lang::limit;
 use adtb_lang::schema::{Committed, Generator, Schema, Stage};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
@@ -535,8 +536,10 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 let x = match a {
                     Arena::Statement => self.statement_program(t)?,
                     Arena::Program(kind) => {
-                        let x =
-                            (self.db).program(self.schema, self.arena(a), t, kind, self.pasts)?;
+                        // The schema is admitted: its terms charge nothing to the statement's text.
+                        let x = limit::uncharged(|| {
+                            (self.db).program(self.schema, self.arena(a), t, kind, self.pasts)
+                        })?;
                         Arc::new(if self.metered() { x.metered() } else { x })
                     }
                 };
@@ -1304,6 +1307,7 @@ impl<R: Runtime> Database<R> {
         )
         .map_err(|e| match e.broken() {
             Ok(b) => Broken::StatementPlan(b).into(),
+            Err(crate::plan::Error::Spent(spent)) => Error::Spent(spent),
             Err(e) => Error::Exec(exec::Error::Unsupported(e.to_string())),
         })
     }

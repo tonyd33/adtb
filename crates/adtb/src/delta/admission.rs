@@ -61,6 +61,7 @@ pub(crate) fn refusals(
         let whole = match planned.map_err(plan::Error::broken) {
             Ok(whole) => whole,
             Err(Ok(b)) => return Err(AdmissionError::Broken(Broken::WholePlan(b))),
+            Err(Err(plan::Error::Spent(spent))) => return Err(AdmissionError::Spent(spent)),
             Err(Err(e)) => {
                 out.push(Refusal {
                     constraint: c.name.clone(),

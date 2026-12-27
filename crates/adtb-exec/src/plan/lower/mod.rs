@@ -6,6 +6,7 @@ use adtb_lang::analysis::Totality;
 use adtb_lang::ast::FnBody;
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{self, Agg, Form, Kind, PathStep, Terms, Tm, Valid, Var};
+use adtb_lang::limit::{self, Pass};
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{CtorSet, Fields, KeyCtors, RelId, Ty};
@@ -31,6 +32,8 @@ const HEAP_ROWS: f64 = 1000.0;
 const PROBE_ROWS: f64 = 100.0;
 /// The cost the fixed cost model assigns to one index probe, relative to reading one row.
 const PROBE_COST: f64 = 4.0;
+/// The nodes of the plan and of its program that one step makes beside the terms it adds.
+const PLAN_NODES: usize = 3;
 /// The rows the fixed cost model assumes an unnested set holds.
 const SET_ROWS: f64 = 10.0;
 
@@ -42,6 +45,9 @@ const SET_ROWS: f64 = 10.0;
 /// - `normal` holds the normal program of `schema`, and of each version a read of the past in
 ///   `root` was typed at.
 /// - `catalog` describes every relation variable `root` reads.
+///
+/// Fail with [`Error::Spent`] when the plan, which repeats what follows a read of a sum once for
+/// each constructor, takes more steps than the text this thread compiles is allowed.
 pub fn plan<'a>(
     schema: &Schema,
     normal: impl Into<Programs<'a>>,
@@ -72,6 +78,7 @@ pub fn plan<'a>(
 /// Errors, per root:
 /// - [`Error::Unbounded`] when some read has no such probe.
 /// - [`Error::Outside`] when the root holds a `fix`.
+/// - [`Error::Spent`] as [`plan`] fails with it.
 pub fn plan_bounded(
     schema: &Schema,
     normal: &NormalProgram,
@@ -137,6 +144,7 @@ fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Pla
         vars: HashMap::new(),
         outer: Vec::new(),
         lists: 0,
+        measured: terms.len(),
     };
     let mut planned: Vec<Result<(Eval, BTreeSet<Var>), Error>> = Vec::with_capacity(roots.len());
     for &root in roots {
@@ -216,6 +224,8 @@ struct Planner<'a> {
     outer: Vec<Outer>,
     /// The lists of conditions [`Planner::total_prefix`] has judged.
     lists: u32,
+    /// The terms of `t` charged so far.
+    measured: usize,
 }
 
 /// What a query planned inside a chain may add to the query that holds the chain.
@@ -232,9 +242,9 @@ struct Outer {
 #[derive(Clone, Debug, Default)]
 struct Scope {
     /// The variables bound inside the query.
-    local: BTreeSet<Var>,
+    local: Rc<BTreeSet<Var>>,
     /// Variables whose constructor is fixed.
-    known: BTreeMap<Var, u32>,
+    known: Rc<BTreeMap<Var, u32>>,
     /// The rows the fixed cost model assumes reach this point per evaluation of the query.
     rows: f64,
 }
@@ -249,15 +259,17 @@ impl Scope {
 
     fn bind(&self, v: Var) -> Scope {
         let mut s = self.clone();
-        s.local.insert(v);
-        s.known.remove(&v);
+        Rc::make_mut(&mut s.local).insert(v);
+        if s.known.contains_key(&v) {
+            Rc::make_mut(&mut s.known).remove(&v);
+        }
         s
     }
 
     fn bind_known(&self, v: Var, ctor: Option<u32>) -> Scope {
         let mut s = self.bind(v);
         if let Some(c) = ctor {
-            s.known.insert(v, c);
+            Rc::make_mut(&mut s.known).insert(v, c);
         }
         s
     }
@@ -719,7 +731,7 @@ impl Planner<'_> {
     }
 
     fn eval(&mut self, t: Tm) -> Result<Eval, Error> {
-        self.refuse(t)?;
+        self.step(t)?;
         if self.scalar(t) {
             return Ok(Eval::Expr(t));
         }
@@ -934,6 +946,17 @@ impl Planner<'_> {
                 | Form::For(..) => true,
                 Form::LetBang(..) | Form::Block(..) | Form::Whole => false,
             }
+    }
+
+    /// Charge a step at `t`, and refuse it as [`Self::refuse`] does. Every step that may plan a
+    /// term again under another constructor or arm passes here.
+    fn step(&mut self, t: Tm) -> Result<(), Error> {
+        let added = self.measured..self.t.len();
+        self.measured = added.end;
+        let made: usize = added.map(|at| 1 + self.t.ty(Tm(at as u32)).nodes()).sum();
+        let nodes = PLAN_NODES + made + self.t.ty(t).nodes();
+        limit::charge(Pass::Plan, nodes).map_err(Error::Spent)?;
+        self.refuse(t)
     }
 
     /// Refuse a term whose root form a plan does not compute.
@@ -1213,7 +1236,7 @@ impl Planner<'_> {
     }
 
     fn spine(&mut self, t: Tm, q: &mut QueryCx, sc: &Scope) -> Result<Spine, Error> {
-        self.refuse(t)?;
+        self.step(t)?;
         match self.kind(t).form() {
             Form::Union(a, b) => {
                 let mut parts = Vec::new();
@@ -1336,7 +1359,7 @@ impl Planner<'_> {
     }
 
     fn chain(&mut self, t: Tm, q: &mut QueryCx, sc: &Scope) -> Result<Chain, Error> {
-        self.refuse(t)?;
+        self.step(t)?;
         match self.kind(t).form() {
             Form::Empty => Ok(nothing()),
             Form::One(e) => {

@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f, engine_rel};
+use adtb_lang::limit;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 use adtb_sys::worker::OwnThread;
@@ -410,7 +411,8 @@ impl<R: Runtime> Engine<R> {
     /// rows in a transaction of its own only when a row is owed. Hold what each callable runs,
     /// as one step with the commit of its rows, as current at the place of the read or the
     /// commit in the order of replans. Plan again, up to the engine's retries, while the
-    /// transaction fails with a serialization failure. Write the rows under the grant
+    /// transaction fails with a serialization failure, charging nothing to a text whose command
+    /// replans. Write the rows under the grant
     /// `charge` names, waiting for it and for another writer as `stop` says.
     ///
     /// Postconditions: when no row is owed, no transaction began, so no id was taken and nothing
@@ -428,7 +430,7 @@ impl<R: Runtime> Engine<R> {
         let retries = self.settings.lock(&self.rt).retries;
         let mut attempt = 0;
         loop {
-            match self.replanned_once(served, owed, charge, stop) {
+            match limit::uncharged(|| self.replanned_once(served, owed, charge, stop)) {
                 Err(
                     write::Error::Serialization { .. }
                     | write::Error::Exec(exec::Error::Serialization(_)),
@@ -575,6 +577,9 @@ impl<R: Runtime> Engine<R> {
                 .extend(vars.iter().flatten().map(|x| (*x, Val::record(Vec::new()))));
             let name = format!("{}::{}", c.name, e.name);
             match self.db.hold(tx, self.text_of(&p, &[t]), t) {
+                Ok((_, terms)) if let Some(spent) = spent_in(&terms) => {
+                    return Err(write::Error::Spent(spent));
+                }
                 Ok(held) => out.push(PlannedCall {
                     at,
                     row,
@@ -594,6 +599,14 @@ impl<R: Runtime> Engine<R> {
         }
         Ok(out)
     }
+}
+
+/// Returns the refusal of the first of `terms` whose plan spent past the allowance of the text.
+fn spent_in(terms: &write::HeldTerms) -> Option<limit::Spent> {
+    terms.values().find_map(|held| match held {
+        Err(write::Error::Spent(spent)) => Some(*spent),
+        _ => None,
+    })
 }
 
 /// The operators of a planned query or transaction and the programs of its terms, or the error

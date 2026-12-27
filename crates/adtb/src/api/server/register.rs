@@ -116,7 +116,10 @@ impl<R: Runtime> Entered<'_, R> {
                     .map(|(id, _)| *id)
                     .or_else(|| deployed.call_id(c.name(), name))
             };
-            let planned = e.replan_in(tx, &[&*checked], Owed::Both, &call_id, &mut write);
+            // A transaction that runs again plans again, under the same allowance.
+            let planned = adtb_lang::limit::afresh(|| {
+                e.replan_in(tx, &[&*checked], Owed::Both, &call_id, &mut write)
+            });
             let planned = planned.map_err(|err| e.write_error(id, err))?;
             let header = &claim.row.header;
             t.audit_register(e, changes, by_name, &header.name, header.pins)?;

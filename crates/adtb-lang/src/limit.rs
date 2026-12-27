@@ -93,6 +93,7 @@ pub enum Pass {
     Normalise,
     Reads,
     Delta,
+    Plan,
 }
 
 /// The pass a text spent past its allowance in.
@@ -106,6 +107,7 @@ impl std::fmt::Display for Spent {
             Pass::Normalise => "normalising it",
             Pass::Reads => "judging what it reads",
             Pass::Delta => "building the incremental checks of its constraints",
+            Pass::Plan => "planning it",
         };
         write!(f, "the text spends past this build's limits {pass}")
     }
@@ -179,7 +181,7 @@ pub fn afresh<T>(f: impl FnOnce() -> T) -> T {
 
 /// Run `f` with no spend installed: it charges the text this thread compiles nothing and is held to
 /// no allowance.
-pub(crate) fn uncharged<T>(f: impl FnOnce() -> T) -> T {
+pub fn uncharged<T>(f: impl FnOnce() -> T) -> T {
     let _outer = Spend::installing(None);
     f()
 }
@@ -214,7 +216,7 @@ pub fn tokens(text: &str) -> usize {
 /// Charge `n` units to the text this thread compiles in `pass`, before the work they stand for.
 /// Fail when less is left, naming the first pass that found too little; every later charge under
 /// the same spend fails naming that pass, until [`afresh`] returns, which restores what was left before it.
-pub(crate) fn charge(pass: Pass, n: usize) -> Result<(), Spent> {
+pub fn charge(pass: Pass, n: usize) -> Result<(), Spent> {
     match LEFT.get() {
         Some((Ok(left), whole)) if left >= n => {
             LEFT.set(Some((Ok(left - n), whole)));

@@ -94,6 +94,8 @@ pub enum Error {
     SequenceExhausted,
     Internal(Box<Broken>),
     Exec(exec::Error),
+    /// Planning the text spent past its allowance.
+    Spent(adtb_lang::limit::Spent),
     /// A serialization failure of the transaction its caller knows by `txn`.
     Serialization {
         txn: i64,

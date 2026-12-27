@@ -9,6 +9,7 @@ use crate::plan::HeapId;
 use crate::plan::Unnamed;
 use crate::runtime::IoError;
 use crate::write::{By, Rerun, Rot};
+use adtb_lang::limit::{self, Pass, Spend, Spent};
 use adtb_store::storage::{self, Damage, Lsn, PageError, Pid, Quarantine};
 
 const NAMES: &str = "the objects";
@@ -195,6 +196,12 @@ fn storage_rows() -> Vec<Row> {
     ]
 }
 
+/// Returns the refusal of a plan past the allowance of its text.
+fn spent() -> Spent {
+    let _spend = Spend::of_tokens(0);
+    limit::charge(Pass::Plan, usize::MAX).expect_err("no allowance is as large")
+}
+
 fn outcome_rows() -> Vec<Row> {
     vec![
         row(
@@ -212,6 +219,12 @@ fn outcome_rows() -> Vec<Row> {
             Class::Reject,
             false,
             reject(RejectReason::Denied { detail: "d".into() }),
+        ),
+        row(
+            write::Error::Spent(spent()),
+            Class::Reject,
+            false,
+            invalid("the text spends past this build's limits planning it"),
         ),
         row(
             write::Error::SequenceExhausted,
@@ -721,7 +734,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 93;
+const SLOTS: usize = 94;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -747,6 +760,7 @@ fn slot(e: &write::Error) -> usize {
         write::Error::Unread(storage::Unread::Page(_)) => 88,
         write::Error::Unread(storage::Unread::Log(_)) => 89,
         write::Error::Denied(_) => 10,
+        write::Error::Spent(_) => 93,
         write::Error::SequenceExhausted => 11,
         write::Error::Refused(_) => 12,
         write::Error::FileChanged(_) => 13,

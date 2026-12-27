@@ -250,10 +250,7 @@ pub(super) fn compile(
     .into_iter();
     let mut out = Vec::new();
     for (of, name, reads, whole, queries) in built {
-        match cx
-            .planned(queries.into_iter().zip(plans.by_ref()))
-            .map_err(Unadmitted::Internal)?
-        {
+        match cx.planned(queries.into_iter().zip(plans.by_ref()))? {
             Ok(deltas) => out.push(Checks {
                 of,
                 name,
@@ -692,11 +689,12 @@ impl Compiler<'_> {
     /// Returns the incremental checks of one constraint from each of its delta queries paired with
     /// its plan, or every reason the constraint is outside the bound.
     ///
-    /// Fail with the [`Broken`] a plan's error carries when planning broke a guarantee.
+    /// Fail with the [`Broken`] a plan's error carries when planning broke a guarantee, and when
+    /// planning spent past the allowance of the text.
     fn planned(
         &mut self,
         pairs: impl Iterator<Item = (Query, Result<Plan, plan::Error>)>,
-    ) -> Result<Result<Vec<Delta>, Vec<String>>, Broken> {
+    ) -> Result<Result<Vec<Delta>, Vec<String>>, Unadmitted> {
         let mut deltas = Vec::new();
         let mut why: Vec<String> = Vec::new();
         let mut add = |r: String| {
@@ -715,7 +713,8 @@ impl Compiler<'_> {
                     term: q.term,
                     plan,
                 }),
-                Err(e) => add(self.reason(&q.what, e)?),
+                Err(plan::Error::Spent(spent)) => return Err(Unadmitted::Spent(spent)),
+                Err(e) => add(self.reason(&q.what, e).map_err(Unadmitted::Internal)?),
             }
         }
         Ok(if why.is_empty() { Ok(deltas) } else { Err(why) })

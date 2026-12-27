@@ -17,6 +17,7 @@ impl Error {
             Error::FileChanged(_) | Error::Serialization { .. } => Class::Retry,
             Error::Rejected(_)
             | Error::Denied(_)
+            | Error::Spent(_)
             | Error::SequenceExhausted
             | Error::Refused(_)
             | Error::Closed => Class::Reject,
@@ -46,6 +47,7 @@ impl Error {
             | Error::Unarmed(_)
             | Error::Unread(_)
             | Error::Denied(_)
+            | Error::Spent(_)
             | Error::SequenceExhausted
             | Error::Internal(_)
             | Error::Refused(_)

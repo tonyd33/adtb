@@ -501,6 +501,7 @@ impl Error {
         match e {
             write::Error::Rejected(r) => Error::rejected(rejection(schema, r)),
             write::Error::Denied(detail) => Error::rejected(RejectReason::Denied { detail }),
+            write::Error::Spent(spent) => Error::invalid(spent),
             write::Error::Quarantined { objects, .. } => Error::Fatal {
                 reason: FatalReason::Quarantined {
                     what: names(&objects),
