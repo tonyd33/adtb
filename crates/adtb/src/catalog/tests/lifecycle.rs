@@ -276,7 +276,7 @@ fn a_crash_between_flushes_reopens_to_a_whole_catalog() {
     }
 }
 
-fn rel(catalog: &Catalog, module: &str, name: &str) -> RelId {
+pub(super) fn rel(catalog: &Catalog, module: &str, name: &str) -> RelId {
     let schema = catalog.schema();
     let m = schema.module_named(module).expect("the module");
     match schema.module(m).values.get(name) {

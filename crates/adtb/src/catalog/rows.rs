@@ -1,11 +1,13 @@
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use adtb_lang::ast::{Decl, RelationClause, RelationDecl};
+use adtb_lang::ast::{Decl, RelationClause, RelationDecl, SchemaFile};
 use adtb_lang::canon::canonical_term;
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
 use adtb_lang::ids::{
-    CatIndexId, CatRelId, CatalogIds, ImpliedId, Rule, SetId, engine_ctor as k, engine_rel,
+    CatIndexId, CatRelId, CatalogIds, EngineRel, ImpliedId, Rule, SetId, engine_ctor as k,
+    engine_rel,
 };
 use adtb_lang::kernel::{IndexFieldAt, PathStep};
 use adtb_lang::lex::lex;
@@ -13,7 +15,7 @@ use adtb_lang::schema::{
     DefaultValue, IndexDef, RuleName, Schema, ScopePart, Stage, TypeDefKind, anonymous_row,
     field_path,
 };
-use adtb_lang::span::Span;
+use adtb_lang::span::{FileId, Span};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, FnId, RelId, Ty, TypeId};
 
@@ -51,21 +53,48 @@ use super::{oplog, values};
 /// Rows of relations, each with its constructor index and as a heap of that constructor holds it.
 pub(crate) type Rows = BTreeMap<RelId, Vec<StoredRow>>;
 
+/// The relations of `catalog::` whose rows are a function of the log alone, but
+/// `catalog::migrations`, a row of which also holds when its migration applied.
+pub(super) const LOGGED: [EngineRel; 16] = [
+    engine_rel::TYPES,
+    engine_rel::CONSTRUCTORS,
+    engine_rel::CTOR_STATES,
+    engine_rel::VALUE_STATES,
+    engine_rel::FIELDS,
+    engine_rel::RELATIONS,
+    engine_rel::NAMED_SETS,
+    engine_rel::SET_MEMBERS,
+    engine_rel::INDEXES,
+    engine_rel::INDEX_CTORS,
+    engine_rel::CONSTRAINTS,
+    engine_rel::FUNCTIONS,
+    engine_rel::DEFAULTS,
+    engine_rel::COMPUTED,
+    engine_rel::MIGRATION_OPS,
+    engine_rel::MIGRATION_CLAUSES,
+];
+
+/// Returns no row of each relation of [`LOGGED`].
+fn unfilled(schema: &Schema) -> Rows {
+    LOGGED
+        .iter()
+        .map(|r| (engine_relation(schema, *r), Vec::new()))
+        .collect()
+}
+
 /// Returns the rows `catalog::` relations hold for the objects of the schema of `compiled`,
 /// built from `source`, that have catalog ids, with every relation of the schema present, each
 /// index element that is not a field path as `texts` holds it.
 #[cfg(test)]
 pub(crate) fn declared(compiled: &Compiled, source: &Source, texts: &ElementTexts) -> Rows {
-    let mut rows = objects_of(compiled.committed().ids(), compiled, source, texts);
-    let mut b = Builder {
-        schema: compiled.committed(),
-        ids: compiled.committed().ids(),
-        source,
-        rows: Rows::new(),
-    };
-    b.log();
-    for (r, logged) in b.rows {
-        rows.entry(r).or_default().extend(logged);
+    let schema = compiled.committed();
+    let mut rows = objects_of(schema.ids(), compiled, source, texts);
+    for l in source.log() {
+        let ops = oplog::operators(&oplog::LOG, source, l.number());
+        add_operators(schema, source, l.number(), &ops, &mut rows);
+    }
+    for (r, _) in schema.ids().relation_ids() {
+        rows.entry(r).or_default();
     }
     rows
 }
@@ -81,7 +110,7 @@ pub(super) fn objects(compiled: &Compiled, source: &Source, texts: &ElementTexts
 
 /// Returns the rows `catalog::` relations hold for the objects of `source`, whose schema and
 /// program are `compiled`, whose ids `ids` holds, and of each constructor of every sum a field of
-/// the schema holds, with every relation of the schema present.
+/// the schema holds, with every relation of [`LOGGED`] present.
 ///
 /// Preconditions:
 /// - `compiled` is the check of `source`.
@@ -93,14 +122,8 @@ pub(super) fn objects_of(
 ) -> Rows {
     let schema = compiled.committed();
     let mut b = Builder {
-        schema,
         ids,
-        source,
-        rows: schema
-            .ids()
-            .relation_ids()
-            .map(|(r, _)| (r, Vec::new()))
-            .collect(),
+        ..Builder::new(schema, source)
     };
     b.types();
     b.ctors();
@@ -150,15 +173,27 @@ pub(super) fn recorded(
     hash: oplog::Hash,
     applied: i64,
 ) -> Rows {
-    let rows = applied_hash(schema, source, hash, applied);
-    let mut b = Builder {
-        schema,
-        ids: schema.ids(),
-        source,
-        rows,
-    };
-    b.migration(&oplog::LOG, source.version(), ops);
-    b.rows
+    let mut rows = applied_hash(schema, source, hash, applied);
+    add_operators(schema, source, source.version(), ops, &mut rows);
+    rows
+}
+
+/// Add to `rows` the rows of `catalog::migration_ops` and `catalog::migration_clauses` of
+/// migration `version` of `source`, whose operators are `ops`.
+pub(super) fn add_operators(
+    schema: &Schema,
+    source: &Source,
+    version: u64,
+    ops: &[oplog::OperatorRow],
+    rows: &mut Rows,
+) {
+    let mut b = Builder::new(schema, source);
+    b.migration(&oplog::LOG, version, ops);
+    for (r, added) in b.rows {
+        if !added.is_empty() {
+            rows.entry(r).or_default().extend(added);
+        }
+    }
 }
 
 /// A stored row of a relation: its constructor and its fields.
@@ -231,14 +266,14 @@ pub(super) fn live(schema: &Schema, r: RelId, rows: Vec<StoredRow>) -> Vec<Store
 
 /// The places of the `id` and `dropped` fields in a row.
 #[derive(Clone, Copy)]
-struct DroppedAt {
+pub(super) struct DroppedAt {
     id: usize,
-    dropped: usize,
+    pub(super) dropped: usize,
 }
 
 /// Returns the place of the `id` and `dropped` fields in a row of each constructor of `r`, by
 /// constructor, when `r` is keyed by `id` and every constructor holds `dropped`.
-fn dropped_at(schema: &Schema, r: RelId) -> Option<Vec<DroppedAt>> {
+pub(super) fn dropped_at(schema: &Schema, r: RelId) -> Option<Vec<DroppedAt>> {
     if key_names(schema, r) != ["id"] {
         return None;
     }
@@ -721,19 +756,52 @@ fn written_clause(
     out
 }
 
-struct Builder<'s> {
+/// The rows of the relations of [`LOGGED`] a build adds.
+pub(super) struct Builder<'s> {
     schema: &'s Schema,
     /// The ids of the objects whose rows it adds.
     ids: &'s CatalogIds,
     source: &'s Source,
+    /// The module files of `source`, by their position.
+    files: OnceCell<Vec<(FileId, SchemaFile)>>,
     rows: Rows,
 }
 
+impl<'s> Builder<'s> {
+    /// Returns the build, no row added, of the rows of `source`, whose schema is `schema`.
+    pub(super) fn new(schema: &'s Schema, source: &'s Source) -> Builder<'s> {
+        Builder {
+            schema,
+            ids: schema.ids(),
+            source,
+            files: OnceCell::new(),
+            rows: unfilled(schema),
+        }
+    }
+
+    pub(super) fn into_rows(self) -> Rows {
+        self.rows
+    }
+}
+
 impl Builder<'_> {
+    /// Returns the declaration of file `file` of `source`.
+    fn decl(&self, file: FileId) -> Option<&Decl> {
+        let files = self
+            .files
+            .get_or_init(|| self.source.files().expect("the source parses"));
+        let (_, f) = files
+            .get(file.get() as usize)
+            .filter(|(id, _)| *id == file)?;
+        f.decls.first()
+    }
+
     /// Add the row of constructor `id` of `codec`'s relation holding `given`.
     fn put<T: Decode>(&mut self, codec: &Codec<T>, id: CatCtorId, given: Vec<(Field, Value)>) {
         let row = codec.encode(id, given);
-        self.rows.entry(codec.relation()).or_default().push(row);
+        let rows = self.rows.get_mut(&codec.relation());
+        rows.expect("`LOGGED` lists each relation a build fills")
+            .push(row);
     }
 
     fn none(&self) -> Value {
@@ -1042,12 +1110,8 @@ impl Builder<'_> {
     /// writes them.
     fn written_row(&self, f: FnId) -> Vec<String> {
         let view = &self.schema.functions[f.0 as usize];
-        let files = self.source.files().expect("the source parses");
-        files
-            .into_iter()
-            .filter(|(id, _)| *id == view.file)
-            .flat_map(|(_, file)| file.decls)
-            .find_map(|d| match d {
+        self.decl(view.file)
+            .and_then(|d| match d {
                 Decl::Fn(d) if d.name.text == view.name => anonymous_row(&d.result),
                 _ => None,
             })
@@ -1055,14 +1119,9 @@ impl Builder<'_> {
     }
 
     /// Returns the declaration of relation `r` as `source` holds it, and the text of its file.
-    fn relation_decl(&self, r: RelId) -> (RelationDecl, String) {
+    fn relation_decl(&self, r: RelId) -> (&RelationDecl, String) {
         let file = self.schema.relation(r).file;
-        let files = self.source.files().expect("the source parses");
-        let (_, f) = files
-            .into_iter()
-            .find(|(id, _)| *id == file)
-            .unwrap_or_else(|| panic!("the source holds the file of relation {r:?}"));
-        match f.decls.into_iter().next() {
+        match self.decl(file) {
             Some(Decl::Relation(d)) => (d, self.source.file_text(file)),
             _ => panic!("the file of relation {r:?} declares it"),
         }
@@ -1290,17 +1349,8 @@ impl Builder<'_> {
         }
     }
 
-    /// Add the rows of `migration_ops` and `migration_clauses` for every migration of the log.
-    #[cfg(test)]
-    fn log(&mut self) {
-        let log = oplog::Log::new(self.schema);
-        for l in self.source.log() {
-            let ops = oplog::operators(&log, self.source, l.number());
-            self.migration(&log, l.number(), &ops);
-        }
-    }
-
-    fn migration(&mut self, log: &oplog::Log, version: u64, ops: &[oplog::OperatorRow]) {
+    /// Add the rows of the operators `ops` of migration `version`.
+    pub(super) fn migration(&mut self, log: &oplog::Log, version: u64, ops: &[oplog::OperatorRow]) {
         let number = key(version);
         for (at, row) in ops.iter().enumerate() {
             let (op, clauses) = (row.op(), row.clauses());
@@ -1374,7 +1424,7 @@ fn tag<T: Decode>(codec: &Codec<T>, s: Sum, id: CatCtorId) -> Value {
     }
 }
 
-fn key(id: u64) -> Value {
+pub(super) fn key(id: u64) -> Value {
     Value::I64(i64::try_from(id).expect("a catalog id fits 63 bits"))
 }
 

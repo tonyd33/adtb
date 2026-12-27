@@ -13,14 +13,13 @@ use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::Lock;
 use adtb_sys::worker::{HeldWait, OwnThread};
 
-use crate::catalog::Unchained;
 use crate::catalog::{
     self, Catalog, Codec, Ctor, Decode, Denier, Field, Fields, IdField, KeptField, KeptRow,
-    MigrationRow, Reading, Relation, Rot, Row, Verdict, ctor_fields, engine_relation, field,
-    listed, relation, saturated,
+    Mismatch, Reading, Relation, Rot, Row, Verdict, ctor_fields, engine_relation, field, listed,
+    relation, saturated,
 };
 use crate::exec::{F64, Val};
-use crate::key::{Value, hex_digits};
+use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::ranks;
 use crate::runtime::Runtime;
@@ -1110,7 +1109,7 @@ impl<R: Runtime> Engine<R> {
             },
         )?;
         if matches!(scope, VerifyScope::Database) && !self.catalog.is_unread() {
-            found.extend(self.unchained(tx)?);
+            found.extend(self.mismatches(tx)?);
         }
         if holding {
             job.phase("the file", 0.9);
@@ -1142,49 +1141,15 @@ impl<R: Runtime> Engine<R> {
         report
     }
 
-    /// Returns a finding for each version whose row of `catalog::migrations`, as `tx` reads it,
-    /// holds a hash other than the one the log chains to.
-    fn unchained(&self, tx: &write::Txn) -> Result<Vec<Found>, write::Error> {
-        let schema = self.catalog.schema();
-        let codec = Codec::<MigrationRow>::new(schema);
-        let rows = match self.db.relation_rows(tx, codec.relation(), None) {
-            Ok(rows) => rows,
-            // The page check reports the damage.
-            Err(e) if matches!(e.met(), Some(write::Met::Page(_))) => {
-                return Ok(Vec::new());
-            }
-            Err(e) => return Err(e),
-        };
-        let mut stored = BTreeMap::new();
-        for row in rows {
-            let row = codec
-                .decode_val(schema, &row)
-                .map_err(write::Rot::Catalog)?;
-            stored.insert(row.version(), *row.hash());
-        }
-        let unchained = catalog::unchained(self.catalog.source(), &stored)
-            .map_err(|f| write::Broken::Catalog(Box::new(catalog::unresolved(f))))?;
-        Ok(unchained
-            .into_iter()
-            .map(|u| {
-                let Unchained {
-                    version: v,
-                    stored,
-                    chained,
-                } = u;
-                let chained = hex_digits(&chained).to_string();
-                let at = match stored {
-                    Some(stored) => format!(
-                        "catalog::migrations version {v}: stored hash {}, the log hashes {chained}",
-                        hex_digits(&stored)
-                    ),
-                    None => {
-                        format!("catalog::migrations version {v}: no row, the log hashes {chained}")
-                    }
-                };
-                Found::structure(at)
-            })
-            .collect())
+    /// Returns a finding for each row of a `catalog::` relation the log decides, as `tx` reads
+    /// them, that is absent or other than the log gives.
+    fn mismatches(&self, tx: &write::Txn) -> Result<Vec<Found>, write::Error> {
+        let found = self.db.mismatches(tx, &self.catalog)?;
+        let found = found.into_iter().map(|u| match u {
+            Mismatch::Row(at) => Ok(Found::structure(at)),
+            Mismatch::Page(e) => Found::of_page(e).map_err(write::Error::Unread),
+        });
+        found.collect()
     }
 
     /// Returns the damage that quarantined the commit log when `e` is that damage met by a read,

@@ -21,6 +21,7 @@ mod ledger;
 mod limits;
 mod memo;
 mod migration;
+mod mismatch;
 mod moved;
 mod operators;
 mod oplog;
@@ -115,13 +116,14 @@ pub(crate) use ledger::{At, Descriptor, Ledger, Read as LedgerRead, Seal, Sealed
 use limits::{index_program, unaccepted, unchecked};
 pub(crate) use limits::{not_normal, past_limits};
 use memo::Memo;
+pub(crate) use mismatch::Mismatch;
 pub(crate) use moved::row_convs;
 #[cfg(test)]
 pub(crate) use operators::{MigrationOpRow, OpClauseRow};
 #[cfg(any(test, feature = "testing"))]
 pub use oplog::chained;
 pub use oplog::version_hash;
-pub(crate) use oplog::{Hash, Unchained, VersionHash, chained_last, unchained};
+pub(crate) use oplog::{Hash, VersionHash, chained_last};
 use read::{Snapshot, delete_keyed, delete_rows};
 pub(crate) use readers::{HeldKeys, Read, Reader, Stale, source_at, stale};
 pub(crate) use root::Changing;
@@ -738,15 +740,7 @@ impl Catalog {
             .collect();
         let change = Change::begin(pager, txns, Scope::Every)?;
         let none = Readers::default();
-        static ROWS: OnceLock<Rows> = OnceLock::new();
-        let rows = || {
-            rows::objects_of(
-                next.schema().ids(),
-                &next.compiled,
-                &next.source,
-                &next.texts,
-            )
-        };
+        let rows = Checked::engine_rows();
         let built = admit::bounded(next.schema())
             .and_then(|()| Indexing::new(&empty, &next, &none))
             .and_then(|indexing| {
@@ -765,7 +759,7 @@ impl Catalog {
                         data: &data,
                         rewritten: &every,
                         old: &Rows::new(),
-                        new: ROWS.get_or_init(rows),
+                        new: rows?,
                         operators: &[],
                     },
                 )
@@ -1355,6 +1349,21 @@ impl Checked {
             .map_err(|ds| Error::from(Broken::Declarations(ds)))?;
         let checked = Checked::new(Source::default(), compiled)?;
         Ok(ENGINE.get_or_init(|| checked).clone())
+    }
+
+    /// Returns the catalog rows of the engine's own declarations, which every version holds alike,
+    /// built once per process.
+    ///
+    /// Preconditions: as for [`Checked::engine`].
+    fn engine_rows() -> Result<&'static Rows, Error> {
+        static ROWS: OnceLock<Rows> = OnceLock::new();
+        if let Some(rows) = ROWS.get() {
+            return Ok(rows);
+        }
+        let own = Checked::engine()?;
+        let ids = own.schema().ids();
+        let rows = || rows::objects_of(ids, &own.compiled, &own.source, &own.texts);
+        Ok(ROWS.get_or_init(rows))
     }
 
     /// Returns the catalog rows of the objects of the version but those every version holds

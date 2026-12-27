@@ -2307,7 +2307,17 @@ and checks:
    `catalog::migrations` is its version's hash
    ([evolution.md §2.1](evolution.md#21-position-and-hash)) as the log
    chains it; each row whose hash differs, and each version of the log
-   with no row, is a `Structure` finding. A log archive whose last pass
+   with no row, is a `Structure` finding. So is each row of the
+   relations of §2.1, §2.2 and §2.3, of `catalog::migration_ops` and of
+   `catalog::migration_clauses` that is absent, that the log does not
+   give, or that differs from the one it gives, its `where` naming the
+   relation, the row's key and the columns that differ. A dropped
+   object's row is held to its `dropped` alone. Text an engine prints
+   from a declaration is not compared, since another release may have
+   written it in another form: `over`, `field_type`, `clause`,
+   `signature`, `body`, each `text` but that of `catalog::migrations`,
+   and the `name` of a constraint the schema generates. Such a finding
+   quarantines nothing. A log archive whose last pass
    failed (§10.3) is a `Structure` finding too, and so is the background
    truncation of the commit log once it has failed 8 times running, until
    it next succeeds.

@@ -64,7 +64,7 @@ use adtb_sys::lock::Lock;
 use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::btree::{IndexLatch, IndexTrees};
-use crate::catalog::{IndexSpec, Retained, Structures};
+use crate::catalog::{IndexSpec, Mismatch, Retained, Structures};
 use crate::exec::{self, Budget, Scheduler, Val};
 use crate::key::CtorId;
 use crate::mvcc::{
@@ -1261,6 +1261,15 @@ impl<R: Runtime> Database<R> {
         d: &crate::catalog::Deployment,
     ) -> Result<crate::catalog::Deployed, crate::catalog::Error> {
         tx.noted(d.at(&self.pager, &self.session.txns, tx.hold()))
+    }
+
+    /// Returns what [`crate::catalog::Catalog::mismatches`] finds in the rows `tx` reads.
+    pub(crate) fn mismatches(
+        &self,
+        tx: &Txn,
+        catalog: &crate::catalog::Catalog,
+    ) -> Result<Vec<Mismatch>, crate::catalog::Error> {
+        tx.noted(catalog.mismatches(&self.pager, &self.session.txns, tx.hold()))
     }
 
     /// Returns the position every commit `tx` reads lies at or before, and every other commit

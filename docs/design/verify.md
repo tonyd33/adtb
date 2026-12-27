@@ -203,6 +203,7 @@ needs no read of its copy: a failed read of it fails nothing.
 | Each link between versions on a heap page (`Structure`) | latest | One latched read shows both ends of a link. A writer changes a link and its successor under one exclusive latch. A hot-updated version names a successor its deleter wrote, and no two versions name one successor |
 | Entry to row version (`Orphan`) | latest | The run holds off vacuum across each index. Only vacuum removes an entry or frees a slot an entry named, and a writer writes the version before the entry, so an entry read still names its version. A dead slot passes |
 | Each admitted constraint (`Violation`) | at the snapshot | The snapshot is safe. A constraint reading a transition is not run. A constraint reading a damaged page reports that page, whatever the scope. One over the query memory is a `Structure` finding and the run goes on |
+| Each stored row of a `catalog::` relation that is a function of the log against the row the log gives (`Structure`) | at the snapshot | Only a migration writes those rows, with the version they are of, in one transaction that no open transaction overlaps. Text printed from a declaration is not compared. Its cost is linear in the catalog's rows, in the operators of the log and in the sum over the versions of the log of the ids each holds, which finds the version that dropped each object |
 
 An index with a fault of its own structure gets no cross-reference in
 that run, since what its walk returns is not what it holds.

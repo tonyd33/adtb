@@ -8,6 +8,7 @@ mod index_text;
 mod keyed;
 mod lifecycle;
 mod memo;
+mod mismatch;
 mod oplog;
 mod roots;
 

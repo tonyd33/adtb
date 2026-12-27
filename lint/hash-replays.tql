@@ -1,7 +1,7 @@
 -- hash_replays: a call that computes a version's hash from the log, outside the function and file
 -- named for it. Every engine read takes the hash its row of `catalog::migrations` stores. The chain
 -- runs in `version_hash` and `unchained` of catalog/oplog.rs; verify compares the stored hashes
--- with the log's in `unchained` of api/verify.rs; and an open compares a migration the file holds
+-- with the log's in `unchained` of catalog/mismatch.rs; and an open compares a migration the file holds
 -- with the log's in `same_hash` of api/mod.rs. Test files are outside the row's file set.
 --
 -- hash_renames: a `use .. as` rename of `version_hash`, `chained_last`, `unchained` or `chain`,
@@ -20,7 +20,7 @@ in_file n p = case filename n of {
 };
 
 owned c f m = ((text f ~ r"(^|::)chain$") `and` (text m ~ r"^(version_hash|unchained)$") `and` (in_file c r"(^|/)catalog/oplog\.rs$"))
-  `or` ((text f ~ r"(^|::)unchained$") `and` (text m == "unchained") `and` (in_file c r"(^|/)api/verify\.rs$"))
+  `or` ((text f ~ r"(^|::)unchained$") `and` (text m == "unchained") `and` (in_file c r"(^|/)catalog/mismatch\.rs$"))
   `or` ((text f ~ r"(^|::)chained_last$") `and` (text m == "same_hash") `and` (in_file c r"(^|/)api/mod\.rs$"));
 
 replays = do {

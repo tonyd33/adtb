@@ -1107,7 +1107,7 @@ type Held<'a> = (RelId, &'a [StoredRow]);
 
 /// Returns the position of each key field of relation `r` of `schema` in a stored row of its
 /// constructor `c`, in key order.
-fn key_fields(schema: &Schema, r: RelId, c: u32) -> Vec<usize> {
+pub(super) fn key_fields(schema: &Schema, r: RelId, c: u32) -> Vec<usize> {
     let fields = exec::row(schema, r, c);
     key_names(schema, r)
         .iter()
