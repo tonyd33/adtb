@@ -226,7 +226,14 @@ transaction waits, in process and through a server alike, and the calls
 of the transactions open run on. A call that waits ends at its deadline
 and at its cancel as any other. Otherwise it goes on once `apply
 migrations` has ended, whatever other switch is asked for by then, at
-the version the database is at. One that waits in a server is answered
+the version the database is at. A call that a host function makes on
+another database waits there as one made outside the function does. Two
+waits of a function that its own database runs as it applies a migration,
+or as a compaction switches it, are bounded, each for what it does on the
+thread it was called on: of a call for the other database to switch, and
+of an `apply migrations` there for a metrics callback to return. Either
+is then refused with `Rejected { reason: Invalid }`. A call that waits in
+a server is answered
 `Retry { reason: Shutdown }` instead once `apply migrations` has come
 to apply a migration, whether that migration is applied or refused; it
 goes on when `apply migrations` is refused before that. When one same

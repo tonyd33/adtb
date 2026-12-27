@@ -47,7 +47,7 @@ pub(crate) const OUTPACED: &str = "writes outpaced the copy; the database stays 
 
 /// The longest one transaction may stay open or one call run while a job or a migration waits for
 /// a moment with none, and the longest such a wait keeps the door shut at once.
-const STAYS: Duration = Duration::from_secs(8);
+pub(in crate::api) const STAYS: Duration = Duration::from_secs(8);
 
 /// Why no moment came with no call running and no transaction open.
 pub(in crate::api) enum Unquiet {
@@ -113,6 +113,16 @@ impl<R: Runtime> Engine<R> {
     /// Returns the engine of the file a compaction switched this one to.
     pub(in crate::api) fn successor(&self) -> Option<&Handle<R>> {
         self.next.get().and_then(|next| next.as_ref().ok())
+    }
+
+    /// Returns whether a compaction has switched this engine to its successor or is switching it,
+    /// waiting for neither it nor a call.
+    pub(in crate::api) fn switched(&self) -> bool {
+        // Read in this order, a close or a switch that ends meanwhile is seen by a later read.
+        let stopped = self.db.rebuild_stopped().is_err();
+        let closes = self.close.lock(&self.rt).is_some();
+        let closed = self.open.try_read().is_some_and(|open| !*open);
+        self.successor().is_some() || (stopped && !closes && !closed)
     }
 
     /// Returns why the database was lost when a compaction's switch left it no file that opens.
@@ -770,16 +780,23 @@ impl<R: Runtime> Engine<R> {
     /// the one the calling thread runs.
     ///
     /// Fail with `Stayed` once one transaction, which the callback may wait for, has stayed open
-    /// at every look for [`STAYS`] of that wait, and with `Failed` of what `stops` the wait or,
-    /// once the engine closes, of a `Cancelled`.
+    /// at every look for [`STAYS`] of that wait, and with `Failed` of what `stops` the wait, of a
+    /// `Cancelled` once the engine closes, or of a refusal once a callback has run on for
+    /// [`STAYS`] while the calling thread holds another database alone, which it may wait for.
     pub(in crate::api) fn pause_reporters(
         &self,
         mapping: &write::Mapping<'_, R>,
         stops: &Stops<'_>,
     ) -> Result<Vec<Paused<'_, R>>, Unquiet> {
-        let mut held = None;
+        let (mut held, from) = (None, self.rt.now());
         let mut wait = || {
             let own = self.goes_on(mapping, stops)?;
+            if self.rt.now().saturating_since(from) >= STAYS {
+                let refused = self
+                    .db
+                    .outside_other_gate(STAYS, "a metrics callback ran on");
+                refused.map_err(|e| Unquiet::Failed(self.job_error(mapping, e)))?;
+            }
             let held = held.get_or_insert_with(|| self.db.open_now(false));
             self.db.look_again(held);
             self.stayed(held)?;

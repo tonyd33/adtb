@@ -1648,16 +1648,17 @@ Otherwise `apply migrations` and a compaction find a moment when no transaction 
 open and no call runs in the same way, by looks. A look shuts a door, and
 polls every 5 ms until its moment, for at most 8 seconds:
 
-- What would begin a transaction outside every other waits at the door: a
-  call in process, a submit, a Begin, a request of a connection that names
-  no transaction, and a submitted call that has yet to begin one or to
+- What would begin a transaction outside every other of the database waits
+  at the door, a call that a host function of another database makes among
+  them: a call in process, a submit, a Begin, a request of a connection
+  that names no transaction, and a submitted call that has yet to begin one or to
   begin its next. It holds no worker and no memory grant, and ends as soon
   as its deadline, cancel or a close would end it.
 - What is part of a transaction open, or of a call that runs, passes: the
   statements, Commit and Rollback of an interactive transaction, the calls
-  the program's code makes within a statement, command or job, and the
-  reruns of a call within one step. So do the engine's own transactions,
-  each of which ends without waiting for a call: a login, the audit row of
+  the program's code makes within a statement, command or job of the same
+  database, and the reruns of a call within one step. So do the engine's
+  own transactions, each of which ends without waiting for a call: a login, the audit row of
   a call that ended, a window of statistics, a seal, a finding, a renewed
   lease.
 - A vacuum no call waits for gathers statistics last, at a snapshot. A
@@ -1684,7 +1685,17 @@ polls every 5 ms until its moment, for at most 8 seconds:
   waits as it comes, 8 seconds, and the switch itself. A place at the door
   not looked from for a second no longer keeps a look from its moment.
 
-Nothing a look waits for needs what it holds back:
+A switch that has had its moment may still run a host function, as it builds
+an index or checks a constraint, while no call runs that a look could name.
+Two waits of such a function on another database, on the thread it was
+called on, end with a refusal, `Invalid`, after 8 seconds: that of a call at
+the door or while a switch there runs, so two switches whose functions call
+each other's database end, and that of an `apply migrations` for a metrics
+callback to return. Its other waits there have the bounds they have outside
+a switch.
+
+Nothing a look waits for needs what it holds back, but where another
+database is between them:
 
 | A call waits for | It is held by | Which |
 | --- | --- | --- |
@@ -1696,6 +1707,7 @@ Nothing a look waits for needs what it holds back:
 | a safe snapshot, a row | a transaction open | passes the door |
 | an offline rebuild that holds writes | a reindex job | the job's thread, which no look holds back; it frees them once it has swapped its trees |
 | for a resend, the end of the first request of its number | the first request | no look waits for a resend, which holds no transaction, memory or worker as it waits; the first, a call as any other here, frees it as it ends |
+| the door of another database | a switch there, which may wait for a call that waits at this door | a look ends within 8 seconds by the call that waits, and what waits at its door then runs on |
 | capacity, or a drain | its client | keeps only the call's transaction open, whose steps run; it ends the look by that transaction |
 
 A compaction so looks as often as it takes, one look at least after each

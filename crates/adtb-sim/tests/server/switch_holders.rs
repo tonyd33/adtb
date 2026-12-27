@@ -7,13 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use adtb::batch::{self, Batch, BatchBuilder, Type};
-use adtb::key::{Scalar, Value as Stored};
 use adtb::runtime::{Clock, ThreadId, Threads};
 use adtb::testing::{Reindex, Step};
 use adtb::{
-    CallOptions, CancelToken, Database, Determinism, Error, HostFns, Log, MetricsCallback,
-    OpenOptions, RejectReason, TaskOptions, TxnOptions,
+    CallOptions, CancelToken, Database, Error, Log, MetricsCallback, OpenOptions, RejectReason,
+    TaskOptions, TxnOptions,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api::query;
@@ -23,13 +21,14 @@ use adtb_testkit::common::sleep;
 use adtb_testkit::process::{once, run};
 use adtb_testkit::profile::{assert_reached, sweep};
 
+use crate::switch_door::{HOSTED, hosting};
 use crate::switch_waits::{
     APP, Answered, COMPACT, Files, STAYS, Wait, answer, call, memory, ms, owner, prepare, rejected,
     settled, shut_down, sized, unlimited, waiting_text, within,
 };
 
 /// How soon after what they wait for ends a switch and the calls beside it end.
-const SOON: Duration = Duration::from_millis(500);
+pub(super) const SOON: Duration = Duration::from_millis(500);
 
 /// A served write whose rows its client has yet to take keeps its memory once it has committed.
 const RETURNS: &str = "transact\n  insert a { v: 5 }\n  return from x in a select x.v";
@@ -144,7 +143,7 @@ fn wait(rt: &SimRuntime, go: &AtomicBool) {
 }
 
 /// Run `f` on a thread of its own. Returns the thread, what `f` returned and when.
-fn beside(
+pub(super) fn beside(
     rt: &SimRuntime,
     f: impl FnOnce() -> Result<(), Error> + Send + 'static,
 ) -> (ThreadId, Answered) {
@@ -159,7 +158,12 @@ fn beside(
 
 /// Wait at most `d` for `of` to answer.
 #[track_caller]
-fn answered(rt: &SimRuntime, of: &Answered, d: Duration, what: &str) -> Result<(), Error> {
+pub(super) fn answered(
+    rt: &SimRuntime,
+    of: &Answered,
+    d: Duration,
+    what: &str,
+) -> Result<(), Error> {
     let by = rt.now() + d;
     loop {
         let ended = of.lock().unwrap().clone();
@@ -171,7 +175,7 @@ fn answered(rt: &SimRuntime, of: &Answered, d: Duration, what: &str) -> Result<(
     }
 }
 
-fn refusal(got: Result<(), Error>) -> String {
+pub(super) fn refusal(got: Result<(), Error>) -> String {
     match got {
         Err(Error::Rejected {
             reason: RejectReason::Invalid { detail },
@@ -446,47 +450,27 @@ fn a_call_at_the_door_ends_with_its_session_its_database_and_its_client() {
     }
 }
 
-const HOSTED: &str = "module app
-add module app
-add type Item = { id: Key a, v: I64 }
-add relation a : Item key id generate sequence
-define fn slow (t: Text) -> Text = host \"slow\" version \"1.0\" deterministic
-";
-
 /// Contract: a call a host function's body makes while a migration waits runs on, in process and
 /// in a session, and the migration waits for the statement that runs the body.
 #[test]
 fn a_host_function_calls_in_while_the_door_is_shut() {
-    for served in [false, true] {
-        let files = Files::new(&format!("host-{served}"));
-        let apply = files.apply();
-        once(6250 + u64::from(served), move |rt| {
-            let own: Arc<Mutex<Option<Database<SimRuntime>>>> = Arc::default();
-            let called = Arc::new(Mutex::new(Vec::new()));
-            let (on, handle, calls) = (rt.clone(), own.clone(), called.clone());
-            let body = move |b: &Batch| -> Result<Batch, adtb::HostError> {
-                let db = handle.lock().unwrap().clone().expect("the database");
-                sleep(&on, ms(300));
-                let at = on.now();
-                let got = call(&db, "insert a { v: 1 }");
-                let took = on.now().saturating_since(at);
-                calls.lock().unwrap().push((got, took < SOON));
-                let mut out =
-                    BatchBuilder::new(batch::Schema::new(vec![Type::Scalar(Scalar::Text)]));
-                for _ in 0..b.len() {
-                    out.push_row(&[Stored::Text("x".into())])
-                        .expect("a row fits");
-                }
-                Ok(out.finish())
-            };
-            let mut fns = HostFns::new();
-            fns.register("slow", "1.0", Determinism::Deterministic, body);
-            let options = OpenOptions {
-                host_fns: fns,
-                ..options(3)
-            };
-            let db = opened(&rt, FILE, &Log::new([HOSTED]), &options);
-            *own.lock().unwrap() = Some(db.clone());
+    let files = Files::new("host");
+    let applies = [2, 3].map(|n| files.nth(n));
+    once(6250, move |rt| {
+        let own: Arc<Mutex<Option<Database<SimRuntime>>>> = Arc::default();
+        let called = Arc::new(Mutex::new(Vec::new()));
+        let (on, handle, calls) = (rt.clone(), own.clone(), called.clone());
+        let options = hosting(move || {
+            let db = handle.lock().unwrap().clone().expect("the database");
+            sleep(&on, ms(300));
+            let at = on.now();
+            let got = call(&db, "insert a { v: 1 }");
+            let took = on.now().saturating_since(at);
+            calls.lock().unwrap().push((got, took < SOON));
+        });
+        let db = opened(&rt, FILE, &Log::new([HOSTED]), &options);
+        *own.lock().unwrap() = Some(db.clone());
+        for (served, apply) in [false, true].into_iter().zip(applies) {
             let (rt2, on) = (rt.clone(), db.clone());
             let (thread, slow) = beside(&rt, move || {
                 let text = "slow(\"y\")";
@@ -503,13 +487,14 @@ fn a_host_function_calls_in_while_the_door_is_shut() {
             assert!(applied.lock().unwrap().is_none(), "it waits");
             assert_eq!(Ok(()), answered(&rt, &slow, ms(1000), "the statement"));
             assert_eq!(Ok(()), answered(&rt, &applied, SOON, "the migration"));
-            assert_eq!(vec![(Ok(()), true)], *called.lock().unwrap());
+            let called = std::mem::take(&mut *called.lock().unwrap());
+            assert_eq!(vec![(Ok(()), true)], called);
             [thread, switch].into_iter().for_each(|t| rt.join(t));
-            own.lock().unwrap().take();
-            assert_eq!(vec!["1"], query(&db, "count(x for x in a)"));
-            db.close().expect("the database closes");
-        });
-    }
+        }
+        own.lock().unwrap().take();
+        assert_eq!(vec!["2"], query(&db, "count(x for x in a)"));
+        db.close().expect("the database closes");
+    });
 }
 
 /// Contract: a migration beside a reindex job that does not end is refused within its bound, and

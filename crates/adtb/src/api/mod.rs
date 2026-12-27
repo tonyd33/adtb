@@ -720,7 +720,7 @@ impl<R: Runtime> Database<R> {
         let paths = {
             // A switch waits for its own moment, and is refused rather than held for another.
             let e = &match &claim {
-                Some(_) => self.engine.within()?,
+                Some(_) => self.engine.within_until(&opts.stops())?,
                 None => self.engine.call_until(&opts.stops())?,
             };
             if let Ok(parsed) = &parsed

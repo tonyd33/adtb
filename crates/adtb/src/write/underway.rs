@@ -1,5 +1,7 @@
 //! Refuse a call the program's code makes within work on a database that would wait for that work.
 
+use std::time::Duration;
+
 use adtb_lang::types::RelId;
 use adtb_sys::outside;
 
@@ -46,7 +48,7 @@ impl<R: Runtime> Database<R> {
 
     /// Count a call as run by the calling thread until the returned mark drops.
     pub(crate) fn running_call(&self) -> Underway {
-        self.enter(None, "call", WorkHold::Open)
+        self.enter(None, "call", WorkHold::Shared)
     }
 
     /// Count a statement of `xid`, its transaction when that writes, as run by the calling thread
@@ -80,7 +82,8 @@ impl<R: Runtime> Database<R> {
     }
 
     fn innermost<T>(&self, f: impl Fn(&Work) -> Option<T>) -> Option<T> {
-        Work::innermost(std::ptr::from_ref(self).addr(), f)
+        let own = std::ptr::from_ref(self).addr();
+        Work::innermost(|e| if e.db == own { f(e) } else { None })
     }
 
     /// Refuse a call the program's code makes within work of the calling thread on this database,
@@ -93,11 +96,27 @@ impl<R: Runtime> Database<R> {
         }
     }
 
-    /// Returns whether the program's code now running was called within work on this database.
+    /// Returns whether the calling thread is within a call of this database, or runs the program's
+    /// code within a command or a job on it.
     pub(crate) fn within_own_work(&self) -> bool {
         let depth = outside::depth();
-        self.innermost(|e| (e.depth < depth).then_some(()))
-            .is_some()
+        let within = |e: &Work| e.hold == WorkHold::Shared || (e.names && e.depth < depth);
+        self.innermost(|e| within(e).then_some(())).is_some()
+    }
+
+    /// Refuse a call that has waited `waited` for this database, where `what` all the while, on a
+    /// thread that holds another alone, which what this one waits for may wait for in turn.
+    pub(crate) fn outside_other_gate(&self, waited: Duration, what: &str) -> Result<(), Error> {
+        let gate = |e: &Work| (e.hold == WorkHold::Gate).then_some(e.by);
+        Work::innermost(gate).map_or(Ok(()), |by| {
+            let waited = waited.as_secs();
+            Err(Error::Rejected(Rejection::Invalid {
+                detail: format!(
+                    "this call runs within the {by} under way, which holds another database \
+                     alone, and in the database it calls {what} for {waited} seconds"
+                ),
+            }))
+        })
     }
 
     fn outside_hold(&self, hold: WorkHold, held: &str) -> Result<(), Error> {

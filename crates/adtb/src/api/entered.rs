@@ -13,6 +13,7 @@ use crate::runtime::Runtime;
 use crate::write::{self, Bounds, Local, OnWait, Txn};
 
 use super::admitted::Admitted;
+use super::compact::STAYS;
 use super::door::Entrance;
 use super::server::CommitBy;
 use super::stated::Hashes;
@@ -36,34 +37,8 @@ pub(super) struct Entered<'e, R: Runtime> {
     _runs: Option<write::RunsCall<'e, R>>,
     _open: ReadGuard<'e, bool>,
     _running: write::Underway,
-    _depth: Depth,
     /// Dropped last, so the mapping at the drop runs marked.
     inside: Option<Inside>,
-}
-
-thread_local! {
-    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// One engine held open by the calling thread, counted while it lives.
-struct Depth;
-
-impl Depth {
-    fn enter() -> Depth {
-        DEPTH.with(|d| d.set(d.get() + 1));
-        Depth
-    }
-
-    /// Returns whether the calling thread holds no engine open.
-    fn outermost() -> bool {
-        DEPTH.with(|d| d.get() == 0)
-    }
-}
-
-impl Drop for Depth {
-    fn drop(&mut self) {
-        DEPTH.with(|d| d.set(d.get() - 1));
-    }
 }
 
 /// The calls of the process that found their engine closed by a switch and ran on its successor.
@@ -232,7 +207,13 @@ pub(super) trait Enters<R: Runtime> {
     /// Returns the engine held open as [`Enters::call`] does, for a call within an open
     /// transaction or the row of the audit of a call that ended: it waits for no switch before
     /// the switch has its moment.
-    fn within(&self) -> Result<Entered<'_, R>, Error>;
+    fn within(&self) -> Result<Entered<'_, R>, Error> {
+        self.within_until(&Stops::default())
+    }
+
+    /// Returns the engine held open as [`Enters::within`] does, failing with what `stops` the call
+    /// while it waits.
+    fn within_until(&self, stops: &Stops<'_>) -> Result<Entered<'_, R>, Error>;
 
     /// Returns the engine held open for one call as [`Enters::call`] does, for a thread that runs
     /// no caller's code: fail the call of a stopped database with its storage failure instead of
@@ -261,8 +242,9 @@ impl<R: Runtime> Enters<R> for Handle<R> {
         Ok(entered)
     }
 
-    fn within(&self) -> Result<Entered<'_, R>, Error> {
-        let (mut entered, inside) = self.opened(Engine::enter)?;
+    fn within_until(&self, stops: &Stops<'_>) -> Result<Entered<'_, R>, Error> {
+        let (mut entered, inside) =
+            self.opened(|engine| engine.enter_by(&mut Entrance::within(), stops))?;
         entered.inside = Some(inside);
         Ok(entered)
     }
@@ -351,23 +333,23 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Returns the engine held open for one call that comes by `entrance`, or refuses a call of a
-    /// closed database and one on the thread that holds the open gate alone. A call from a thread
-    /// inside no other waits at the door, and while a switch runs, until `stops` stops it; on a
-    /// worker, which enters by [`Enters::step`] first, it is refused instead. One the program's
-    /// code makes within work of the engine never waits at the door, on whatever thread of that
-    /// work.
+    /// closed database and one on the thread that holds the open gate alone. A call waits at the
+    /// door, and while a switch runs, until `stops` stops it; on a worker, which enters by
+    /// [`Enters::step`] first, it is refused instead. One made within work of this database never
+    /// waits at the door, on whatever thread of that work. One made within work that holds another
+    /// database alone is refused once it has waited for [`STAYS`].
     fn held(&self, entrance: &mut Entrance<R>, stops: &Stops<'_>) -> Result<Entered<'_, R>, Error> {
         (self.db.outside_own_gate()).map_err(|e| self.refused_call(e))?;
-        if !Depth::outermost() || self.db.within_own_work() {
-            let open = self.open.read(&self.rt);
-            return match *open {
-                true => Ok(self.entered(open, None)),
-                false => Err(Error::closed()),
-            };
-        }
         let Some(own) = OwnThread::here() else {
             return self.try_held().ok_or_else(Error::closed);
         };
+        let mut within = Entrance::within();
+        let entrance = if self.db.within_own_work() {
+            &mut within
+        } else {
+            entrance
+        };
+        let mut came = None;
         loop {
             if entrance.passes(&self.door)
                 && let Some(open) = self.open.try_read()
@@ -379,6 +361,11 @@ impl<R: Runtime> Engine<R> {
                 return Ok(self.entered(open, None));
             }
             stops.check(&self.rt)?;
+            let now = self.rt.now();
+            if now.saturating_since(*came.get_or_insert(now)) >= STAYS {
+                let refused = self.db.outside_other_gate(STAYS, "a switch let no call in");
+                refused.map_err(|e| self.refused_call(e))?;
+            }
             self.db.pause_a_poll(own);
         }
     }
@@ -418,7 +405,6 @@ impl<R: Runtime> Engine<R> {
             _rows: rows,
             _open: open,
             _running: self.db.running_call(),
-            _depth: Depth::enter(),
             inside: None,
         }
     }

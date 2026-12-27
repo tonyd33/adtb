@@ -141,6 +141,11 @@ impl Files {
             "module app\nadd type T{n} = {{ id: Key t{n} }}\n\
              add relation t{n} : T{n} key id generate sequence\n"
         );
+        self.with(n, &text)
+    }
+
+    /// Returns the text that applies the migration `text`, numbered `n`.
+    pub(super) fn with(&self, n: usize, text: &str) -> String {
         let file = self.0.join(format!("{n:04}-more.adt"));
         std::fs::write(&file, text).expect("the file is written");
         format!("apply migrations \"{}\"", file.display())

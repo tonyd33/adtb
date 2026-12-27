@@ -40,6 +40,8 @@ pub struct Work {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkHold {
     Open,
+    /// The open gate, as every call holds it.
+    Shared,
     /// The open gate, alone.
     Gate,
     Vacuum,
@@ -81,14 +83,13 @@ impl Work {
         }
     }
 
-    /// Returns what `f` gives of the innermost work of the calling thread on the database at `db`
-    /// it gives anything of.
-    pub fn innermost<T>(db: usize, f: impl Fn(&Work) -> Option<T>) -> Option<T> {
+    /// Returns what `f` gives of the innermost work of the calling thread, on whatever database, it
+    /// gives anything of.
+    pub fn innermost<T>(f: impl Fn(&Work) -> Option<T>) -> Option<T> {
         UNDERWAY
             .try_with(|u| {
                 let u = u.borrow();
-                let own = u.entries.iter().rev().map(|(_, w)| w);
-                own.filter(|w| w.db == db).find_map(&f)
+                u.entries.iter().rev().find_map(|(_, w)| f(w))
             })
             .unwrap_or(None)
     }

@@ -258,8 +258,7 @@ impl<R: Runtime> Engine<R> {
                 }
                 Err(e) => e,
             };
-            let open = *self.open.write(&self.rt);
-            if !open && self.successor().is_some() {
+            if self.switched() {
                 Error::invalid(
                     "a compaction switched the database to its compacted file while \
                      `apply migrations` waited; it applied nothing",
