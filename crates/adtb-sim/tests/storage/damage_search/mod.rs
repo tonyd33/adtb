@@ -106,7 +106,8 @@ struct Known {
 }
 
 /// The failures main shows. When a change moves the write-outs of the generated cases, run
-/// [`nearest_pins`] for the nearest write-out that shows each entry whose pin no longer does.
+/// [`nearest_pins`] for the nearest write-out that shows each entry whose pin no longer does, the
+/// pinned pairs among them.
 const KNOWN: &[Known] = &[];
 
 /// The cells whose every case ends at a failed open, which no consumer after it can reach, with
@@ -1548,8 +1549,14 @@ fn pairs(seconds: &[Second]) -> String {
         .collect();
     pool::map(
         &pinned,
-        |(seed, (at, _), then, _, _)| format!("pinned pair seed {seed} at {at} then {then:?}"),
-        |p| rerun_pair(p),
+        |p| format!("pinned pair {p:?}"),
+        |p| {
+            assert_eq!(
+                None,
+                unpaired(&plans::plan(p.0, false), p),
+                "{p:?}: pin it again by `nearest_pins`"
+            );
+        },
     );
     assert_reached("pairs whose file held a damage record", recorded, 1);
     assert_reached("pairs whose file held a durable mark", marked, 1);
@@ -1634,39 +1641,37 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
 ];
 
-/// Fail unless the write-outs of the pair `p` still have their kinds and its case shows what it
-/// pins, opens and shows no violation.
-fn rerun_pair(&(seed, (at, kind), then, then_kind, shows): &PinnedPair) {
-    let plan = plans::plan(seed, false);
-    assert_eq!(
-        (Some(kind), Some(then_kind), true),
-        (
-            plan.kind(at),
-            plan.kind(then.at),
-            plan.takes(then.at, then.injection)
-        ),
-        "pinned pair seed {seed} at {at} then {then:?} writes other cells; pin it again"
-    );
+/// Returns what the case of a pair of `plan` shows when it is not what the pair pins: whether its
+/// read failure fired, its settle tore and its open succeeded, with its violations, or `None` when a
+/// write-out has another kind or a fault does not take.
+fn unpaired(
+    plan: &case::Plan,
+    &(_, (at, kind), then, then_kind, shows): &PinnedPair,
+) -> Option<String> {
     let first = Point {
         at,
         injection: Injection::Lost,
     };
-    let o = case::run_pair(&plan, first, then).expect("the pinned pair's faults take");
-    assert_eq!(
-        (
-            shows == Shows::ReadFailed,
-            shows == Shows::TornSettle,
-            true,
-            Vec::<Violation>::new()
-        ),
-        (
-            o.read_failed,
-            o.torn_settle,
-            o.opened,
-            o.verdicts.violations
-        ),
-        "pinned pair seed {seed} at {at} then {then:?}: fired, torn settle, opened, violations"
+    let takes = (plan.kind(at), plan.kind(then.at)) == (Some(kind), Some(then_kind))
+        && plan.takes(then.at, then.injection);
+    let case = takes
+        .then(|| case::run_pair(plan, first, then))
+        .flatten()
+        .map(|o| {
+            (
+                o.read_failed,
+                o.torn_settle,
+                o.opened,
+                o.verdicts.violations,
+            )
+        });
+    let pinned = (
+        shows == Shows::ReadFailed,
+        shows == Shows::TornSettle,
+        true,
+        vec![],
     );
+    (case != Some(pinned)).then(|| format!("{case:?}"))
 }
 
 /// Returns the cases of `second` that reached what it is for: those whose planned read failure
@@ -1813,8 +1818,32 @@ fn nearest(k: &Known) -> Option<(u64, usize, Option<usize>)> {
     None
 }
 
+/// Returns the first pair whose case is what `p` pins, of the 40 thousand pairs of write-outs nearest
+/// to `p` in its seed and in each of the 59 after it: `p` itself when it holds.
+fn nearest_pair(&(seed, (at, kind), then, then_kind, shows): &PinnedPair) -> Option<PinnedPair> {
+    (seed..seed + 60).find_map(|seed| {
+        let plan = plans::plan(seed, false);
+        let n = plan.writes.len();
+        let mut near: Vec<_> = (0..n * n).collect();
+        near.sort_by_key(|i| (i / n).abs_diff(at) + (i % n).abs_diff(then.at));
+        near.into_iter()
+            .take(40_000)
+            .map(|i| {
+                (
+                    seed,
+                    (i / n, kind),
+                    Point { at: i % n, ..then },
+                    then_kind,
+                    shows,
+                )
+            })
+            .find(|p| unpaired(&plan, p).is_none())
+    })
+}
+
 /// Print each known failure its pin no longer shows, why, and the nearest write-out that shows
-/// it. Run it by hand under the damage profile:
+/// it, and each pinned pair that no longer holds with the nearest that does. Run it by hand under
+/// the damage profile:
 /// `cargo nextest run -p adtb-sim --test storage --profile damage --run-ignored only --no-capture -E 'test(nearest_pins)'`.
 #[test]
 #[ignore = "a search for new pins, run by hand after a change moves the write-outs"]
@@ -1835,5 +1864,11 @@ fn nearest_pins() {
             k.then.map(|(t, _)| t.at),
             nearest(k)
         );
+    }
+    for p in PINNED_PAIRS {
+        let near = nearest_pair(p);
+        if near != Some(*p) {
+            eprintln!("nearest_pins: pair {p:?}; nearest {near:?}");
+        }
     }
 }
