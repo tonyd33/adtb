@@ -6,12 +6,11 @@ use adtb_store::storage::MapPoint;
 use adtb_testkit::process;
 use adtb_testkit::process::finished;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use adtb::key::Value;
-use adtb::runtime::{Clock, Runtime, Threads};
+use adtb::runtime::{Runtime, Threads};
 use adtb::{Database, Error, FatalReason};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_store::btree::{self, BTree};
@@ -20,7 +19,7 @@ use adtb_store::storage::{
     Damage, Fault, HEADER_LEN, Holder, Mark, MarkFailure, Options, PageError, Pager, Phase, Pid,
     Quarantine, Stopped, Walk,
 };
-use adtb_testkit::profile::assert_reached;
+use adtb_testkit::profile::{assert_reached, every_case};
 
 use adtb::test_world::quarantine::{ALL, API_PAGE, FILE, app_db, failed_on, heap_page, seed};
 use adtb_simkit::api;
@@ -242,46 +241,51 @@ fn real_trees(name: &str) -> (Scratch, OsRuntime, Arc<Pager<OsRuntime>>, [BTree;
     (dir, rt, pager, trees)
 }
 
-/// Yield until `limit` passes.
-fn wait(rt: &OsRuntime, limit: Duration) {
-    let deadline = rt.now() + limit;
-    while rt.now() < deadline {
-        rt.yield_now();
-    }
-}
+/// The steps of [`churn_tree`] that empty the tree and fill it.
+const CHURN: u64 = 21;
 
-/// Run `mutate` and `map` on 64 threads until `limit` passes. Returns each mapping `map` answered,
-/// with how many times.
+/// Run `map` on 64 threads, at least `maps` times, until another thread has run `change` at least
+/// `changes` times, each count its first, or its second under the deep profile. Returns each
+/// mapping `map` answered, with how many times.
 fn mapped_under_churn<T: std::fmt::Debug>(
     rt: &OsRuntime,
-    limit: Duration,
-    mutate: impl FnOnce() + Send + 'static,
+    maps: [u64; 2],
+    changes: [u64; 2],
+    mut change: impl FnMut() + Send + 'static,
     map: impl Fn() -> T + Send + Sync + 'static,
 ) -> BTreeMap<String, u64> {
     let map = Arc::new(map);
-    let stop = Arc::new(AtomicBool::new(false));
+    let [most, changes] = [maps, changes].map(|n| n[usize::from(every_case())]);
+    let [asked, changed, ended] = [(); 3].map(|()| Arc::new(AtomicU64::new(0)));
     let got = Arc::new(Mutex::new(BTreeMap::new()));
     let mappers: Vec<_> = (0..64)
         .map(|i| {
-            let (map, stop, got) = (map.clone(), stop.clone(), got.clone());
+            let (map, got) = (map.clone(), got.clone());
+            let (asked, changed, ended) = (asked.clone(), changed.clone(), ended.clone());
             rt.spawn(&format!("mapper {i}"), move || {
-                while !stop.load(Ordering::Relaxed) {
+                while asked.fetch_add(1, Ordering::Relaxed) < most
+                    || changed.load(Ordering::Relaxed) < changes
+                {
                     let held = map();
                     *got.lock()
                         .unwrap()
                         .entry(format!("{held:?}"))
                         .or_insert(0u64) += 1;
                 }
+                ended.fetch_add(1, Ordering::Relaxed);
             })
         })
         .collect();
-    let mutator = rt.spawn("mutator", mutate);
-    wait(rt, limit);
-    stop.store(true, Ordering::Relaxed);
+    let changer = rt.spawn("changer", move || {
+        while ended.load(Ordering::Relaxed) < 64 {
+            change();
+            changed.fetch_add(1, Ordering::Relaxed);
+        }
+    });
     for m in mappers {
         rt.join(m);
     }
-    rt.join(mutator);
+    rt.join(changer);
     Arc::try_unwrap(got).unwrap().into_inner().unwrap()
 }
 
@@ -294,51 +298,51 @@ fn mapping_a_page_of_one_tree_never_marks_a_tree_changing_beside_it() {
     }
     let damaged = *c.pages(&*pager).unwrap().last().unwrap();
     pager.damage_tested(damaged, Damage::Checksum);
-    let limit = Duration::from_millis(1200);
-    let mutate = churn_tree(&rt, limit, &pager, a, b);
+    let mutate = churn_tree(&pager, a, b);
     let got = {
         let p = pager;
-        mapped_under_churn(&rt, limit, mutate, move || {
-            marked(
-                p.holders_meeting(&BTreeSet::from([damaged]), Phase::Running, |h| {
-                    h.walk(relation(Quarantine::Index(41)), || a.walk(&*p));
-                    h.walk(relation(Quarantine::Index(43)), || c.walk(&*p));
-                })
-                .remove(&damaged)
-                .flatten(),
-            )
-        })
+        mapped_under_churn(
+            &rt,
+            [10_000, 40_000],
+            [CHURN, 10 * CHURN],
+            mutate,
+            move || {
+                marked(
+                    p.holders_meeting(&BTreeSet::from([damaged]), Phase::Running, |h| {
+                        h.walk(relation(Quarantine::Index(41)), || a.walk(&*p));
+                        h.walk(relation(Quarantine::Index(43)), || c.walk(&*p));
+                    })
+                    .remove(&damaged)
+                    .flatten(),
+                )
+            },
+        )
     };
     assert_eq!(1, got.len(), "{got:?}");
     assert!(got.contains_key("Some({Index(43)})"), "{got:?}");
 }
 
-/// Delete, twenty in a pass, and insert the entries of `a`, with `b` taking the pages freed, until `limit` from now.
-fn churn_tree(
-    rt: &OsRuntime,
-    limit: Duration,
-    p: &Arc<Pager<OsRuntime>>,
-    a: BTree,
-    b: BTree,
-) -> impl FnOnce() + Send + 'static {
-    let deadline = rt.now() + limit;
-    let (rt, p) = (rt.clone(), p.clone());
+/// Returns a step of deleting the entries of `a`, twenty in a pass, with `b` taking the pages
+/// freed, then inserting them all again.
+fn churn_tree(p: &Arc<Pager<OsRuntime>>, a: BTree, b: BTree) -> impl FnMut() + Send + 'static {
+    let p = p.clone();
+    let (mut first, mut n) = (0, 0);
     move || {
-        let mut n = 0;
-        while rt.now() < deadline {
-            for first in (0..400).step_by(20) {
-                let run: BTreeSet<_> = (first..first + 20).map(entry).collect();
-                let walk = a.retain(&*p, |e| !run.contains(e), &mut || true);
-                assert_eq!(walk, Ok(Walk::Done(20)));
-                for _ in 0..10 {
-                    b.insert(&*p, &entry(n)).unwrap();
-                    n += 1;
-                }
-            }
+        if first == 400 {
             for i in 0..400 {
                 a.insert(&*p, &entry(i)).unwrap();
             }
+            first = 0;
+            return;
         }
+        let run: BTreeSet<_> = (first..first + 20).map(entry).collect();
+        let walk = a.retain(&*p, |e| !run.contains(e), &mut || true);
+        assert_eq!(walk, Ok(Walk::Done(20)));
+        for _ in 0..10 {
+            b.insert(&*p, &entry(n)).unwrap();
+            n += 1;
+        }
+        first += 20;
     }
 }
 
@@ -348,11 +352,16 @@ fn a_walk_of_a_changing_tree_never_stops_on_damage() {
     for i in 0..400 {
         a.insert(&*pager, &entry(i)).unwrap();
     }
-    let limit = Duration::from_millis(1200);
-    let mutate = churn_tree(&rt, limit, &pager, a, b);
+    let mutate = churn_tree(&pager, a, b);
     let got = {
         let p = pager;
-        mapped_under_churn(&rt, limit, mutate, move || a.walk(&*p).map(|_| ()))
+        mapped_under_churn(
+            &rt,
+            [10_000, 200_000],
+            [CHURN, 10 * CHURN],
+            mutate,
+            move || a.walk(&*p).map(|_| ()),
+        )
     };
     assert!(!got.contains_key("Err(Damage)"), "{got:?}");
 }
@@ -366,28 +375,24 @@ fn mapping_a_page_of_a_changing_tree_finds_that_tree_or_nothing() {
     let pages = a.pages(&*pager).unwrap();
     let damaged = pages[pages.len() - pages.len() / 2];
     pager.damage_tested(damaged, Damage::Checksum);
-    let deadline = rt.now() + Duration::from_millis(300);
     let mutate = {
         let p = pager.clone();
-        let rt = rt.clone();
         move || {
-            while rt.now() < deadline {
-                match a.retain(&*p, |_| false, &mut || true) {
+            match a.retain(&*p, |_| false, &mut || true) {
+                Ok(_) | Err(btree::Error::Page(_)) => {}
+                Err(e) => panic!("retain: {e:?}"),
+            }
+            for i in 0..400 {
+                match a.insert(&*p, &entry(i)) {
                     Ok(_) | Err(btree::Error::Page(_)) => {}
-                    Err(e) => panic!("retain: {e:?}"),
-                }
-                for i in 0..400 {
-                    match a.insert(&*p, &entry(i)) {
-                        Ok(_) | Err(btree::Error::Page(_)) => {}
-                        Err(e) => panic!("insert {i}: {e:?}"),
-                    }
+                    Err(e) => panic!("insert {i}: {e:?}"),
                 }
             }
         }
     };
     let got = {
         let p = pager;
-        mapped_under_churn(&rt, Duration::from_millis(300), mutate, move || {
+        mapped_under_churn(&rt, [10_000, 40_000], [4, 40], mutate, move || {
             marked(
                 p.holders_meeting(&BTreeSet::from([damaged]), Phase::Running, |h| {
                     h.walk(relation(Quarantine::Index(41)), || a.walk(&*p));
