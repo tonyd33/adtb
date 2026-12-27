@@ -963,10 +963,14 @@ pub fn fixpoint_case(seed: u64) -> Case {
     }
 }
 
+/// The items a read of [`Growth::Reads`] adds to the select.
+const WIDE: usize = 10;
+
 /// What a text of [`Growth::text`] does more of at each link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Growth {
-    /// A read of a relation of three constructors by the row of the read before.
+    /// A read of a relation of three constructors by the row of the read before, and [`WIDE`]
+    /// items of the select reading the rows of every read.
     Reads,
     /// A binder of one fixpoint that reads the next, in a ring, each seeded by a
     /// constructor of its own.
@@ -1005,7 +1009,12 @@ impl Growth {
             Growth::Reads => {
                 let read = |i| format!(" from x{} in steps where x{0}.id == x{i}.next", i + 1);
                 let reads = each(&read).concat();
-                format!("from x0 in steps where x0.id == 1{reads} select x{links}.id")
+                let item = |i| format!("x{}.next + {i}", i % (links + 1));
+                let items = (0..WIDE * links).map(item).collect::<Vec<_>>();
+                format!(
+                    "from x0 in steps where x0.id == 1{reads} select [{}]",
+                    items.join(", ")
+                )
             }
             Growth::Ring => {
                 let bind = |i| {

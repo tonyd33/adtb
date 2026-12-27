@@ -21,6 +21,7 @@ mod group;
 mod movable;
 mod past;
 mod probe;
+mod specialise;
 mod split;
 
 use movable::{EqualSides, Movable, Moved, Slot};
@@ -145,6 +146,7 @@ fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Pla
         outer: Vec::new(),
         lists: 0,
         measured: terms.len(),
+        specialised: specialise::Specialised::default(),
     };
     let mut planned: Vec<Result<(Eval, BTreeSet<Var>), Error>> = Vec::with_capacity(roots.len());
     for &root in roots {
@@ -226,6 +228,7 @@ struct Planner<'a> {
     lists: u32,
     /// The terms of `t` charged so far.
     measured: usize,
+    specialised: specialise::Specialised,
 }
 
 /// What a query planned inside a chain may add to the query that holds the chain.
@@ -630,80 +633,6 @@ impl Planner<'_> {
         let inner = self.guarded(&kept, ir, &ty);
         let rest = self.b().for_(y, src, inner, ty);
         (conds, rest)
-    }
-
-    /// Returns scalar `t` with every arm but the fixed constructor's unreachable in each case over a variable of fixed constructor, when static routing is on.
-    fn here(&mut self, t: Tm, sc: &Scope) -> Result<Tm, Error> {
-        if !self.rw.static_route || sc.known.is_empty() {
-            return Ok(t);
-        }
-        self.specialise(t, &sc.known, &mut HashMap::new())
-    }
-
-    fn specialise(
-        &mut self,
-        t: Tm,
-        known: &BTreeMap<Var, u32>,
-        memo: &mut HashMap<Tm, Tm>,
-    ) -> Result<Tm, Error> {
-        if let Some(n) = memo.get(&t) {
-            return Ok(*n);
-        }
-        let out = match self.kind(t).form() {
-            Form::Case(scrutinee, arms)
-                if let Some(v) = self.t.kind(scrutinee).as_var()
-                    && let Some(c) = known.get(&v) =>
-            {
-                let ty = self.ty(t);
-                let CaseArm {
-                    var: x, body: arm, ..
-                } = arms
-                    .iter()
-                    .find(|CaseArm { ctor: d, .. }| d == c)
-                    .copied()
-                    .ok_or(Broken::KnownArmMissing)?;
-                let mut inner = known.clone();
-                inner.insert(x, *c);
-                let live = self.specialise(arm, &inner, &mut HashMap::new())?;
-                let dead = self.b().unreachable(ty.clone());
-                let arms = arms
-                    .iter()
-                    .map(
-                        |&CaseArm {
-                             ctor: d, var: v, ..
-                         }| CaseArm {
-                            ctor: d,
-                            var: v,
-                            body: if d == *c { live } else { dead },
-                        },
-                    )
-                    .collect();
-                self.b().case(scrutinee, arms, ty)
-            }
-            Form::Case(..)
-            | Form::Empty
-            | Form::One(_)
-            | Form::Union(..)
-            | Form::For(..)
-            | Form::If(..)
-            | Form::Let(..)
-            | Form::LetBang(..)
-            | Form::Block(..)
-            | Form::Whole => {
-                let cs = self.t.children(t);
-                let new: Vec<Tm> = cs
-                    .iter()
-                    .map(|c| self.specialise(*c, known, memo))
-                    .collect::<Result<_, _>>()?;
-                if new == cs {
-                    t
-                } else {
-                    self.b().rebuild_kept(t, &new)
-                }
-            }
-        };
-        memo.insert(t, out);
-        Ok(out)
     }
 
     /// Returns `t` as a scalar expression at a point of a chain of `q`, with the bindings that compute what it reads.
