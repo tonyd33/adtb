@@ -537,7 +537,7 @@ impl Checker<'_> {
             args.push(self.placed_as_is(a));
         }
         let call = self.b().call(f, Vec::new(), args, span);
-        let result = def.result.clone();
+        let result = def.result.written_at(span.start);
         let tm = self.lams(vars, call, result);
         let ty = self.terms.ty(tm).clone();
         Ok(Out::of(tm, ty))

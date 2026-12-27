@@ -54,10 +54,11 @@ fn view(ctors: &Ctors, sel: &Option<CtorSet>, into: Ctors) -> Ty {
 }
 
 impl Checker<'_> {
-    /// Returns a constructor `name` with `fields`, the one constructor of a new class.
-    pub(super) fn open_sum(&mut self, name: &str, fields: Fields) -> Ty {
+    /// Returns a constructor `name` with `fields` written at `span`, the one constructor of a new
+    /// class.
+    pub(super) fn open_sum(&mut self, name: &str, fields: Fields, span: Span) -> Ty {
         let c = SumClass::new(self.sums.classes.len() as u32);
-        let ctors = Ctors::open([(name.to_string(), fields)], Some(c));
+        let ctors = Ctors::open([(name.to_string(), fields)], Some(c)).written_at(span.start);
         self.sums.parents.push(c);
         self.sums.classes.push(Class {
             ctors: ctors.clone(),
@@ -234,7 +235,7 @@ impl Checker<'_> {
     fn same_or_united(&mut self, a: &Ty, b: &Ty, span: Span) -> R<Option<Ty>> {
         if !mentions_open(a) && !mentions_open(b) {
             let equal = subtype(self.schema, a, b) && subtype(self.schema, b, a);
-            return Ok(equal.then(|| a.clone()));
+            return Ok(equal.then(|| a.first_written(b)));
         }
         self.joined(a, b, span)
     }
@@ -252,33 +253,33 @@ impl Checker<'_> {
         );
         let fixed = self.sums.class(p).fixed || self.sums.class(q).fixed;
         self.sums.parents[q.index()] = p;
-        let mut ctors: Vec<(String, Fields)> = Vec::new();
-        for (_, (c, fs)) in mine.written().chain(theirs.written()) {
-            match ctors.iter().position(|(d, _)| d == c) {
-                None => ctors.push((c.clone(), fs.clone())),
-                Some(i) => {
-                    let had = ctors[i].1.clone();
-                    if had.len() != fs.len() {
-                        return Ok(None);
-                    }
-                    let mut merged = Vec::new();
-                    for ((n, x), (m, y)) in had.iter().zip(fs) {
-                        if n != m {
-                            return Ok(None);
-                        }
-                        match self.same_or_united(x, y, span)? {
-                            Some(t) => merged.push((n.clone(), t)),
-                            None => return Ok(None),
-                        }
-                    }
-                    ctors[i].1 = Fields::new(merged).written_as(&had);
-                }
-            }
-        }
-        if fixed && (ctors.len() != mine.len() || ctors.len() != theirs.len()) {
+        let first = mine.first_written(&theirs);
+        if fixed && (first.len() != mine.len() || first.len() != theirs.len()) {
             return Ok(None);
         }
-        let ctors = Ctors::open(ctors, Some(p));
+        let mut united: Vec<Fields> = Vec::new();
+        for (c, fs) in &first {
+            let of = |s: &Ctors| s.iter().find(|(d, _)| d == c).map(|(_, fs)| fs.clone());
+            let (Some(xs), Some(ys)) = (of(&mine), of(&theirs)) else {
+                united.push(fs.clone());
+                continue;
+            };
+            if xs.len() != ys.len() {
+                return Ok(None);
+            }
+            let mut merged = Vec::new();
+            for ((n, x), (m, y)) in xs.iter().zip(&ys) {
+                if n != m {
+                    return Ok(None);
+                }
+                match self.same_or_united(x, y, span)? {
+                    Some(t) => merged.push((n.clone(), t)),
+                    None => return Ok(None),
+                }
+            }
+            united.push(Fields::new(merged).written_as(fs));
+        }
+        let ctors = first.with_fields(united).of_class(Some(p));
         self.sums.classes[p.index()].ctors = ctors.clone();
         self.sums.classes[p.index()].fixed = fixed;
         for (c, fs) in &ctors {
@@ -316,8 +317,8 @@ impl Checker<'_> {
         if !held || class.fixed && class.ctors.len() != to.len() {
             return None;
         }
-        self.sums.classes[p.index()].ctors =
-            Ctors::open(to.written().map(|(_, c)| c.clone()), Some(p));
+        let to = to.first_written(&class.ctors).of_class(Some(p));
+        self.sums.classes[p.index()].ctors = to;
         self.sums.classes[p.index()].fixed = true;
         Some(p)
     }

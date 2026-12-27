@@ -595,8 +595,17 @@ impl SumClass {
 #[derive(Clone, Default)]
 pub struct Ctors {
     ctors: Vec<(String, Fields)>,
-    written: Written,
+    /// Where each constructor was first written.
+    places: Arc<[Place]>,
     class: Option<SumClass>,
+}
+
+/// Where a text first writes a constructor of an anonymous sum: where the expression that gives it
+/// starts, and its turn among those a type or a function that expression names lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    start: u32,
+    turn: u32,
 }
 
 impl Ctors {
@@ -610,12 +619,74 @@ impl Ctors {
         ctors: impl IntoIterator<Item = (String, Fields)>,
         class: Option<SumClass>,
     ) -> Ctors {
-        let (ctors, written) = by_name(ctors);
+        let places = (0..).map(|turn| Place { start: 0, turn });
+        Ctors::at_places(places.zip(ctors), class)
+    }
+
+    /// Returns the constructors, each written at the place given.
+    pub(crate) fn placed_at(ctors: impl IntoIterator<Item = (u32, (String, Fields))>) -> Ctors {
+        let place = |start| Place { start, turn: 0 };
+        Ctors::at_places(ctors.into_iter().map(|(at, c)| (place(at), c)), None)
+    }
+
+    fn at_places(
+        ctors: impl IntoIterator<Item = (Place, (String, Fields))>,
+        class: Option<SumClass>,
+    ) -> Ctors {
+        let mut ctors: Vec<_> = ctors.into_iter().collect();
+        ctors.sort_by(|(_, (a, _)), (_, (b, _))| a.cmp(b));
+        let (places, ctors): (Vec<Place>, _) = ctors.into_iter().unzip();
         Ctors {
             ctors,
-            written,
+            places: places.into(),
             class,
         }
+    }
+
+    /// Returns the constructors, in the order written, as written by an expression at `start`.
+    #[must_use]
+    pub(crate) fn written_at(mut self, start: u32) -> Ctors {
+        let mut places = self.places.to_vec();
+        for (turn, at) in (0..).zip(self.order()) {
+            places[at] = Place { start, turn };
+        }
+        self.places = places.into();
+        self
+    }
+
+    /// Returns the constructors of both, each with the first of the places the two write it at and
+    /// the fields of the one that writes it there, of the class of this one.
+    #[must_use]
+    pub(crate) fn first_written(&self, other: &Ctors) -> Ctors {
+        let mut out: Vec<(Place, (String, Fields))> = self.placed().collect();
+        for (place, c) in other.placed() {
+            match out.iter_mut().find(|(_, (name, _))| *name == c.0) {
+                Some(had) if place < had.0 => *had = (place, c),
+                Some(_) => {}
+                None => out.push((place, c)),
+            }
+        }
+        Ctors::at_places(out, self.class)
+    }
+
+    /// Returns the constructors with `fields`, one for each in name order, in the same order.
+    #[must_use]
+    pub(crate) fn with_fields(mut self, fields: Vec<Fields>) -> Ctors {
+        for ((_, had), fields) in self.ctors.iter_mut().zip(fields) {
+            *had = fields;
+        }
+        self
+    }
+
+    fn placed(&self) -> impl Iterator<Item = (Place, (String, Fields))> {
+        self.places.iter().copied().zip(self.ctors.iter().cloned())
+    }
+
+    /// Returns the positions in name order of the constructors, in the order written.
+    fn order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.ctors.len()).collect();
+        order.sort_by_key(|at| self.places[*at]);
+        order
     }
 
     pub fn class(&self) -> Option<SumClass> {
@@ -624,7 +695,7 @@ impl Ctors {
 
     /// Returns the constructors in the order written, each with its position in name order.
     pub fn written(&self) -> impl Iterator<Item = (usize, &(String, Fields))> {
-        (self.written.positions(self.ctors.len())).map(|at| (at, &self.ctors[at]))
+        (self.order().into_iter()).map(|at| (at, &self.ctors[at]))
     }
 
     /// Returns the constructors of sum `class`, in the same orders.
@@ -642,7 +713,7 @@ impl Ctors {
                 .iter()
                 .map(|(c, fs)| (c.clone(), fs.map(&mut f)))
                 .collect(),
-            written: self.written.clone(),
+            places: self.places.clone(),
             class: self.class,
         }
     }
@@ -657,7 +728,7 @@ impl Ctors {
             .collect::<Result<_, E>>()?;
         Ok(Ctors {
             ctors,
-            written: self.written.clone(),
+            places: self.places.clone(),
             class: self.class,
         })
     }
@@ -951,6 +1022,76 @@ impl Ty {
         }
     }
 
+    /// Returns the type with each anonymous sum it names as an expression at `start` writes it.
+    #[must_use]
+    pub(crate) fn written_at(&self, start: u32) -> Ty {
+        if !self.mentions(&|t| matches!(t, Ty::Sum { .. })) {
+            return self.clone();
+        }
+        map_sums(self, &mut |ctors, sel| Ty::Sum {
+            ctors: ctors.map(|t| t.written_at(start)).written_at(start),
+            sel: sel.clone(),
+        })
+    }
+
+    /// Returns this type with the constructors of each anonymous sum in the order they are first
+    /// written in it or, where `other` has the same constructors, in `other`.
+    #[must_use]
+    pub(crate) fn first_written(&self, other: &Ty) -> Ty {
+        let fields = |x: &Fields, y: &Fields| -> Fields {
+            let ty = |n: &str| y.iter().find(|(m, _)| m == n).map(|(_, t)| t);
+            (x.iter())
+                .map(|(n, t)| {
+                    (
+                        n.clone(),
+                        ty(n).map_or_else(|| t.clone(), |u| t.first_written(u)),
+                    )
+                })
+                .collect::<Fields>()
+                .written_as(x)
+        };
+        match (self, other) {
+            (Ty::Sum { ctors: x, sel }, Ty::Sum { ctors: y, .. })
+                if x.len() == y.len() && x.iter().zip(y).all(|((c, _), (d, _))| c == d) =>
+            {
+                let first = x.first_written(y);
+                let both = (first.placed().zip(x.iter().zip(y)))
+                    .map(|((at, (c, fs)), (a, b))| (at, (c, fields(&fields(&fs, &a.1), &b.1))));
+                Ty::Sum {
+                    ctors: Ctors::at_places(both, x.class),
+                    sel: sel.clone(),
+                }
+            }
+            (Ty::Set(x), Ty::Set(y) | Ty::NonEmpty(y)) => Ty::Set(Box::new(x.first_written(y))),
+            (Ty::NonEmpty(x), Ty::Set(y) | Ty::NonEmpty(y)) => {
+                Ty::NonEmpty(Box::new(x.first_written(y)))
+            }
+            (Ty::Tag(x), Ty::Tag(y)) => Ty::Tag(Box::new(x.first_written(y))),
+            (Ty::Group(k, x), Ty::Group(l, y)) => {
+                Ty::Group(Box::new(k.first_written(l)), Box::new(x.first_written(y)))
+            }
+            (Ty::Fn(p, x), Ty::Fn(q, y)) => {
+                Ty::Fn(Box::new(p.first_written(q)), Box::new(x.first_written(y)))
+            }
+            (Ty::Record(x), Ty::Record(y)) => Ty::Record(fields(x, y)),
+            (
+                Ty::Data {
+                    def,
+                    args: x,
+                    ctors,
+                },
+                Ty::Data {
+                    def: d, args: y, ..
+                },
+            ) if def == d => Ty::Data {
+                def: *def,
+                args: x.iter().zip(y).map(|(x, y)| x.first_written(y)).collect(),
+                ctors: ctors.clone(),
+            },
+            _ => self.clone(),
+        }
+    }
+
     pub fn mentions_fn(&self) -> bool {
         self.mentions(&|t| matches!(t, Ty::Fn(..)))
     }
@@ -969,15 +1110,10 @@ pub(crate) fn class_root(parents: &[SumClass], mut c: SumClass) -> SumClass {
     c
 }
 
-/// Put each sum of `ty` still being inferred at the root of its class among `parents`. When `ty`
-/// holds one, list the constructors of each of its sums in name order.
+/// Put each sum of `ty` still being inferred at the root of its class among `parents`.
 pub(crate) fn root_classes(ty: &mut Ty, parents: &[SumClass]) {
     let below = |c: SumClass| parents[c.index()] != c;
-    let changes = |t: &Ty| {
-        matches!(t, Ty::Sum { ctors, .. }
-            if ctors.written.0.is_some() || ctors.class().is_some_and(below))
-    };
-    if ty.mentions(&changes) && mentions_open(ty) {
+    if ty.mentions(&|t| matches!(t, Ty::Sum { ctors, .. } if ctors.class().is_some_and(below))) {
         *ty = map_classes(ty, &|c| class_root(parents, c));
     }
 }
@@ -1023,10 +1159,7 @@ pub(crate) fn map_sums(ty: &Ty, sum: &mut impl FnMut(&Ctors, &Option<CtorSet>) -
 /// Returns `ty` with the class `c` of each sum still being inferred replaced by `to` of it.
 fn map_classes(ty: &Ty, to: &impl Fn(SumClass) -> SumClass) -> Ty {
     map_sums(ty, &mut |ctors, sel| Ty::Sum {
-        ctors: Ctors::open(
-            ctors.map(|t| map_classes(t, to)).iter().cloned(),
-            ctors.class().map(to),
-        ),
+        ctors: (ctors.map(|t| map_classes(t, to))).of_class(ctors.class().map(to)),
         sel: sel.clone(),
     })
 }

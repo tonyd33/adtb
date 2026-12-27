@@ -428,19 +428,20 @@ impl Resolver<'_> {
                 "a declared field's type is a named type; declare a sum type for it".to_string(),
             ));
         }
-        let mut out: Vec<(String, Fields)> = Vec::new();
+        let mut out: Vec<(u32, (String, Fields))> = Vec::new();
         for c in cs {
-            if out.iter().any(|(n, _)| *n == c.name.text) {
+            if out.iter().any(|(_, (n, _))| *n == c.name.text) {
                 return Err(Diag::new(
                     c.name.span,
                     format!("constructor `{}` is written twice", c.name.text),
                 ));
             }
             let fields = self.fields(c.record.as_deref().unwrap_or_default(), fns, ordered_args)?;
-            out.push((c.name.text.clone(), Fields::new(fields)));
+            let ctor = (c.name.text.clone(), Fields::new(fields));
+            out.push((c.name.span.start, ctor));
         }
         Ok(Ty::Sum {
-            ctors: Ctors::new(out),
+            ctors: Ctors::placed_at(out),
             sel: None,
         })
     }

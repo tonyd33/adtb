@@ -157,7 +157,18 @@ pub fn subtype(schema: &Schema, a: &Ty, b: &Ty) -> bool {
 }
 
 /// Returns the least upper bound of `a` and `b`, where one exists.
+///
+/// Each anonymous sum of it lists its constructors as `a` and `b` first write them, whichever of
+/// the two comes first.
 pub fn join(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
+    let joined = least_above(schema, a, b)?;
+    if !joined.mentions(&|t| matches!(t, Ty::Sum { .. })) {
+        return Some(joined);
+    }
+    Some(joined.first_written(a).first_written(b))
+}
+
+fn least_above(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
     if subtype(schema, b, a) {
         return Some(a.clone());
     }
@@ -180,7 +191,7 @@ pub fn join(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
             let mut args = Vec::new();
             for (i, (x, y)) in a1.iter().zip(a2).enumerate() {
                 if occurs_in_field(schema, *d1, i as u32) {
-                    args.push(join(schema, x, y)?);
+                    args.push(least_above(schema, x, y)?);
                 } else {
                     args.push(x.clone());
                 }
@@ -209,16 +220,18 @@ pub fn join(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
         }
         (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => Some(Ty::Fn(
             Box::new(meet(schema, p1, p2)?),
-            Box::new(join(schema, r1, r2)?),
+            Box::new(least_above(schema, r1, r2)?),
         )),
-        (Ty::NonEmpty(x), Ty::NonEmpty(y)) => Some(Ty::NonEmpty(Box::new(join(schema, x, y)?))),
+        (Ty::NonEmpty(x), Ty::NonEmpty(y)) => {
+            Some(Ty::NonEmpty(Box::new(least_above(schema, x, y)?)))
+        }
         (Ty::Set(x) | Ty::NonEmpty(x), Ty::Set(y) | Ty::NonEmpty(y)) => {
-            Some(Ty::Set(Box::new(join(schema, x, y)?)))
+            Some(Ty::Set(Box::new(least_above(schema, x, y)?)))
         }
         (Ty::Sum { ctors: x, sel: s1 }, Ty::Sum { ctors: y, sel: s2 })
             if one_class(x, y) || same_ctors(schema, x, y) =>
         {
-            let ctors = both_forms(x, y);
+            let ctors = x.first_written(y);
             let mut names = sum_selected(x, s1);
             names.extend(sum_selected(y, s2));
             Some(Ty::Sum {
@@ -234,15 +247,6 @@ pub fn join(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
 /// every constructor both hold.
 fn one_class(a: &Ctors, b: &Ctors) -> bool {
     a.class().is_some() && a.class() == b.class()
-}
-
-/// Returns the constructors of `a` with those of `b` it lacks.
-fn both_forms(a: &Ctors, b: &Ctors) -> Ctors {
-    let lacking = (b.written()).filter(|(_, (c, _))| a.iter().all(|(d, _)| d != c));
-    Ctors::open(
-        a.written().chain(lacking).map(|(_, c)| c.clone()),
-        a.class(),
-    )
 }
 
 /// Returns the greatest lower bound of `a` and `b`, where one exists. Returns `None` when
@@ -325,7 +329,7 @@ pub(crate) fn meet(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
         (Ty::Sum { ctors: x, sel: s1 }, Ty::Sum { ctors: y, sel: s2 })
             if one_class(x, y) || same_ctors(schema, x, y) =>
         {
-            let ctors = both_forms(x, y);
+            let ctors = x.first_written(y);
             let theirs = sum_selected(y, s2);
             let names: Vec<&str> = sum_selected(x, s1)
                 .into_iter()

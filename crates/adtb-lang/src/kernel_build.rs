@@ -230,8 +230,15 @@ impl<'a> Build<'a> {
                 }
             },
             Kind::Call {
-                func, type_args, ..
-            } => Some(schema.function(*func).result.subst(type_args)),
+                func,
+                type_args,
+                site,
+                ..
+            } => {
+                let declared = &schema.function(*func).result;
+                let written = declared.written_at(site.span().start);
+                Some(written.subst(type_args))
+            }
             Kind::Caller => Some(Self::data(schema.principal, Vec::new())),
             Kind::KeyOf(r, _)
             | Kind::Fresh(Generator::Sequence | Generator::Uuidv7, r)

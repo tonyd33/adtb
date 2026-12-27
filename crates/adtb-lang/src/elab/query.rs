@@ -1116,7 +1116,8 @@ impl Checker<'_> {
                 }
             }
             Agg::User(a) => {
-                let result = self.schema.aggregates[a as usize].result.clone();
+                let result = &self.schema.aggregates[a as usize].result;
+                let result = result.written_at(value.span.start);
                 if nonempty {
                     result
                 } else {

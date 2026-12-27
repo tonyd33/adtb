@@ -450,7 +450,9 @@ the signature writes them, counting from 1, and its payload is its
 fields in the order written. The signature of an imported function is
 its declaration. In an ad hoc statement, which has no signature, the
 constructors of an anonymous result sum are numbered by their first
-appearance in the statement text, counting from 1. The report of a
+appearance in the statement text, counting from 1, whatever joins the
+values that hold them; those of a sum only a function it calls gives
+appear at the call, in the order the function declares them. The report of a
 `Violated` error (§11.2) takes the fields of each anonymous record and
 the constructors of each anonymous sum of the constraint's result in
 the order the constraint's text writes them, its constructors numbered

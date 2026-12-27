@@ -262,7 +262,7 @@ impl Checker<'_> {
             tys.push((n.text.clone(), o.ty.clone()));
             tms.push((n.text.clone(), self.place(o.clone(), &o.ty, e.span)?));
         }
-        let ty = self.open_sum(name, Fields::new(tys));
+        let ty = self.open_sum(name, Fields::new(tys), span);
         let tm = self.b().ctor(0, tms, ty);
         Ok(self.out(tm))
     }

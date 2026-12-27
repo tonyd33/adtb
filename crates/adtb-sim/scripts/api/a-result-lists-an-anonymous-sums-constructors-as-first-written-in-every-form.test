@@ -1,0 +1,212 @@
+# The ResultType of ad hoc text numbers the constructors of an anonymous sum from 1 by the place in
+# the text where each is first written, whatever joins the values that hold them and in whichever
+# order: in a field, in the records of a list, beside another sum the text joins, as the arms of an
+# `if`, bound by `from`, in a union. Those a function gives are written where it is called, in the
+# order it declares them. A sum is only what the text joins: an equal constructor elsewhere in the
+# text is another's. Where a value takes some of a sum's constructors, each keeps its number.
+migrate
+  module w
+  add module w
+  add type Item = { id: Key items, qty: I64 }
+  add relation items : Item key id generate sequence
+  define fn shape (n: I64) -> Q | P { n: I64 } = if n > 0 then P { n: n } else Q
+  define fn turned (n: I64) -> P { n: I64 } | Q = if n > 0 then w::shape(n) else Q
+  define fn same [a] (x: a) -> a = x
+  define fn via [a] (f: I64 -> a, n: I64) -> a = f(n)
+  define fn none [a] (f: a -> I64) -> Option a = None
+  define fn beside [a] (x: a) -> { x: a, s: R | P { n: I64 } } = { x: x, s: R }
+
+run
+  insert w::items { qty: 1 }
+
+probe wire
+  from i in w::items select { a: w::shape(i.qty), b: Zed }
+----
+ordered 0
+{ a: (1 Q | 2 P { n: I64 }), b: (1 Zed) }
+
+probe wire
+  from i in w::items, r in [{ a: w::shape(i.qty), b: Zed }, { a: w::shape(0), b: Zed }] select r
+----
+ordered 0
+{ a: (1 Q | 2 P { n: I64 }), b: (1 Zed) }
+
+probe wire
+  from i in w::items select { l: [w::shape(i.qty)], c: if i.qty > 0 then Yes else No }
+----
+ordered 0
+{ l: Set (1 Q | 2 P { n: I64 }), c: (1 Yes | 2 No) }
+
+probe wire
+  from i in w::items select if i.qty > 0 then Q else P { n: 1 }
+----
+ordered 0
+(1 Q | 2 P { n: I64 })
+
+probe wire
+  from i in w::items select if i.qty > 0 then P { n: 1 } else Q
+----
+ordered 0
+(1 P { n: I64 } | 2 Q)
+
+probe wire
+  from i in w::items select { a: (if i.qty > 0 then Q else P { n: 1 }), b: (if i.qty > 0 then P { n: 1 } else Q) }
+----
+ordered 0
+{ a: (1 Q | 2 P { n: I64 }), b: (1 P { n: I64 } | 2 Q) }
+
+probe wire
+  from z in [Zed, Alpha], y in [Mid, Beta], i in w::items select (if i.qty > 0 then y else z)
+----
+ordered 0
+(1 Zed | 2 Alpha | 3 Mid | 4 Beta)
+
+probe wire
+  from z in [Zed], y in [Mid], i in w::items select [y, z]
+----
+ordered 0
+Set (1 Zed | 2 Mid)
+
+probe wire
+  from i in w::items where (if i.qty > 0 then Zed else Alpha) == Zed select (if i.qty > 0 then Alpha else Zed)
+----
+ordered 0
+(1 Alpha | 2 Zed)
+
+probe wire
+  from z in [Zed, Alpha] where z == Alpha select z
+----
+ordered 0
+(1 Zed | 2 Alpha)
+
+probe wire
+  from z in [Zed], y in [Alpha] where y == z select y
+----
+ordered 0
+(2 Alpha)
+
+probe wire
+  from z in [Zed, Alpha], y in [Mid, Beta], i in w::items select (if i.qty > 0 then z else y)
+----
+ordered 0
+(1 Zed | 2 Alpha | 3 Mid | 4 Beta)
+
+probe wire
+  from z in [Zed], y in [Mid], x in [Alpha], i in w::items select { r: [x, y], s: [y, z] }
+----
+ordered 0
+{ r: Set (2 Mid | 3 Alpha), s: Set (1 Zed | 2 Mid) }
+
+probe wire
+  from i in w::items select if i.qty > 0 then w::shape(1) else w::turned(1)
+----
+ordered 0
+(1 Q | 2 P { n: I64 })
+
+probe wire
+  from i in w::items select if i.qty > 0 then w::turned(1) else w::shape(1)
+----
+ordered 0
+(1 P { n: I64 } | 2 Q)
+
+probe wire
+  from y in [w::shape(1)], z in [w::turned(1)], i in w::items select if i.qty > 0 then z else y
+----
+ordered 0
+(1 Q | 2 P { n: I64 })
+
+probe wire
+  from y in [w::turned(1)], z in [w::shape(1)], i in w::items select if i.qty > 0 then z else y
+----
+ordered 0
+(1 P { n: I64 } | 2 Q)
+
+probe wire
+  from i in w::items select Some { value: if i.qty > 0 then w::turned(1) else w::shape(1) }
+----
+ordered 0
+prelude::Option (5 Some { value: (1 P { n: I64 } | 2 Q) })
+
+probe wire
+  from a in [A { x: Zed }], b in [A { x: Mid }], i in w::items select if i.qty > 0 then b else a
+----
+ordered 0
+(1 A { x: (1 Zed | 2 Mid) })
+
+probe wire
+  (from i in w::items select w::turned(i.qty)) union (from i in w::items select w::shape(0))
+----
+ordered 0
+(1 P { n: I64 } | 2 Q)
+
+probe wire
+  from y in [w::shape(1)], z in [w::turned(1)], i in w::items select if i.qty > 0 then w::same(y) else z
+----
+ordered 0
+(1 Q | 2 P { n: I64 })
+
+probe wire
+  from y in [w::shape(1)], z in [w::turned(1)], i in w::items select if i.qty > 0 then z else w::same(y)
+----
+ordered 0
+(1 Q | 2 P { n: I64 })
+
+probe wire
+  from z in [w::turned(1)], y in [w::shape(1)], i in w::items select if i.qty > 0 then w::same(y) else z
+----
+ordered 0
+(1 P { n: I64 } | 2 Q)
+
+probe wire
+  from z in [w::turned(1)], y in [w::shape(1)], i in w::items select if i.qty > 0 then z else w::same(y)
+----
+ordered 0
+(1 P { n: I64 } | 2 Q)
+
+probe wire
+  from y in [w::shape(1)], z in [w::turned(1)], i in w::items select Some { value: if i.qty > 0 then w::same(z) else w::same(y) }
+----
+ordered 0
+prelude::Option (5 Some { value: (1 Q | 2 P { n: I64 }) })
+
+probe wire
+  from i in w::items select if i.qty > 0 then w::via(fn (n: I64) -> w::shape(n), 1) else w::turned(1)
+----
+ordered 0
+(1 Q | 2 P { n: I64 })
+
+probe wire
+  from i in w::items select if i.qty > 0 then w::via(fn (n: I64) -> w::turned(n), 1) else w::shape(1)
+----
+ordered 0
+(1 P { n: I64 } | 2 Q)
+
+probe wire
+  from y in [w::shape(1)], z in [w::turned(1)], i in w::items select if i.qty > 0 then w::via(fn (n: I64) -> z, 1) else y
+----
+ordered 0
+(1 Q | 2 P { n: I64 })
+
+probe wire
+  from y in [w::shape(1)], z in [w::turned(1)], i in w::items select w::beside(if i.qty > 0 then z else w::same(y))
+----
+ordered 0
+{ x: (1 Q | 2 P { n: I64 }), s: (1 R | 2 P { n: I64 }) }
+
+probe wire
+  from i in w::items select if i.qty > 0 then w::none(fn (x: Zed | Mid) -> 1) else w::none(fn (x: Mid | Zed) -> 1)
+----
+ordered 0
+prelude::Option (4 None | 5 Some { value: (1 Zed | 2 Mid) })
+
+probe wire
+  from y in [w::none(fn (x: Zed | Mid) -> 1)], z in [w::none(fn (x: Mid | Zed) -> 1)], i in w::items select if i.qty > 0 then z else y
+----
+ordered 0
+prelude::Option (4 None | 5 Some { value: (1 Zed | 2 Mid) })
+
+probe wire
+  from y in [w::none(fn (x: Mid | Zed) -> 1)], z in [w::none(fn (x: Zed | Mid) -> 1)], i in w::items select if i.qty > 0 then z else y
+----
+ordered 0
+prelude::Option (4 None | 5 Some { value: (1 Mid | 2 Zed) })
