@@ -1,7 +1,6 @@
 //! Normalise checked programs to the terms planners and the reference interpreter run.
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -12,17 +11,19 @@ use crate::elab::{
     ProgramBody, Query, Txn, bodies,
 };
 use crate::kernel::{
-    Agg, Build, CaseArm, Form, Frees, Invalid, Kind, Node, Site, Terms, Tm, TmMap, Var,
+    Agg, Build, CaseArm, Form, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var, Vars,
 };
 use crate::limit::{Pass, charge, charged_by, uncharged};
 use crate::schema::Schema;
 use crate::types::*;
 
+mod env;
 mod fix;
 mod limit;
 mod normal;
 mod totality;
 
+use env::{Depths, Env};
 pub use fix::{bounded, stratified};
 #[cfg(feature = "testing")]
 pub use limit::MAX_RUN_HEIGHT;
@@ -287,42 +288,6 @@ enum Val {
     Fix(Vec<(Var, Tm)>, Rc<Val>),
 }
 
-/// The values of the variables of one arena's terms.
-#[derive(Clone, Debug, Default)]
-struct Env(Option<Rc<Frame>>);
-
-#[derive(Debug)]
-struct Frame {
-    var: Var,
-    val: Val,
-    next: Env,
-}
-
-impl Drop for Env {
-    fn drop(&mut self) {
-        let mut next = self.0.take();
-        while let Some(frame) = next {
-            next = match Rc::try_unwrap(frame) {
-                Ok(mut f) => f.next.0.take(),
-                Err(_) => None,
-            };
-        }
-    }
-}
-
-impl Env {
-    fn get(&self, var: Var) -> Option<&Val> {
-        let mut e = self;
-        while let Some(f) = &e.0 {
-            if f.var == var {
-                return Some(&f.val);
-            }
-            e = &f.next;
-        }
-        None
-    }
-}
-
 /// Where a source term is normalised: its arena, the values of its variables, and the function it
 /// is normalised within.
 #[derive(Clone, Debug)]
@@ -339,6 +304,7 @@ struct Within {
     /// Where the text normalised reaches the function: its call there, or where it is named
     /// there as a value; `None` for a term of that text.
     site: Option<Site>,
+    depths: Depths,
 }
 
 impl Cx {
@@ -350,20 +316,24 @@ impl Cx {
         Cx {
             arena,
             env: Env::default(),
-            within: Rc::new(Within { targs, site }),
+            within: Rc::new(Within {
+                targs,
+                site,
+                depths: Depths::default(),
+            }),
         }
     }
 
     fn with(&self, var: Var, val: Val) -> Cx {
         Cx {
             arena: self.arena,
-            env: Env(Some(Rc::new(Frame {
-                var,
-                val,
-                next: self.env.clone(),
-            }))),
+            env: self.env.with(var, val, &self.within.depths),
             within: self.within.clone(),
         }
+    }
+
+    fn get(&self, var: Var) -> Option<&Val> {
+        self.env.get(var, &self.within.depths)
     }
 }
 
@@ -398,8 +368,10 @@ struct MemoKey {
     vals: Vec<Option<Tm>>,
 }
 
-/// Each free variable of a term with its number of occurrences.
-type FreeVars = Rc<Vec<(Var, usize)>>;
+/// Charge the text for `nodes` the normaliser visits or makes.
+fn visited(nodes: usize) -> Result<(), Cause> {
+    charge(Pass::Normalise, nodes).map_err(|s| Cause::TooLarge(Some(s)))
+}
 
 struct Normaliser<'a> {
     schema: &'a Schema,
@@ -410,7 +382,7 @@ struct Normaliser<'a> {
     out_frees: Frees,
     tot: Totality<'a>,
     free: HashMap<(usize, Var), Var>,
-    fv: [TmMap<FreeVars>; 2],
+    frees: [Frees; 2],
     memo: HashMap<MemoKey, Tm>,
     budget: Budget,
     /// The kind of the text normalised: its ad hoc items and commands, or its registered body.
@@ -437,7 +409,7 @@ impl<'a> Normaliser<'a> {
             tot: Totality::new(schema, RootKind::Adhoc)
                 .with_aggregates(p.terms(), p.aggregate_parts()),
             free: HashMap::new(),
-            fv: [TmMap::default(), TmMap::default()],
+            frees: [Frees::default(), Frees::default()],
             memo: HashMap::new(),
             budget: Budget::default(),
             text: RootKind::Adhoc,
@@ -604,56 +576,8 @@ impl<'a> Normaliser<'a> {
         }
     }
 
-    fn free_vars(&mut self, arena: usize, t: Tm) -> Result<FreeVars, Cause> {
-        let mut stack = vec![t];
-        while let Some(&s) = stack.last() {
-            if self.fv[arena].contains_key(&s) {
-                stack.pop();
-                continue;
-            }
-            let open: Vec<Tm> = self.src[arena]
-                .children(s)
-                .into_iter()
-                .filter(|c| !self.fv[arena].contains_key(c))
-                .collect();
-            if open.is_empty() {
-                stack.pop();
-                let fv = self.own_free_vars(arena, s);
-                charge(Pass::Normalise, fv.len()).map_err(|s| Cause::TooLarge(Some(s)))?;
-                self.fv[arena].insert(s, fv);
-            } else {
-                stack.extend(open);
-            }
-        }
-        Ok(self.fv[arena][&t].clone())
-    }
-
-    /// Returns the free variables of `t` with their numbers of occurrences, whose children's are known.
-    fn own_free_vars(&self, arena: usize, t: Tm) -> FreeVars {
-        let node = self.node(arena, t);
-        let mut out: Vec<(Var, usize)> = Vec::new();
-        out.extend(node.kind.as_var().map(|v| (v, 1)));
-        let mut at: HashMap<Var, usize> = HashMap::new();
-        for (c, bound) in node.kind.children().into_iter().zip(node.kind.bound()) {
-            let of = &self.fv[arena][&c];
-            if out.is_empty() {
-                out.extend(of.iter().filter(|(v, _)| !bound.contains(v)));
-                continue;
-            }
-            if at.len() < out.len() {
-                at.extend(out.iter().enumerate().map(|(i, (v, _))| (*v, i)));
-            }
-            for &(v, k) in of.iter().filter(|(v, _)| !bound.contains(v)) {
-                match at.entry(v) {
-                    Entry::Occupied(i) => out[*i.get()].1 = out[*i.get()].1.saturating_add(k),
-                    Entry::Vacant(i) => {
-                        i.insert(out.len());
-                        out.push((v, k));
-                    }
-                }
-            }
-        }
-        Rc::new(out)
+    fn free_vars(&mut self, arena: usize, t: Tm) -> Result<Vars, Cause> {
+        self.frees[arena].charging(self.src[arena], t, visited)
     }
 
     /// Returns the memo key of `t` in `cx`, or `None` when a free variable of `t` is bound to a function.
@@ -661,8 +585,8 @@ impl<'a> Normaliser<'a> {
     fn key(&mut self, t: Tm, cx: &Cx) -> Result<Option<MemoKey>, Cause> {
         let fv = self.free_vars(cx.arena, t)?;
         let mut vals = Vec::with_capacity(fv.len());
-        for (v, _) in fv.iter() {
-            match cx.env.get(*v) {
+        for v in fv.iter() {
+            match cx.get(*v) {
                 Some(Val::Tm(x)) => vals.push(Some(*x)),
                 Some(_) => return Ok(None),
                 None => vals.push(None),
@@ -680,7 +604,7 @@ impl<'a> Normaliser<'a> {
         self.budget.spend(&self.out)?;
         if !cx.within.targs.is_empty() {
             let copied = cx.within.targs.iter().map(Ty::nodes).sum();
-            charge(Pass::Normalise, copied).map_err(|s| Cause::TooLarge(Some(s)))?;
+            visited(copied)?;
         }
         self.budget.depth += 1;
         let v = self.norm_step(t, cx);
@@ -689,6 +613,11 @@ impl<'a> Normaliser<'a> {
     }
 
     fn norm_step(&mut self, t: Tm, cx: &Cx) -> Result<Val, Cause> {
+        if let Some(v) = self.node(cx.arena, t).kind.as_var()
+            && let Some(val) = cx.get(v)
+        {
+            return Ok(val.clone());
+        }
         let key = self.key(t, cx)?;
         if let Some(k) = &key
             && let Some(o) = self.memo.get(k)
@@ -954,9 +883,7 @@ impl<'a> Normaliser<'a> {
     }
 
     fn uses(&mut self, arena: usize, t: Tm, var: Var) -> Result<usize, Cause> {
-        let fv = self.free_vars(arena, t)?;
-        let uses = fv.iter().find_map(|&(v, k)| (v == var).then_some(k));
-        Ok(uses.unwrap_or(0))
+        self.frees[arena].uses(self.src[arena], t, var, visited)
     }
 
     /// Returns `kind`, its children normalised, at the type `ty` it was checked at.
@@ -965,7 +892,7 @@ impl<'a> Normaliser<'a> {
     }
 
     fn var_val(&mut self, v: Var, cx: &Cx) -> Val {
-        match cx.env.get(v) {
+        match cx.get(v) {
             Some(val) => val.clone(),
             None => {
                 let x = self.free_var(cx.arena, v);

@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
-use adtb_lang::kernel::{Kind, Prim, Tm, Var};
+use adtb_lang::kernel::{Kind, Prim, Tm, Var, Vars};
 
 use super::{Planner, erase};
 use crate::plan::Broken;
@@ -139,7 +138,7 @@ impl Planner<'_> {
         self.free_in(m.0, local)
     }
 
-    pub(super) fn free_of(&mut self, m: &Moved) -> Rc<BTreeSet<Var>> {
+    pub(super) fn free_of(&mut self, m: &Moved) -> Vars {
         self.facts.free(&self.t, m.0)
     }
 }

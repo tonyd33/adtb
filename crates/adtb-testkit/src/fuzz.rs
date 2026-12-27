@@ -985,13 +985,17 @@ pub enum Growth {
     Fields,
     /// A constructor more in a list.
     Constructors,
+    /// A `let` of a function chosen by a condition, each applied to what the next gives.
+    Functions,
     /// A `let` of a block that returns every one.
     Lets,
+    /// A `let` of a row a block inserts, whose keys it returns.
+    Inserts,
 }
 
 impl Growth {
-    /// Each growth, with the most links a text of it has.
-    pub const ALL: [(Growth, usize); 8] = [
+    /// Each growth whose work outgrows its text, with the most links a text of it has.
+    pub const REFUSED: [(Growth, usize); 8] = [
         (Growth::Reads, 12),
         (Growth::Ring, 48),
         (Growth::Fixpoints, 8),
@@ -999,8 +1003,11 @@ impl Growth {
         (Growth::Calls, 20),
         (Growth::Fields, 40),
         (Growth::Constructors, 640),
-        (Growth::Lets, 2400),
+        (Growth::Functions, 24),
     ];
+
+    /// Each growth whose work grows as its text does, which an allowance admits at any length.
+    pub const ACCEPTED: [Growth; 2] = [Growth::Lets, Growth::Inserts];
 
     /// Returns the ad hoc text over the schema of a [`Front`] of `links` links.
     pub fn text(self, links: usize) -> String {
@@ -1055,6 +1062,20 @@ impl Growth {
                 format!("fix r = [{{ {seed} }}] union (from x in r select {{ {step} }}) in r")
             }
             Growth::Constructors => format!("[{}]", each(&|i| format!("C{i}")).join(", ")),
+            Growth::Functions => {
+                let one = |i| {
+                    let chosen = "then fn (v: I64) -> v + 1 else fn (v: I64) -> v + 2";
+                    format!("  let f{i} = if count(x for x in steps) == {i} {chosen}\n")
+                };
+                let calls = each(&|i| format!("f{i}(")).concat();
+                let ends = ")".repeat(links);
+                format!("transact\n{}  return {calls}1{ends}\n", each(&one).concat())
+            }
+            Growth::Inserts => {
+                let row = |i| format!("  let a{i} = insert steps.Level {{ id: {i}, next: 0 }}\n");
+                let keys = each(&|i| format!("key a{i}")).join(", ");
+                format!("transact\n{}  return [{keys}]\n", each(&row).concat())
+            }
             Growth::Lets => {
                 let read =
                     |i| format!("  let a{i} = from x in steps where x.id == {i} select x.id\n");

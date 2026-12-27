@@ -466,7 +466,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     row,
                     pins,
                 } => {
-                    if !facts.free(&self.terms, *path).is_subset(&bound) {
+                    if !(facts.free(&self.terms, *path).iter()).all(|v| bound.contains(v)) {
                         return Err(Error::Exec(exec::Error::Unsupported(
                             "a file scan whose path depends on a row".into(),
                         )));

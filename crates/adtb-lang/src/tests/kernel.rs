@@ -9,7 +9,7 @@ fn int() -> Ty {
 }
 
 fn free(terms: &Terms, t: Tm) -> BTreeSet<Var> {
-    (*Frees::default().of(terms, t)).clone()
+    Frees::default().of(terms, t).iter().copied().collect()
 }
 
 #[test]

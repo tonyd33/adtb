@@ -1,9 +1,8 @@
-use std::collections::{BTreeSet, HashSet};
-use std::rc::Rc;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::prim_ty::{Bounds, prim_ty};
-use super::{Agg, Apart, Build, Const, Kind, Prim, Terms, Tm, TmMap, TmSet, Var};
+use super::{Agg, Apart, Build, Const, Frees, Kind, Prim, Terms, Tm, TmSet, Var};
 use crate::ast::FnBody;
 use crate::kernel::CaseArm;
 use crate::schema::{
@@ -119,9 +118,9 @@ pub(crate) fn validate_bounded(
         return Err(e.clone());
     }
     typed(schema, terms, bounds, roots.iter().map(|(t, _)| *t))?;
-    let mut frees = TmMap::default();
+    let mut frees = Frees::default();
     for (root, params) in roots {
-        if let Some(x) = free(terms, *root, &mut frees)
+        if let Some(x) = (frees.of(terms, *root))
             .iter()
             .find(|x| !params.contains(x))
         {
@@ -407,31 +406,6 @@ fn typed(
         todo.extend(terms.children(t));
     }
     Ok(())
-}
-
-/// Returns the variables free in `t`, keeping each term's in `memo`, on a stack of its own.
-fn free(terms: &Terms, t: Tm, memo: &mut TmMap<Rc<BTreeSet<Var>>>) -> Rc<BTreeSet<Var>> {
-    let mut stack = vec![(t, false)];
-    while let Some((s, ready)) = stack.pop() {
-        if memo.contains_key(&s) {
-            continue;
-        }
-        let kind = terms.kind(s);
-        if !ready {
-            stack.push((s, true));
-            stack.extend(kind.children().into_iter().map(|c| (c, false)));
-            continue;
-        }
-        let mut out = BTreeSet::new();
-        if let Kind::Var(v) = kind {
-            out.insert(*v);
-        }
-        for (c, b) in kind.children().into_iter().zip(kind.bound()) {
-            out.extend(memo[&c].iter().filter(|v| !b.contains(v)));
-        }
-        memo.insert(s, Rc::new(out));
-    }
-    Rc::clone(&memo[&t])
 }
 
 struct Validator<'a> {

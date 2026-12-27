@@ -1,6 +1,6 @@
 //! Resolve names against scopes and module visibility.
 
-use std::collections::BTreeSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::schema::{Schema, Scope as RoleScope, TypeName, Unbound, ValueDef};
@@ -13,50 +13,74 @@ mod tests;
 /// Lexical scopes of local names, innermost last.
 #[derive(Debug)]
 pub struct Scope<T> {
-    frames: Vec<Vec<(String, T)>>,
+    bound: Vec<(String, T)>,
+    /// How many names were bound when each scope but the outermost opened.
+    opened: Vec<usize>,
+    /// Where `bound` holds each of its first `placed` names, innermost last.
+    at: HashMap<String, Vec<usize>>,
+    placed: usize,
 }
+
+/// The names a lookup compares one at a time.
+const NEAR: usize = 32;
 
 impl<T> Default for Scope<T> {
     fn default() -> Self {
         Scope {
-            frames: vec![Vec::new()],
+            bound: Vec::new(),
+            opened: Vec::new(),
+            at: HashMap::new(),
+            placed: 0,
         }
     }
 }
 
 impl<T> Scope<T> {
     pub fn push(&mut self) {
-        self.frames.push(Vec::new());
+        self.opened.push(self.bound.len());
     }
 
     pub fn pop(&mut self) {
-        self.frames.pop();
+        let opened = self.opened.pop().expect("a scope is open");
+        for (name, _) in self
+            .bound
+            .drain(opened..)
+            .take(self.placed.saturating_sub(opened))
+        {
+            self.at
+                .get_mut(&name)
+                .expect("a placed name has its places")
+                .pop();
+        }
+        self.placed = self.placed.min(opened);
     }
 
     pub fn bind(&mut self, name: &str, value: T) {
-        self.frames
-            .last_mut()
-            .expect("a scope frame")
-            .push((name.to_string(), value));
+        self.bound.push((name.to_string(), value));
+        if self.bound.len() - self.placed > NEAR {
+            for (i, (name, _)) in self.bound.iter().enumerate().skip(self.placed) {
+                self.at.entry(name.clone()).or_default().push(i);
+            }
+            self.placed = self.bound.len();
+        }
     }
 
     /// Returns each name in scope with what its innermost binding binds, innermost first.
     pub fn visible(&self) -> Vec<(&str, &T)> {
-        let mut seen = BTreeSet::new();
-        (self.frames.iter().rev())
-            .flat_map(|f| f.iter().rev())
+        let mut seen = HashSet::new();
+        (self.bound.iter().rev())
             .filter(|(n, _)| seen.insert(n.as_str()))
             .map(|(n, v)| (n.as_str(), v))
             .collect()
     }
 
     pub fn lookup(&self, name: &str) -> Option<&T> {
-        self.frames
-            .iter()
-            .rev()
-            .flat_map(|f| f.iter().rev())
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v)
+        let near = self.bound[self.placed..].iter().rev();
+        if let Some((_, v)) = near.into_iter().find(|(n, _)| n == name) {
+            return Some(v);
+        }
+        let at = self.at.get(name)?.last()?;
+        Some(&self.bound[*at].1)
     }
 }
 

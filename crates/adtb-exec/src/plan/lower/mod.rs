@@ -5,7 +5,7 @@ use std::sync::Arc;
 use adtb_lang::analysis::Totality;
 use adtb_lang::ast::FnBody;
 use adtb_lang::capability::RootKind;
-use adtb_lang::kernel::{self, Agg, Form, Kind, PathStep, Terms, Tm, Valid, Var};
+use adtb_lang::kernel::{self, Agg, Form, Kind, PathStep, Terms, Tm, Valid, Var, Vars};
 use adtb_lang::limit::{self, Pass};
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::Schema;
@@ -159,7 +159,7 @@ fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Pla
         p.outer.clear();
         p.past = past;
         let eval = p.eval(root);
-        planned.push(eval.map(|eval| (eval, (*p.facts.free(&p.t, root)).clone())));
+        planned.push(eval.map(|eval| (eval, p.facts.free(&p.t, root).iter().copied().collect())));
     }
     let Planner {
         t,
@@ -234,7 +234,7 @@ struct Planner<'a> {
 /// What a query planned inside a chain may add to the query that holds the chain.
 struct Outer {
     /// The variables bound where the holding query is evaluated.
-    env: Rc<BTreeSet<Var>>,
+    env: Vars,
     /// The rows the fixed cost model assumes reach the chain.
     rows: f64,
     /// Bindings for the holding query's spine.
@@ -288,7 +288,7 @@ struct QueryCx {
     builds: Vec<Build>,
     memo: HashMap<BuildKey, BuildId>,
     /// The variables bound where the query is evaluated.
-    env: Rc<BTreeSet<Var>>,
+    env: Vars,
     /// Bindings that wrap the query's spine.
     lets: Vec<(Var, Eval)>,
 }

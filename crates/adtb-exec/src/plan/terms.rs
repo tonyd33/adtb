@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use adtb_lang::kernel::{Build, Frees, Kind, Terms, Tm, Var};
+use adtb_lang::kernel::{Build, Frees, Kind, Terms, Tm, Var, Vars};
 use adtb_lang::schema::Schema;
 
 /// A binding sunk into a term: variable `var` bound to `bound` in `body`.
@@ -22,7 +22,7 @@ pub struct Facts {
 }
 
 impl Facts {
-    pub fn free(&mut self, terms: &Terms, t: Tm) -> Rc<BTreeSet<Var>> {
+    pub fn free(&mut self, terms: &Terms, t: Tm) -> Vars {
         self.free.of(terms, t)
     }
 

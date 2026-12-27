@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::schema::{Committed, Generator, Schema};
@@ -15,6 +14,8 @@ mod access;
 mod build;
 #[path = "kernel_ends.rs"]
 mod ends;
+#[path = "kernel_frees.rs"]
+mod frees;
 #[path = "kernel_prim.rs"]
 mod prim_ty;
 pub(crate) use prim_ty::is_integer;
@@ -29,6 +30,7 @@ mod valid;
 pub use access::Form;
 pub use build::Build;
 pub use ends::{Kept, Write};
+pub use frees::{Frees, Vars};
 #[cfg(test)]
 pub(crate) use prim_ty::comparable;
 pub(crate) use prim_ty::{Bounds, fixed_operands, prim_ty};
@@ -534,33 +536,6 @@ pub enum Search {
 struct Renaming {
     vars: BTreeMap<Var, Var>,
     copies: TmMap<Tm>,
-}
-
-/// The free variables of terms of one arena, kept across calls.
-#[derive(Debug, Default)]
-pub struct Frees(TmMap<Rc<BTreeSet<Var>>>);
-
-impl Frees {
-    /// Returns the variables free in `t`.
-    ///
-    /// Preconditions:
-    /// - Every term passed to this is of `terms`, and no node of `terms` is rewritten in place.
-    pub fn of(&mut self, terms: &Terms, t: Tm) -> Rc<BTreeSet<Var>> {
-        if let Some(f) = self.0.get(&t) {
-            return Rc::clone(f);
-        }
-        let kind = terms.kind(t);
-        let mut out = BTreeSet::new();
-        if let Kind::Var(v) = kind {
-            out.insert(*v);
-        }
-        for (c, b) in kind.children().into_iter().zip(kind.bound()) {
-            out.extend(self.of(terms, c).iter().filter(|v| !b.contains(v)));
-        }
-        let out = Rc::new(out);
-        self.0.insert(t, Rc::clone(&out));
-        out
-    }
 }
 
 /// How many terms and variables an arena holds.
@@ -1127,74 +1102,121 @@ impl Kind {
     /// Returns the variables this kind binds around each of its children, in the order of
     /// [`Kind::children`].
     pub fn bound(&self) -> Vec<Vec<Var>> {
-        let mut out = vec![Vec::new(); self.children().len()];
+        let mut out = Vec::new();
+        self.each_child(&mut |_, bound| out.push(bound.to_vec()));
+        out
+    }
+
+    /// Call `f` on each child, in the order of [`Kind::children`], with the variables this kind
+    /// binds around it.
+    pub(crate) fn each_child(&self, f: &mut impl FnMut(Tm, &[Var])) {
         match self {
-            Kind::Let(x, ..) | Kind::LetBang(x, ..) | Kind::For(x, ..) => out[1].push(*x),
-            Kind::Lam(x, _) => out[0].push(*x),
-            Kind::Upsert { old, new, .. } => out[1].extend([*old, *new]),
-            Kind::Case { arms, .. } => {
-                for (i, CaseArm { var: v, .. }) in arms.iter().enumerate() {
-                    out[i + 1].push(*v);
-                }
-            }
-            Kind::Agg { var, .. } | Kind::Group { var, .. } => out[1].push(*var),
-            Kind::Top { var, .. } => {
-                for o in out.iter_mut().skip(2) {
-                    o.push(*var);
-                }
-            }
-            Kind::Present { var, keys, .. } => {
-                for o in out.iter_mut().skip(1).take(keys.len()) {
-                    o.push(*var);
-                }
-            }
-            Kind::Fix(binds, _) => {
-                let xs: Vec<Var> = binds.iter().map(|(x, _)| *x).collect();
-                for o in &mut out {
-                    o.extend(&xs);
-                }
-            }
             Kind::Var(_)
             | Kind::Const(_)
-            | Kind::Prim(..)
-            | Kind::Record(_)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::If(..)
-            | Kind::App(..)
-            | Kind::Call { .. }
             | Kind::Caller
-            | Kind::Key(_)
-            | Kind::KeyOf(..)
-            | Kind::Deref { .. }
-            | Kind::Tag(_)
-            | Kind::Try(_)
             | Kind::Rel(..)
             | Kind::Transition(..)
-            | Kind::Restrict(..)
             | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::IsEmpty(_)
-            | Kind::Exists(_)
             | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
-            | Kind::Only(_)
-            | Kind::At { .. }
-            | Kind::AtApart { .. }
-            | Kind::Reject(_)
             | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Insert(..)
-            | Kind::Delete(..)
-            | Kind::Replace(..)
-            | Kind::Rejects { .. }
-            | Kind::Par(_)
-            | Kind::Fail(_)
-            | Kind::Block(..)
-            | Kind::Transact(..) => {}
+            | Kind::Skip => {}
+            Kind::Prim(_, xs)
+            | Kind::Par(xs)
+            | Kind::Placeholder { scope: xs, .. }
+            | Kind::Call { args: xs, .. } => xs.iter().for_each(|x| f(*x, &[])),
+            Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => {
+                fs.iter().for_each(|(_, x)| f(*x, &[]));
+            }
+            Kind::Field(x, _)
+            | Kind::Key(x)
+            | Kind::KeyOf(_, x)
+            | Kind::Deref { key: x, .. }
+            | Kind::Tag(x)
+            | Kind::Try(x)
+            | Kind::Restrict(x, _)
+            | Kind::Singleton(x)
+            | Kind::IsEmpty(x)
+            | Kind::Exists(x)
+            | Kind::Only(x)
+            | Kind::Reject(x)
+            | Kind::Insert(_, x)
+            | Kind::Delete(_, x)
+            | Kind::Fail(x)
+            | Kind::Transact(x, _)
+            | Kind::Rejects { insert: x, .. } => f(*x, &[]),
+            Kind::Lam(v, x) => f(*x, &[*v]),
+            Kind::Upsert {
+                rows,
+                otherwise,
+                old,
+                new,
+                ..
+            } => {
+                f(*rows, &[]);
+                f(*otherwise, &[*old, *new]);
+            }
+            Kind::Case { scrutinee, arms } => {
+                f(*scrutinee, &[]);
+                arms.iter().for_each(|a| f(a.body, &[a.var]));
+            }
+            Kind::If(a, b, c) => [a, b, c].into_iter().for_each(|x| f(*x, &[])),
+            Kind::Let(v, a, b)
+            | Kind::LetBang(v, a, b)
+            | Kind::For(v, a, b)
+            | Kind::Agg {
+                var: v,
+                source: a,
+                body: b,
+                ..
+            }
+            | Kind::Group {
+                var: v,
+                source: a,
+                by: b,
+                ..
+            } => {
+                f(*a, &[]);
+                f(*b, &[*v]);
+            }
+            Kind::Union(a, b)
+            | Kind::Replace(_, a, b)
+            | Kind::Block(a, b)
+            | Kind::App(a, b)
+            | Kind::At {
+                point: a, body: b, ..
+            } => [a, b].into_iter().for_each(|x| f(*x, &[])),
+            Kind::Top {
+                var,
+                count,
+                keys,
+                source,
+                ..
+            } => {
+                f(*count, &[]);
+                f(*source, &[]);
+                keys.iter().for_each(|(k, _)| f(*k, &[*var]));
+            }
+            Kind::Fix(binds, body) => {
+                let vars: Vec<Var> = binds.iter().map(|(v, _)| *v).collect();
+                binds.iter().for_each(|(_, x)| f(*x, &vars));
+                f(*body, &vars);
+            }
+            Kind::AtApart { point, args, .. } => {
+                std::iter::once(point).chain(args).for_each(|x| f(*x, &[]));
+            }
+            Kind::Present {
+                var,
+                source,
+                keys,
+                take,
+                after,
+                ..
+            } => {
+                f(*source, &[]);
+                keys.iter().for_each(|(k, _)| f(*k, &[*var]));
+                take.iter().chain(after).for_each(|x| f(*x, &[]));
+            }
         }
-        out
     }
 
     /// Returns this kind with its children replaced by `cs`, given in the order of [`Kind::children`].

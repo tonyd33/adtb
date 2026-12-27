@@ -224,14 +224,27 @@ fn every_drawn_fixpoint_over_inferred_sums_ends_within_its_allowance() {
 }
 
 /// Contract: a text whose work doubles, or grows faster, at each link is compiled within its
-/// allowance or refused past it, in memory and allocations the allowance bounds.
+/// allowance or refused past it, in memory and allocations the allowance bounds. A block of
+/// thousands of bindings is compiled.
 #[test]
 fn every_growing_text_is_compiled_or_refused_within_the_bounds_of_its_allowance() {
     let _base = (!profile::every_case()).then(|| BASE_SPEND.hold(1 << 15));
     let _token = (!profile::every_case()).then(|| SPEND_PER_TOKEN.hold(16));
     let front = Front::planning(plans);
     let mut failures = Vec::new();
-    for (growth, most) in Growth::ALL {
+    for growth in Growth::ACCEPTED {
+        let links = if profile::every_case() { 5000 } else { 1000 };
+        let c = Case {
+            kind: Kind::Adhoc,
+            mutated: false,
+            text: growth.text(links),
+        };
+        match bounded(&front, links as u64, &c) {
+            Ok(Reached::Normalised) => {}
+            got => failures.push(format!("{growth:?} {links}: {got:?}")),
+        }
+    }
+    for (growth, most) in Growth::REFUSED {
         let mut links = 1;
         let mut refused = None;
         while links <= most && refused.is_none() {
