@@ -839,7 +839,8 @@ own event row, if any, describes it. Neither does a restore or a
 compaction copying the rows of its source.
 
 A call in process has no connection role and writes no `Call` row. A call
-that never starts, refused `Overloaded` or stopped by a close, writes none.
+that never starts, refused `Overloaded` or `TransactionBusy` or stopped by a
+close, writes none.
 
 ### 8.2 The audit relation
 
