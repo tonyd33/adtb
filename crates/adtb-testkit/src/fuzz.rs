@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use adtb_lang::check::{Compiled, InScope, check_adhoc, check_schema};
 use adtb_lang::kernel::{Terms, Tm};
-use adtb_lang::norm;
+use adtb_lang::limit::Spend;
+use adtb_lang::norm::{self, Cause, NormalAdhoc, NormalProgram};
 use adtb_lang::parse::{
     Options, parse_adhoc, parse_bundle, parse_bundle_body, parse_example, parse_expr,
     parse_migration, parse_schema, parse_type,
@@ -74,14 +75,33 @@ pub enum Reached {
     Parsed,
     Checked,
     Normalised,
+    /// Compiling it spent past the allowance of a text of its tokens.
+    Spent,
 }
+
+/// The functions [`fixpoint_case`] joins sums through and what the texts of [`Growth`] read, which
+/// [`Front`] adds to [`SCHEMA`].
+const JOINING: &str = "type Step { id: I64, next: I64 } = Up | Down | Level
+relation steps : Step key id
+type Pair a = { l: a, r: a }
+fn paired [a] (x: a) -> Pair a = Pair { l: x, r: x }
+fn shape (n: I64) -> Alf | One { n: I64 } = if n == 0 then Alf else One { n: n }
+fn same [a] (x: a) -> a = x
+fn both [a] (x: Set a, y: Set a) -> Set a = x union y
+";
 
 /// The front end over [`SCHEMA`], built once and shared by every case.
 #[derive(Debug)]
 pub struct Front {
     compiled: Compiled,
+    program: NormalProgram,
+    plan: Option<Plan>,
     registered: AtomicU64,
 }
+
+/// A function that plans each item of a normalised text over the schema of a [`Front`], whose
+/// program it takes, and returns whether that kept within the allowance of the text.
+pub type Plan = fn(&Compiled, &NormalProgram, &NormalAdhoc) -> bool;
 
 impl Default for Front {
     fn default() -> Front {
@@ -91,20 +111,32 @@ impl Default for Front {
 
 impl Front {
     pub fn new() -> Front {
-        let file = parse_schema(SCHEMA, Options::default())
+        let file = parse_schema(&format!("{SCHEMA}{JOINING}"), Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("the fuzz schema does not parse: {ds:?}"));
         let schema = build(&[(FileId::FIRST, file)])
             .unwrap_or_else(|ds| panic!("the fuzz schema does not build: {ds:?}"));
         let compiled = check_schema(schema)
             .unwrap_or_else(|ds| panic!("the fuzz schema does not check: {ds:?}"));
+        let program = norm::program(&compiled)
+            .unwrap_or_else(|e| panic!("the fuzz schema does not normalise: {e}"));
         Front {
             compiled,
+            program,
+            plan: None,
             registered: AtomicU64::new(0),
         }
     }
 
-    /// Run `case` through parse, check and normalise as far as it is accepted.
+    /// Returns a front end that also plans each text it normalises, by `plan`.
+    pub fn planning(plan: Plan) -> Front {
+        Front {
+            plan: Some(plan),
+            ..Front::new()
+        }
+    }
+
+    /// Run `case` through parse, check, normalise and plan as far as it is accepted.
     pub fn run(&self, case: &Case) -> Reached {
         match case.kind {
             Kind::Adhoc => self.adhoc(&case.text),
@@ -132,17 +164,30 @@ impl Front {
     }
 
     fn adhoc(&self, text: &str) -> Reached {
-        let Ok(items) = parse_adhoc(text, Options::default()).ok() else {
+        let parsed = parse_adhoc(text, Options::default());
+        let tokens = parsed.tokens();
+        let Ok(items) = parsed.ok() else {
             return Reached::Refused;
         };
+        let _spend = Spend::of_tokens(tokens);
         let adhoc = match check_adhoc(&self.compiled, &items, &BTreeMap::new()) {
             Ok(adhoc) => adhoc,
-            Err(ds) => {
-                sound(ds.iter());
-                return Reached::Parsed;
-            }
+            Err(ds) => return failed(ds.iter()),
         };
-        let reached = reached(norm::adhoc(&self.compiled, &adhoc).map(|_| ()));
+        // Only the reads of a fixpoint are judged in rounds.
+        let mut sources = adhoc.sources().into_iter();
+        if text.contains("fix ")
+            && sources.any(|s| adtb_lang::reads::of(&self.compiled, s).is_err())
+        {
+            return Reached::Spent;
+        }
+        let normal = norm::adhoc(&self.compiled, &adhoc);
+        if let (Ok(normal), Some(plan), true) = (&normal, self.plan, adhoc.temps().is_none())
+            && !plan(&self.compiled, &self.program, normal)
+        {
+            return Reached::Spent;
+        }
+        let reached = reached(normal.map(|_| ()));
         if let [item] = adhoc.items()
             && adhoc.commands().is_empty()
             && adhoc.temps().is_none()
@@ -190,6 +235,16 @@ impl Front {
     }
 }
 
+/// Returns how far a text refused with `diags` got; panic as [`sound`] does.
+fn failed<'d>(diags: impl Iterator<Item = &'d Diag> + Clone) -> Reached {
+    sound(diags.clone());
+    if diags.into_iter().any(|d| d.kind == DiagKind::Spent) {
+        Reached::Spent
+    } else {
+        Reached::Parsed
+    }
+}
+
 /// Panic naming the first of `diags` that states a broken guarantee of the checker.
 fn sound<'d>(diags: impl IntoIterator<Item = &'d Diag>) {
     if let Some(d) = diags.into_iter().find(|d| d.kind == DiagKind::Internal) {
@@ -202,26 +257,27 @@ fn sound<'d>(diags: impl IntoIterator<Item = &'d Diag>) {
 fn reached(normal: Result<(), norm::Error>) -> Reached {
     match normal {
         Ok(()) => Reached::Normalised,
-        Err(e) if e.broken().is_some() || matches!(e.cause, norm::Cause::Stuck(_)) => {
+        Err(e) if e.broken().is_some() || matches!(e.cause, Cause::Stuck(_)) => {
             panic!("{:?}: {e}", e.root)
         }
+        Err(e) if matches!(e.cause, Cause::TooLarge(Some(_))) => Reached::Spent,
         Err(_) => Reached::Checked,
     }
 }
 
 fn schema(text: &str) -> Reached {
-    let Ok(file) = parse_schema(text, Options::default()).ok() else {
+    let parsed = parse_schema(text, Options::default());
+    let tokens = parsed.tokens();
+    let Ok(file) = parsed.ok() else {
         return Reached::Refused;
     };
     let Ok(schema) = build(&[(FileId::FIRST, file)]) else {
         return Reached::Parsed;
     };
+    let _spend = Spend::of_tokens(tokens);
     let compiled = match check_schema(&schema) {
         Ok(compiled) => compiled,
-        Err(ds) => {
-            sound(ds.iter().map(|d| &d.diag));
-            return Reached::Parsed;
-        }
+        Err(ds) => return failed(ds.iter().map(|d| &d.diag)),
     };
     reached(norm::program(&compiled).map(|_| ()))
 }
@@ -880,6 +936,188 @@ pub fn long_case(seed: u64) -> Case {
         kind: Kind::Adhoc,
         mutated: false,
         text: g.long(&mut Rng::new(seed)),
+    }
+}
+
+/// Returns the ad hoc text of `seed` whose fixpoints infer anonymous sums: steps that widen a
+/// sum, binders that feed each other, fixpoints that seed others, and sums joined through the
+/// fields of records and through functions. No list it draws holds two records: joining their
+/// sums breaks the checker's invariant.
+pub fn fixpoint_case(seed: u64) -> Case {
+    let mut rng = Rng::new(seed);
+    let mut fixes = Fixes {
+        ctors: match rng.below(6) {
+            0 => &["shape(0)", "shape(1)"],
+            1 => &["Alf", "One { n: 1 }", "shape(1)"],
+            _ => &["Zed", "Alf", "Bea", "Cyd", "One { n: 1 }"],
+        },
+        rng,
+        next: 0,
+    };
+    let records = fixes.rng.below(2) == 0;
+    let depth = 1 + u32::from(fixes.rng.below(8) == 0);
+    Case {
+        kind: Kind::Adhoc,
+        mutated: false,
+        text: fixes.fix(records, depth),
+    }
+}
+
+/// What a text of [`Growth::text`] does more of at each link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Growth {
+    /// A read of a relation of three constructors by the row of the read before.
+    Reads,
+    /// A binder of one fixpoint that reads the next, in a ring, each seeded by a
+    /// constructor of its own.
+    Ring,
+    /// A fixpoint of seven binders around the one before.
+    Fixpoints,
+    /// A constructor holding the value before twice, the first value widened by another such value.
+    Pairs,
+    /// A call of a generic function that holds its argument twice.
+    Calls,
+    /// A field more of the record whose fields a fixpoint rotates.
+    Fields,
+    /// A constructor more in a list.
+    Constructors,
+    /// A `let` of a block that returns every one.
+    Lets,
+}
+
+impl Growth {
+    /// Each growth, with the most links a text of it has.
+    pub const ALL: [(Growth, usize); 8] = [
+        (Growth::Reads, 12),
+        (Growth::Ring, 48),
+        (Growth::Fixpoints, 8),
+        (Growth::Pairs, 16),
+        (Growth::Calls, 20),
+        (Growth::Fields, 40),
+        (Growth::Constructors, 640),
+        (Growth::Lets, 2400),
+    ];
+
+    /// Returns the ad hoc text over the schema of a [`Front`] of `links` links.
+    pub fn text(self, links: usize) -> String {
+        let each = |f: &dyn Fn(usize) -> String| (0..links).map(f).collect::<Vec<_>>();
+        match self {
+            Growth::Reads => {
+                let read = |i| format!(" from x{} in steps where x{0}.id == x{i}.next", i + 1);
+                let reads = each(&read).concat();
+                format!("from x0 in steps where x0.id == 1{reads} select x{links}.id")
+            }
+            Growth::Ring => {
+                let bind = |i| {
+                    let next = (i + 1) % links;
+                    format!("r{i} = [C{i}] union (from x in r{next} select x)")
+                };
+                format!("fix {} in r0", each(&bind).join(", "))
+            }
+            Growth::Fixpoints => (0..links).fold("[1]".to_owned(), |inner, i| {
+                let bind = |b| format!(", r{i}_{} = [] union r{i}_{b}", b + 1);
+                let binds: String = (0..6).map(bind).collect();
+                format!("(fix r{i}_0 = {inner}{binds} in r{i}_6)")
+            }),
+            Growth::Pairs => {
+                let pair = |i| {
+                    let pair = |of: &str| {
+                        let up = of.to_uppercase();
+                        format!(
+                            "  let {of}{} = {up}{i} {{ l: {of}{i}, r: {of}{i} }}\n",
+                            i + 1
+                        )
+                    };
+                    pair("a") + &pair("b")
+                };
+                format!(
+                    "transact\n  let a0 = Zed\n  let b0 = Yes\n{}  let both = [a0, Big {{ held: b{links} }}]\n  return count(x for x in both)\n",
+                    each(&pair).concat()
+                )
+            }
+            Growth::Calls => format!(
+                "count(x for x in [{}1{}])",
+                "paired(".repeat(links),
+                ")".repeat(links)
+            ),
+            Growth::Fields => {
+                let seed = each(&|i| format!("f{i}: C{i}")).join(", ");
+                let step = each(&|i| format!("f{i}: x.f{}", (i + 1) % links)).join(", ");
+                format!("fix r = [{{ {seed} }}] union (from x in r select {{ {step} }}) in r")
+            }
+            Growth::Constructors => format!("[{}]", each(&|i| format!("C{i}")).join(", ")),
+            Growth::Lets => {
+                let read =
+                    |i| format!("  let a{i} = from x in steps where x.id == {i} select x.id\n");
+                let every = each(&|i| format!("a{i}")).join(" union ");
+                format!("transact\n{}  return {every}\n", each(&read).concat())
+            }
+        }
+    }
+}
+
+/// A generator of fixpoints over sums, or over records of two of them.
+struct Fixes {
+    rng: Rng,
+    /// What writes a value of the sums: calls of a function, the constructors of its sum too, or
+    /// constructors alone.
+    ctors: &'static [&'static str],
+    next: usize,
+}
+
+impl Fixes {
+    fn ctor(&mut self) -> String {
+        self.rng.pick(self.ctors).to_string()
+    }
+
+    fn elem(&mut self, records: bool) -> String {
+        if records {
+            format!("{{ a: {}, b: {} }}", self.ctor(), self.ctor())
+        } else {
+            self.ctor()
+        }
+    }
+
+    fn seed(&mut self, records: bool, depth: u32) -> String {
+        match self.rng.below(6) {
+            0 | 2 | 3 if depth > 0 => format!("({})", self.fix(records, depth - 1)),
+            1 if !records => format!("[{}, {}]", self.elem(records), self.elem(records)),
+            _ => format!("[{}]", self.elem(records)),
+        }
+    }
+
+    /// Returns a set read from binders `r` and `s`, of elements the step may widen.
+    fn step(&mut self, records: bool, r: &str, s: &str) -> String {
+        let (c, d) = (self.ctor(), self.ctor());
+        let select = match (records, self.rng.below(6)) {
+            (true, 0 | 1) => "{ a: x.b, b: x.a }".to_string(),
+            (true, 2) => format!("{{ a: x.a, b: {c} }}"),
+            (true, _) => format!("{{ a: if x.a == {c} then {d} else x.a, b: x.b }}"),
+            (false, 0) => "same(x)".to_string(),
+            (false, 1) => return format!("(from x in {r}, y in {s} where x == y select y)"),
+            (false, 2) => return format!("both({r}, [{c}])"),
+            (false, _) => format!("if x == {c} then {d} else x"),
+        };
+        format!("(from x in {r} select {select})")
+    }
+
+    fn fix(&mut self, records: bool, depth: u32) -> String {
+        let first = self.next;
+        let count = 1 + self.rng.below(if first == 0 { 3 } else { 2 }) as usize;
+        self.next += count;
+        let binds: Vec<String> = (0..count)
+            .map(|i| {
+                let mut operands = vec![self.seed(records, depth)];
+                for _ in 0..=self.rng.below(2) {
+                    let mut binder =
+                        || format!("r{}", first + self.rng.below(count as u64) as usize);
+                    let (r, s) = (binder(), binder());
+                    operands.push(self.step(records, &r, &s));
+                }
+                format!("r{} = {}", first + i, operands.join(" union "))
+            })
+            .collect();
+        format!("fix {} in r{first}", binds.join(", "))
     }
 }
 

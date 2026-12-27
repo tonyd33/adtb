@@ -255,6 +255,7 @@ version = "0.1.0"
 dependencies = [
  "adtb",
  "adtb-conformance",
+ "adtb-exec",
  "adtb-heap-cap",
  "adtb-lang",
  "adtb-reference",

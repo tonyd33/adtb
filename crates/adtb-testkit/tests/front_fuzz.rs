@@ -1,10 +1,17 @@
-extern crate adtb_heap_cap as _;
-
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::thread;
 
-use adtb_testkit::fuzz::{Case, Front, Kind, Reached, case, long_case, spec_corpus};
+use adtb_exec::exec;
+use adtb_exec::plan::{self, Catalog, fixture};
+use adtb_lang::capability::RootKind;
+use adtb_lang::check::Compiled;
+use adtb_lang::limit::{self, BASE_SPEND, SPEND_PER_TOKEN};
+use adtb_lang::norm::{NormalAdhoc, NormalProgram};
+use adtb_testkit::fuzz::{
+    Case, Front, Growth, Kind, Reached, case, fixpoint_case, long_case, spec_corpus,
+};
 use adtb_testkit::profile;
 
 /// Cases per default run, [`profile::deep`] sized, unless `ADTB_FUZZ_CASES` says otherwise.
@@ -27,13 +34,62 @@ fn corpus() -> Vec<String> {
     spec_corpus(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/spec"))
 }
 
-/// Run `c` on a thread of its own named after `seed`, so a stack overflow names it too.
-fn run(front: &Front, seed: u64, c: &Case) -> Result<Reached, String> {
-    thread::scope(|s| {
+/// The most allocations compiling a text makes per unit of its allowance, refused or not.
+const ALLOCATIONS_PER_SPEND: usize = 16;
+
+/// The bytes compiling the smallest text holds at once.
+const BYTES_AT_LEAST: usize = 1 << 20;
+
+/// The most bytes compiling a text of few tokens holds at once under the shipped allowance, which
+/// bounds those of any text in proportion to its own.
+const BYTES: usize = 256 << 20;
+
+/// Plan each item of `normal` as the engine plans ad hoc text. Returns whether every plan kept
+/// within the allowance of the text.
+fn plans(compiled: &Compiled, program: &NormalProgram, normal: &NormalAdhoc) -> bool {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    let schema = compiled.committed();
+    let catalog = CATALOG.get_or_init(|| fixture::catalog(schema));
+    normal.items().iter().all(|&item| {
+        let options = plan::Options::default();
+        let valid = normal.valid();
+        let planned = plan::plan(
+            schema,
+            program,
+            catalog,
+            valid,
+            item,
+            RootKind::Adhoc,
+            options,
+        );
+        match planned {
+            Ok(planned) => {
+                // A form the executor does not run is refused as the plan runs.
+                exec::compile(schema, catalog, &planned).ok();
+                true
+            }
+            Err(e) => !matches!(e, plan::Error::Spent(_)),
+        }
+    })
+}
+
+/// Run `c` on a thread of its own named after `seed`, so a stack overflow names it too, and so does
+/// a text that allocates past the bound of its length, one that would never end included. Fail when
+/// it holds more bytes at once than its allowance bounds.
+fn bounded(front: &Front, seed: u64, c: &Case) -> Result<Reached, String> {
+    // Text of no known kind compiles as ad hoc text and as a schema.
+    let compiles = if c.kind == Kind::Any { 2 } else { 1 };
+    let allowed = compiles * limit::allowance(c.text.len());
+    let live = adtb_heap_cap::live();
+    adtb_heap_cap::take_peak();
+    let reached = thread::scope(|s| {
         let handle = thread::Builder::new()
-            .name(format!("fuzz seed {seed}"))
+            .name(format!("fuzz {seed}"))
             .stack_size(STACK)
-            .spawn_scoped(s, || front.run(c))
+            .spawn_scoped(s, || {
+                adtb_heap_cap::bound_allocations(ALLOCATIONS_PER_SPEND * allowed);
+                front.run(c)
+            })
             .expect("a fuzz thread starts");
         handle.join().map_err(|p| {
             p.downcast_ref::<String>()
@@ -41,12 +97,25 @@ fn run(front: &Front, seed: u64, c: &Case) -> Result<Reached, String> {
                 .or_else(|| p.downcast_ref::<&str>().map(ToString::to_string))
                 .unwrap_or_else(|| "a panic".to_string())
         })
-    })
+    })?;
+    let held = adtb_heap_cap::take_peak().saturating_sub(live);
+    if held > BYTES / BASE_SPEND.shipped() * allowed + BYTES_AT_LEAST {
+        return Err(format!("it holds {held} bytes at once for {allowed} units"));
+    }
+    Ok(reached)
+}
+
+/// Run `c` as [`bounded`] does, failing when compiling it spends past its allowance too.
+fn run(front: &Front, seed: u64, c: &Case) -> Result<Reached, String> {
+    match bounded(front, seed, c)? {
+        Reached::Spent => Err("it spends past its allowance".to_string()),
+        reached => Ok(reached),
+    }
 }
 
 #[test]
 fn the_front_end_accepts_or_refuses_every_drawn_program() {
-    let front = Front::new();
+    let front = Front::planning(plans);
     let corpus = corpus();
     let first = env_u64("ADTB_FUZZ_SEED", FIRST_SEED);
     let cases = env_u64("ADTB_FUZZ_CASES", profile::deep(CASES));
@@ -70,7 +139,7 @@ fn the_front_end_accepts_or_refuses_every_drawn_program() {
 
 #[test]
 fn most_drawn_programs_reach_the_normaliser() {
-    let front = Front::new();
+    let front = Front::planning(plans);
     let mut reached: BTreeMap<Kind, Vec<Reached>> = BTreeMap::new();
     for seed in FIRST_SEED..FIRST_SEED + 400 {
         let c = case(seed, &[]);
@@ -102,10 +171,90 @@ fn most_drawn_programs_reach_the_normaliser() {
 
 #[test]
 fn every_drawn_long_list_normalises() {
-    let front = Front::new();
+    let front = Front::planning(plans);
     for seed in profile::sweep(FIRST_SEED..FIRST_SEED + 20) {
         let c = long_case(seed);
         let r = run(&front, seed, &c).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
         assert_eq!(r, Reached::Normalised, "seed {seed}:\n{}", c.text);
     }
+}
+
+/// The accepted texts of each form [`FIXPOINT_FORMS`] names that the search reaches.
+const FIXPOINT_FLOOR: usize = 4;
+
+/// What a drawn fixpoint holds, with the text that shows it.
+const FIXPOINT_FORMS: [(&str, &str); 7] = [
+    ("a step that widens a sum", "then"),
+    ("a second binder", ", r1 = "),
+    ("a fixpoint seeding another", "= (fix"),
+    ("a sum a function gives", "shape("),
+    ("a set joined through a function", "both("),
+    ("an element passed through a function", "same("),
+    ("fields that take each other's sum", "a: x.b, b: x.a"),
+];
+
+#[test]
+fn every_drawn_fixpoint_over_inferred_sums_ends_within_its_allowance() {
+    let front = Front::planning(plans);
+    let mut accepted = [0; FIXPOINT_FORMS.len()];
+    let mut failures = Vec::new();
+    profile::sweep_until(FIRST_SEED..FIRST_SEED + 30, &mut |seed| {
+        let c = fixpoint_case(seed);
+        match run(&front, seed, &c) {
+            Ok(Reached::Normalised) => {
+                for (n, (_, form)) in accepted.iter_mut().zip(FIXPOINT_FORMS) {
+                    *n += usize::from(c.text.contains(form));
+                }
+            }
+            Ok(_) => {}
+            Err(why) => failures.push(format!("seed {seed}: {why}\n{}", c.text)),
+        }
+        accepted.iter().any(|n| *n < FIXPOINT_FLOOR)
+    });
+    assert!(
+        failures.is_empty(),
+        "{} failed:\n{}",
+        failures.len(),
+        failures.join("\n---\n")
+    );
+    for (n, (what, _)) in accepted.into_iter().zip(FIXPOINT_FORMS) {
+        profile::assert_reached(what, n, FIXPOINT_FLOOR);
+        println!("{what}: {n}");
+    }
+}
+
+/// Contract: a text whose work doubles, or grows faster, at each link is compiled within its
+/// allowance or refused past it, in memory and allocations the allowance bounds.
+#[test]
+fn every_growing_text_is_compiled_or_refused_within_the_bounds_of_its_allowance() {
+    let _base = (!profile::every_case()).then(|| BASE_SPEND.hold(1 << 15));
+    let _token = (!profile::every_case()).then(|| SPEND_PER_TOKEN.hold(16));
+    let front = Front::planning(plans);
+    let mut failures = Vec::new();
+    for (growth, most) in Growth::ALL {
+        let mut links = 1;
+        let mut refused = None;
+        while links <= most && refused.is_none() {
+            let text = growth.text(links);
+            let c = Case {
+                kind: Kind::Adhoc,
+                mutated: false,
+                text,
+            };
+            match bounded(&front, links as u64, &c) {
+                Ok(Reached::Normalised) => {}
+                Ok(Reached::Spent) => refused = Some(links),
+                Ok(reached) => failures.push(format!("{growth:?} {links}: {reached:?}")),
+                Err(why) => failures.push(format!("{growth:?} {links}: {why}")),
+            }
+            links = links + 1 + links / 4;
+        }
+        println!("{growth:?} is refused at {refused:?}");
+        if refused.is_none_or(|links| links == 1) {
+            failures.push(format!(
+                "{growth:?} is refused at {refused:?} of {most} links"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

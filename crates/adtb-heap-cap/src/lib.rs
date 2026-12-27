@@ -70,6 +70,19 @@ pub fn allocations() -> usize {
     PENDING.with(|pending| pending.0.allocations.get())
 }
 
+/// Abort the process, naming this thread, once it has made `most` more allocations: a bound on
+/// work that may never end, which no count taken after it can state.
+///
+/// # Panics
+///
+/// As [`allocations`] does.
+pub fn bound_allocations(most: usize) {
+    PENDING.with(|pending| {
+        let made = pending.0.allocations.get();
+        pending.0.most.set(made.saturating_add(most));
+    });
+}
+
 /// Returns the bytes this thread's allocations have charged, each its malloc chunk, freed since
 /// or not. Zero under Miri, where the allocator is not installed.
 ///
@@ -146,6 +159,8 @@ struct Pending {
     /// which reads the cap, and before that less than any charge does.
     below: Cell<isize>,
     allocations: Cell<usize>,
+    /// The allocations past which the thread aborts the process.
+    most: Cell<usize>,
     /// The bytes this thread's allocations charged, freed since or not.
     charged: Cell<usize>,
 }
@@ -157,6 +172,7 @@ impl Pending {
             high: Cell::new(0),
             below: Cell::new(isize::MIN),
             allocations: Cell::new(0),
+            most: Cell::new(usize::MAX),
             charged: Cell::new(0),
         }
     }
@@ -165,7 +181,14 @@ impl Pending {
     /// [`SLACK`].
     #[inline(always)]
     fn charge(&self, heap: &HeapCap, cost: usize) {
-        self.allocations.set(self.allocations.get().wrapping_add(1));
+        let made = self.allocations.get().wrapping_add(1);
+        self.allocations.set(made);
+        if made > self.most.get() {
+            abort_naming_thread(&[
+                (made, " allocations made, past the bound of "),
+                (self.most.get(), ""),
+            ]);
+        }
         self.charged.set(self.charged.get().wrapping_add(cost));
         let held = self.bytes.get().wrapping_add(cost as isize);
         if cost < SLACK && held < self.below.get() {
@@ -415,7 +438,15 @@ impl Line {
     }
 }
 
+#[cold]
 fn abort_over_cap(live: usize, cap: usize) -> ! {
+    abort_naming_thread(&[(live, " bytes of heap live, past the cap of "), (cap, "")])
+}
+
+/// Abort with a line naming this thread and holding each of `facts`, a number and what follows
+/// it. Allocates nothing.
+#[cold]
+fn abort_naming_thread(facts: &[(usize, &str)]) -> ! {
     let mut line = Line {
         bytes: [0; 128],
         len: 0,
@@ -432,9 +463,10 @@ fn abort_over_cap(live: usize, cap: usize) -> ! {
         line.raw(unsafe { CStr::from_ptr(name.as_ptr()) }.to_bytes());
     }
     line.text(": ");
-    line.number(live);
-    line.text(" bytes of heap live, past the cap of ");
-    line.number(cap);
+    for (number, text) in facts {
+        line.number(*number);
+        line.text(text);
+    }
     line.text("\n");
     abort_with(&line)
 }
