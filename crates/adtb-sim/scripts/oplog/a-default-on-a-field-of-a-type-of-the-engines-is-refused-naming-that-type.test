@@ -1,0 +1,50 @@
+# `add default` and `drop default` take the type of the relation variable's rows, never a type
+# argument of it. Over a type the engine declares each names that type: its fields are the
+# engine's, and a field or constructor only a type argument has is none of its.
+migrate
+  module app
+  add module app
+  add type Price ordered = Low { amount: I64 } | High { amount: I64 }
+  add type Pair a = Pair { left: a, right: a }
+  add relation plain : Span I64 key start
+  add relation spans : Span Price key start
+  add relation keyed : catalog::IndexCtor key (index, ctor)
+  add relation pairs : Pair Price key left
+  module app
+  add default pairs.right = High { amount: 1 }
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add default plain.end = 1", detail: "`end` is a field of `Span`, which is the engine's: no migration changes its default\n`end` is a field of `Span`, which is the engine's: no migration changes its default\n`Span` has no field `size`\n`Low` is not a constructor of `Span`\n`end` is a field of `Span`, which is the engine's: no migration changes its default\n`Span` has no field `amount`\n`Low` is not a constructor of `Span`\n`ctor` is a field of `IndexCtor`, which is the engine's: no migration changes its default\n`end` is a field of `Span`, which is the engine's: no migration changes its default\n`Span` has no field `amount`\n`ctor` is a field of `IndexCtor`, which is the engine's: no migration changes its default\n`pairs` has no default for `amount`" } } }
+  module app
+  add default plain.end = 1
+  add default plain.Span.end = 1
+  add default plain.size = 1
+  add default plain.Low.end = 1
+  add default spans.end = High { amount: 1 }
+  add default spans.amount = 1
+  add default spans.Low.amount = 1
+  add default keyed.ctor = catalog::constructors.key(1)
+  drop default plain.end
+  drop default spans.amount
+  drop default keyed.ctor
+  drop default pairs.amount
+
+reopen
+
+run
+  insert pairs { left: Low { amount: 2 } }
+
+query
+  from p in pairs select p.right
+----
+High { amount: 1 }
+
+migrate
+  module app
+  drop default pairs.right
+
+reopen
+
+query
+  from p in pairs select p.right
+----
+High { amount: 1 }

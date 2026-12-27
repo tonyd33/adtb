@@ -519,6 +519,11 @@ impl Term {
             .collect()
     }
 
+    /// Returns whether the term starts with a name holding `obj`.
+    pub(super) fn starts_with(&self, obj: Obj) -> bool {
+        matches!(self.0.first(), Some(Piece::Name { ids, .. }) if ids.contains(&obj))
+    }
+
     /// Returns whether the term is one name holding `obj`.
     pub(super) fn is_name_of(&self, obj: Obj) -> bool {
         matches!(self.0.as_slice(), [Piece::Name { ids, .. }] if ids.contains(&obj))

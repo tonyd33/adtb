@@ -12,6 +12,7 @@ use crate::ast::{self, RelationClause};
 use crate::canon::canonical_term;
 use crate::evolve::carry::Structural;
 use crate::evolve::{Clause, Resolved, ResolvedField};
+use crate::ids::CatTypeId;
 use crate::span::FileId;
 
 /// The defaults of a relation variable, one for each field it fills, by the field's id.
@@ -228,15 +229,60 @@ impl Model {
             .collect()
     }
 
-    /// Returns the fields a default written on `field` of relation variable `r` fills: the header
-    /// field of that name, else that field of `ctor`, or of each constructor declaring it when
-    /// `ctor` is `None`, in declaration order.
+    /// Returns the user's type of the rows of relation variable `r`, whose field `field`, of
+    /// `ctor` when named, a default operator names. In text the log holds, and for a relation
+    /// variable that has a default, it is the first user type its element type names, which the
+    /// log took it for.
     ///
-    /// Refuse when `ctor` names no constructor of the relation variable's type.
-    fn default_targets(&self, r: u64, ctor: Option<&ast::Ident>, field: &str) -> Res<Vec<u64>> {
-        let Some(t) = self.relation_type(r) else {
-            return broken("a relation variable of no type");
+    /// Refuse a type the engine declares, whose fields are the engine's.
+    fn defaulted_type(
+        &self,
+        run: &Run,
+        r: u64,
+        ctor: Option<&ast::Ident>,
+        field: &ast::Ident,
+    ) -> Res<u64> {
+        let rel = &self.relations[&r];
+        if let Some(t) = self.relation_type(r)
+            && (!run.is_new_text()
+                || !rel.defaults.0.is_empty()
+                || rel.ty.starts_with(Space::Shared.obj(t)))
+        {
+            return Ok(t);
+        }
+        let (built, def) = self.row_type(r)?;
+        let schema = built.schema();
+        let id = schema.ids().type_id(def).map(CatTypeId::raw);
+        if let Some(t) = id.filter(|t| self.types.contains_key(t)) {
+            return Ok(t);
+        }
+        let ty = schema.ty(def);
+        let ctors = ty.ctors().iter();
+        let ctors: Vec<_> = ctors
+            .filter(|c| ctor.is_none_or(|n| n.text == c.name))
+            .collect();
+        if let (Some(c), []) = (ctor, ctors.as_slice()) {
+            let why = format!("`{}` is not a constructor of `{}`", c.text, ty.name);
+            return refuse_at(c.span, why);
+        }
+        let fields = ctors.iter().flat_map(|c| &c.fields);
+        let why = if (ty.header().iter().chain(fields)).any(|f| f.name == field.text) {
+            format!(
+                "`{}` is a field of `{}`, which is the engine's: no migration changes its default",
+                field.text, ty.name
+            )
+        } else {
+            format!("`{}` has no field `{}`", ty.name, field.text)
         };
+        refuse_at(field.span, why)
+    }
+
+    /// Returns the fields a default written on `field` of a relation variable of type `t` fills:
+    /// the header field of that name, else that field of `ctor`, or of each constructor
+    /// declaring it when `ctor` is `None`, in declaration order.
+    ///
+    /// Refuse when `ctor` names no constructor of `t`.
+    fn default_targets(&self, t: u64, ctor: Option<&ast::Ident>, field: &str) -> Res<Vec<u64>> {
         let ctors = self.ctors_of(t);
         if let Some(c) = ctor
             && !ctors.iter().any(|k| self.ctors[k].name == c.text)
@@ -267,9 +313,9 @@ impl Model {
         field: &ast::Ident,
         value: Term,
     ) -> Res<Applied> {
-        let fields = self.default_targets(r, ctor, &field.text)?;
+        let t = self.defaulted_type(run, r, ctor, field)?;
+        let fields = self.default_targets(t, ctor, &field.text)?;
         let Some(&first) = fields.first() else {
-            let t = self.relation_type(r).expect("a typed relation variable");
             return refuse_at(
                 field.span,
                 format!("`{}` has no field `{}`", self.types[&t].name, field.text),
@@ -354,7 +400,8 @@ impl Model {
         ctor: Option<&ast::Ident>,
         field: &ast::Ident,
     ) -> Res<Applied> {
-        let named = self.default_targets(r, ctor, &field.text)?;
+        let t = self.defaulted_type(run, r, ctor, field)?;
+        let named = self.default_targets(t, ctor, &field.text)?;
         let rel = &self.relations[&r];
         let dropped: Vec<u64> = named
             .into_iter()

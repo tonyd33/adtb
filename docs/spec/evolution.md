@@ -1035,6 +1035,9 @@ drop field Identity.EmailPass.hash
   field named `f` in `r`, the header's and each constructor's alike.
   Each is refused when no such field has a default, and the first when
   `C` is not a constructor of `r`'s type.
+- `add default` and `drop default` are refused over a relation whose
+  rows are of a type the engine declares, such as `Span I64`: its
+  fields are the engine's.
 
 ### 4.10 Keys, uniques and indexes
 

@@ -12,6 +12,7 @@ use crate::ids::CatCtorId;
 use crate::schema::Stage;
 use crate::span::FileId;
 use crate::span::Span;
+use crate::types::TypeId;
 
 /// What an `arm` clause names.
 pub(super) struct ArmOf {
@@ -38,15 +39,9 @@ impl Model {
         if !new_text && logged.is_some() {
             return Ok(logged);
         }
-        let (built, _) = match self.built(&[], &self.ahead_inputs()) {
-            Ok(built) => built,
-            Err(ds) => return unchecked(&ds),
-        };
+        let (built, def) = self.row_type(r)?;
         let schema = built.schema();
-        let Some(rel) = schema.ids().relation_of(cat_rel(r)) else {
-            return broken("a relation variable the built schema does not hold");
-        };
-        let ty = schema.ty(schema.relation(rel).elem_def);
+        let ty = schema.ty(def);
         let found = ty.ctor_refs().zip(ty.ctors()).find(|(_, c)| c.name == name);
         let id = found.and_then(|(c, _)| schema.ids().ctor_id(c));
         let id = id.map(CatCtorId::raw);
@@ -60,6 +55,21 @@ impl Model {
             ),
             _ => Ok(id),
         }
+    }
+
+    /// Returns the type of the rows of relation variable `r`, whichever module declares it, in
+    /// the schema the operators so far produce.
+    pub(super) fn row_type(&self, r: u64) -> Res<(Built, TypeId)> {
+        let (built, _) = match self.built(&[], &self.ahead_inputs()) {
+            Ok(built) => built,
+            Err(ds) => return unchecked(&ds),
+        };
+        let schema = built.schema();
+        let Some(rel) = schema.ids().relation_of(cat_rel(r)) else {
+            return broken("a relation variable the built schema does not hold");
+        };
+        let def = schema.relation(rel).elem_def;
+        Ok((built, def))
     }
 
     /// Returns whether the model or the engine declares constructor `c`.
