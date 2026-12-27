@@ -918,6 +918,10 @@ impl Case {
     }
 }
 
+/// The cases drawn over one database: each reads every role, grant, credential and mapping the
+/// ones before it left.
+const PER_DATABASE: usize = 15;
+
 /// Run `case` over a session of its issuer, asserting its outcome, that a refusal writes no row
 /// but a `Denied` row when it is a denial, and that a statement that runs writes its `Grant` row.
 fn run_case(rt: &SimRuntime, db: &Database<SimRuntime>, case: &Case, what: &str) {
@@ -971,33 +975,35 @@ fn a_role_statement_of_a_role_but_the_owner_names_no_role_holding_more_than_it()
     let seed = 219;
     let floor = 3;
     let base = count(4) as usize * STATEMENTS.len();
-    once(seed, |rt| {
-        let db = at_log(&rt, &[SHOP]);
-        let mut rng = Rng::new(seed);
-        let mut reached = [[0; 3]; STATEMENTS.len()];
-        let mut case = 0;
-        while case < base || reached.iter().flatten().any(|&n| n < floor) {
-            assert!(case < 400, "seed={seed}: {reached:?} after {case} cases");
-            let drawn = Case::draw(&mut rng, case);
-            let what = format!(
-                "seed={seed} case={case}: {} {:?} {:?}, {}, {:?} {:?}",
-                drawn.issuer,
-                drawn.mine,
-                drawn.my_family,
-                drawn.text(),
-                drawn.theirs,
-                drawn.their_family
-            );
-            run_case(&rt, &db, &drawn, &what);
-            let refusal = drawn.refusal();
-            let class = match refusal.as_deref() {
-                None => 0,
-                Some(r) if r.contains(": ownership of family ") => 2,
-                Some(_) => 1,
-            };
-            reached[case % STATEMENTS.len()][class] += 1;
-            case += 1;
-        }
-        db.close().expect("close");
-    });
+    let mut rng = Rng::new(seed);
+    let mut reached = [[0; 3]; STATEMENTS.len()];
+    let mut case = 0;
+    while case < base || reached.iter().flatten().any(|&n| n < floor) {
+        assert!(case < 400, "seed={seed}: {reached:?} after {case} cases");
+        once(seed + case as u64, |rt| {
+            let db = at_log(&rt, &[SHOP]);
+            for case in case..case + PER_DATABASE {
+                let drawn = Case::draw(&mut rng, case);
+                let what = format!(
+                    "seed={seed} case={case}: {} {:?} {:?}, {}, {:?} {:?}",
+                    drawn.issuer,
+                    drawn.mine,
+                    drawn.my_family,
+                    drawn.text(),
+                    drawn.theirs,
+                    drawn.their_family
+                );
+                run_case(&rt, &db, &drawn, &what);
+                let refusal = drawn.refusal();
+                let class = match refusal.as_deref() {
+                    None => 0,
+                    Some(r) if r.contains(": ownership of family ") => 2,
+                    Some(_) => 1,
+                };
+                reached[case % STATEMENTS.len()][class] += 1;
+            }
+            db.close().expect("close");
+        });
+        case += PER_DATABASE;
+    }
 }
