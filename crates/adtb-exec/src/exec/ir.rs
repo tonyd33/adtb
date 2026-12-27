@@ -395,8 +395,6 @@ impl Bound {
 struct Lower<'a> {
     c: Compiler<'a>,
     catalog: &'a Catalog,
-    heaps: BTreeMap<HeapId, (RelId, u32)>,
-    indexes: BTreeMap<IndexId, (RelId, Vec<Element>)>,
 }
 
 /// Compile `plan`, planned against `schema` and `catalog`, for the executor.
@@ -404,27 +402,15 @@ struct Lower<'a> {
 /// Errors:
 /// - `Unsupported` when the plan uses a form or primitive the executor does not run.
 pub fn compile(schema: &Schema, catalog: &Catalog, plan: &Plan) -> Result<Program, Error> {
-    let mut heaps = BTreeMap::new();
-    let mut indexes = BTreeMap::new();
-    for (r, d) in catalog.relations() {
-        for (c, h) in &d.heaps {
-            heaps.insert(*h, (*r, *c));
-        }
-        for i in &d.indexes {
-            indexes.insert(i.id, (*r, i.elements.clone()));
-        }
-    }
     let mut l = Lower {
         c: Compiler::new(schema, &plan.terms),
         catalog,
-        heaps,
-        indexes,
     };
     let root = l.eval(&plan.root)?;
     let reads = plan.reads(catalog);
     let mut infos = BTreeMap::new();
     for h in &reads.heaps {
-        let (rel, ctor) = l.heaps[h];
+        let (rel, ctor) = (catalog.heap_of(*h)).expect("a plan reads heaps of its catalog");
         let row = l.row_type(rel, ctor);
         let cs = ctors(schema, &row).expect("a row type is a sum");
         let fields = cs[ctor as usize]
@@ -558,9 +544,12 @@ impl Lower<'_> {
     }
 
     fn fetch(&mut self, index: IndexId, ctor: u32, heap: HeapId) -> Result<Fetch, Error> {
-        let (rel, elements) = self.indexes[&index].clone();
+        let (rel, held) = (self.catalog.index_of(index)).expect("a plan reads its catalog");
+        let held = held.indexes.iter().find(|i| i.id == index);
         let row = self.row_type(rel, ctor);
-        let key_at = elements
+        let key_at = held
+            .expect("a plan reads an index its catalog holds")
+            .elements
             .iter()
             .map(|e| match e {
                 Element::Field(f) => field(self.schema(), &row, f)
