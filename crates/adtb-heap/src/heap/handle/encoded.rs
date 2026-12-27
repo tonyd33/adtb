@@ -4,8 +4,11 @@ use super::super::row::Unencodable;
 use super::limits::{Oversize, within};
 use super::{Error, Heap};
 
-/// A row encoded in the row format of one heap. Only [`Heap::encoded`] and [`Heap::admit`] build
-/// one.
+/// A row encoded in the row format of one heap, kept by the heap's id, which names a heap of one
+/// file only. Only [`Heap::encoded`] and [`Heap::admit`] build one, and a heap of that id takes
+/// it.
+///
+/// Precondition: a caller gives it to no heap of another file, which may have the id too.
 #[derive(Debug)]
 pub struct EncodedRow {
     heap: u32,
