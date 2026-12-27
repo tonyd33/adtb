@@ -113,6 +113,7 @@ pub use describe::{
 };
 pub use error::{
     ConflictOn, Error, FatalReason, Fault, Limit, OpenError, RejectReason, Report, RetryReason,
+    Unreturned,
 };
 pub use host::{Determinism, HostFns};
 pub use load::{Appender, Load, LoadOptions, LoadReport};

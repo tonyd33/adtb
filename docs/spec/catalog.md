@@ -949,6 +949,9 @@ type RejectReason = Violated             { constraint: Text, report: Report, red
                   | RowTooLarge          { relation: Text, ctor: Text, size: I64, limit: I64 }
                   | KeyTooLarge          { relation: Text, ctor: Text, index: Text, size: I64, limit: I64 }
                   | Closed
+                  | RequestCommitted     { position: Position, unreturned: Unreturned }
+
+type Unreturned = NotPermitted | Retyped | ZoneRulesChanged | Damaged
 
 type Limit = Time   { after: Duration }
            | Memory { bytes: I64 }
@@ -1009,6 +1012,7 @@ process, and each stays below 2^63, so its `I64` fields hold them
 | `ReadOnlyReplica` | a write call reached a replica that does not forward writes, or a load into several relations reached an embedded replica; `primary` names the primary | [replication.md](replication.md#13-writes-at-a-replica) |
 | `RequestExpired` | a request id with no record, and not running, is strictly below the client's low-water mark (§6.6); the request is not run | [wire.md](wire.md#65-idempotent-writes) |
 | `RequestReused` | a request id already recorded is sent with a different call or arguments | [wire.md](wire.md#65-idempotent-writes) |
+| `RequestCommitted` | a request sent again committed, at `position`, and does not run again, and its reply is not returned, for the reason `unreturned` states: `NotPermitted`, `Retyped`, `ZoneRulesChanged` or `Damaged` | [wire.md](wire.md#65-idempotent-writes) |
 | `AuthFailed` | authentication failed | [wire.md](wire.md#33-authentication) |
 | `UnsupportedProtocol` | client and server share no protocol version; `min` and `max` are the server's range | [wire.md](wire.md#131-negotiation) |
 | `UnknownDatabase` | a Hello names a database the process does not serve | [wire.md](wire.md#32-hello) |
@@ -1157,11 +1161,12 @@ Prelude:
 | 54 | `Report` | 55 (one constructor) |
 | 56 | `Position` | 57 (one constructor) |
 | 58 | `RetryReason` | 59 `Serialization`, 60 `SafePointTimeout`, 61 `Overloaded`, 62 `StreamIdle`, 63 `FileChanged`, 64 `Fenced`, 341 `ReplayConflict`, 481 `Shutdown` |
-| 65 | `RejectReason` | 66 `Violated`, 67 `KeyViolation`, 68 `KeyChanged`, 69 `NotOpen`, 70 `UserError`, 71 `Faulted`, 72 `Denied`, 73 `Invalid`, 74 `SchemaRefused`, 75 `Untranslatable`, 76 `BadInput`, 77 `SchemaMismatch`, 78 `Cancelled`, 79 `Terminated`, 80 `DeadlineExceeded`, 81 `StatementLimit`, 82 `TransactionExpired`, 83 `TransactionBusy`, 84 `UnknownQuery`, 85 `UnknownTransaction`, 86 `UnknownBundle`, 87 `VersionMismatch`, 88 `Retired`, 89 `BundleExpired`, 90 `BundleStale`, 91 `BundleSuperseded`, 92 `DowngradeRefused`, 93 `TooOld`, 94 `HistoryUnavailable`, 95 `PositionNotOnHistory`, 96 `WrongVersion`, 97 `ReadOnlyReplica`, 98 `RequestExpired`, 99 `RequestReused`, 100 `AuthFailed`, 101 `UnsupportedProtocol`, 102 `UnknownDatabase`, 342 `CatalogMismatch`, 343 `EditionLocked`, 344 `UnknownEdition`, 345 `MixedVersions`, 372 `MigrationInProgress`, 460 `DumpDamaged`, 474 `BackupDamaged`, 475 `RestorePointUnavailable`, 465 `Internal`, 467 `RowTooLarge`, 469 `Closed`, 471 `KeyTooLarge` |
+| 65 | `RejectReason` | 66 `Violated`, 67 `KeyViolation`, 68 `KeyChanged`, 69 `NotOpen`, 70 `UserError`, 71 `Faulted`, 72 `Denied`, 73 `Invalid`, 74 `SchemaRefused`, 75 `Untranslatable`, 76 `BadInput`, 77 `SchemaMismatch`, 78 `Cancelled`, 79 `Terminated`, 80 `DeadlineExceeded`, 81 `StatementLimit`, 82 `TransactionExpired`, 83 `TransactionBusy`, 84 `UnknownQuery`, 85 `UnknownTransaction`, 86 `UnknownBundle`, 87 `VersionMismatch`, 88 `Retired`, 89 `BundleExpired`, 90 `BundleStale`, 91 `BundleSuperseded`, 92 `DowngradeRefused`, 93 `TooOld`, 94 `HistoryUnavailable`, 95 `PositionNotOnHistory`, 96 `WrongVersion`, 97 `ReadOnlyReplica`, 98 `RequestExpired`, 99 `RequestReused`, 100 `AuthFailed`, 101 `UnsupportedProtocol`, 102 `UnknownDatabase`, 342 `CatalogMismatch`, 343 `EditionLocked`, 344 `UnknownEdition`, 345 `MixedVersions`, 372 `MigrationInProgress`, 460 `DumpDamaged`, 474 `BackupDamaged`, 475 `RestorePointUnavailable`, 465 `Internal`, 467 `RowTooLarge`, 469 `Closed`, 471 `KeyTooLarge`, 491 `RequestCommitted` |
 | 103 | `FatalReason` | 104 `Malformed`, 105 `Quarantined`, 106 `MissingFunction`, 107 `Storage` |
 | 108 | `Notice` | 109 `LeaseExpiring`, 110 `ShuttingDown`, 111 `ConstructorEnabled`, 112 `BundleRetired`, 113 `BlockingMigration`, 114 `UpgradeRequired` |
 | 115 | `RejectedRow` | 116 (one constructor) |
 | 461 | `Limit` | 462 `Time`, 463 `Memory`, 464 `Rounds` |
+| 492 | `Unreturned` | 493 `NotPermitted`, 494 `Retyped`, 495 `ZoneRulesChanged`, 496 `Damaged` |
 
 Module `catalog`, types:
 
@@ -1321,7 +1326,7 @@ Ids from 341 to 478 are listed in the rows of the types they belong
 to. `Person` and the other types of examples are not engine types and
 have no fixed id, nor has a `Principal` the schema declares
 ([security.md](security.md#11-the-principal-sum)). Ids 287 to 290, 306
-to 309 and from 491 to 1023 are unassigned.
+to 309 and from 497 to 1023 are unassigned.
 
 Fields and indexes have fixed ids in their own spaces. In edition
 2026-10 and catalog version 1, the engine's original fields take ids from 0:
@@ -1346,8 +1351,9 @@ ids 573 and 574, `ClauseBody.Scope` its field `set` at id 575, and
 or the constructor of a field, at id 581, `Decoy` its field `key` at id 582,
 `AuditEvent.Login` its field `listener` at id 583, `Origin.Migration` its field
 `version` at id 584, `AuditEvent.Export` its field `digest` at id 585,
-`Request` its fields at ids 586 to 592, and `AuditEvent.Truncate` its
-field `reached` at id 593.
+`Request` its fields at ids 586 to 592, `AuditEvent.Truncate` its
+field `reached` at id 593, and `RejectReason.RequestCommitted` its
+fields `position` and `unreturned` at ids 594 and 595.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;
@@ -2321,6 +2327,9 @@ and checks:
    failed (§10.3) is a `Structure` finding too, and so is the background
    truncation of the commit log once it has failed 8 times running, until
    it next succeeds.
+5. Requests: each recorded reply of `catalog::requests` decodes by the
+   types it holds; one that does not is a `Structure` finding, its
+   `where` naming the row by client and number, and quarantines nothing.
 
 A free page holds nothing, and neither check reads its contents as
 damage. A write the page lost before it was freed is still a lost

@@ -999,6 +999,7 @@ fn refusal(e: &Error) -> (Refusal, String) {
             | RejectReason::ReadOnlyReplica { .. }
             | RejectReason::RequestExpired
             | RejectReason::RequestReused
+            | RejectReason::RequestCommitted { .. }
             | RejectReason::MigrationInProgress
             | RejectReason::DumpDamaged { .. }
             | RejectReason::BackupDamaged { .. }

@@ -246,10 +246,11 @@ prelude::Origin order Registered < Function < AdHoc < Interactive < Migration
 prelude::Outcome order Succeeded < Failed
 prelude::Overflow order Clamp < Reject
 prelude::Principal order EndUser < Service < Anonymous
-prelude::RejectReason order Violated < KeyViolation < KeyChanged < NotOpen < UserError < Faulted < Denied < Invalid < SchemaRefused < Untranslatable < BadInput < SchemaMismatch < Cancelled < Terminated < DeadlineExceeded < StatementLimit < TransactionExpired < TransactionBusy < MixedVersions < UnknownQuery < UnknownTransaction < UnknownBundle < VersionMismatch < CatalogMismatch < Retired < BundleExpired < BundleStale < BundleSuperseded < DowngradeRefused < TooOld < HistoryUnavailable < PositionNotOnHistory < WrongVersion < ReadOnlyReplica < RequestExpired < RequestReused < AuthFailed < UnsupportedProtocol < UnknownDatabase < EditionLocked < UnknownEdition < MigrationInProgress < DumpDamaged < BackupDamaged < RestorePointUnavailable < Internal < RowTooLarge < KeyTooLarge < Closed
+prelude::RejectReason order Violated < KeyViolation < KeyChanged < NotOpen < UserError < Faulted < Denied < Invalid < SchemaRefused < Untranslatable < BadInput < SchemaMismatch < Cancelled < Terminated < DeadlineExceeded < StatementLimit < TransactionExpired < TransactionBusy < MixedVersions < UnknownQuery < UnknownTransaction < UnknownBundle < VersionMismatch < CatalogMismatch < Retired < BundleExpired < BundleStale < BundleSuperseded < DowngradeRefused < TooOld < HistoryUnavailable < PositionNotOnHistory < WrongVersion < ReadOnlyReplica < RequestExpired < RequestReused < AuthFailed < UnsupportedProtocol < UnknownDatabase < EditionLocked < UnknownEdition < MigrationInProgress < DumpDamaged < BackupDamaged < RestorePointUnavailable < Internal < RowTooLarge < KeyTooLarge < Closed < RequestCommitted
 prelude::Result order Ok < Err
 prelude::RetryReason order Serialization < SafePointTimeout < Overloaded < StreamIdle < FileChanged < Fenced < ReplayConflict < Shutdown
 prelude::Rounding order HalfEven < HalfUp < HalfDown < Up < Down < Ceiling < Floor
+prelude::Unreturned order NotPermitted < Retyped < ZoneRulesChanged < Damaged
 sys::archive.ArchiveState heap
 sys::archive.ArchiveState history heap
 sys::archive history key index

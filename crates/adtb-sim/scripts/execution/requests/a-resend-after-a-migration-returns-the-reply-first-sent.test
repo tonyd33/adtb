@@ -1,0 +1,74 @@
+# A resend after a migration returns the reply the request committed with, by the type it was sent
+# with: a field keeps the name and the value it had, a constructor the name it had, though the
+# schema gives those names to others now, and though the text no longer checks. A text that never
+# committed under the number is refused by its check. None runs again.
+seed 1
+migrate
+  module w
+  add module w
+  add type Sh = P { x: I64 } | Q { x: I64 }
+  add type Item = { id: Key items, a: I64, b: I64, sh: Sh }
+  add relation items : Item key id generate sequence
+role web
+migrate
+  module w
+  grant read items, insert items to web
+
+as owner grant
+  grant adhoc to web
+
+as owner request 1 query
+  transact
+    let c = insert w::items { a: 1, b: 2, sh: P { x: 3 } }
+    return { row: c, x: c.a }
+----
+{ row: Item { id: items.key(1), a: 1, b: 2, sh: P { x: 3 } }, x: 1 }
+
+as web request 2 query
+  transact
+    let c = insert w::items { a: 4, b: 5, sh: Q { x: 6 } }
+    return c.sh
+----
+Q { x: 6 }
+
+migrate
+  module w
+  rename field Item.a to t
+  rename field Item.b to a
+  rename field Item.t to b
+  rename constructor Sh.P to T
+  rename constructor Sh.Q to P
+  rename constructor Sh.T to Q
+
+as owner request 1 query
+  transact
+    let c = insert w::items { a: 1, b: 2, sh: P { x: 3 } }
+    return { row: c, x: c.a }
+----
+{ row: { id: 1, a: 1, b: 2, sh: P { x: 3 } }, x: 1 }
+
+as web request 2 query
+  transact
+    let c = insert w::items { a: 4, b: 5, sh: Q { x: 6 } }
+    return c.sh
+----
+Q { x: 6 }
+
+migrate
+  module w
+  add field Item.needed: I64 fill 0
+
+as owner request 1 query
+  transact
+    let c = insert w::items { a: 1, b: 2, sh: P { x: 3 } }
+    return { row: c, x: c.a }
+----
+{ row: { id: 1, a: 1, b: 2, sh: P { x: 3 } }, x: 1 }
+
+as owner request 3 error Invalid { detail: "field `needed` of `Item` is missing, and `items` has no default for it" }
+  insert w::items { a: 1, b: 2, sh: P { x: 3 } }
+
+query
+  count(i for i in w::items)
+----
+2

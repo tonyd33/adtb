@@ -21,7 +21,6 @@ mod result;
 mod session;
 mod store;
 mod tables;
-#[cfg(test)]
 pub(super) use requests::RequestRow;
 #[cfg(test)]
 pub(super) use tables::{CredentialRow, PeerRow};

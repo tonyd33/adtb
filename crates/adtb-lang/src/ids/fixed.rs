@@ -157,6 +157,7 @@ pub const TYPES: &[FixedType] = &[
             ("RowTooLarge", 467),
             ("Closed", 469),
             ("KeyTooLarge", 471),
+            ("RequestCommitted", 491),
         ],
     ),
     (
@@ -189,6 +190,17 @@ pub const TYPES: &[FixedType] = &[
         "Limit",
         461,
         &[("Time", 462), ("Memory", 463), ("Rounds", 464)],
+    ),
+    (
+        "prelude",
+        "Unreturned",
+        492,
+        &[
+            ("NotPermitted", 493),
+            ("Retyped", 494),
+            ("ZoneRulesChanged", 495),
+            ("Damaged", 496),
+        ],
     ),
     (
         "catalog",
@@ -656,6 +668,14 @@ pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] = &[
     (fixed_ctor("catalog", "Request", "Request"), "committed"),
     (fixed_ctor("catalog", "Request", "Request"), "reply"),
     (fixed_ctor("catalog", "AuditEvent", "Truncate"), "reached"),
+    (
+        fixed_ctor("prelude", "RejectReason", "RequestCommitted"),
+        "position",
+    ),
+    (
+        fixed_ctor("prelude", "RejectReason", "RequestCommitted"),
+        "unreturned",
+    ),
 ];
 
 /// Returns the fixed id of type `module::ty` in [`TYPES`]. Fails to compile when [`TYPES`] has no
@@ -1293,6 +1313,13 @@ pub mod engine_ctor {
             REJECT_ROW_TOO_LARGE "RowTooLarge",
             REJECT_CLOSED "Closed",
             REJECT_KEY_TOO_LARGE "KeyTooLarge",
+            REJECT_REQUEST_COMMITTED "RequestCommitted",
+        }
+        "prelude" "Unreturned" {
+            UNRETURNED_NOT_PERMITTED "NotPermitted",
+            UNRETURNED_RETYPED "Retyped",
+            UNRETURNED_ZONE_RULES_CHANGED "ZoneRulesChanged",
+            UNRETURNED_DAMAGED "Damaged",
         }
         "prelude" "FatalReason" {
             FATAL_MALFORMED "Malformed",

@@ -14,7 +14,9 @@ use crate::exec::Val;
 use super::cause::{Broken, internal};
 use super::server::CallOrigin;
 
-use super::error::{Error, FatalReason, Fault, Limit, RejectReason, Report, RetryReason};
+use super::error::{
+    Error, FatalReason, Fault, Limit, RejectReason, Report, RetryReason, Unreturned,
+};
 use super::wire::{Unencoded, Unwired, WireReport};
 use super::{Position, TxnId};
 
@@ -72,6 +74,7 @@ const SHAPES: &[Fields] = &[
     ctor_fields(k::REJECT_DUMP_DAMAGED, &["part"]),
     ctor_fields(k::REJECT_BACKUP_DAMAGED, &["part"]),
     ctor_fields(k::REJECT_INTERNAL, &["what"]),
+    ctor_fields(k::REJECT_REQUEST_COMMITTED, &["position", "unreturned"]),
     ctor_fields(k::LIMIT_TIME, &["after"]),
     ctor_fields(k::LIMIT_MEMORY, &["bytes"]),
     ctor_fields(k::LIMIT_ROUNDS, &["rounds"]),
@@ -97,6 +100,10 @@ const SHAPES: &[Fields] = &[
     ctor_fields(k::REJECT_UNKNOWN_TRANSACTION, &[]),
     ctor_fields(k::REJECT_REQUEST_EXPIRED, &[]),
     ctor_fields(k::REJECT_REQUEST_REUSED, &[]),
+    ctor_fields(k::UNRETURNED_NOT_PERMITTED, &[]),
+    ctor_fields(k::UNRETURNED_RETYPED, &[]),
+    ctor_fields(k::UNRETURNED_ZONE_RULES_CHANGED, &[]),
+    ctor_fields(k::UNRETURNED_DAMAGED, &[]),
     ctor_fields(k::REJECT_AUTH_FAILED, &[]),
     ctor_fields(k::REJECT_EDITION_LOCKED, &[]),
     ctor_fields(k::REJECT_MIGRATION_IN_PROGRESS, &[]),
@@ -422,6 +429,12 @@ impl RejectReason {
             R::PositionNotOnHistory { position } => {
                 ctor!(k::REJECT_POSITION_NOT_ON_HISTORY, "position": Part::Position(*position))
             }
+            R::RequestCommitted {
+                position,
+                unreturned,
+            } => {
+                ctor!(k::REJECT_REQUEST_COMMITTED, "position": Part::Position(*position), "unreturned": unreturned.part())
+            }
             R::RestorePointUnavailable { oldest, newest } => {
                 ctor!(k::REJECT_RESTORE_POINT_UNAVAILABLE, "oldest": Part::Position(*oldest), "newest": Part::Position(*newest))
             }
@@ -541,6 +554,17 @@ impl RejectReason {
             R::MigrationInProgress => k::REJECT_MIGRATION_IN_PROGRESS,
             R::Closed => k::REJECT_CLOSED,
             other => unreachable!("`part` sends only a reason without fields here, not {other:?}"),
+        }
+    }
+}
+
+impl Unreturned {
+    fn part(self) -> Part<'static> {
+        match self {
+            Unreturned::NotPermitted => ctor!(k::UNRETURNED_NOT_PERMITTED),
+            Unreturned::Retyped => ctor!(k::UNRETURNED_RETYPED),
+            Unreturned::ZoneRulesChanged => ctor!(k::UNRETURNED_ZONE_RULES_CHANGED),
+            Unreturned::Damaged => ctor!(k::UNRETURNED_DAMAGED),
         }
     }
 }

@@ -154,7 +154,7 @@ fn version_hash(log: &[&str]) -> String {
         .collect()
 }
 
-fn bundle(name: &str, log: &[&str], body: &str) -> Registration {
+pub(super) fn bundle(name: &str, log: &[&str], body: &str) -> Registration {
     let text = format!(
         "bundle {name} pins {} ({}) edition \"2026-10\" lease 8d\n{body}",
         log.len(),

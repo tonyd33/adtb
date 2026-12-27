@@ -126,7 +126,10 @@ export class ServerError extends AdtbError {
     return this.class === "Retry" && this.reason === "Serialization";
   }
 
-  /** True for `Fatal { Storage }`, the one failure that can answer a request that committed. */
+  /**
+   * True for `Fatal { Storage }`, which leaves in doubt whether the request committed. The one other
+   * failure that can answer a request that committed, `Rejected { RequestCommitted }`, says that it did.
+   */
   get unsettled(): boolean {
     return this.class === "Fatal" && this.reason === "Storage";
   }

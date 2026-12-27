@@ -33,7 +33,7 @@ pub(crate) enum VerifyScope {
 }
 
 impl VerifyScope {
-    fn covers(self, rel: RelId) -> bool {
+    pub(crate) fn covers(self, rel: RelId) -> bool {
         match self {
             VerifyScope::Database => true,
             VerifyScope::Relation(r) => r == rel,

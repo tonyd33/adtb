@@ -20,8 +20,8 @@ use super::RoleSession;
 use super::activity::Facts;
 use super::call::{Call, RoleCall, Submission};
 use super::ending::{CallRow, Doing, GateRefusal, Owed, Request, Serving, Shared, refuse, served};
-use super::gate::AdmittedAs;
-use super::requests::{Admission, RequestId};
+use super::gate::{AdmittedAs, Coming, request_args};
+use super::requests::{Admission, RequestId, Sent};
 use super::result::{Completion, Format, Layout, ResultBatch};
 use super::session::text_hash;
 use super::tables::CallOrigin;
@@ -333,8 +333,17 @@ impl<R: Runtime> RoleSession<R> {
             let e = self.engine.upgrade().ok_or_else(Error::closed)?;
             let _open = e.call_until(&opts.call.stops())?;
             let mut row = CallRow::new(self, CallOrigin::AdHoc(text_hash(text)))?;
-            let admitted = self.admit_text(&e, text, None, true, params, &opts, &mut row);
-            submit_admitted(&e, self, row, admitted, opts, None)
+            let args = |schema: &Schema| request_args(schema, params);
+            let sent = (self.sent(&e, opts.request, &row.origin, args))
+                .map_err(|err| row.refuse(&e, GateRefusal::checked(err)))?;
+            let coming = Coming {
+                temps: None,
+                own: true,
+                args: sent.as_ref().and_then(|s| s.args.clone().ok()),
+            };
+            let admitted = (self.admit_text(&e, text, coming, params, &opts, &mut row))
+                .or_else(|refused| self.refused_sent(&e, &row, refused, sent.as_ref()));
+            submit_admitted(&e, self, row, admitted, opts, None, sent)
         };
         submitted().map_err(served)
     }
@@ -366,6 +375,7 @@ pub(super) fn submit_admitted<R: Runtime>(
     admitted: Result<AdmittedAs<'_, R>, GateRefusal>,
     opts: TaskOptions,
     txn: Option<Claim<R>>,
+    sent: Option<Sent<R>>,
 ) -> Result<Task<R>, Error> {
     let AdmittedAs {
         admitted,
@@ -378,7 +388,7 @@ pub(super) fn submit_admitted<R: Runtime>(
         session: session.live.clone(),
         readmission,
     };
-    submit(handle, Submission { admitted, work }, call, opts, txn)
+    submit(handle, Submission { admitted, work }, call, opts, txn, sent)
 }
 
 fn submit<R: Runtime>(
@@ -387,6 +397,7 @@ fn submit<R: Runtime>(
     call: RoleCall<R>,
     opts: TaskOptions,
     txn: Option<Claim<R>>,
+    sent: Option<Sent<R>>,
 ) -> Result<Task<R>, Error> {
     let Submission { admitted, work } = &submission;
     let RoleCall {
@@ -394,9 +405,12 @@ fn submit<R: Runtime>(
         session,
         readmission,
     } = call;
-    let request = (handle.call()?)
-        .admit_call(admitted.prepared(), work, &row, &opts)
-        .map_err(|err| row.refuse(handle, GateRefusal::checked(err)))?;
+    let request = match sent {
+        Some(sent) => (handle.call()?)
+            .admit_call(admitted.prepared(), work, sent)
+            .map_err(|err| row.refuse(handle, GateRefusal::checked(err)))?,
+        None => None,
+    };
     let (runs, resent) = match request {
         Some(Admission::Runs(runs)) => (Some(runs), None),
         Some(Admission::Resent(resent)) => (None, Some(resent)),
@@ -672,6 +686,7 @@ mod tests {
             },
             call,
             TaskOptions::default(),
+            None,
             None,
         )
         .expect("the queue has room");

@@ -16,7 +16,7 @@ use super::super::{Entered, Error, micros};
 use super::activity::Facts;
 use super::call::{Call, Submission};
 use super::ending::{CallRow, Doing, Owed, Serving, unjudged};
-use super::gate::{AdmittedAs, unchecked_args};
+use super::gate::{AdmittedAs, Coming, unchecked_args};
 use super::session::{RoleSession, text_hash};
 use super::tables::CallOrigin;
 use super::task::{Task, TaskOptions, launch};
@@ -133,7 +133,12 @@ impl<R: Runtime> Unchecked<R> {
         } = owed
             .judged(|row| {
                 let (session, text, opts) = (&self.session, &self.text, &self.opts);
-                session.admit_text(handle, text, temps.as_ref(), false, &params, opts, row)
+                let coming = Coming {
+                    temps: temps.as_ref(),
+                    own: false,
+                    args: None,
+                };
+                session.admit_text(handle, text, coming, &params, opts, row)
             })
             .expect("a text owes its row")
             .map_err(|refused| unjudged(e, refused.error))?;

@@ -29,7 +29,7 @@ pub use api::{
     Limit, Load, LoadOptions, LoadReport, Log, Metrics, MetricsCallback, OpenError, OpenOptions,
     OpenSetting, Position, QueryMemory, RecordBatch, Registered, Registration, RejectReason,
     Report, RetryReason, RoleAuthority, RoleSession, TextResults, TxnCallOptions, TxnId,
-    TxnOptions,
+    TxnOptions, Unreturned,
 };
 pub use api::{
     ArchiveTarget, CompactError, LedgerVerified, Proof, RestorePoint, Restored, compact_in,

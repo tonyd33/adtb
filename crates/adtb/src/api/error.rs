@@ -252,6 +252,12 @@ pub enum RejectReason {
     },
     RequestExpired,
     RequestReused,
+    /// A request sent again committed at `position` and does not run again, and its reply is not
+    /// returned, for `unreturned`.
+    RequestCommitted {
+        position: Position,
+        unreturned: Unreturned,
+    },
     AuthFailed,
     UnsupportedProtocol {
         min: String,
@@ -292,6 +298,21 @@ pub enum RejectReason {
         size: i64,
         limit: i64,
     },
+}
+
+/// Why the reply of a request that committed is not returned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unreturned {
+    /// The role may not read it now: it lacks a right the call needs, or the text no longer checks,
+    /// so nothing shows what it reads.
+    NotPermitted,
+    /// The type of a result is no longer the one the call takes, a registered call or one taking
+    /// Arrow, or a text taking Arrow no longer checks, so nothing tells its type.
+    Retyped,
+    /// It holds a zoned date-time whose offset the zone rules now adopted do not give.
+    ZoneRulesChanged,
+    /// It is damaged: it does not decode by the types it holds.
+    Damaged,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -753,6 +774,13 @@ impl fmt::Display for RejectReason {
             }
             R::RequestExpired => f.write_str("the request expired"),
             R::RequestReused => f.write_str("the request number was reused"),
+            R::RequestCommitted {
+                position,
+                unreturned,
+            } => write!(
+                f,
+                "the request committed at {position} and does not run again, and its reply is not returned: {unreturned}"
+            ),
             R::AuthFailed => f.write_str("authentication failed"),
             R::UnsupportedProtocol { min, max } => {
                 write!(f, "the protocol must be from {min} to {max}")
@@ -791,6 +819,19 @@ impl fmt::Display for RejectReason {
                 "index `{relation}.{index}` for `{ctor}` needs a key payload of {size} bytes, over the limit of {limit}"
             ),
         }
+    }
+}
+
+impl fmt::Display for Unreturned {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Unreturned::NotPermitted => "its role may not read it now",
+            Unreturned::Retyped => "the type of its result has changed",
+            Unreturned::ZoneRulesChanged => {
+                "it holds a zoned date-time whose offset the adopted zone rules have changed"
+            }
+            Unreturned::Damaged => "its record is damaged",
+        })
     }
 }
 

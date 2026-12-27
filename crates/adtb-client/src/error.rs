@@ -60,8 +60,9 @@ impl Failure {
         self.class == Class::Retry && self.reason == SERIALIZATION
     }
 
-    /// Returns whether it is `Fatal { Storage }`, the one failure that can answer a request that
-    /// committed.
+    /// Returns whether it is `Fatal { Storage }`, which leaves in doubt whether the request
+    /// committed. The one other failure that can answer a request that committed, `Rejected {
+    /// RequestCommitted }`, says that it did.
     pub fn is_storage(&self) -> bool {
         self.class == Class::Fatal && self.reason == STORAGE
     }

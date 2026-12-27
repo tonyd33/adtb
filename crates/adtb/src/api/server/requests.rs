@@ -6,30 +6,32 @@ use std::sync::Arc;
 use std::task::Waker;
 
 use adtb_lang::ids::{engine_ctor as k, engine_rel};
+use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 use adtb_sys::lock::Lock;
-use adtb_wire::wire::{self, Limits, Reader, Writer};
+use adtb_wire::wire::{self, Limits, Reader, ResultType, Value, Writer};
 
+use crate::api::entered::{Enters, Handle};
 use crate::catalog::StoredPosition;
 use crate::catalog::{
     Codec, Ctor, Decode, Field, Fields, Relation, Rot, ctor_fields, engine_relation, field,
     relation,
 };
 use crate::exec::{Grant, Val};
+use crate::key::hex_digits;
 use crate::runtime::Runtime;
 use crate::write::{self, Txn};
 
 use super::super::command::word;
-use super::super::error_value::unwired;
 use super::super::text::{DynRows, Prepared, rows};
-use super::super::wire::{Unencoded, Unwired, from_wire, result_type};
-use super::super::{Entered, Error, Position, RejectReason, TxnId};
+use super::super::wire::{from_wire, outdated_zone, result_type, structure};
+use super::super::{Entered, Error, Position, RejectReason, TxnId, Unreturned};
 use super::call::Work;
-use super::ending::{CallRow, Reply};
+use super::ending::Reply;
 use super::result::Completion;
+use super::session::RoleSession;
 use super::store::{self, Changes};
-use super::tables::CallOrigin;
-use super::task::TaskOptions;
+use super::tables::{CallOrigin, RoleId};
 
 /// The id a client gives a request it may resend: its client id and the request's number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -65,7 +67,8 @@ pub(crate) struct RequestRow {
     attempts: u32,
     /// The instant of the commit, in microseconds.
     committed: i64,
-    /// Each result's rows in their wire encoding; `None` once the reply is purged.
+    /// The type and the rows of each result, as [`reply`] writes them; `None` once the reply is
+    /// purged.
     reply: Option<Vec<u8>>,
 }
 
@@ -142,42 +145,62 @@ impl RequestRow {
         Val::ctor(c, fields)
     }
 
-    /// Returns the rows of the reply, its results as `p` forms them.
+    /// Returns the results of the reply, each with the type it was recorded with: as elements of
+    /// the type `now` gives the result when that has the same wire type, else of the type of its
+    /// recorded values, naming no declaration.
     ///
-    /// Fail with an internal error naming the result whose recorded rows do not decode as `p`
-    /// types them, as when the schema changed the text's result type since it committed.
-    pub(super) fn rows(&self, p: &Prepared) -> Result<Vec<DynRows>, Error> {
-        let reply = self.reply.as_deref().unwrap_or_default();
-        let limits = Limits {
-            bytes: reply.len(),
-            items: reply.len().saturating_add(1),
-        };
-        let mut r = Reader::new(reply, limits);
-        let schema = p.schema();
-        let types = p.result_types();
-        let fails =
-            |ty: &Ty| Error::rejected(unwired(Unwired::Result(ty.clone()), Unencoded::NotOfType));
-        let count = r.uvarint().map_err(|_| fails(&Ty::Unit))?;
-        if usize::try_from(count).ok() != Some(types.len()) {
-            return Err(fails(&Ty::Unit));
+    /// Refuse with `RequestCommitted` a result whose recorded type is not that of `now` where `now`
+    /// needs it, a zoned date-time whose offset the adopted zone rules do not give, and a damaged
+    /// reply.
+    pub(super) fn results(&self, now: &Now<'_>) -> Result<Vec<DynRows>, Error> {
+        let recorded = recorded(self.reply.as_deref().unwrap_or_default())
+            .map_err(|_| self.unreturned(Unreturned::Damaged))?;
+        let counted = recorded.len() == now.types.len();
+        if now.fixed && !counted {
+            return Err(self.unreturned(Unreturned::Retyped));
         }
-        let mut out = Vec::with_capacity(types.len());
-        for (ty, ordered) in types {
-            let w = result_type(schema, &ty).ok_or_else(|| fails(&ty))?;
-            let vals = r
-                .list(|r| {
-                    let bytes = r.bytes()?;
-                    let mut one = Reader::new(bytes, limits);
-                    wire::decode(&w, &mut one)
-                })
-                .map_err(|_| fails(&ty))?
-                .iter()
-                .map(|v| from_wire(schema, &ty, &w, v))
-                .collect::<Option<Vec<Val>>>()
-                .ok_or_else(|| fails(&ty))?;
-            out.push(rows(schema, ty, vals).delivered(ordered));
-        }
-        Ok(out)
+        (recorded.into_iter().enumerate())
+            .map(|(i, Recorded { of, rows: vals })| {
+                let ResultType { ty: w, ordered } = of;
+                let same = (now.types.get(i))
+                    .filter(|ty| counted && result_type(now.schema, ty).as_ref() == Some(&w));
+                if now.fixed && same.is_none() {
+                    return Err(self.unreturned(Unreturned::Retyped));
+                }
+                let read = |ty: Ty| {
+                    let vals = vals.iter().map(|v| from_wire(now.schema, &ty, &w, v));
+                    vals.collect::<Option<Vec<Val>>>().map(|vals| (ty, vals))
+                };
+                let formed = (same.and_then(|ty| read(ty.clone())))
+                    .or_else(|| (!now.fixed).then(|| read(structure(&w))).flatten());
+                let Some((ty, formed)) = formed else {
+                    return Err(self.unreturned(match vals.iter().any(outdated_zone) {
+                        true => Unreturned::ZoneRulesChanged,
+                        false => Unreturned::Retyped,
+                    }));
+                };
+                Ok(rows(now.schema, ty, formed).wired(w).delivered(ordered))
+            })
+            .collect()
+    }
+
+    /// Returns what of the row a reply that does not decode by the types it holds damages, `None`
+    /// for one that does.
+    pub(in crate::api) fn damage(&self) -> Option<String> {
+        let failed = recorded(self.reply.as_deref()?).err()?;
+        let client = hex_digits(&self.client);
+        let number = self.number;
+        Some(format!(
+            "catalog::requests client {client}, number {number}: its reply does not decode: {failed}"
+        ))
+    }
+
+    /// Returns the refusal of a resend of the committed request, for `unreturned`.
+    pub(super) fn unreturned(&self, unreturned: Unreturned) -> Error {
+        Error::rejected(RejectReason::RequestCommitted {
+            position: self.position,
+            unreturned,
+        })
     }
 
     /// Returns how the committed request completed.
@@ -190,30 +213,59 @@ impl RequestRow {
     }
 }
 
-/// Returns the reply of a request whose results are `results`, each row in its wire encoding.
-pub(super) fn reply(p: &Prepared, results: &[DynRows]) -> Result<Vec<u8>, Error> {
+/// What a call that resends a request takes its results as.
+pub(super) struct Now<'c> {
+    pub(super) schema: &'c Schema,
+    /// The type of the elements of each result the call would form now.
+    pub(super) types: Vec<Ty>,
+    /// Whether the call takes elements of these types alone.
+    pub(super) fixed: bool,
+}
+
+/// A result of a recorded reply.
+struct Recorded {
+    of: ResultType,
+    rows: Vec<Value>,
+}
+
+/// Returns the results `reply` holds, each decoded by the type it holds for it. Only damage leaves
+/// bytes that hold none: a build opens only files whose replies [`reply`] wrote as it does here.
+fn recorded(reply: &[u8]) -> Result<Vec<Recorded>, wire::Error> {
+    let limits = Limits {
+        bytes: reply.len(),
+        items: reply.len().saturating_add(1),
+    };
+    let mut r = Reader::new(reply, limits);
+    let results = r.list(|r| {
+        let of = ResultType::read(r)?;
+        let rows = r.list(|r| {
+            let mut row = Reader::new(r.bytes()?, limits);
+            let v = wire::decode(&of.ty, &mut row)?;
+            row.finish().map(|()| v)
+        })?;
+        Ok(Recorded { of, rows })
+    });
+    results.and_then(|results| r.finish().map(|()| results))
+}
+
+/// Returns the reply of a request that returned `results`, values at `schema`: the type of each
+/// as its client is sent it, then its rows in their wire encoding.
+pub(super) fn reply(schema: &Schema, results: &[DynRows]) -> Result<Vec<u8>, Error> {
     let mut w = Writer::new();
     w.uvarint(results.len() as u64);
     for r in results {
-        let encoded = r.encoded(p.schema())?;
-        w.list(&encoded, |w, row| w.bytes(row));
+        w.fixed(&r.result_type()?);
+        w.list(&r.encoded(schema)?, |w, row| w.bytes(row));
     }
     Ok(w.into_bytes())
 }
 
-/// Returns the reply of a request with no results, a Commit's.
-pub(super) fn no_rows() -> Vec<u8> {
-    let mut w = Writer::new();
-    w.uvarint(0);
-    w.into_bytes()
-}
-
 /// Returns the hash identifying a call of `origin` with arguments hashing to `args`, made by
-/// `role`: a resend matches its request only when all three are the same.
-pub(super) fn call_hash(role: &str, origin: &CallOrigin, args: &[u8; 32]) -> [u8; 32] {
+/// the role of id `role`, which no later role takes: a resend matches its request only when all
+/// three are the same.
+fn call_hash(role: RoleId, origin: &CallOrigin, args: &[u8; 32]) -> [u8; 32] {
     let mut h = blake3::Hasher::new();
-    h.update(&(role.len() as u64).to_le_bytes());
-    h.update(role.as_bytes());
+    h.update(&role.0.to_le_bytes());
     match origin {
         CallOrigin::Registered { bundle, query } => {
             h.update(b"registered");
@@ -239,6 +291,38 @@ pub(super) fn call_hash(role: &str, origin: &CallOrigin, args: &[u8; 32]) -> [u8
     }
     h.update(args);
     *h.finalize().as_bytes()
+}
+
+/// What `catalog::requests` holds of a client.
+struct Held {
+    /// Its rows with a reply.
+    replied: Vec<RequestRow>,
+    /// Its low-water mark: one above the highest number whose reply is purged.
+    low: u64,
+}
+
+impl Held {
+    fn of(rows: impl IntoIterator<Item = RequestRow>) -> Held {
+        let (replied, marks): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.reply.is_some());
+        let low = marks.iter().map(|r| r.number.saturating_add(1)).max();
+        Held {
+            replied,
+            low: low.unwrap_or(0),
+        }
+    }
+}
+
+/// The request a call is sent under.
+pub(super) struct Sent<R: Runtime> {
+    id: RequestId,
+    /// The hash of its arguments, or why they are none of the call.
+    pub(super) args: Result<[u8; 32], Error>,
+    /// The hash its record and its running call hold, once its arguments have one.
+    hash: Option<[u8; 32]>,
+    /// Whether its number is below the client's low-water mark, with no record and no running call.
+    pub(super) expired: bool,
+    /// The request of the same number, role, call and arguments that committed or runs.
+    pub(super) resent: Option<Resent<R>>,
 }
 
 /// How the call of a request ended.
@@ -409,6 +493,29 @@ impl<R: Runtime> Drop for Runs<R> {
 }
 
 impl<R: Runtime> Entered<'_, R> {
+    /// Returns the request `id` that committed or runs when its call hashes to `hash`, and whether
+    /// `id` has expired. Purge first the replies of the client's requests committed longer ago than
+    /// the `RequestWindow` setting, which raises its low-water mark one above the highest purged.
+    fn resent(
+        &self,
+        id: RequestId,
+        hash: Option<[u8; 32]>,
+    ) -> Result<(Option<Resent<R>>, bool), Error> {
+        let requests = &self.activity.requests;
+        if let Some(r) = requests.running.lock(&requests.rt).get(&id) {
+            let same = hash == Some(r.hash);
+            return Ok((same.then(|| Resent::Joins(r.clone())), false));
+        }
+        let Held { replied, low } = self.purge_requests(id.client)?;
+        Ok(match replied.into_iter().find(|r| r.number == id.number) {
+            Some(row) => {
+                let same = hash == Some(row.call);
+                (same.then(|| Resent::Replays(Arc::new(row))), false)
+            }
+            None => (None, id.number < low),
+        })
+    }
+
     /// Admit request `id` of a call whose role, call and arguments hash to `hash`, as the first
     /// rule that applies says:
     ///
@@ -418,15 +525,7 @@ impl<R: Runtime> Entered<'_, R> {
     ///    `RequestReused` otherwise;
     /// 3. a request numbered below the client's low-water mark is refused `RequestExpired`;
     /// 4. any other request runs.
-    ///
-    /// The replies of the client's requests committed longer ago than the `RequestWindow`
-    /// setting are purged first, raising its low-water mark one above the highest purged.
-    pub(super) fn admit_request(
-        &self,
-        id: RequestId,
-        hash: [u8; 32],
-    ) -> Result<Admission<R>, Error> {
-        self.purge_requests(id.client)?;
+    fn admit_request(&self, id: RequestId, hash: [u8; 32]) -> Result<Admission<R>, Error> {
         let requests = &self.activity.requests;
         let running = {
             let mut map = requests.running.lock(&requests.rt);
@@ -450,22 +549,18 @@ impl<R: Runtime> Entered<'_, R> {
             map: requests.running.clone(),
             recorded: None,
         };
-        let held = (self.requests_of(id.client)).inspect_err(|err| runs.failed(err))?;
-        let low = (held.iter().filter(|r| r.reply.is_none()))
-            .map(|r| r.number.saturating_add(1))
-            .max()
-            .unwrap_or(0);
-        let refused = match held
-            .into_iter()
-            .find(|r| r.number == id.number && r.reply.is_some())
-        {
+        let held = Held::of(
+            self.requests_of(id.client)
+                .inspect_err(|err| runs.failed(err))?,
+        );
+        let refused = match (held.replied.into_iter()).find(|r| r.number == id.number) {
             Some(row) if row.call == hash => {
                 let row = Arc::new(row);
                 runs.end(Ended::Committed(row.clone()));
                 return Ok(Admission::Resent(Resent::Replays(row)));
             }
             Some(_) => RejectReason::RequestReused,
-            None if id.number < low => RejectReason::RequestExpired,
+            None if id.number < held.low => RejectReason::RequestExpired,
             None => return Ok(Admission::Runs(runs)),
         };
         let refused = Error::rejected(refused);
@@ -502,8 +597,8 @@ impl<R: Runtime> Entered<'_, R> {
 
     /// Purge the replies of `client` committed longer ago than the `RequestWindow` setting,
     /// leaving one row without a reply at the highest number purged in place of every other
-    /// such row.
-    fn purge_requests(&self, client: [u8; 16]) -> Result<(), Error> {
+    /// such row. Returns what is left.
+    fn purge_requests(&self, client: [u8; 16]) -> Result<Held, Error> {
         let window = self.settings.lock(&self.rt).requests;
         let window = i64::try_from(window.as_micros()).unwrap_or(i64::MAX);
         let before = self.clock().saturating_sub(window);
@@ -513,11 +608,15 @@ impl<R: Runtime> Entered<'_, R> {
         let purged: Vec<&(RequestRow, Val)> = (held.iter())
             .filter(|(r, _)| r.reply.is_none() || r.committed < before)
             .collect();
+        let left = Held::of(held.iter().map(|(r, _)| RequestRow {
+            reply: r.reply.clone().filter(|_| r.committed >= before),
+            ..r.clone()
+        }));
         if purged.iter().all(|(r, _)| r.reply.is_none()) {
-            return Ok(());
+            return Ok(left);
         }
         let Some((top, _)) = purged.iter().copied().max_by_key(|(r, _)| r.number) else {
-            return Ok(());
+            return Ok(left);
         };
         let mark = RequestRow {
             reply: None,
@@ -531,16 +630,44 @@ impl<R: Runtime> Entered<'_, R> {
             }
             changes.insert(rel, mark.value(&codec));
             Ok(())
-        })
+        })?;
+        Ok(left)
+    }
+}
+
+impl<R: Runtime> RoleSession<R> {
+    /// Returns the request a call of `origin` carrying number `id`, if any, is sent under, with
+    /// arguments hashing to `args`: the one gate a request number passes first, before the call's
+    /// text, bundle or rights are judged.
+    pub(super) fn sent(
+        &self,
+        e: &Handle<R>,
+        id: Option<RequestId>,
+        origin: &CallOrigin,
+        args: impl FnOnce(&Schema) -> Result<[u8; 32], Error>,
+    ) -> Result<Option<Sent<R>>, Error> {
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        let e = e.call()?;
+        let args = args(e.schema());
+        let hash = (args.as_ref().ok()).map(|args| call_hash(self.id, origin, args));
+        let (resent, expired) = e.resent(id, hash)?;
+        Ok(Some(Sent {
+            id,
+            args,
+            hash,
+            expired,
+            resent,
+        }))
     }
 }
 
 impl<R: Runtime> Entered<'_, R> {
-    /// Admit the request id `opts` carry for the call of `p` doing `work`, whose audit row is
-    /// `row`, at the one gate every call carrying one passes. Returns `None` for a call carrying
-    /// none, and for ad hoc text that only reads, which ignores it.
+    /// Admit the request a call of `p` doing `work` is sent under, `sent`. Returns `None` for ad
+    /// hoc text that only reads, which ignores its number.
     ///
-    /// Refuse a request id on text holding a command or a statement of roles or peer mappings
+    /// Refuse a request number on text holding a command or a statement of roles or peer mappings
     /// with `Invalid` naming the first such statement, whether the text writes or only reads.
     /// Fail with `Malformed` for one on a registered call that only reads; otherwise
     /// as [`Entered::admit_request`] does.
@@ -548,16 +675,17 @@ impl<R: Runtime> Entered<'_, R> {
         &self,
         p: &Prepared,
         work: &Work,
-        row: &CallRow,
-        opts: &TaskOptions,
+        sent: Sent<R>,
     ) -> Result<Option<Admission<R>>, Error> {
-        let Some(id) = opts.request else {
-            return Ok(None);
-        };
+        if let Some(resent) = sent.resent {
+            return Ok(Some(Admission::Resent(resent)));
+        }
         let malformed = |what: &str| Err(Error::malformed(format!("a request number on {what}")));
         let statement = match work {
             Work::Manage(issued) => Some(issued.statement.word()),
-            Work::Text | Work::Registered(_) => p.commands().first().map(|c| word(&c.command)),
+            Work::Text | Work::Registered(_) | Work::Replays(_) => {
+                p.commands().first().map(|c| word(&c.command))
+            }
         };
         if let Some(statement) = statement {
             return Err(Error::invalid(format!("a request number on `{statement}`")));
@@ -565,11 +693,28 @@ impl<R: Runtime> Entered<'_, R> {
         if !p.writes {
             return match work {
                 Work::Text => Ok(None),
-                Work::Registered(_) | Work::Manage(_) => malformed("a call that only reads"),
+                Work::Registered(_) | Work::Manage(_) | Work::Replays(_) => {
+                    malformed("a call that only reads")
+                }
             };
         }
-        let hash = call_hash(&row.role, &row.origin, &row.args.unwrap_or_default());
-        self.admit_request(id, hash).map(Some)
+        self.admit_new(sent).map(Some)
+    }
+
+    fn admit_new(&self, sent: Sent<R>) -> Result<Admission<R>, Error> {
+        sent.args?;
+        let hash = sent
+            .hash
+            .expect("arguments that have a hash give the request one");
+        self.admit_request(sent.id, hash)
+    }
+
+    /// Admit the Commit of an interactive transaction `sent` under a request number.
+    pub(super) fn admit_commit(&self, sent: Sent<R>) -> Result<Admission<R>, Error> {
+        match sent.resent {
+            Some(resent) => Ok(Admission::Resent(resent)),
+            None => self.admit_new(sent),
+        }
     }
 }
 
@@ -581,55 +726,5 @@ pub(super) fn numbered_in_txn() -> Error {
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::api::Position;
-    use crate::catalog::testing::{Sample, Sampled};
-    use crate::key::Value;
-    use adtb_lang::ids::engine_ctor as k;
-    use adtb_lang::schema::{Schema, ctor};
-
-    use super::RequestRow;
-
-    impl Sampled for RequestRow {
-        fn samples(_: &Schema) -> Vec<Sample<RequestRow>> {
-            let row = |number: u64, reply: Option<Vec<u8>>| RequestRow {
-                client: [7; 16],
-                number,
-                call: [8; 32],
-                position: Position {
-                    epoch: 2,
-                    lsn: 4096,
-                },
-                attempts: 3,
-                committed: 1_000,
-                reply,
-            };
-            let stored = |number: i64, reply| {
-                vec![
-                    ("client", Value::Bytes(vec![7; 16])),
-                    ("number", Value::I64(number)),
-                    ("call", Value::Bytes(vec![8; 32])),
-                    (
-                        "position",
-                        Value::Record(vec![Value::I64(2), Value::I64(4096)]),
-                    ),
-                    ("attempts", Value::I32(3)),
-                    ("committed", Value::Instant(1_000)),
-                    ("reply", reply),
-                ]
-            };
-            let some = Value::Sum {
-                ctor: ctor::SOME,
-                fields: vec![Value::Bytes(vec![1, 2])],
-            };
-            let none = Value::Sum {
-                ctor: ctor::NONE,
-                fields: Vec::new(),
-            };
-            vec![
-                (k::REQUEST, stored(5, some), row(5, Some(vec![1, 2]))),
-                (k::REQUEST, stored(4, none), row(4, None)),
-            ]
-        }
-    }
-}
+#[path = "tests/requests.rs"]
+mod tests;

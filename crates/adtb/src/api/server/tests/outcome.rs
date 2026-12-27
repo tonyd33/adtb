@@ -10,7 +10,7 @@ use crate::api::error_value::Sums;
 
 use crate::api::{
     CallOptions, ConflictOn, Error, FatalReason, Fault, Limit, Log, Position, RejectReason, Report,
-    RetryReason, TxnId,
+    RetryReason, TxnId, Unreturned,
 };
 
 use super::super::store;
@@ -375,6 +375,33 @@ fn place_cases() -> Vec<(Error, &'static str)> {
     ]
 }
 
+fn committed_cases() -> Vec<(Error, &'static str)> {
+    let committed = |unreturned| {
+        reject(RejectReason::RequestCommitted {
+            position: at(2, 4096),
+            unreturned,
+        })
+    };
+    vec![
+        (
+            committed(Unreturned::NotPermitted),
+            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096 }, unreturned: NotPermitted } }",
+        ),
+        (
+            committed(Unreturned::Retyped),
+            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096 }, unreturned: Retyped } }",
+        ),
+        (
+            committed(Unreturned::ZoneRulesChanged),
+            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096 }, unreturned: ZoneRulesChanged } }",
+        ),
+        (
+            committed(Unreturned::Damaged),
+            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096 }, unreturned: Damaged } }",
+        ),
+    ]
+}
+
 fn fatal_cases() -> Vec<(Error, &'static str)> {
     use FatalReason as F;
     vec![
@@ -405,7 +432,7 @@ fn fatal_cases() -> Vec<(Error, &'static str)> {
     ]
 }
 
-const SLOTS: usize = 63;
+const SLOTS: usize = 67;
 
 fn slot(e: &Error) -> usize {
     use RejectReason as R;
@@ -474,6 +501,12 @@ fn slot(e: &Error) -> usize {
             R::RowTooLarge { .. } => 55,
             R::Closed => 56,
             R::KeyTooLarge { .. } => 57,
+            R::RequestCommitted { unreturned, .. } => match unreturned {
+                Unreturned::NotPermitted => 63,
+                Unreturned::Retyped => 64,
+                Unreturned::ZoneRulesChanged => 65,
+                Unreturned::Damaged => 66,
+            },
         },
         Error::Fatal { reason } => match reason {
             FatalReason::Malformed { .. } => 58,
@@ -490,6 +523,7 @@ fn cases() -> Vec<(Error, &'static str)> {
     let mut cases = retry_cases();
     cases.extend(named_cases());
     cases.extend(plain_cases());
+    cases.extend(committed_cases());
     cases.extend(bundle_cases());
     cases.extend(place_cases());
     cases.extend(fatal_cases());
@@ -602,12 +636,13 @@ fn prelude_ctor(schema: &Schema, ty: TypeId, name: &str) -> u32 {
 }
 
 /// The prelude sums the error, origin and outcome values are of.
-const SUMS: [&str; 8] = [
+const SUMS: [&str; 9] = [
     "Error",
     "RetryReason",
     "RejectReason",
     "FatalReason",
     "Limit",
+    "Unreturned",
     "Position",
     "Origin",
     "Outcome",
@@ -702,7 +737,7 @@ fn preludes() -> [Schema; 2] {
 fn the_reversed_prelude_mirrors_each_error_origin_and_outcome_constructor_and_its_fields() {
     let [shipped, reversed] = preludes();
     let ids = ids();
-    assert_eq!(75, ids.len());
+    assert_eq!(80, ids.len());
     let mut fields_moved = 0;
     for id in ids {
         let (def, at) = position(&shipped, id);
@@ -722,7 +757,7 @@ fn the_reversed_prelude_mirrors_each_error_origin_and_outcome_constructor_and_it
         assert_eq!(mirrored, names(&reversed), "{id}");
         fields_moved += usize::from(mirrored.len() > 1);
     }
-    assert_eq!(18, fields_moved);
+    assert_eq!(19, fields_moved);
 }
 
 #[test]

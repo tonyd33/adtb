@@ -83,6 +83,21 @@ impl DynRows {
         Ok(super::arrow::layout(schema, &self.ty)?.mapped().to_vec())
     }
 
+    /// Returns the wire type of each row, `None` for a type that has none.
+    pub(super) fn wire(&self) -> Option<&adtb_wire::wire::Type> {
+        self.wire.as_ref()
+    }
+
+    /// Returns these rows with `wire` the wire type of each.
+    ///
+    /// Preconditions: each row has a value of `wire`.
+    pub(super) fn wired(self, wire: adtb_wire::wire::Type) -> DynRows {
+        DynRows {
+            wire: Some(wire),
+            ..self
+        }
+    }
+
     /// Returns these rows, in the order of an `order by` when `ordered`.
     pub(super) fn delivered(self, ordered: bool) -> DynRows {
         DynRows { ordered, ..self }

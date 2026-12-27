@@ -859,7 +859,8 @@ For each client id the engine keeps, for the deduplication window, a
 file setting ([catalog.md](catalog.md#10-configuration)) of 24 hours by
 default:
 
-- for each request that committed, its End and its result rows;
+- for each request that committed, its End, its result rows and the
+  type each result was sent with;
 - a low-water mark below which it keeps no records.
 
 A request carrying a number is handled in this order:
@@ -877,6 +878,34 @@ A request carrying a number is handled in this order:
 3. Otherwise, if the number is strictly below the low-water mark, the
    request is answered with Error `RequestExpired` and not executed.
 4. Otherwise the request runs.
+
+A record matches a call of the same client id, number, role, call and
+arguments, and a request of a role dropped since never matches a call
+of another role made later under its name. A client that binds anew
+to a bundle retired since is refused at the bind (§3.4), before it can
+resend a call of it. A call that matches its
+record is not judged as one that would run: neither the state of its
+bundle, nor the parse or check of its text, nor a right it lacks
+answers it. It is answered with the rows the first send was answered
+with, and for a CallText with their ResultType, whatever migration
+applied between: a field, a constructor or a relation renamed, added,
+dropped or written in another order since keeps in the reply the name,
+the tag and the value it was sent with. Where the reply is not
+returned, the answer is Error `Rejected { RequestCommitted }`, which
+states the position of the commit and why, a value of the prelude sum
+`Unreturned`:
+
+| Constructor | The reply is not returned because |
+| --- | --- |
+| `NotPermitted` | The role may not read it now: it lacks a right the call needs, or the text no longer checks, so nothing shows what it reads. The schema owner reads every reply |
+| `Retyped` | The type of a result is no longer the recorded one, and the call takes only its own: a registered call, or a CallText that asked for Arrow, also when its text no longer checks, so nothing tells the type |
+| `ZoneRulesChanged` | It holds a zoned date-time whose offset the zone rules adopted since do not give |
+| `Damaged` | It is damaged: it does not decode by the types it holds. `verify` names its row |
+
+A call whose number has a record that does not match it learns nothing
+of that record but what rule 1 states. A number that rule 3 finds
+expired answers `RequestExpired` also where the text no longer checks,
+the bundle is retired or the role lacks a right.
 
 Errors are
 not recorded: once a request has failed, a later resend with its
@@ -1314,6 +1343,7 @@ The reasons this part produces:
 | `Retry` | `SafePointTimeout` | A replica read with `after` found no safe point covering it within `ReplicaWait` (§6.6) | Retry, or read on the primary |
 | `Retry` | `ReplayConflict` | A replica read was cancelled after log replay waited `ReplicaVacuumWait` to remove a row version its snapshot sees | Retry, or read on the primary |
 | `Rejected` | `RequestReused` | A request number was reused for a different call or arguments (§6.5) | Fix the client's numbering |
+| `Rejected` | `RequestCommitted` | A request sent again committed and does not run again, and its reply is not returned (§6.5); carries the position of the commit and why | Go on as after a commit; read what the reply would have said |
 | `Rejected` | `RequestExpired` | A request number with no record is strictly below the deduplication low-water mark (§6.5) | Check the outcome by a read |
 | `Rejected` | `UnknownDatabase` | Hello names a database the process does not serve | Fix the address |
 | `Rejected` | `AuthFailed` | Authentication failed (§3.3) | None |
@@ -1347,6 +1377,11 @@ with the outcome of the commit (§5.7), or with the storage failure that
 stopped the database, after which it may have committed. A resend with its
 request number (§6.5) then returns its End and rows when it committed and
 runs it again when it did not.
+
+Two Errors can answer a request that committed: `Fatal { reason:
+Storage }`, which leaves in doubt whether it did, and `Rejected {
+reason: RequestCommitted }`, which says that it did and answers only a
+request sent again.
 
 Of the Errors that answer a request sent once, `Fatal { reason: Storage }`
 is the only one after which the request may have committed, and it does

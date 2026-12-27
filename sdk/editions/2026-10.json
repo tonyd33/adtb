@@ -954,6 +954,64 @@
                     "tag": "469",
                     "name": "Closed",
                     "fields": []
+                  },
+                  {
+                    "tag": "491",
+                    "name": "RequestCommitted",
+                    "fields": [
+                      {
+                        "name": "position",
+                        "type": {
+                          "kind": "record",
+                          "name": "prelude::Position",
+                          "args": [],
+                          "fields": [
+                            {
+                              "name": "epoch",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            },
+                            {
+                              "name": "lsn",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "name": "unreturned",
+                        "type": {
+                          "kind": "sum",
+                          "name": "prelude::Unreturned",
+                          "args": [],
+                          "ctors": [
+                            {
+                              "tag": "493",
+                              "name": "NotPermitted",
+                              "fields": []
+                            },
+                            {
+                              "tag": "494",
+                              "name": "Retyped",
+                              "fields": []
+                            },
+                            {
+                              "tag": "495",
+                              "name": "ZoneRulesChanged",
+                              "fields": []
+                            },
+                            {
+                              "tag": "496",
+                              "name": "Damaged",
+                              "fields": []
+                            }
+                          ]
+                        }
+                      }
+                    ]
                   }
                 ]
               }

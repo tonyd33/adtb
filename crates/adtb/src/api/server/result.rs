@@ -36,15 +36,16 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Returns the layout of elements of `ty`, whose wire type is `wire`.
     pub(super) fn new(
         schema: &Arc<Committed>,
         ty: Ty,
+        wire: Option<Type>,
         ordered: bool,
         format: Format,
     ) -> Result<Layout, Error> {
         let (wire, described, arrow) = match format {
             Format::Rows => {
-                let wire = super::super::wire::result_type(schema, &ty);
                 let described = super::super::wire::result_type_body(&ty, wire.clone(), ordered)?;
                 (wire, Some(described), None)
             }

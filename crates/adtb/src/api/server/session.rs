@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use crate::api::entered::{Enters, RETRY, WeakHandle};
-use adtb_lang::types::{Base, Fields, RelId, Ty};
+use adtb_lang::types::{RelId, Ty};
 use adtb_wire::wire::{self, Type};
 
 use adtb_lang::ids::engine_ctor as k;
@@ -19,7 +19,7 @@ use super::super::bundle::BundleWriter;
 use super::super::door::OwnEntrance;
 use super::super::error_value::Sums;
 use super::super::stop::Stops;
-use super::super::wire::{change_set, from_wire, migration_change_set};
+use super::super::wire::{change_set, from_wire, migration_change_set, structure};
 use super::super::{Entered, Error, TxnId};
 use super::activity::Live;
 use super::store::{self, Changes};
@@ -253,43 +253,37 @@ impl<R: Runtime> Entered<'_, R> {
 /// Returns the type a parameter's descriptor `w` describes: a base type, a set of one, or an
 /// anonymous record of them with no name twice. Returns `None` for any other.
 fn param_ty(w: &Type) -> Option<Ty> {
-    Some(Ty::Base(match w {
-        Type::I8 => Base::I8,
-        Type::I16 => Base::I16,
-        Type::I32 => Base::I32,
-        Type::I64 => Base::I64,
-        Type::F32 => Base::F32,
-        Type::F64 => Base::F64,
-        Type::Decimal(s) => Base::Decimal(*s),
-        Type::Text => Base::Text,
-        Type::Bytes => Base::Bytes,
-        Type::Instant => Base::Instant,
-        Type::Date => Base::Date,
-        Type::Time => Base::Time,
-        Type::DateTime => Base::DateTime,
-        Type::ZonedDateTime => Base::ZonedDateTime,
-        Type::Duration => Base::Duration,
-        Type::Period => Base::Period,
-        Type::SortKey => Base::SortKey,
-        Type::Set(e) => return Some(Ty::Set(Box::new(param_ty(e)?))),
-        Type::Record { name, fields } if name.is_empty() && fields.is_empty() => {
-            return Some(Ty::Unit);
+    fn takes(w: &Type) -> bool {
+        match w {
+            Type::Set(e) => takes(e),
+            Type::Record { name, fields } => {
+                let mut names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+                names.sort_unstable();
+                name.is_empty()
+                    && names.windows(2).all(|n| n[0] != n[1])
+                    && fields.iter().all(|f| takes(&f.ty))
+            }
+            Type::Uuid | Type::Sum { .. } | Type::Key { .. } | Type::Newtype { .. } => false,
+            Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::F32
+            | Type::F64
+            | Type::Decimal(_)
+            | Type::Text
+            | Type::Bytes
+            | Type::Instant
+            | Type::Date
+            | Type::Time
+            | Type::DateTime
+            | Type::ZonedDateTime
+            | Type::Duration
+            | Type::Period
+            | Type::SortKey => true,
         }
-        Type::Record { name, fields } if name.is_empty() => {
-            let mut names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
-            names.sort_unstable();
-            names.windows(2).all(|n| n[0] != n[1]).then_some(())?;
-            let fs = (fields.iter())
-                .map(|f| Some((f.name.clone(), param_ty(&f.ty)?)))
-                .collect::<Option<Vec<_>>>()?;
-            return Some(Ty::Record(Fields::new(fs)));
-        }
-        Type::Uuid
-        | Type::Record { .. }
-        | Type::Sum { .. }
-        | Type::Key { .. }
-        | Type::Newtype { .. } => return None,
-    }))
+    }
+    takes(w).then(|| structure(w))
 }
 
 /// Returns the `Commit` row of a migration rewriting rows as `rewrite` states, numbered as `n`,

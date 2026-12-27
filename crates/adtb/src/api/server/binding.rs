@@ -2,6 +2,7 @@ use crate::api::entered::Enters;
 use std::sync::Arc;
 
 use adtb_lang::evolve::{Granted, Privilege, RowTarget, target_covers};
+use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 use adtb_wire::wire;
 
@@ -13,7 +14,7 @@ use super::super::bundle::{Callable, EDITION, Row, Stored};
 use super::super::registered::Registered;
 use super::super::wire::{from_wire, result_type};
 use super::super::{Engine, Error, OWNER_ID, RejectReason};
-use super::ending::{CallRow, served};
+use super::ending::{CallRow, GateRefusal, served};
 use super::grant::Calls;
 use super::tables::{CallOrigin, Grant, Tables};
 use super::task::{Task, TaskOptions, submit_admitted};
@@ -303,8 +304,16 @@ impl<R: Runtime> RoleBinding<R> {
             e.enter().refused_whole().map_or(Ok(()), Err)?;
             let _open = e.call_until(&opts.call.stops())?;
             let mut row = CallRow::new(&self.session, self.origin(ordinal)?)?;
-            let admitted = self.admit_registered(&e, ordinal, &args, &opts, None, &mut row);
-            submit_admitted(&e, &self.session, row, admitted, opts, None)
+            let hashed = |_: &Schema| self.registered.arguments(ordinal, &args);
+            let sent = (self.session.sent(&e, opts.request, &row.origin, hashed))
+                .map_err(|err| row.refuse(&e, GateRefusal::checked(err)))?;
+            row.args = sent.as_ref().and_then(|s| s.args.clone().ok());
+            let admitted = match &sent {
+                Some(s) if s.resent.is_some() => self.admit_resent(&e, ordinal, &opts, &mut row),
+                _ => (self.admit_registered(&e, ordinal, &args, &opts, None, &mut row))
+                    .or_else(|refused| self.session.refused_sent(&e, &row, refused, sent.as_ref())),
+            };
+            submit_admitted(&e, &self.session, row, admitted, opts, None, sent)
         };
         submitted().map_err(served)
     }

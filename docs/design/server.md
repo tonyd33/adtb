@@ -324,7 +324,9 @@ Idempotent write calls are deduplicated as
 states. Postconditions the engine provides to the server:
 
 - When a transaction carrying a request id commits, the engine records
-  the id and the reply, with its result rows, in the same commit. Only
+  the id and the reply, its result rows with the ResultType of each as
+  the client is sent them, in the same commit. A resend is answered from
+  the record alone: no row is decoded by a type inferred again. Only
   committed outcomes are recorded: an error, including a constraint
   violation or a serialization failure, leaves no record.
 - Every attempt the server makes for one call carries the call's

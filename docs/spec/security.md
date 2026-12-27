@@ -818,7 +818,7 @@ The engine records:
 | Bundle registration and retirement | Bundle, version, owner, by whom |
 | Every schema operator appended to the log | Version produced, author |
 | Every call of a registered query, transaction or schema function, and every ad hoc call | Connection role, `caller`, bundle and query or the ad hoc text, arguments, outcome |
-| Every call refused for lack of a privilege | Connection role, `caller`, bundle, query |
+| Every call refused for lack of a privilege, a Commit and a request sent again whose role may not read its reply among them | Connection role, `caller`, bundle, query |
 | Every committed change set that stores a row of a user relation | Commit position, `caller`, where the commit came from, the digest of the change set |
 | Every export of a ledger digest | The digest exported |
 

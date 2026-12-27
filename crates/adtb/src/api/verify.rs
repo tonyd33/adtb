@@ -29,6 +29,7 @@ use adtb_store::daemon::Still;
 use adtb_store::storage::{Damage, PageError, Pager, Pid};
 
 use super::cause::{Corruption, Failure};
+use super::server::RequestRow;
 use super::text::{DynRows, rows};
 use super::{Engine, Entered, Error, OpenError, TxnId, corrupt, micros};
 
@@ -1108,6 +1109,9 @@ impl<R: Runtime> Engine<R> {
                 Ok(())
             },
         )?;
+        if scope.covers(engine_relation(self.schema(), engine_rel::REQUESTS)) {
+            found.extend(self.damaged_replies(tx)?);
+        }
         if matches!(scope, VerifyScope::Database) && !self.catalog.is_unread() {
             found.extend(self.mismatches(tx)?);
         }
@@ -1139,6 +1143,31 @@ impl<R: Runtime> Engine<R> {
         HELD_OFF.lock().unwrap().extend(still.held_off());
         drop(still);
         report
+    }
+
+    /// Returns a finding for each row of `catalog::requests` that `tx` reads whose reply does not
+    /// decode by the types it holds, one for a row that does not decode, and the damage of a page
+    /// that stops the read.
+    fn damaged_replies(&self, tx: &write::Txn) -> Result<Vec<Found>, write::Error> {
+        let schema = self.schema();
+        let codec = Codec::<RequestRow>::new(schema);
+        let rows = match self.db.relation_rows(tx, codec.relation(), None) {
+            Ok(rows) => rows,
+            Err(e) => {
+                let Some(write::Met::Page(page)) = e.met() else {
+                    return Err(e);
+                };
+                let found = Found::of_page(page).map_err(write::Error::Unread)?;
+                return Ok(vec![found]);
+            }
+        };
+        let damage = rows
+            .iter()
+            .filter_map(|row| match codec.decode_val(schema, row) {
+                Ok(row) => row.damage(),
+                Err(rot) => Some(rot.to_string()),
+            });
+        Ok(damage.map(Found::structure).collect())
     }
 
     /// Returns a finding for each row of a `catalog::` relation the log decides, as `tx` reads

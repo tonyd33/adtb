@@ -28,6 +28,7 @@ const POSITION: Of = Of::Record("prelude::Position", &["epoch", "lsn"], &Type::I
 const BOOL: Of = Of::Sum("prelude::Bool", &[(1, "False", &[]), (2, "True", &[])]);
 const FAULT: Of = Of::Sum("prelude::Fault", FAULTS);
 const LIMIT: Of = Of::Sum("prelude::Limit", LIMITS);
+const UNRETURNED: Of = Of::Sum("prelude::Unreturned", UNRETURNEDS);
 
 const RETRY: Ctors = &[
     (59, "Serialization", &[("txn", TXN_ID), ("on", TEXT)]),
@@ -129,6 +130,11 @@ const REJECTED: Ctors = &[
         ],
     ),
     (469, "Closed", &[]),
+    (
+        491,
+        "RequestCommitted",
+        &[("position", POSITION), ("unreturned", UNRETURNED)],
+    ),
 ];
 
 const FATAL: Ctors = &[
@@ -167,6 +173,13 @@ const FAULTS: Ctors = &[
     (30, "NegativeCount", &[]),
     (31, "NoSuchRow", &[]),
     (32, "FunctionFailed", &[]),
+];
+
+const UNRETURNEDS: Ctors = &[
+    (493, "NotPermitted", &[]),
+    (494, "Retyped", &[]),
+    (495, "ZoneRulesChanged", &[]),
+    (496, "Damaged", &[]),
 ];
 
 const LIMITS: Ctors = &[

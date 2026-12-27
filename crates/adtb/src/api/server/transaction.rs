@@ -22,14 +22,14 @@ use super::super::expiry::{Expiry, Lent, Slot, Took};
 use super::super::stop::Stops;
 use super::super::text::Prepared;
 use super::super::txn::{TxnOptions, expired};
-use super::super::{Durability, Entered, Error, RejectReason, TxnId};
+use super::super::{Durability, Entered, Error, RejectReason, TxnId, Unreturned};
 use super::binding::RoleBinding;
 use super::deferring::Deferring;
 use super::ending::{
     CallRow, Doing, Ending, GateRefusal, Owed, Reply, Serving, Shared, refuse, served,
 };
-use super::gate::unchecked_args;
-use super::requests::{self, Admission, RequestId, Resent, Runs, call_hash};
+use super::gate::{judges, unchecked_args};
+use super::requests::{self, Admission, RequestId, Resent, Runs};
 use super::result::Completion;
 use super::session::{RoleSession, text_hash};
 use super::tables::{CallOrigin, CommitBy, RoleId};
@@ -378,8 +378,9 @@ enum Act<R: Runtime> {
     Begin(Box<Begin>),
     Commit,
     Rollback,
-    /// A Commit resending a request that committed or still runs.
-    Resent(Resent<R>),
+    /// A Commit resending a request that committed or still runs, and why the session names no role
+    /// that may make it now.
+    Resent(Resent<R>, Option<Error>),
 }
 
 /// A Begin, and the deferrable read it waits on once begun.
@@ -423,9 +424,13 @@ impl<R: Runtime> Doing for Control<R> {
                 return Ok(Step::Done);
             }
             Act::Rollback => Some(roll_back(e, &self.owed)?),
-            Act::Resent(resent) => match resent.outcome(waker) {
-                Some(row) => Some(row?.completion()),
-                None => None,
+            Act::Resent(resent, refused) => match (resent.outcome(waker), refused) {
+                (Some(Ok(row)), Some(_)) => {
+                    return Err(row.unreturned(Unreturned::NotPermitted));
+                }
+                (Some(Err(_)), Some(refused)) => return Err(refused.clone()),
+                (Some(row), None) => Some(row?.completion()),
+                (None, _) => None,
             },
         };
         let Some(completion) = done else {
@@ -546,7 +551,7 @@ fn commit_open<R: Runtime>(e: &Entered<'_, R>, owed: &mut Owed<R>) -> Result<End
         caller,
         origin: &CallOrigin::Interactive,
     };
-    let done = owed.commit(e, open.id, *tx, Ok(requests::no_rows()), 1, &by);
+    let done = owed.commit(e, open.id, *tx, requests::reply(e.schema(), &[]), 1, &by);
     done.map_err(|ended| {
         let err = either(ended);
         open.slot.ended(err.clone());
@@ -654,33 +659,51 @@ impl<R: Runtime> Through<'_, R> {
             deferring: None,
         };
         let act = Act::Begin(Box::new(begin));
-        control(&handle, &open, entry, false, act, None, None)
+        control(&handle, &open, entry, false, act, None, None, None)
     }
 
     fn end(&self, txn: TxnId, commit: bool, request: Option<RequestId>) -> Result<Task<R>, Error> {
         let handle = self.engine()?;
         let e = &handle.within()?;
-        self.session.authority().principal(self.session, None)?;
         let r = if commit {
             Naming::Commit
         } else {
             Naming::Rollback
         };
-        let request = match request {
-            Some(id) => {
-                let args = *blake3::hash(&txn.get().to_le_bytes()).as_bytes();
-                let hash = call_hash(&self.session.name, &CallOrigin::Interactive, &args);
-                let admission = e.admit_request(id, hash)?;
-                match admission {
-                    Admission::Runs(runs) => Some(runs),
-                    Admission::Resent(resent) => {
-                        let from = self.session.live.caller();
-                        let queued = Queued::new(from, Priority::AdHoc, None, None, CALL_BYTES);
-                        let (entry, act) = (queued.entry(&e.rt), Act::Resent(resent));
-                        return control(&handle, e, entry, false, act, None, None);
-                    }
-                }
+        let mut row = CallRow::new(self.session, CallOrigin::Interactive)?;
+        let args = *blake3::hash(&txn.get().to_le_bytes()).as_bytes();
+        row.args = Some(args);
+        let sent = (self
+            .session
+            .sent(&handle, request, &row.origin, |_| Ok(args)))
+        .map_err(|err| row.refuse(&handle, GateRefusal::checked(err)))?;
+        let refused = (self.session.authority().principal(self.session, None)).err();
+        if let Some(refused) = &refused {
+            let (resent, expired) =
+                (sent.as_ref()).map_or((false, false), |s| (s.resent.is_some(), s.expired));
+            if !judges(refused) || !resent {
+                let answer = match expired && judges(refused) {
+                    true => Error::rejected(RejectReason::RequestExpired),
+                    false => refused.clone(),
+                };
+                return Err(if commit {
+                    row.refuse(&handle, answer.into())
+                } else {
+                    answer
+                });
             }
+        }
+        let request = match sent {
+            Some(sent) => match e.admit_commit(sent)? {
+                Admission::Runs(runs) => Some(runs),
+                Admission::Resent(resent) => {
+                    let from = self.session.live.caller();
+                    let queued = Queued::new(from, Priority::AdHoc, None, None, CALL_BYTES);
+                    let row = refused.is_some().then_some(row);
+                    let (entry, act) = (queued.entry(&e.rt), Act::Resent(resent, refused));
+                    return control(&handle, e, entry, false, act, None, None, row);
+                }
+            },
             None => None,
         };
         let claim = self.claimed(&handle, txn, r).inspect_err(|err| {
@@ -699,7 +722,7 @@ impl<R: Runtime> Through<'_, R> {
         };
         let past = open.admits_past(commit);
         let act = if commit { Act::Commit } else { Act::Rollback };
-        control(&handle, e, entry, past, act, Some(claim), request)
+        control(&handle, e, entry, past, act, Some(claim), request, None)
     }
 
     /// Returns a claim on transaction `txn` for a call of `origin` by the session, and the options
@@ -757,9 +780,10 @@ fn control<R: Runtime>(
     act: Act<R>,
     claim: Option<Claim<R>>,
     runs: Option<Runs<R>>,
+    row: Option<CallRow>,
 ) -> Result<Task<R>, Error> {
     let shared = Shared::new(e.rt.clone(), true);
-    let owed = Owed::new(handle, shared.clone(), None, runs, claim);
+    let owed = Owed::new(handle, shared.clone(), row, runs, claim);
     let control = Box::new(Serving(Control { owed, act }));
     let sched = e.scheduler();
     let queued = if past {
@@ -874,7 +898,7 @@ impl<R: Runtime> RoleBinding<R> {
             })?;
             let read_only = Some(claim.open().read_only);
             let admitted = self.admit_registered(&e, ordinal, &args, &opts, read_only, &mut row);
-            submit_admitted(&e, self.session(), row, admitted, opts, Some(claim))
+            submit_admitted(&e, self.session(), row, admitted, opts, Some(claim), None)
         };
         submitted().map_err(served)
     }

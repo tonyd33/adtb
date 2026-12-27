@@ -22,6 +22,7 @@ use super::super::door::Entrance;
 use super::super::expiry::Lent;
 use super::super::{
     CancelToken, Closes, Entered, Error, Limit, Position, RejectReason, RetryReason, TxnId,
+    Unreturned,
 };
 use super::activity::Wait;
 use super::requests::Runs;
@@ -146,11 +147,17 @@ pub(super) fn unjudged<R: Runtime>(e: &Entered<'_, R>, err: Error) -> Error {
     }
 }
 
+/// Returns whether `err` refuses a call for a lack of privilege, that of a request sent again whose
+/// role may not read its reply among them.
 pub(super) fn is_denied(err: &Error) -> bool {
     matches!(
         err,
         Error::Rejected {
             reason: RejectReason::Denied { .. }
+                | RejectReason::RequestCommitted {
+                    unreturned: Unreturned::NotPermitted,
+                    ..
+                }
         }
     )
 }

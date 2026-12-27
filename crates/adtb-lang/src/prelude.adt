@@ -86,6 +86,9 @@ type RejectReason = Violated             { constraint: Text, report: Report, red
                   | RowTooLarge          { relation: Text, ctor: Text, size: I64, limit: I64 }
                   | KeyTooLarge          { relation: Text, ctor: Text, index: Text, size: I64, limit: I64 }
                   | Closed
+                  | RequestCommitted     { position: Position, unreturned: Unreturned }
+
+type Unreturned = NotPermitted | Retyped | ZoneRulesChanged | Damaged
 
 type Limit = Time   { after: Duration }
            | Memory { bytes: I64 }

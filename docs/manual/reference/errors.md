@@ -748,7 +748,7 @@ yet. You will not meet them here: `SafePointTimeout`, `Overloaded`,
 `StreamIdle`, `Fenced`, `ReplayConflict`, `Terminated`,
 `TransactionExpired`, `TransactionBusy`, `MixedVersions`,
 `UnknownTransaction`, `CatalogMismatch`, `TooOld`, `ReadOnlyReplica`,
-`RequestExpired`, `RequestReused`, `AuthFailed`,
+`RequestExpired`, `RequestReused`, `RequestCommitted`, `AuthFailed`,
 `UnsupportedProtocol`, `UnknownDatabase`, `EditionLocked`,
 `MigrationInProgress` and `DumpDamaged`, and the open
 errors `KeyRequired`, `WrongKey` and `FormatTooNew`.

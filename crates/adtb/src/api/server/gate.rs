@@ -16,13 +16,14 @@ use super::super::bundle::bundle_name;
 use super::super::command::{Need, free_params, need};
 use super::super::registered::Callee;
 use super::super::text::{Issuer, Parsed, Prepared, TextError, declared};
-use super::super::{Entered, Error, OWNER_ROLE};
+use super::super::{Entered, Error, FatalReason, OWNER_ROLE, RejectReason};
 use super::adhoc::{Holds, refused_text, unanalysed};
 use super::binding::{RoleBinding, Target, holds_call, owns};
 use super::call::Work;
 use super::ending::{CallRow, GateRefusal, is_denied};
 use super::grant::Calls;
 use super::manage::{Issued, Manage};
+use super::requests::Sent;
 use super::session::RoleSession;
 use super::tables::{Tables, service};
 use super::task::{TaskOptions, args_hash};
@@ -38,6 +39,16 @@ impl Judged {
     }
 }
 
+/// How a text comes to the gate.
+pub(super) struct Coming<'t> {
+    /// What its transaction declares beside the schema.
+    pub(super) temps: Option<&'t Compiled>,
+    /// Whether it runs in a transaction of its own.
+    pub(super) own: bool,
+    /// The hash of its arguments, once a request number has asked for it.
+    pub(super) args: Option<[u8; 32]>,
+}
+
 /// A call of a session admitted: its program, its work, what the role's call is checked again by
 /// and the engine held open.
 pub(super) struct AdmittedAs<'e, R: Runtime> {
@@ -49,7 +60,7 @@ pub(super) struct AdmittedAs<'e, R: Runtime> {
 
 impl<R: Runtime> RoleSession<R> {
     /// Admit ad hoc `text` of the session, each free name typed and bound by `params`, to run as
-    /// a task under `opts`, in a transaction of its own when `own` holds, where text that is one
+    /// a task under `opts`, `coming` as it states; in a transaction of its own, text that is one
     /// statement of roles or peer mappings runs as that statement, noting its caller and its
     /// arguments in `row` once they are known. Returns the admitted program, its work and the engine
     /// held open.
@@ -57,12 +68,12 @@ impl<R: Runtime> RoleSession<R> {
         &self,
         e: &'e Handle<R>,
         text: &str,
-        temps: Option<&Compiled>,
-        own: bool,
+        coming: Coming<'_>,
         params: &[(&str, Ty, Val)],
         opts: &TaskOptions,
         row: &mut CallRow,
     ) -> Result<AdmittedAs<'e, R>, GateRefusal> {
+        let Coming { temps, own, args } = coming;
         let authority = RoleAuthority {
             engine: self.engine.clone(),
         };
@@ -95,7 +106,7 @@ impl<R: Runtime> RoleSession<R> {
         }
         let given = params.iter().map(|(n, t, v)| (*n, t, v)).collect();
         let items = parsed.as_ref().ok().map(Parsed::items);
-        row.args = Some(text_args(e.schema(), items, given).map_err(GateRefusal::checked)?);
+        row.args = Some(text_args(e.schema(), items, args, given).map_err(GateRefusal::checked)?);
         let capability_only = parsed
             .as_ref()
             .is_ok_and(|p| p.items().iter().all(is_capability_command));
@@ -171,7 +182,91 @@ impl<R: Runtime> RoleSession<R> {
     }
 }
 
+impl<R: Runtime> RoleSession<R> {
+    /// Returns what answers the call `row`, `refused` by the gate and sent under `sent`: the reply
+    /// of the request it sends again, that its number has expired, else the refusal.
+    pub(super) fn refused_sent<'e>(
+        &self,
+        e: &'e Handle<R>,
+        row: &CallRow,
+        refused: GateRefusal,
+        sent: Option<&Sent<R>>,
+    ) -> Result<AdmittedAs<'e, R>, GateRefusal> {
+        match sent {
+            Some(sent) if sent.resent.is_some() => self.replays(e, row, refused),
+            Some(sent) if sent.expired && judges(&refused.error) => {
+                let expired = Error::rejected(RejectReason::RequestExpired);
+                Err(GateRefusal::checked(expired))
+            }
+            _ => Err(refused),
+        }
+    }
+
+    /// Admit a request sent again whose call, `row`, is `refused`, to return its reply without
+    /// running: to the schema owner, and to no other role, which the refusal shows may not read it.
+    /// Fail with `refused` when it is no verdict on the call.
+    fn replays<'e>(
+        &self,
+        e: &'e Handle<R>,
+        row: &CallRow,
+        refused: GateRefusal,
+    ) -> Result<AdmittedAs<'e, R>, GateRefusal> {
+        if !judges(&refused.error) {
+            return Err(refused);
+        }
+        let why = (self.name != OWNER_ROLE).then_some(refused.error);
+        self.nothing(e, row, Work::Replays(why), None)
+    }
+
+    /// Admit a call that runs nothing, its request having run.
+    fn nothing<'e>(
+        &self,
+        e: &'e Handle<R>,
+        row: &CallRow,
+        work: Work,
+        readmission: Option<Readmission<R>>,
+    ) -> Result<AdmittedAs<'e, R>, GateRefusal> {
+        let entered = e.call()?;
+        let nothing = Prepared::parsed("()")?;
+        let over = entered.over(&entered.compiled);
+        let caller = row.caller.clone();
+        let p = Prepared::of_items(&over, &entered.explained(), &nothing, &[], caller)?;
+        let from = self.live.caller();
+        let queued = Queued::new(from, Priority::AdHoc, None, None, CALL_BYTES);
+        let admitted = entered.admit_program(p, &queued, Authority::Role(Judged(None)))?;
+        Ok(AdmittedAs {
+            admitted,
+            work,
+            readmission,
+            entered,
+        })
+    }
+}
+
 impl<R: Runtime> RoleBinding<R> {
+    /// Admit the call of `ordinal` sent again under the number of a request that committed or runs,
+    /// to return its reply whatever became of the bundle, when the session's role may still make
+    /// the call.
+    pub(super) fn admit_resent<'e>(
+        &self,
+        e: &'e Handle<R>,
+        ordinal: u32,
+        opts: &TaskOptions,
+        row: &mut CallRow,
+    ) -> Result<AdmittedAs<'e, R>, GateRefusal> {
+        let assertion = opts.call.assert.clone();
+        if let Err(refused) = self.admit_call(ordinal, assertion.as_ref(), row) {
+            return self.session().replays(e, row, refused.into());
+        }
+        let work = Work::Registered(Box::new(self.registered().replayed(ordinal)));
+        let readmission = Readmission::Registered {
+            binding: self.clone(),
+            ordinal,
+            assertion,
+        };
+        self.session().nothing(e, row, work, Some(readmission))
+    }
+
     /// Admit the call of `ordinal` with `args` to run as a task under `opts`, in a transaction of
     /// its own when `in_txn` is `None`, else in one that is read-only when it holds `true`, noting
     /// its caller and its arguments in `row` once they are known. Returns the admitted program, the
@@ -190,7 +285,9 @@ impl<R: Runtime> RoleBinding<R> {
         self.admit_call(ordinal, assertion.as_ref(), row)?;
         let entered = e.call()?;
         let e = &entered;
-        row.args = Some(self.registered().arguments(ordinal, args)?);
+        if row.args.is_none() {
+            row.args = Some(self.registered().arguments(ordinal, args)?);
+        }
         let caller = row.caller.clone();
         let (bound, p) = (self.registered().bound(e, ordinal, args, caller, in_txn))
             .map_err(GateRefusal::checked)?;
@@ -543,19 +640,65 @@ fn commanded(schema: &Schema, items: &[AdhocItem]) -> Vec<RelId> {
     out
 }
 
+/// Returns whether `refused`, the refusal of a call, is a verdict on the call: on its text, its
+/// bundle, its size or its role's rights. Any other says something of the moment it came at, the
+/// session it came from or the engine.
+pub(super) fn judges(refused: &Error) -> bool {
+    use RejectReason as R;
+    match refused {
+        Error::Rejected { reason } => matches!(
+            reason,
+            R::Denied { .. }
+                | R::Invalid { .. }
+                | R::Untranslatable { .. }
+                | R::StatementLimit { .. }
+                | R::HistoryUnavailable { .. }
+                | R::WrongVersion { .. }
+                | R::VersionMismatch { .. }
+                | R::CatalogMismatch { .. }
+                | R::UnknownQuery
+                | R::UnknownBundle { .. }
+                | R::Retired { .. }
+                | R::BundleExpired { .. }
+                | R::BundleStale { .. }
+                | R::BundleSuperseded { .. }
+        ),
+        Error::Fatal { reason } => matches!(
+            reason,
+            FatalReason::Quarantined { .. } | FatalReason::MissingFunction { .. }
+        ),
+        Error::Retry { .. } => false,
+    }
+}
+
+/// Returns the arguments hash the request of a text with `params` is recorded with. A text whose
+/// request is recorded holds no passphrase, so it is the audit's.
+pub(super) fn request_args(schema: &Schema, params: &[(&str, Ty, Val)]) -> Result<[u8; 32], Error> {
+    if !params.iter().all(|(_, ty, _)| declared(schema, ty)) {
+        return Err(Error::invalid("a parameter has no type of the schema"));
+    }
+    let given: Vec<_> = params.iter().map(|(n, t, v)| (*n, t, v)).collect();
+    args_hash(schema, &given)
+}
+
 /// Returns the audit's arguments hash of a text of `items`, `None` when it does not parse, with
-/// `params` as parameters: that of the names alone unless each passphrase it gives is known.
+/// `params` as parameters: that of the names alone unless each passphrase it gives is known, and
+/// `all`, that of every parameter when it is known, when it gives none.
 ///
 /// Preconditions: every declaration a type of `params` names is one of `schema`.
 fn text_args(
     schema: &Schema,
     items: Option<&[AdhocItem]>,
+    all: Option<[u8; 32]>,
     mut params: Vec<(&str, &Ty, &Val)>,
 ) -> Result<[u8; 32], Error> {
     let Some(secret) = items.and_then(passphrases) else {
         let names: Vec<String> = params.iter().map(|(n, ..)| (*n).to_owned()).collect();
         return Ok(names_hash(&names));
     };
+    if let Some(all) = all.filter(|_| secret.is_empty()) {
+        return Ok(all);
+    }
     params.retain(|(n, ..)| !secret.contains(n));
     args_hash(schema, &params)
 }
@@ -571,7 +714,7 @@ pub(super) fn unchecked_args(
     let items = parsed.as_ref().ok().map(Parsed::items);
     let names: Vec<String> = params.iter().map(|(n, ..)| (*n).to_owned()).collect();
     (params.iter().all(|(_, ty, _)| declared(schema, ty)))
-        .then(|| text_args(schema, items, params).ok())
+        .then(|| text_args(schema, items, None, params).ok())
         .flatten()
         .unwrap_or_else(|| names_hash(&names))
 }

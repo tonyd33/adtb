@@ -487,8 +487,12 @@ request id is handled in this order:
 
 1. if a call with that request id has committed, the call does not run
    again: when it is the same call with the same arguments, it returns
-   the committed call's reply with its rows, and otherwise it is
-   refused with `Rejected { reason: RequestReused }`;
+   the committed call's reply with its rows, as they were first sent
+   whatever migration applied since and whatever became of the text or
+   the bundle, or is refused with `Rejected { reason: RequestCommitted
+   }`, which states the position of the commit and why the reply is not
+   returned ([wire.md](wire.md#65-idempotent-writes)), and otherwise
+   it is refused with `Rejected { reason: RequestReused }`;
 2. otherwise, if a call with that request id is still running, it is
    refused with `Rejected { reason: RequestReused }` when that call is
    another call or has other arguments, and otherwise it waits for it

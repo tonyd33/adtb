@@ -25,14 +25,15 @@ use super::super::registered::Bound;
 use super::super::statements::{CallTxn, Progress};
 use super::super::text::{DynRows, Prepared};
 use super::super::vacuuming::Asking;
-use super::super::{Engine, Entered, Error, Halted, OWNER_ROLE, Position, TxnId};
+use super::super::wire::result_type;
+use super::super::{Engine, Entered, Error, Halted, OWNER_ROLE, Position, TxnId, Unreturned};
 use super::activity::{Facts, Live, Wait};
 use super::deferring::Deferring;
-use super::ending::{CallRow, Doing, Due, Out, Owed, unjudged};
-use super::gate::Readmission;
+use super::ending::{CallRow, Doing, Due, Out, Owed, is_denied, unjudged};
+use super::gate::{Readmission, judges};
 use super::manage::Issued;
-use super::requests::{self, Resent};
-use super::result::{Completion, Layout};
+use super::requests::{self, Now, Resent};
+use super::result::{Completion, Format, Layout};
 use super::store::Changes;
 use super::tables::CommitBy;
 use super::task::TaskOptions;
@@ -46,6 +47,9 @@ pub(super) enum Work {
     Text,
     /// A statement of roles or peer mappings, whose text runs nothing else.
     Manage(Box<Issued>),
+    /// A request sent again whose call is not judged fit to run now, and runs nothing. It returns
+    /// the reply when the schema owner sent it, else holds why its role may not make the call.
+    Replays(Option<Error>),
 }
 
 /// A program admitted to run as a call, and what it does.
@@ -281,9 +285,19 @@ impl<R: Runtime> Call<R> {
         };
         let admitted = &self.admitted;
         let checked = (self.owed).judged(|row| readmission.check(e, admitted, row));
-        let holds = checked
-            .transpose()
-            .map_err(|refused| unjudged(e, refused.error))?;
+        let holds = match checked.transpose() {
+            Ok(holds) => holds,
+            Err(refused) => {
+                let error = unjudged(e, refused.error);
+                if self.resent.is_none() || !judges(&error) {
+                    return Err(error);
+                }
+                if is_denied(&error) || !matches!(self.work, Work::Registered(_)) {
+                    self.work = Work::Replays(Some(error));
+                }
+                return Ok(());
+            }
+        };
         if let Some(holds) = holds.flatten()
             && let Some(issuer) = self.admitted.issuer_mut()
         {
@@ -478,6 +492,23 @@ impl<R: Runtime> Call<R> {
         Ok(Then::Next)
     }
 
+    /// Returns what the call takes the results of a request it resends as: a registered call's
+    /// client reads them by the type it is bound to, and record batches are formed of values of
+    /// the schema.
+    fn now(&self) -> Now<'_> {
+        let p = self.admitted.prepared();
+        Now {
+            schema: self.schema(),
+            types: match &self.work {
+                Work::Registered(b) => vec![b.element().clone()],
+                Work::Text | Work::Manage(_) | Work::Replays(_) => {
+                    p.result_types().into_iter().map(|(ty, _)| ty).collect()
+                }
+            },
+            fixed: matches!(self.work, Work::Registered(_)) || self.opts.format == Format::Arrow,
+        }
+    }
+
     /// Form the recorded reply of a request that committed, or wait for the call of the request
     /// this call resends and form its reply. Returns `None` for a call that runs.
     fn resent(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Option<Then>, Error> {
@@ -488,9 +519,15 @@ impl<R: Runtime> Call<R> {
             self.phase = Phase::Start;
             return Ok(Some(Then::Step(Step::Wait)));
         };
-        let row = row?;
+        let row = match (row, &self.work) {
+            (Err(_), Work::Replays(Some(refused))) => return Err(refused.clone()),
+            (row, _) => row?,
+        };
         self.owed.shared.fix();
-        let results = self.whole(e, row.rows(self.admitted.prepared())?)?;
+        if let Work::Replays(Some(_)) = &self.work {
+            return Err(row.unreturned(Unreturned::NotPermitted));
+        }
+        let results = self.sources(e, row.results(&self.now())?)?;
         self.owed.succeed(e, row.completion())?;
         self.phase = Phase::Output(Output {
             results,
@@ -631,12 +668,13 @@ impl<R: Runtime> Call<R> {
         let (schema, ty) = match &self.work {
             Work::Registered(b) => {
                 let rows = b.elements(p.schema(), elem.clone(), Vec::new())?;
-                (b.schema().clone(), rows.ty().clone())
+                (b.schema(), rows.ty().clone())
             }
-            Work::Text | Work::Manage(_) => (p.schema().clone(), elem.clone()),
+            Work::Text | Work::Manage(_) | Work::Replays(_) => (p.schema(), elem.clone()),
         };
         let ordered = p.ordered(p.items()[0]);
-        let layout = Arc::new(Layout::new(&schema, ty, ordered, self.opts.format)?);
+        let wire = result_type(schema, &ty);
+        let layout = Arc::new(Layout::new(schema, ty, wire, ordered, self.opts.format)?);
         let stream = Stream {
             production,
             more: true,
@@ -649,17 +687,35 @@ impl<R: Runtime> Call<R> {
         Ok(VecDeque::from([(layout, Source::Stream(Box::new(stream)))]))
     }
 
+    /// Returns the schema the call's client reads its results at.
+    fn schema(&self) -> &Arc<CommittedSchema> {
+        match &self.work {
+            Work::Registered(b) => b.schema(),
+            Work::Text | Work::Manage(_) | Work::Replays(_) => self.admitted.prepared().schema(),
+        }
+    }
+
+    /// Returns `rows`, the results of the call's items, as the call's client reads them.
+    fn delivered(&self, e: &Entered<'_, R>, rows: Vec<DynRows>) -> Result<Vec<DynRows>, Error> {
+        match &self.work {
+            Work::Registered(b) => Ok(vec![b.result(e, rows)?]),
+            Work::Text | Work::Manage(_) | Work::Replays(_) => Ok(rows),
+        }
+    }
+
     /// Returns `rows`, the results of the call's items, as whole sources charged to its grant.
     fn whole(&self, e: &Entered<'_, R>, rows: Vec<DynRows>) -> Result<Results<R>, Error> {
-        let (schema, rows) = match &self.work {
-            Work::Registered(b) => (b.schema().clone(), vec![b.result(e, rows)?]),
-            Work::Text | Work::Manage(_) => (self.admitted.prepared().schema().clone(), rows),
-        };
+        self.sources(e, self.delivered(e, rows)?)
+    }
+
+    /// Returns `rows`, the results the call's client reads, as whole sources charged to its grant.
+    fn sources(&self, e: &Entered<'_, R>, rows: Vec<DynRows>) -> Result<Results<R>, Error> {
         let mut out = VecDeque::new();
         for r in rows {
             let layout = Arc::new(Layout::new(
-                &schema,
+                self.schema(),
                 r.ty().clone(),
+                r.wire().cloned(),
                 r.ordered(),
                 self.opts.format,
             )?);
@@ -884,7 +940,7 @@ impl<R: Runtime> Call<R> {
         }
         let at = match &self.work {
             Work::Registered(b) => RunsAt::Pinned(b.version()),
-            Work::Text | Work::Manage(_) => RunsAt::Snapshot,
+            Work::Text | Work::Manage(_) | Work::Replays(_) => RunsAt::Snapshot,
         };
         open.carries(at, self.admitted.prepared())
     }
@@ -1026,23 +1082,22 @@ impl<R: Runtime> Call<R> {
         rows: Vec<DynRows>,
     ) -> Result<Then, Error> {
         let p = self.admitted.prepared();
-        let reply = match self.owed.records() {
-            true => requests::reply(p, &rows),
-            false => Ok(Vec::new()),
+        let formed = || {
+            self.opts.call.stops().check(&e.rt)?;
+            let rows = self.delivered(e, rows)?;
+            let reply = match self.owed.records() {
+                true => requests::reply(self.schema(), &rows)?,
+                false => Vec::new(),
+            };
+            Ok((reply, self.sources(e, rows)?))
         };
-        let results = match self
-            .opts
-            .call
-            .stops()
-            .check(&e.rt)
-            .and_then(|()| self.whole(e, rows))
-        {
-            Ok(r) => r,
+        let (reply, results) = match formed() {
+            Ok(formed) => formed,
             Err(err) => return Err(either(self.abandon(e, id, tx, || err))),
         };
         let commanded = !p.commands().is_empty();
         let by = in_process(p);
-        match self.owed.commit(e, id, tx, reply, w.attempts, &by) {
+        match self.owed.commit(e, id, tx, Ok(reply), w.attempts, &by) {
             Ok(ending) => {
                 ending.answer(None);
                 self.phase = Phase::Output(Output {
@@ -1175,7 +1230,7 @@ impl<R: Runtime> Call<R> {
                         Work::Registered(b) => b
                             .elements(&s.schema, s.elem.clone(), fresh)?
                             .collect::<Result<Vec<_>, _>>()?,
-                        Work::Text | Work::Manage(_) => fresh,
+                        Work::Text | Work::Manage(_) | Work::Replays(_) => fresh,
                     };
                     let mut added = 0;
                     for v in fresh {
@@ -1272,7 +1327,7 @@ impl<R: Runtime> Doing for Call<R> {
     fn shown(&mut self, e: &Entered<'_, R>, err: Error) -> Error {
         let err = match &self.work {
             Work::Registered(bound) => bound.reported(err),
-            Work::Text | Work::Manage(_) => err,
+            Work::Text | Work::Manage(_) | Work::Replays(_) => err,
         };
         let issuer = self.admitted.prepared().issuer.as_ref();
         match issuer.and_then(|i| i.holds.as_ref()) {

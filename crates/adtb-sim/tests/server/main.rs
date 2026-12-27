@@ -23,6 +23,7 @@ mod principal;
 mod registered;
 mod registry;
 mod request_crash;
+mod resent_replies;
 mod server_adhoc;
 mod server_authority;
 mod server_binding;

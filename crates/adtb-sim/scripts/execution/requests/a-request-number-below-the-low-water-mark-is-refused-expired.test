@@ -2,6 +2,8 @@
 # without a record are below the client's low-water mark: a resend of them is refused
 # `RequestExpired` and does not run, while a request above the mark runs and its reply is kept.
 # `sys::request_marks` shows the client's mark and the replies kept.
+# That holds though the role has no right to the call or the text no longer checks, while text that
+# only reads ignores its number and a number above the mark is answered by the check.
 seed 3
 use binding
 
@@ -41,3 +43,26 @@ query
   from m in sys::request_marks select m
 ----
 RequestMark { id: request_marks.key(1), client: "616474622d7363726970742d72756e01", low: 6, recorded: 2 }
+
+as web request 5 error RequestExpired
+  insert customers { name: "five" }
+
+as owner request 5 query
+  count(c for c in customers)
+----
+3
+
+migrate
+  module shop
+  rename relation customers to clients
+
+as owner request 5 error RequestExpired
+  insert customers { name: "five" }
+
+as owner request 9 error Invalid { detail: "no `customers` in scope" }
+  insert customers { name: "nine" }
+
+query
+  count(c for c in clients)
+----
+3

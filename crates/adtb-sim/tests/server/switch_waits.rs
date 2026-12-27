@@ -23,7 +23,7 @@ use adtb_simkit::open::{FILE, opened, options};
 use adtb_testkit::Rng;
 use adtb_testkit::common::sleep;
 use adtb_testkit::process::{once, run};
-use adtb_testkit::profile::{assert_reached, sweep, sweep_until};
+use adtb_testkit::profile::{assert_reached, draw_until, sweep, sweep_until};
 use adtb_testkit::scratch::Scratch;
 
 use crate::pipeline_search::meets_the_stop;
@@ -342,17 +342,22 @@ fn beside_overlapping(seed: u64, how: Switch) -> [[usize; 2]; 2] {
 /// Contract: a switch is not refused for transactions of which none stays open, each call held for
 /// it ends once it is over, and each open transaction commits what it wrote.
 fn overlapping(seeds: std::ops::Range<u64>, how: Switch) {
+    const FLOORS: [usize; 2] = [2, 1];
     let mut reached = [[0; 2]; 2];
-    for seed in sweep(seeds) {
+    let more = seeds.end..seeds.end + 8;
+    draw_until(sweep(seeds), more, &mut |seed| {
         let got = beside_overlapping(seed, how);
         for (all, got) in (reached.iter_mut().flatten()).zip(got.iter().flatten()) {
             *all += got;
         }
-    }
+        reached
+            .iter()
+            .any(|[a, b]| *a < FLOORS[0] || *b < FLOORS[1])
+    });
     let names = ["calls held", "transactions that ran on"];
     for (name, [in_process, served]) in names.into_iter().zip(reached) {
-        assert_reached(&format!("{name} in process"), in_process, 2);
-        assert_reached(&format!("{name} through a session"), served, 1);
+        assert_reached(&format!("{name} in process"), in_process, FLOORS[0]);
+        assert_reached(&format!("{name} through a session"), served, FLOORS[1]);
     }
 }
 

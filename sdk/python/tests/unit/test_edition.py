@@ -59,6 +59,10 @@ class EditionTest(unittest.TestCase):
         self.assertEqual(
             (storage.kind, storage.reason, storage.unsettled), ("Fatal", "Storage", True)
         )
+        committed = known.failure(body("32 eb03 0200000000000000 0010000000000000 ed03"))
+        self.assertEqual((committed.kind, committed.reason), ("Rejected", "RequestCommitted"))
+        self.assertEqual(list(committed.fields), ["position", "unreturned"])
+        self.assertFalse(committed.unsettled)
         for value in ("", "34 4e", "32 3b", "32 ff7f", "32 4e 00", "31 3d 40"):
             with self.assertRaises(adtb.MalformedError, msg=value):
                 known.failure(body(value))

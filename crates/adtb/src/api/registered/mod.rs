@@ -318,10 +318,7 @@ impl Checked {
             return Ok(rows);
         };
         let map = pinned::Versions::new(self.schema(), served.schema());
-        let ty = match entry.terms.ty(entry.body) {
-            Ty::Set(t) | Ty::NonEmpty(t) => t.as_ref().clone(),
-            t => t.clone(),
-        };
+        let ty = entry.element().clone();
         let ordered = rows.ordered();
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
@@ -1398,6 +1395,14 @@ pub(super) struct Callee<'c> {
 }
 
 impl Entry {
+    /// Returns the type of the elements of a set result, else that of the result.
+    fn element(&self) -> &Ty {
+        match self.terms.ty(self.body) {
+            Ty::Set(t) | Ty::NonEmpty(t) => t,
+            t => t,
+        }
+    }
+
     fn callee(&self) -> Callee<'_> {
         Callee {
             name: &self.name,
@@ -1475,6 +1480,16 @@ impl<R: Runtime> Registered<R> {
         self.checked.header.as_ref()
     }
 
+    /// Returns the call of `ordinal`, a callable of this registration, sent again only to return the
+    /// recorded reply of its request: it renews no lease.
+    pub(super) fn replayed(&self, ordinal: u32) -> Bound {
+        Bound {
+            due: false,
+            entry: ordinal as usize - 1,
+            checked: self.checked.clone(),
+        }
+    }
+
     /// Returns the audit's arguments hash of `args`, the BLAKE3-256 hash of their wire encodings
     /// concatenated in declared order. Refuses them unless they are the arguments of the callable
     /// of `ordinal`, each a value of its parameter's type.
@@ -1525,6 +1540,11 @@ impl Bound {
     /// Returns the schema the registration is checked against.
     pub(super) fn schema(&self) -> &Arc<CommittedSchema> {
         self.checked.schema()
+    }
+
+    /// Returns the type of the elements [`Bound::result`] returns.
+    pub(super) fn element(&self) -> &Ty {
+        self.checked.entries[self.entry].element()
     }
 
     /// Returns the one result among `rows`, the rows of the call's one item, encoded at the

@@ -140,7 +140,11 @@ class ServerError(AdtbError):
 
     @property
     def unsettled(self) -> bool:
-        """True for `Fatal { Storage }`, the one failure that can answer a request that committed."""
+        """
+        True for `Fatal { Storage }`, which leaves in doubt whether the request committed. The one
+        other failure that can answer a request that committed, `Rejected { RequestCommitted }`,
+        says that it did.
+        """
         return self.kind == "Fatal" and self.reason == "Storage"
 
 

@@ -172,7 +172,8 @@ Each SDK's client implements, for protocol 1.0:
   the caller sends again unchanged while its failure leaves its outcome
   unknown, as `adtb_client::Request` and `Error::is_unsettled` are. Of
   the Errors on the request's own stream only `Fatal { Storage }` leaves
-  it so ([../spec/wire.md §11.2](../spec/wire.md#112-errors-of-the-protocol)).
+  it so; `Rejected { RequestCommitted }` says that the request committed
+  ([../spec/wire.md §11.2](../spec/wire.md#112-errors-of-the-protocol)).
   An error does not know what it answers: one of a request that cannot
   commit, a call inside a transaction, a Begin or a Rollback, may say
   that a commit is in doubt, and there is none.

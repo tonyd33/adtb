@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use adtb_lang::schema::{Generator, Schema, TypeDefKind};
 use adtb_lang::textual::{key_field_ty, key_names};
-use adtb_lang::types::{Base, RelId, RelRef, Ty, TypeId};
+use adtb_lang::types::{Base, Ctors, Fields, RelId, RelRef, Ty, TypeId};
 use adtb_wire::wire::{self, Field, ResultType, Type, Value, Writer};
 
 pub(in crate::api) use crate::catalog::result_type;
@@ -450,6 +450,7 @@ pub(in crate::api) fn report(
 /// declared sum's constructor.
 fn value(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Val) -> Option<Value> {
     Some(match (ty, w, v) {
+        (Ty::Base(Base::Bytes), Type::Uuid, Val::Bytes(b)) => Value::Uuid((**b).try_into().ok()?),
         (Ty::Base(_), _, v) => scalar(v)?,
         (Ty::Param(i), w, v) => value(schema, env.get(*i as usize)?, &[], w, v)?,
         (Ty::Data { def, args, .. }, w, v) => {
@@ -493,6 +494,9 @@ fn value(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Val) -> Option<Valu
             }
         }
         (Ty::Unit, _, Val::Record(xs)) if xs.is_empty() => Value::Record(Vec::new()),
+        (_, Type::Key { value: w, .. } | Type::Newtype { inner: w, .. }, v) => {
+            value(schema, ty, env, w, v)?
+        }
         _ => return None,
     })
 }
@@ -624,6 +628,7 @@ pub(in crate::api) fn from_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Value) -
 
 fn back(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Value) -> Option<Val> {
     Some(match (ty, w, v) {
+        (Ty::Base(Base::Bytes), Type::Uuid, Value::Uuid(b)) => Val::Bytes(Arc::from(&b[..])),
         (Ty::Base(b), _, v) => unscalar(*b, v)?,
         (Ty::Param(i), w, v) => back(schema, env.get(*i as usize)?, &[], w, v)?,
         (Ty::Data { def, args, .. }, w, v) => {
@@ -661,7 +666,62 @@ fn back(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Value) -> Option<Val
             )
         }
         (Ty::Unit, _, Value::Record(xs)) if xs.is_empty() => Val::record(Vec::new()),
+        (_, Type::Key { value: w, .. } | Type::Newtype { inner: w, .. }, v) => {
+            back(schema, ty, env, w, v)?
+        }
         _ => return None,
+    })
+}
+
+/// Returns whether `v` holds a zoned date-time whose offset is not the one the zone rules give its
+/// zone at its local time.
+pub(in crate::api) fn outdated_zone(v: &Value) -> bool {
+    match v {
+        Value::Zoned {
+            local,
+            zone,
+            offset,
+        } => zoned_offset(*local, zone) != Some(*offset),
+        Value::Record(xs) | Value::Set(xs) | Value::Ctor { fields: xs, .. } => {
+            xs.iter().any(outdated_zone)
+        }
+        _ => false,
+    }
+}
+
+/// Returns the type of the values of `w` that names no declaration: a declared record or sum as an
+/// anonymous one, and a key or a newtype as the type its values take.
+pub(in crate::api) fn structure(w: &Type) -> Ty {
+    let fields = |fs: &[Field]| Fields::new(fs.iter().map(|f| (f.name.clone(), structure(&f.ty))));
+    Ty::Base(match w {
+        Type::I8 => Base::I8,
+        Type::I16 => Base::I16,
+        Type::I32 => Base::I32,
+        Type::I64 => Base::I64,
+        Type::F32 => Base::F32,
+        Type::F64 => Base::F64,
+        Type::Decimal(s) => Base::Decimal(*s),
+        Type::Text => Base::Text,
+        Type::Bytes | Type::Uuid => Base::Bytes,
+        Type::Instant => Base::Instant,
+        Type::Date => Base::Date,
+        Type::Time => Base::Time,
+        Type::DateTime => Base::DateTime,
+        Type::ZonedDateTime => Base::ZonedDateTime,
+        Type::Duration => Base::Duration,
+        Type::Period => Base::Period,
+        Type::SortKey => Base::SortKey,
+        Type::Record { fields: fs, .. } if fs.is_empty() => return Ty::Unit,
+        Type::Record { fields: fs, .. } => return Ty::Record(fields(fs)),
+        Type::Sum { ctors, .. } => {
+            return Ty::Sum {
+                ctors: Ctors::new(ctors.iter().map(|c| (c.name.clone(), fields(&c.fields)))),
+                sel: None,
+            };
+        }
+        Type::Set(e) => return Ty::Set(Box::new(structure(e))),
+        Type::Key { value, .. } => return structure(value),
+        Type::Newtype { inner, .. } => return structure(inner),
     })
 }
 
