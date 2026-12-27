@@ -436,17 +436,10 @@ impl<R: Runtime> Database<R> {
         Ok(())
     }
 
-    /// Returns the vacuum lock for a rebuild job, waiting as long as another holds it.
-    pub(crate) fn holding_off_vacuum(&self) -> VacuumHold<'_, R> {
-        ranks::VACUUM.check();
-        let _waiting = self.waiting();
-        let own = OwnThread::current();
-        loop {
-            match self.try_hold_vacuum() {
-                Ok(hold) => return hold,
-                Err(holder) => self.pause_for_rebuild(holder, own),
-            }
-        }
+    /// Returns the vacuum lock for a rebuild job as [`Database::hold_vacuum`] does, waiting until
+    /// the engine closes.
+    pub(crate) fn holding_off_vacuum(&self) -> Result<VacuumHold<'_, R>, Error> {
+        self.hold_vacuum(HoldWait::unbounded(OwnThread::current()))
     }
 
     /// Returns the vacuum lock unless another holds it, else the holder's thread.

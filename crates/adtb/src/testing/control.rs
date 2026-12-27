@@ -97,7 +97,8 @@ impl<'a, R: Runtime> Testing<'a, R> {
     /// worker's included, and every rebuild.
     pub fn hold_vacuum(self) -> VacuumHold<'a, R> {
         VacuumHold {
-            _hold: self.db.tested_db().holding_off_vacuum(),
+            _hold: (self.db.tested_db().holding_off_vacuum())
+                .expect("the database is open while the lock is waited for"),
         }
     }
 

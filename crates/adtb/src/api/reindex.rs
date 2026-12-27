@@ -165,7 +165,10 @@ impl<R: Runtime> Engine<R> {
                 return;
             }
         };
-        let no_vacuum = self.db.holding_off_vacuum();
+        // Only a close ends the wait, and one leaves the indexes as they were.
+        let Ok(no_vacuum) = self.db.holding_off_vacuum() else {
+            return;
+        };
         let phase = |p: Reindex| job.phase(p.name(), p.done());
         let turn = no_vacuum.turn();
         let marked = match self
