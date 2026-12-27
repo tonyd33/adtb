@@ -4,6 +4,7 @@ mod checkpointer;
 mod clog_lost;
 mod commit;
 mod crash_images;
+mod daemon;
 mod damage_search;
 mod directory_damage;
 mod dump_checks;

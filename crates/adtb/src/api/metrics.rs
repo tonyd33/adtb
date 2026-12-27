@@ -4,13 +4,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use adtb_store::daemon::{Daemon, Role};
 use adtb_sys::outside::{Embedded, outside};
 
 use crate::runtime::Runtime;
-use crate::write::{self, Metrics};
+use crate::write::Metrics;
 
-use super::Database;
+use super::{Database, Engine};
 
 /// A function the engine calls with a snapshot of its counters every `interval`, on a thread of
 /// its own, from open until close.
@@ -47,22 +46,27 @@ impl<R: Runtime> Database<R> {
     }
 }
 
-/// Start the thread that calls `callback` with the counters of `db` each interval. The counters
-/// are read before the call and the call holds no lock of the engine, so a slow callback delays
-/// only the next call.
-pub(super) fn report<R: Runtime>(
-    rt: R,
-    db: Arc<write::Database<R>>,
-    schema: Arc<adtb_lang::schema::Committed>,
-    callback: MetricsCallback,
-) -> Arc<Daemon<R>> {
-    let interval = callback.interval;
-    Daemon::new(rt, Role::Metrics).ticking(
-        move || Some(interval),
-        move |_| {
-            let m = db.metrics(&schema);
-            let _outside = outside();
-            (callback.f)(&m);
-        },
-    )
+impl<R: Runtime> Engine<R> {
+    /// Start the thread that calls the program's metrics callback with the counters each
+    /// interval, when open gave one and no stop has come. The counters are read before the call
+    /// and the call holds no lock of the engine, so a slow callback delays only the next call.
+    ///
+    /// Precondition: every handle on the database reaches this engine, so a call the callback
+    /// makes finds the threads its close waits for.
+    pub(super) fn report(&self) {
+        let (Some(callback), Some(reporter)) = (&self.options.on_metrics, self.reporters.first())
+        else {
+            return;
+        };
+        let (interval, f) = (callback.interval, callback.f.clone());
+        let (db, schema) = (self.db.clone(), self.schema().clone());
+        reporter.clone().ticking(
+            move || Some(interval),
+            move |_| {
+                let m = db.metrics(&schema);
+                let _outside = outside();
+                f(&m);
+            },
+        );
+    }
 }

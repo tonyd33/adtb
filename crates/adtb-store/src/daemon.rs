@@ -243,7 +243,10 @@ struct Control {
     pauses: usize,
     /// The thread running a step, while one runs.
     stepping: Option<ThreadId>,
+    /// The thread, from its start until a stop has joined it.
     thread: Option<ThreadId>,
+    /// Set while a stop joins the thread, which only one may.
+    joining: bool,
 }
 
 /// A loop of `role` on a thread of its own, which a stop ends.
@@ -253,7 +256,7 @@ pub struct Daemon<R: Runtime> {
     /// What holds the daemon off, when its role may change the file.
     standstill: Option<Arc<Standstill>>,
     control: Lock<Control>,
-    /// Announced once `starting` falls.
+    /// Announced once `starting` or `joining` falls.
     settled: Changes,
     poked: Arc<AtomicBool>,
 }
@@ -469,31 +472,44 @@ impl<R: Runtime> Daemon<R> {
         })
     }
 
-    /// Mark the daemon stopped, so no later start runs it. Returns its thread, which the caller
-    /// unparks and joins.
-    pub fn halt(&self) -> Option<ThreadId> {
-        self.control.lock(&self.rt).stopped = true;
-        self.once(|c| !c.starting).thread.take()
-    }
-
-    /// Stop the daemon and wait for its thread to return, unless it is the calling thread. No
-    /// later start runs it again.
+    /// Stop the daemon and wait for its thread to end, whichever stop came first. No later start
+    /// runs it again.
+    ///
+    /// Postcondition: the thread has ended, unless it is the calling thread.
     pub fn stop(&self) {
         Daemon::stop_all(&[self]);
     }
 
-    /// Stop each of `daemons`, then wait for each thread to return, unless it is the calling
-    /// thread. No later start runs one again.
+    /// Stop each of `daemons` as [`Daemon::stop`] does, waiting for no thread before each is
+    /// marked stopped.
     pub fn stop_all(daemons: &[&Daemon<R>]) {
-        let threads: Vec<(&Daemon<R>, ThreadId)> = (daemons.iter())
-            .filter_map(|d| Some((*d, d.halt()?)))
-            .collect();
-        for (d, t) in threads {
-            d.rt.unpark(t);
-            if t != d.rt.current() {
-                d.rt.join(t);
-            }
+        for d in daemons {
+            d.control.lock(&d.rt).stopped = true;
+            drop(d.once(|c| !c.starting));
         }
+        daemons.iter().for_each(|d| d.join());
+    }
+
+    /// Wake the thread of the daemon, marked stopped, and wait for it to end, unless it is the
+    /// calling thread.
+    fn join(&self) {
+        let me = self.rt.current();
+        let mut c = self.once(|c| !c.joining || c.thread == Some(me));
+        let Some(t) = c.thread else {
+            return;
+        };
+        c.joining |= t != me;
+        drop(c);
+        self.rt.unpark(t);
+        if t == me {
+            return;
+        }
+        self.rt.join(t);
+        let mut c = self.control.lock(&self.rt);
+        c.thread = None;
+        c.joining = false;
+        drop(c);
+        self.settled.announce(&self.rt);
     }
 }
 

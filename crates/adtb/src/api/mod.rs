@@ -80,7 +80,7 @@ use adtb_lang::norm;
 use adtb_lang::parse::{Options as ParseOptions, parse_migration};
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::Ty;
-use adtb_sys::lock::{Lock, RwLock};
+use adtb_sys::lock::{Lock, LockGuard, RwLock};
 
 use crate::catalog::{self, Catalog, GrantOf, micros};
 use crate::exec::{self, Budget, Caller, Priority, Scheduler, Val};
@@ -412,8 +412,10 @@ struct Engine<R: Runtime> {
     windows: Arc<windows::Windows<R>>,
     reaper: Arc<expiry::Reaper<R>>,
     sealer: Arc<ledger::Sealer<R>>,
-    /// The thread calling the program's metrics callback, when open gave one.
-    reporter: Option<Arc<Daemon<R>>>,
+    /// The threads calling the program's metrics callback: this engine's first, when open gave
+    /// one, which [`Engine::report`] starts, then that of an engine it succeeded whose callback
+    /// ran on through the switch.
+    reporters: Vec<Arc<Daemon<R>>>,
     archiver: Option<Arc<storage::Archiver<R>>>,
     /// Whether the engine is open. A call holds it shared while it runs; close holds it
     /// exclusively.
@@ -525,7 +527,9 @@ impl<R: Runtime> Engine<R> {
     /// write fails; the close runs to its end first.
     fn shut(&self) -> Result<(), Error> {
         if self.pager.stop().stopped().is_some() {
-            self.halt();
+            if let Some(_closing) = self.closing_alone() {
+                self.halt();
+            }
             if !std::thread::panicking() {
                 self.pager.stop().check();
             }
@@ -540,19 +544,8 @@ impl<R: Runtime> Engine<R> {
         {
             return Ok(());
         }
-        let on_worker = self
-            .sched
-            .lock(&self.rt)
-            .as_ref()
-            .is_some_and(|s| s.runs_on(me));
-        let in_callback = self.reporter.as_ref().is_some_and(|r| r.in_step());
-        let closing = if on_worker || in_callback {
-            let Some(closing) = self.closing.try_lock() else {
-                return Ok(());
-            };
-            closing
-        } else {
-            self.closing.lock(&self.rt)
+        let Some(closing) = self.closing_alone() else {
+            return Ok(());
         };
         let linked = self.sched.lock(&self.rt).clone();
         // A connection's call holds the engine open until the connection stops it, and reaches
@@ -567,7 +560,7 @@ impl<R: Runtime> Engine<R> {
         self.db.stop_rebuilds();
         self.background.stop();
         self.reaper.stop();
-        self.stop_reporter();
+        self.stop_reporters();
         if let Some(a) = &self.archiver {
             a.stop();
         }
@@ -599,13 +592,28 @@ impl<R: Runtime> Engine<R> {
         windows
     }
 
+    /// Returns the hold on the engine's close once no other close runs, `None` while one does on
+    /// the thread running it and on a thread it may wait for: a scheduler thread, or one within
+    /// the metrics callback.
+    fn closing_alone(&self) -> Option<LockGuard<'_, ()>> {
+        let me = self.rt.current();
+        let closes = (self.close.lock(&self.rt).as_ref()).is_some_and(|c| c.by == me);
+        let sched = self.sched.lock(&self.rt).clone();
+        let on_worker = sched.is_some_and(|s| s.runs_on(me));
+        if closes || on_worker || self.reporters.iter().any(|r| r.in_step()) {
+            self.closing.try_lock()
+        } else {
+            Some(self.closing.lock(&self.rt))
+        }
+    }
+
     /// Stop and join every thread of a database a fatal I/O failure stopped, writing nothing more.
     fn halt(&self) {
         self.sealer.stop();
         self.db.stop_rebuilds();
         self.background.stop();
         self.reaper.stop();
-        self.stop_reporter();
+        self.stop_reporters();
         if let Some(a) = &self.archiver {
             a.stop();
         }
@@ -630,6 +638,7 @@ impl<R: Runtime> Database<R> {
     fn of(engine: Engine<R>) -> Database<R> {
         let schema = engine.schema().clone();
         let handle = Handle::started(engine);
+        handle.enter().report();
         let handles = Arc::new(LastHandle(handle.clone()));
         Database {
             engine: handle,
@@ -1207,10 +1216,8 @@ impl<R: Runtime> Engine<R> {
         if let Some(a) = &archiver {
             db.set_archive(a.clone());
         }
-        let reporter = options
-            .on_metrics
-            .clone()
-            .map(|cb| metrics::report(rt.clone(), db.clone(), shared.clone(), cb));
+        let reports = options.on_metrics.is_some();
+        let reporters = Vec::from_iter(reports.then(|| Daemon::new(rt.clone(), Role::Metrics)));
         let hash = entered::call_hashes(catalog.version_hash(), db.clone(), shared.clone());
         let (open, closing) = Stands::here().gates();
         Ok(Engine {
@@ -1238,7 +1245,7 @@ impl<R: Runtime> Engine<R> {
             verifier,
             background,
             windows,
-            reporter,
+            reporters,
             archiver,
             open,
             pausing: std::sync::atomic::AtomicBool::new(false),
@@ -1461,16 +1468,15 @@ impl<R: Runtime> Engine<R> {
         }
     }
 
-    fn stop_reporter(&self) {
+    fn stop_reporters(&self) {
         self.windows.stop();
         self.activity.end(self.process.id());
         let sampler = self.sampler.lock(&self.rt).clone();
         if let Some(s) = sampler {
             s.stop();
         }
-        if let Some(r) = &self.reporter {
-            r.stop();
-        }
+        let reporters: Vec<&Daemon<R>> = self.reporters.iter().map(|r| &**r).collect();
+        Daemon::stop_all(&reporters);
     }
 
     /// Returns the instant every `generate clock` of a statement starting now takes.

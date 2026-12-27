@@ -10,17 +10,17 @@ use std::time::Duration;
 
 use adtb::batch::{self, Batch, BatchBuilder, Type};
 use adtb::key::{Scalar, Value as Stored};
-use adtb::runtime::{Clock, ThreadId, Threads};
+use adtb::runtime::{Clock, Instant, ThreadId, Threads};
 use adtb::test_world::open;
 use adtb::testing::Knobs;
 use adtb::{
-    AdHocTransaction, CallOptions, Database, Determinism, Error, HostError, HostFns, Log, MetricsCallback,
-    OpenOptions, QueryMemory, RejectReason, TxnCallOptions, TxnOptions,
+    AdHocTransaction, CallOptions, Database, Determinism, Error, HostError, HostFns, Log,
+    MetricsCallback, OpenOptions, QueryMemory, RejectReason, TxnCallOptions, TxnOptions,
 };
-use adtb_sim::SimRuntime;
+use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_testkit::common::sleep;
-use adtb_testkit::process::once;
+use adtb_testkit::process::{once, run as simulate};
 use adtb_testkit::profile::{assert_reached, count};
 use adtb_testkit::scratch::Scratch;
 
@@ -1001,7 +1001,15 @@ fn check_callback(beside: &'static Beside, calls: &'static [Inner]) {
                 ("apply", "compact") => Err(invalid(JOB_RUNS)),
                 _ => Ok(()),
             };
-            assert_eq!(want, ran, "{} beside {}", beside.name, calls[0].0);
+            // The reindex the callback starts may still run as the migration's wait ends.
+            let job =
+                ("apply", "reindex") == (beside.name, calls[0].0) && ran == Err(invalid(JOB_RUNS));
+            assert!(
+                want == ran || job,
+                "{} beside {}: {ran:?}",
+                beside.name,
+                calls[0].0
+            );
             while !returned.load(Ordering::SeqCst) {
                 sleep(&on, Duration::from_millis(10));
             }
@@ -1298,4 +1306,266 @@ fn a_migration_waits_for_a_long_metrics_callback_beside_one_long_transaction_aft
         rt.join(applied);
         assert!(returned.load(Ordering::SeqCst), "it waits for the callback");
     });
+}
+
+type Closing = (&'static str, fn(&SimRuntime, Database<SimRuntime>));
+
+/// The calls that close the database on another thread than the callback's.
+const CLOSES: [Closing; 3] = [
+    ("close", |_, db| db.close().expect("the database closes")),
+    ("drop", |_, db| drop(db)),
+    ("two closes", |rt, db| {
+        let other = db.clone();
+        let second = rt.spawn("the second close", move || {
+            other.close().expect("the database closes");
+        });
+        db.close().expect("the database closes");
+        rt.join(second);
+    }),
+];
+
+/// The callback closes the database or migrates it, then another thread closes it.
+#[test]
+fn a_close_waits_for_the_metrics_callback_that_closed_or_migrated_the_database() {
+    let firsts: Vec<&Inner> = (CALLS.iter())
+        .filter(|(name, _)| ["close", "apply"].contains(name))
+        .collect();
+    assert_reached("a first call", firsts.len(), 2);
+    let dir = Scratch::new("callback-first", "0003");
+    std::fs::write(dir.join("0003-more.adt"), MORE).expect("the file is written");
+    let dir = dir.path().display().to_string();
+    for (first, call) in firsts {
+        for (then, close) in CLOSES {
+            let files = dir.clone();
+            once(14, move |rt| {
+                let [called, returned]: [Arc<AtomicBool>; 2] = Default::default();
+                let (clock, called_in, returned_in) =
+                    (rt.clone(), called.clone(), returned.clone());
+                let (own, _, options) = reporting(move |db| {
+                    let got = call(&db, &files);
+                    assert_eq!(Ok(()), got, "{first}");
+                    drop(db);
+                    called_in.store(true, Ordering::SeqCst);
+                    sleep(&clock, Duration::from_millis(100));
+                    returned_in.store(true, Ordering::SeqCst);
+                });
+                let log = Log::new([NOTES, KEYED]);
+                let db = open::opened(&rt, open::FILE, &log, &options);
+                note(&db);
+                *own.lock().unwrap() = Some(db.clone());
+                let on = rt.clone();
+                soon(
+                    &rt,
+                    || format!("{first}, then {then}"),
+                    move || {
+                        while !called.load(Ordering::SeqCst) {
+                            sleep(&on, Duration::from_millis(10));
+                        }
+                        close(&on, db);
+                        assert!(
+                            returned.load(Ordering::SeqCst),
+                            "{first}, then {then}: the callback still runs"
+                        );
+                    },
+                );
+            });
+        }
+    }
+}
+
+/// The calls two callbacks that run at once make beside each other.
+const PAIRED: [&str; 3] = ["close", "apply", "compact"];
+
+/// Make the call `name` of [`PAIRED`], which takes the handle.
+fn paired(db: Database<SimRuntime>, name: &str, files: &str) -> Ran {
+    match name {
+        "close" => db.close(),
+        "apply" => run(
+            &db,
+            &format!("apply migrations \"{files}/0004-labels.adt\""),
+        ),
+        "compact" => run(&db, r#"compact into "outer.adt""#),
+        _ => panic!("no call {name}"),
+    }
+}
+
+/// Returns whether `name` may return `got` beside a close, a migration and a compaction.
+fn may_return(name: &str, got: &Ran) -> bool {
+    let closed = [RejectReason::Closed, RejectReason::Cancelled].map(|r| Err(ended_by(r)));
+    let refused = match name {
+        "apply" => vec![
+            Err(ended_by(RejectReason::MigrationInProgress)),
+            Err(invalid(JOB_RUNS)),
+        ],
+        "compact" => vec![Err(invalid("a compaction of the database runs already"))],
+        _ => return *got == Ok(()),
+    };
+    *got == Ok(()) || closed.contains(got) || refused.contains(got)
+}
+
+/// What two callbacks that run at once and a third thread share.
+#[derive(Default)]
+struct Pair {
+    /// The handle of each callback, which its first run takes.
+    handles: Mutex<Vec<Database<SimRuntime>>>,
+    /// When the calls begin, once both callbacks run.
+    start: OnceLock<Instant>,
+    calling: AtomicUsize,
+    /// Set while the first callback's migration runs.
+    applying: AtomicBool,
+    /// Whether the callback of the new version began while it did.
+    early: AtomicBool,
+    /// Whether one callback began its call while the other's ran.
+    overlapped: AtomicBool,
+    returned: AtomicUsize,
+    made: Mutex<Vec<(&'static str, Ran)>>,
+}
+
+impl Pair {
+    /// Wait until `after` the start.
+    fn wait(&self, rt: &SimRuntime, after: Duration) {
+        while self.start.get().is_none() {
+            sleep(rt, Duration::from_millis(5));
+        }
+        let at = *self.start.get().expect("just set") + after;
+        sleep(rt, at.saturating_since(rt.now()));
+    }
+
+    /// Run a callback: the first applies a migration, whose version runs the second. Each makes
+    /// its call of `calls` and runs on for a while. The first waits for the second when `after`
+    /// says how long past the start the second makes its call, else each calls at once.
+    fn call(
+        &self,
+        rt: &SimRuntime,
+        calls: [&'static str; 2],
+        files: &str,
+        after: Option<Duration>,
+    ) {
+        let mut handles = self.handles.lock().unwrap();
+        let Some(db) = handles.pop() else {
+            return;
+        };
+        let first = !handles.is_empty();
+        drop(handles);
+        let call = if first {
+            self.applying.store(true, Ordering::SeqCst);
+            let ran = run(&db, &format!("apply migrations \"{files}/0003-more.adt\""));
+            self.applying.store(false, Ordering::SeqCst);
+            if after.is_some() {
+                assert_eq!(Ok(()), ran);
+                self.wait(rt, Duration::ZERO);
+            } else {
+                assert!(may_return("apply", &ran), "{ran:?}");
+            }
+            calls[0]
+        } else {
+            let applying = self.applying.load(Ordering::SeqCst);
+            self.early.store(applying, Ordering::SeqCst);
+            let start = after.map_or(Duration::ZERO, |_| Duration::from_millis(10));
+            self.start.set(rt.now() + start).expect("two callbacks run");
+            if let Some(after) = after {
+                self.wait(rt, after);
+            }
+            calls[1]
+        };
+        if self.calling.fetch_add(1, Ordering::SeqCst) > 0 {
+            self.overlapped.store(true, Ordering::SeqCst);
+        }
+        let got = paired(db, call, files);
+        self.calling.fetch_sub(1, Ordering::SeqCst);
+        self.made.lock().unwrap().push((call, got));
+        sleep(rt, Duration::from_millis(20));
+        self.returned.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// Run [`Pair::call`] on `cases` cases, each pair of [`PAIRED`] in turn, first with a third
+/// thread that closes the database, then with one that drops its handle. The callback runs each
+/// `interval`, and its two calls start together when `together`. Returns what each case saw.
+fn check_pairs(cases: u64, interval: Duration, together: bool) -> Vec<Arc<Pair>> {
+    let dir = Scratch::new(
+        "callback-pairs",
+        if together { "together" } else { "early" },
+    );
+    for (name, text) in [("0003-more", MORE), ("0004-labels", LABELS)] {
+        std::fs::write(dir.join(format!("{name}.adt")), text).expect("the file is written");
+    }
+    let dir = dir.path().display().to_string();
+    let mut pairs = Vec::new();
+    for seed in 0..count(cases) {
+        let case = usize::try_from(seed).expect("a small seed");
+        let calls = [PAIRED[case % 3], PAIRED[case / 3 % 3]];
+        let closes = (case / 9).is_multiple_of(2);
+        let files = dir.clone();
+        // A thread that waits for a lock steps the clock by the jitter.
+        let config = Config {
+            jitter: Duration::from_micros(20),
+            switch_rate: if together { 0.0 } else { 0.3 },
+            ..Config::default()
+        };
+        let mut sim = Sim::new(seed, config);
+        pairs.push(simulate(&mut sim, move |rt| {
+            let pair: Arc<Pair> = Arc::default();
+            let (own, clock) = (pair.clone(), rt.clone());
+            let after = together.then(|| Duration::from_micros(seed * 97 % 1500));
+            let on_metrics = MetricsCallback::new(interval, move |_| {
+                own.call(&clock, calls, &files, after);
+            });
+            let options = OpenOptions {
+                on_metrics: Some(on_metrics),
+                ..options(|b| Ok(slugs(b)))
+            };
+            let db = open::opened(&rt, open::FILE, &Log::new([NOTES, KEYED]), &options);
+            note(&db);
+            (pair.handles.lock().unwrap()).extend([db.clone(), db.clone()]);
+            let (on, seen) = (rt.clone(), pair.clone());
+            let at = || format!("seed {seed}: {calls:?}: {:?}", pair.made.lock().unwrap());
+            soon(&rt, at, move || {
+                seen.wait(&on, Duration::from_micros(seed * 211 % 3000));
+                if closes {
+                    db.close().expect("the database closes");
+                    let returned = seen.returned.load(Ordering::SeqCst);
+                    assert_eq!(2, returned, "seed {seed}: a close waits for both callbacks");
+                } else {
+                    drop(db);
+                }
+                while seen.returned.load(Ordering::SeqCst) < 2 {
+                    sleep(&on, Duration::from_millis(5));
+                }
+            });
+            for (name, got) in pair.made.lock().unwrap().iter() {
+                assert!(may_return(name, got), "seed {seed}: {name}: {got:?}");
+            }
+            let options = self::options(|b| Ok(slugs(b)));
+            let log = Log::new([NOTES, KEYED, MORE, LABELS]);
+            let db = open::opened(&rt, open::FILE, &log, &options);
+            assert_eq!(vec!["2"], api::query(&db, "count(n for n in notes)"));
+            db.close().expect("the database closes");
+            pair
+        }));
+    }
+    pairs
+}
+
+/// Returns how many of `pairs` `saw`.
+fn seen(pairs: &[Arc<Pair>], saw: fn(&Pair) -> &AtomicBool) -> usize {
+    let saw = |p: &&Arc<Pair>| saw(p).load(Ordering::SeqCst);
+    pairs.iter().filter(saw).count()
+}
+
+/// A callback migrates the database and runs on, so that the callback of the new version runs
+/// beside it.
+#[test]
+fn two_callbacks_that_close_migrate_or_compact_at_once_each_end_and_a_close_waits_for_both() {
+    let pairs = check_pairs(18, Duration::from_secs(1), true);
+    let overlapped = seen(&pairs, |p| &p.overlapped);
+    assert_reached("a call beside the other callback's", overlapped, 1);
+}
+
+/// The callback of the new version runs as soon as it can.
+#[test]
+fn a_callback_of_the_new_version_beside_one_whose_migration_has_not_returned_ends() {
+    let pairs = check_pairs(9, Duration::from_micros(1), false);
+    let early = seen(&pairs, |p| &p.early);
+    assert_reached("a callback beside the migration that opened it", early, 1);
 }

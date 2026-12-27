@@ -21,4 +21,7 @@
   naming that work. A command or a job names itself by `running`. A metrics callback runs within
   no work, on a thread a close, a switch and a compaction wait for: wait for it only by
   `Daemon::pause` or `Daemon::stop`, which never wait for the calling thread, and ask
-  `Daemon::in_step` before a wait for a thread that stops it.
+  `Daemon::in_step` before a wait for a thread that stops it, as `Engine::closing_alone` does.
+- A stop of a `Daemon` waits for its thread whichever stop came first, so keep a daemon where a
+  later stop finds it: never take it out to stop it, and hand a callback's daemon that runs on
+  through a switch to the successor.

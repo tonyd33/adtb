@@ -91,7 +91,7 @@ impl<R: Runtime> Server<R> {
     /// from now, and wait for it to close its socket; stop the reaper; then shut the scheduler
     /// down, whose workers return with no op in flight.
     pub fn shutdown(&self, drain: Duration) {
-        let listeners = std::mem::take(&mut *self.listeners.lock(&self.rt));
+        let listeners = self.listeners.lock(&self.rt).clone();
         let stopping: Vec<&Daemon<R>> = listeners.iter().map(|l| &**l).collect();
         Daemon::stop_all(&stopping);
         self.hub.drain(self.rt.now() + drain);

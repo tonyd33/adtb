@@ -4,6 +4,7 @@
 use crate::key::hex_digits;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use adtb_lang::ids::engine_rel;
@@ -449,6 +450,8 @@ pub(super) struct Sealer<R: Runtime> {
     verifier: Arc<Verifier<R>>,
     schema: Arc<CommittedSchema>,
     ticker: Lock<Option<Arc<Daemon<R>>>>,
+    /// Whether a close seals what is open: the thread started and no stop has come.
+    seals: AtomicBool,
     /// Held across a seal, so two never number one block.
     sealing: Lock<()>,
     /// The count of commits with a descriptor when a pass last found none open.
@@ -482,16 +485,14 @@ impl<R: Runtime> super::Database<R> {
     /// Returns how many passes of the sealer's thread a commit with a descriptor landed in after
     /// they read the count.
     pub(crate) fn raced_seals(&self) -> usize {
-        (self.tested().sealer.raced).load(std::sync::atomic::Ordering::Acquire)
+        (self.tested().sealer.raced).load(Ordering::Acquire)
     }
 }
 
 #[cfg(test)]
 impl<R: Runtime> SealHold<R> {
     fn new(sealer: &Arc<Sealer<R>>) -> SealHold<R> {
-        sealer
-            .held
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        sealer.held.fetch_add(1, Ordering::AcqRel);
         SealHold(sealer.clone())
     }
 }
@@ -499,9 +500,7 @@ impl<R: Runtime> SealHold<R> {
 #[cfg(test)]
 impl<R: Runtime> Drop for SealHold<R> {
     fn drop(&mut self) {
-        self.0
-            .held
-            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        self.0.held.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -539,6 +538,7 @@ impl<R: Runtime> Sealer<R> {
             verifier: verifier.clone(),
             schema: schema.clone(),
             ticker: Lock::new(None),
+            seals: AtomicBool::new(writes),
             sealing: Lock::ranked(crate::ranks::SEALING, ()),
             passed: Lock::new(None),
             failed: Lock::ranked(
@@ -566,12 +566,14 @@ impl<R: Runtime> Sealer<R> {
         f()
     }
 
-    /// Stop the thread, waiting for it to return.
-    pub(super) fn stop(&self) {
-        let ticker = self.ticker.lock(&self.rt).take();
+    /// Stop the thread, waiting for it to return. Returns whether no stop came before.
+    pub(super) fn stop(&self) -> bool {
+        let first = self.seals.swap(false, Ordering::AcqRel);
+        let ticker = self.ticker.lock(&self.rt).clone();
         if let Some(t) = ticker {
             t.stop();
         }
+        first
     }
 
     /// Stop the thread, then seal every descriptor open, unless the thread never ran.
@@ -579,10 +581,9 @@ impl<R: Runtime> Sealer<R> {
     /// Fail with `Storage` stating the failure of a seal but a quarantine; its descriptors stay
     /// open for the next open to seal.
     pub(super) fn close(&self) -> Result<(), Error> {
-        if self.ticker.lock(&self.rt).is_none() {
+        if !self.stop() {
             return Ok(());
         }
-        self.stop();
         let _sealing = self.sealing.lock(&self.rt);
         match self.seal_open() {
             Ok(()) | Err(write::Error::Quarantined { .. }) => Ok(()),
@@ -635,7 +636,7 @@ impl<R: Runtime> Sealer<R> {
                 run.step(|| self.seal_new());
                 #[cfg(test)]
                 if (*self.passed.lock(&self.rt)).is_some_and(|n| n != self.db.ledger_described()) {
-                    (self.raced).fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    (self.raced).fetch_add(1, Ordering::AcqRel);
                 }
             }
         }
@@ -655,7 +656,7 @@ impl<R: Runtime> Sealer<R> {
     /// own.
     fn seal_new(&self) {
         #[cfg(test)]
-        if self.held.load(std::sync::atomic::Ordering::Acquire) > 0 {
+        if self.held.load(Ordering::Acquire) > 0 {
             return;
         }
         let _sealing = self.sealing.lock(&self.rt);

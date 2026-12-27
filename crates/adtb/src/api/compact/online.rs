@@ -781,7 +781,9 @@ impl<R: Runtime> Engine<R> {
                 _ => Err(self.unquiet(held)),
             }
         };
-        (self.reporter.iter()).map(|r| r.pause(&mut wait)).collect()
+        (self.reporters.iter())
+            .map(|r| r.pause(&mut wait))
+            .collect()
     }
 
     /// Stop every thread of this engine that reads its file and close the file as
@@ -793,7 +795,7 @@ impl<R: Runtime> Engine<R> {
     pub(in crate::api) fn close_for_switch(&self) -> Result<(), Error> {
         self.stop_reindexing();
         self.background.stop();
-        self.stop_reporter();
+        self.stop_reporters();
         if let Some(a) = &self.archiver {
             a.stop();
         }
@@ -859,14 +861,24 @@ impl<R: Runtime> Engine<R> {
         Error::of_write(&self.db, self.schema(), TxnId::NONE, mapping.fail(w))
     }
 
+    /// Take `next`, or `why` it did not open with its failure, as what serves this engine's calls
+    /// from now on.
+    ///
+    /// Precondition: every metrics callback of this engine has ended but one the calling thread
+    /// runs, which the successor's stops then wait for.
     pub(in crate::api) fn succeed(&self, next: Result<Engine<R>, OpenError>, why: &str) {
         let next = next.map(|mut next| {
             next.stand(Stands::Alone);
+            let runs_on = self.reporters.iter().filter(|r| r.in_step());
+            next.reporters.extend(runs_on.cloned());
             Handle::started(next)
         });
         let next = next.map_err(|e| format!("{why}: {e}"));
         if let Err(_twice) = self.next.set(next) {
             panic!("an engine switches to a successor once");
+        }
+        if let Some(next) = self.successor() {
+            next.enter().report();
         }
     }
 

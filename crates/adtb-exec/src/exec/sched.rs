@@ -650,11 +650,11 @@ impl<R: Runtime> Scheduler<R> {
             }
         }
         self.inner.stop.store(true, Ordering::Release);
-        let mut workers = std::mem::take(&mut *self.workers.lock(&self.rt));
-        workers.extend(self.deadlines.halt());
+        let workers = std::mem::take(&mut *self.workers.lock(&self.rt));
         for &w in &workers {
             self.rt.unpark(w);
         }
+        self.deadlines.stop();
         let me = self.rt.current();
         for w in workers {
             if w != me {
