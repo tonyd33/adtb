@@ -13,7 +13,7 @@
 # is a maintainer's act on main. `cargo xtask size --counts` prints this file for the tree.
 
 [over]
-"crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 13475
+"crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 13478
 "crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10195
 "crates/adtb-sim/tests/server/bundles.rs" = 13970
 "crates/adtb-store/src/storage/tests/pager/mod.rs" = 10446
@@ -40,8 +40,8 @@
 "crates/adtb" = 163229
 "crates/adtb-codegen" = 1010
 "crates/adtb-codegen-tests" = 4584
-"crates/adtb-conformance" = 88571
-"crates/adtb-exec" = 24049
+"crates/adtb-conformance" = 88616
+"crates/adtb-exec" = 24229
 "crates/adtb-file" = 1524
 "crates/adtb-heap" = 65057
 "crates/adtb-heap-cap" = 4677
@@ -50,13 +50,13 @@
 "crates/adtb-server" = 435
 "crates/adtb-wire" = 9817
 "crates/adtb-shell" = 16453
-"crates/adtb-sim" = 471801
+"crates/adtb-sim" = 472119
 "crates/adtb-simkit" = 6286
 "crates/adtb-store" = 106386
 "crates/adtb-sys" = 19000
 "crates/adtb-testkit" = 162691
 "crates/adtb-tree-sitter" = 1241
-"xtask" = 13573
+"xtask" = 13673
 
 [unparsed]
 "crates/adtb-heap-cap/src/lib.rs" = 15
