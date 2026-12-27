@@ -626,6 +626,7 @@ impl<R: Runtime> Call<R> {
             && matches!(p.terms().ty(p.items()[0]), Ty::Set(_) | Ty::NonEmpty(_));
         tx.count_in(p.tally().cloned());
         let produced = if streams {
+            let _spend = p.planning();
             e.db.produce(self.admitted.leave(), &tx, e.text(p), &self.bounds(e))
         } else {
             Ok(None)
@@ -647,7 +648,7 @@ impl<R: Runtime> Call<R> {
                     ..Commanding::default()
                 }));
             }
-            Err(err) => Err(e.write_error(id, err)),
+            Err(err) => Err(e.write_error(id, p.told(err))),
         };
         match results {
             Ok(results) => Ok(Phase::Output(Output {

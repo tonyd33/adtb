@@ -1576,9 +1576,10 @@ fn a_text_past_its_spend_is_refused_naming_the_pass_and_denied_to_a_role_that_do
  {
     let held = adtb_simkit::limits::base_spend();
     let base = held.value();
-    // A copy's type has `2^levels` leaves, a sixty-fourth of the base spend.
-    let levels = base.ilog2() as usize - 6;
-    let past = 64 + 1;
+    // A copy's type has `2^levels` leaves, a fraction `1 / copies` of the base spend.
+    let copies = 256;
+    let levels = (base / copies).ilog2() as usize;
+    let past = copies + 1;
     scenario(804, |rt, db| {
         let text = large_type_copies(levels, past);
         let got = send(&rt, &db, "owner", &text).map(drop);
@@ -1613,10 +1614,11 @@ fn a_set_of_literals_filling_the_text_byte_bound_compiles_within_its_spend() {
 }
 
 /// The order the passes of compiling an ad hoc text charge its spend in, each with its refusal.
-pub(crate) const PASSES: [&str; 3] = [
+pub(crate) const PASSES: [&str; 4] = [
     SPENT_CHECKING,
     SPENT_NORMALISING,
     "the text spends past this build's limits judging what it reads",
+    "the text spends past this build's limits planning it",
 ];
 
 /// Contract: one spend bounds compiling a text, and a text past it is refused naming the first

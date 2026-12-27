@@ -158,6 +158,7 @@ impl<R: Runtime> Entered<'_, R> {
             grant,
             asking,
         };
+        let _spend = p.planning();
         let query = p.tally().and_then(|t| t.key().0);
         self.db.tag_query(tx, query);
         tx.count_in(p.tally().cloned());
@@ -228,7 +229,16 @@ impl<R: Runtime> Entered<'_, R> {
         }
         let commanded =
             progress.commanded() || (finished.get().is_some() && !p.commands().is_empty());
-        done.map_err(|stopped| self.halted(id, schema, stopped, commanded))
+        done.map_err(|stopped| {
+            let stopped = match stopped {
+                Stopped::Failed(mut f) => {
+                    f.error = p.told(f.error);
+                    Stopped::Failed(f)
+                }
+                refused => refused,
+            };
+            self.halted(id, schema, stopped, commanded)
+        })
     }
 
     /// Returns why the statements of the transaction `id` over `schema` that `stopped` did,

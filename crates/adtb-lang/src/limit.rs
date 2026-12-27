@@ -172,6 +172,24 @@ impl Drop for Spend {
     }
 }
 
+/// What a text had left to spend when [`rest`] read it, for its later passes to charge on any
+/// thread; by default nothing to charge.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rest(Left);
+
+/// Returns what is left to the text this thread compiles.
+pub fn rest() -> Rest {
+    Rest(LEFT.get())
+}
+
+impl Rest {
+    /// Charge what this thread compiles until the returned spend drops against what was left, or
+    /// nothing when no spend was installed.
+    pub fn resume(self) -> Spend {
+        Spend::installing(self.0)
+    }
+}
+
 /// Run `f` against the whole allowance of the text this thread compiles, charging the text
 /// nothing for it. A refusal `f` meets reaches the text only through what `f` returns.
 pub fn afresh<T>(f: impl FnOnce() -> T) -> T {

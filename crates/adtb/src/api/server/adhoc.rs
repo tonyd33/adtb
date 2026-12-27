@@ -78,7 +78,12 @@ pub(super) fn schema_relations(schema: &Schema) -> Vec<RelId> {
 
 /// The one answer to text a role may not run, whatever the text names.
 pub(super) fn refused_text(role: &str) -> Error {
-    denied(format!("role `{role}` may not run this text"))
+    denied(not_run(role))
+}
+
+/// Returns the detail of [`refused_text`].
+pub(in super::super) fn not_run(role: &str) -> String {
+    format!("role `{role}` may not run this text")
 }
 
 impl Holds {

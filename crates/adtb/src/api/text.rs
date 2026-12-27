@@ -28,7 +28,7 @@ use super::command::{self, Within};
 use super::error::Error;
 use super::error_value::unwired;
 use super::registered::{Over, Past};
-use super::server::{CallOrigin, Holds};
+use super::server::{CallOrigin, Holds, not_run};
 use super::stated::{self, Placing};
 use super::wire::{Unencoded, Unwired};
 
@@ -187,6 +187,8 @@ pub(super) struct Prepared {
     origin: write::Origin,
     /// What the `Commit` row of its commit names as its origin.
     pub audit: CallOrigin,
+    /// What checking the text left of its spend, which each plan made for it charges.
+    rest: limit::Rest,
 }
 
 /// Why ad hoc items do not run.
@@ -438,6 +440,7 @@ impl Prepared {
             pasts: past.programs(),
             origin: write::Origin::AdHoc,
             audit: CallOrigin::AdHoc(*blake3::hash(parsed.text.as_bytes()).as_bytes()),
+            rest: limit::rest(),
         })
     }
 
@@ -471,7 +474,28 @@ impl Prepared {
             pasts: Vec::new(),
             origin: write::Origin::AdHoc,
             audit,
+            rest: limit::Rest::default(),
         }
+    }
+
+    /// Returns the failure `e` of running the text as its role is told it: a plan past the
+    /// allowance is no fact a role that does not read the schema learns.
+    pub(super) fn told(&self, e: write::Error) -> write::Error {
+        match (&e, &self.issuer) {
+            (write::Error::Spent(_), Some(Issuer { role, holds, .. }))
+                if holds.as_ref().is_some_and(|h| !h.schema) =>
+            {
+                write::Error::Denied(not_run(role))
+            }
+            _ => e,
+        }
+    }
+
+    /// Charge what this thread plans until the returned spend drops against what checking the text
+    /// left. A call that runs again plans under the same rest each time, so a rerun is refused only
+    /// where its first run would be.
+    pub(super) fn planning(&self) -> Spend {
+        self.rest.resume()
     }
 
     /// Returns this call of registered call `query`, whose body has fingerprint `fingerprint`,
