@@ -31,8 +31,8 @@
   engine's own work and for a call that takes no options. Say in each wait what it waits for. The
   ratchet row `raw_parks` counts each park that goes another way, and `own_stops` the stops made in
   place.
-- Shut an engine only by `Engine::shut`, which is bounded within work that holds another database:
-  a caller handles `Shut::Refused` by `Handle::shut_aside`. The last reference to an engine goes
+- Shut an engine only by `Engine::shut`, which asks `waits_to_close` how long its thread may wait:
+  not at all within work of its own database, and bounded within work that holds another. A caller handles `Shut::Refused` by `Handle::shut_aside`. The last reference to an engine goes
   through `Last::last`, so no drop comes to a wait another way.
 - A stop of a `Daemon` waits for its thread whichever stop came first, so keep a daemon where a
   later stop finds it: never take it out to stop it, and hand a callback's daemon that runs on

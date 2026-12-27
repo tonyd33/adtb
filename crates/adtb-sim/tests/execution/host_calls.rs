@@ -15,7 +15,8 @@ use adtb::test_world::open;
 use adtb::testing::Knobs;
 use adtb::{
     AdHocTransaction, CallOptions, Database, Determinism, Error, HostError, HostFns, Log,
-    MetricsCallback, OpenOptions, QueryMemory, RejectReason, TxnCallOptions, TxnOptions,
+    MetricsCallback, OpenOptions, QueryMemory, RejectReason, RetryReason, TxnCallOptions,
+    TxnOptions,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api;
@@ -1122,6 +1123,51 @@ fn a_drop_of_the_last_handle_within_or_beside_a_metrics_callback_closes_the_data
             db.close().expect("the database closes");
         });
     }
+}
+
+/// The last handle drops within a body that a submitted call of its database runs. The drop returns,
+/// the call is answered as beside any close, and the database closes once the body has returned.
+#[test]
+fn a_drop_of_the_last_handle_within_a_body_closes_the_database_once_its_work_ends() {
+    once(12, |rt| {
+        let handle: Handle = Arc::default();
+        let returned = Arc::new(AtomicBool::new(false));
+        let (last, returned_in, clock) = (handle.clone(), returned.clone(), rt.clone());
+        let options = options(move |b| {
+            let db = last.lock().unwrap().take();
+            if let Some(db) = db {
+                drop(db);
+                returned_in.store(true, Ordering::SeqCst);
+                sleep(&clock, Duration::from_millis(1));
+            }
+            Ok(slugs(b))
+        });
+        let log = Log::new([NOTES, KEYED]);
+        let db = open::opened(&rt, open::FILE, &log, &options);
+        note(&db);
+        let owner = db.role_authority().session("owner").expect("a session");
+        *handle.lock().unwrap() = Some(db);
+        let on = rt.clone();
+        let reopened = soon(
+            &rt,
+            || "the drop within a body".to_owned(),
+            move || {
+                let stopped = Err(Error::Retry {
+                    reason: RetryReason::Shutdown,
+                });
+                assert_eq!(stopped, api::task(&on, &owner, SLUGS));
+                assert!(returned.load(Ordering::SeqCst));
+                loop {
+                    if let Ok(db) = open::open(&on, open::FILE, &log, &options) {
+                        return db;
+                    }
+                    sleep(&on, Duration::from_millis(100));
+                }
+            },
+        );
+        assert_eq!(vec!["2"], api::query(&reopened, "count(n for n in notes)"));
+        reopened.close().expect("the database closes");
+    });
 }
 
 /// How long the callback of a busy database runs: longer than a transaction may stay open while

@@ -26,6 +26,15 @@ pub(super) enum Shut {
     },
 }
 
+/// How long the calling thread may wait for a close of an engine.
+enum Waits {
+    ToItsEnd,
+    /// For [`write::STAYS`]: it runs within work that holds another database.
+    Briefly,
+    /// Not at all: the program's code calls within work of this database that the close waits for.
+    Never(write::Error),
+}
+
 /// Shut the engine when the last handle goes, whatever else holds the engine, such as a rebuild
 /// job whose thread must be stopped and joined to release the file.
 #[derive(Debug)]
@@ -68,8 +77,8 @@ impl<R: Runtime> Last for Engine<R> {
     /// Drop the engine, which shuts it, on a thread of its own where this thread may not wait for
     /// that.
     fn last(self) {
-        let waits = !std::thread::panicking() || self.pager.stop().stopped().is_some();
-        if waits && self.db.within_other().is_some() {
+        let shuts = !std::thread::panicking() || self.pager.stop().stopped().is_some();
+        if shuts && !matches!(self.waits_to_close(), Waits::ToItsEnd) {
             let rt = self.rt.clone();
             daemon::spawn_job(&rt, Role::Close, move || drop(Gated::new(self)));
         }
@@ -85,6 +94,14 @@ struct Stilled<'e, R: Runtime> {
 }
 
 impl<R: Runtime> Engine<R> {
+    fn waits_to_close(&self) -> Waits {
+        match self.db.outside_own_work("the database open") {
+            Err(why) => Waits::Never(why),
+            Ok(()) if self.db.within_other().is_some() => Waits::Briefly,
+            Ok(()) => Waits::ToItsEnd,
+        }
+    }
+
     /// Close the engine once every running call has returned: end every connection attached to
     /// its workers, stop every submitted task, write every changed page, take a checkpoint, close
     /// the files and release the lock on the database file. Every later call is refused.
@@ -94,9 +111,11 @@ impl<R: Runtime> Engine<R> {
     /// thread. The observers of the calls the close stops are woken once
     /// it has ended.
     ///
-    /// Refuse a close, the engine open and nothing of it stopped, when the calling thread runs the
-    /// program's code within work that holds another database and what the close waits for has not
-    /// ended after [`write::STAYS`], or a fatal I/O failure has stopped the database.
+    /// Refuse a close at once, the engine open and nothing of it stopped, when the calling thread
+    /// runs the program's code within a statement, a command or a job of the engine's database.
+    /// Refuse one so when it runs that code within work that holds another database and what the
+    /// close waits for has not ended after [`write::STAYS`], or a fatal I/O failure has stopped the
+    /// database.
     ///
     /// Stop and join the threads of a database such a failure stopped instead, writing
     /// nothing, and raise the failure as [`Engine::enter`] does.
@@ -104,8 +123,17 @@ impl<R: Runtime> Engine<R> {
     /// Fail with `Storage` naming the windows of `sys::query_windows` owed to the file when their
     /// write fails; the close runs to its end first.
     pub(super) fn shut(&self) -> Shut {
-        if self.db.within_other().is_some() {
-            return self.shut_within(&Stops::default().waiting(&self.rt), false);
+        match self.waits_to_close() {
+            Waits::Never(why) => {
+                return Shut::Refused {
+                    why: self.refused_call(why),
+                    promised: false,
+                };
+            }
+            Waits::Briefly => {
+                return self.shut_within(&Stops::default().waiting(&self.rt), false);
+            }
+            Waits::ToItsEnd => {}
         }
         if self.pager.stop().stopped().is_some() {
             if let Some(_closing) = self.closing_alone() {

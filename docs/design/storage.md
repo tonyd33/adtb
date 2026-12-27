@@ -1708,7 +1708,9 @@ database gave it a new engine meanwhile, the close goes on with that one,
 within the same time. A close that answers another one already runs, as one on
 a metrics callback does, marks the database as to close, and a refused close
 that finds the mark hands the close to a thread of its own, as a refused drop
-of the last handle does. An engine whose last reference goes on a thread that
+of the last handle does. One question decides how long a close may wait,
+whether a call or a drop asks for it: not at all within work of its own
+database, 8 seconds within work that holds another, else to its end. An engine whose last reference goes on a thread that
 may not wait is handed to such a thread whole.
 
 Nothing a look waits for needs what it holds back, but where another

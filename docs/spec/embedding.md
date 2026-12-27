@@ -931,6 +931,11 @@ naming that work and what it holds:
   relation while the `reindex` that runs the body holds off its writes;
 - any call for which no query memory is free (§8.1).
 
+A drop of the last handle there returns at once. The database closes on a
+thread of its own, as by a close made outside the body (§2.3), which waits
+for the body to return. So it does after a refused `close` of the last
+handle.
+
 Only calls on the thread that runs the body are refused so. A body must
 not hand a call on its database to another thread and wait for it, nor
 may bodies on two threads each make a call that waits for the other's

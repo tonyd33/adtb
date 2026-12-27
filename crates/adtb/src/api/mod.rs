@@ -744,7 +744,8 @@ impl<R: Runtime> Database<R> {
     ///
     /// Errors:
     /// - `Invalid`, the database left open, when a host function's body calls it on the thread of
-    ///   the statement, command or job that runs the body, which the close would wait for.
+    ///   the statement, command or job that runs the body, which the close would wait for. When this
+    ///   was the last handle, the database closes on a thread of its own once that work has ended.
     /// - `Invalid`, the database left open and nothing of it stopped, when it is called within a
     ///   migration or a switch that holds another database alone, or on another's metrics callback,
     ///   and the calls, jobs and callback it waits for have not ended after 8 seconds. When this was
@@ -753,12 +754,7 @@ impl<R: Runtime> Database<R> {
     /// - `Storage` naming the windows of `sys::query_windows` owed to the file when their write
     ///   fails; the close still runs to its end.
     pub fn close(self) -> Result<(), Error> {
-        let shut = {
-            let engine = self.engine.enter();
-            let refused = engine.db.outside_own_work("the database open");
-            refused.map_err(|e| engine.refused_call(e))?;
-            engine.shut()
-        };
+        let shut = self.engine.enter().shut();
         match shut {
             Shut::Closed(closed) => closed,
             Shut::Refused { why, promised } => {
