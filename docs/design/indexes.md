@@ -396,6 +396,8 @@ Invariants:
   higher level, optimistically or under a latch: a descent it needs
   runs before it takes its first latch, and what it found is checked
   again under the latches.
+- At most one pass that deletes entries by a predicate runs on a tree
+  at a time: the vacuum lock holds off another.
 
 Postconditions:
 
