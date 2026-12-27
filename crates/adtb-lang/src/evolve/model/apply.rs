@@ -1,7 +1,7 @@
 use super::field::{Applied, Maps};
 use super::lift::Lifting;
 use super::op::{CtorOp, Fail, FieldOp, Op, Refused, Res, Resolving, broken, refuse, refuse_each};
-use super::run::{Built, Gave, Late, Run, checked_in_migration};
+use super::run::{Built, Gave, Late, Run, judged_in_migration};
 use super::structural::Restructured;
 use super::*;
 use crate::ast::{CtorOperator, FieldOperator, MigrationFile, OperatorKind};
@@ -1017,7 +1017,7 @@ fn failures(model: &Model) -> BTreeSet<(Item, String)> {
     let Err(ds) = model
         .replay_source()
         .schema()
-        .and_then(checked_in_migration)
+        .and_then(|s| judged_in_migration(&s))
     else {
         return BTreeSet::new();
     };

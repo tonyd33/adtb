@@ -1,7 +1,7 @@
 use super::field::Applied;
 use super::lift::Lifting;
 use super::op::{Fail, Res, broken, refuse, refuse_at, refuse_diag, refuse_diags};
-use super::run::{Late, Run, checked_in_migration, unbuilt};
+use super::run::{Late, Run, judged_in_migration, unbuilt};
 use super::*;
 use crate::ast;
 use crate::canon::{Names, canonical_term};
@@ -213,7 +213,7 @@ impl Model {
                 };
             }
         };
-        if let Err(ds) = checked_in_migration(built.schema())
+        if let Err(ds) = judged_in_migration(built.schema())
             && let Some(d) = ds
                 .iter()
                 .filter(|d| own(d.file))

@@ -10,6 +10,8 @@ mod revert;
 
 mod laws;
 
+mod blame;
+
 mod memo;
 
 const RUNNING: &str = r"

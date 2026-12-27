@@ -181,6 +181,17 @@ pub(crate) fn uncharged<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Run `f` and return whether it gives `true` within what is left to the text this thread
+/// compiles. Otherwise charge the text nothing for it.
+pub(crate) fn charged_if(f: impl FnOnce() -> bool) -> bool {
+    let before = LEFT.get();
+    let kept = f() && !matches!(LEFT.get(), Some((Err(_), _)));
+    if !kept {
+        LEFT.set(before);
+    }
+    kept
+}
+
 /// Run `f`, charging the text this thread compiles nothing for it. Returns what `f` charged.
 pub(crate) fn charged_by(f: impl FnOnce()) -> usize {
     let whole = usize::MAX;

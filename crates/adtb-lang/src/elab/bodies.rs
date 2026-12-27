@@ -449,6 +449,7 @@ impl<'s> Bodies<'s, '_> {
                 if let Some((record, named)) = self.record.as_deref_mut().zip(named) {
                     record.truncate(named);
                 }
+                self.program.index_fields.clear();
             })
         });
         // A body checked after this meets the refusal at its next charge.

@@ -427,8 +427,9 @@ const EXPANSION: u64 = 16;
 const LINKS: u32 = 10;
 
 /// The most a migration of a chain of twice the links may allocate past the refused one of no
-/// links, as a multiple of the shorter chain's.
-const WORK_RATIO: usize = 4;
+/// links, as a multiple of the shorter chain's: four times for a check of every declaration as
+/// each is added, and the depth of the maps they are looked up in.
+const WORK_RATIO: usize = 5;
 
 /// Admitting a schema costs work polynomial in its declarations however often its types nest one
 /// another, for chains of fixed-width keys, variable-width keys and records alike: past a chain

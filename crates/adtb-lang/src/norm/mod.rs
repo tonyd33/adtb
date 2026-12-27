@@ -2,13 +2,18 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use crate::capability::{self, RootKind};
 pub use crate::capability::{Root, RootBody};
-use crate::elab::{Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, Program, Query, Txn};
+use crate::elab::{
+    Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, EngineIndexes, Judged, Program,
+    ProgramBody, Query, Txn, bodies,
+};
 use crate::kernel::{
     Agg, Build, CaseArm, Form, Frees, Invalid, Kind, Node, Site, Terms, Tm, TmMap, Var,
 };
+use crate::limit::{Pass, charge, charged_by, uncharged};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -93,7 +98,13 @@ fn at<T>(root: Root, r: Result<T, Cause>) -> Result<T, Error> {
 
 /// Normalise every body of a checked schema.
 pub fn program(c: &Compiled<impl AsSchema>) -> Result<NormalProgram, Error> {
-    let program = NormalProgram::normalised(c)?;
+    program_ending(c, false)
+}
+
+/// Normalise every body of a checked schema, with a last step when `stepped` that measures the
+/// terms the last body added, as the first step of a body after it does.
+fn program_ending(c: &Compiled<impl AsSchema>, stepped: bool) -> Result<NormalProgram, Error> {
+    let program = NormalProgram::normalised(c, stepped)?;
     within_run_bound(
         program.terms(),
         program
@@ -104,6 +115,59 @@ pub fn program(c: &Compiled<impl AsSchema>) -> Result<NormalProgram, Error> {
             .map(|RootBody { root, body: t, .. }| (root, t)),
     )?;
     Ok(program)
+}
+
+/// Normalise every body of a checked schema as [`program`] does, charging last what `c` lacks: the
+/// uniques and indexes of the engine's own relation variables. A refusal may name another body, or
+/// another allowance, than one of a program that holds them.
+///
+/// Precondition: the bodies of `c` were walked as [`EngineIndexes::Charged`] says.
+pub(crate) fn program_charging(c: &Compiled<impl AsSchema>) -> Result<NormalProgram, Error> {
+    static CHARGED: OnceLock<EngineCharge> = OnceLock::new();
+    let last = c.program().roots().last().map(ProgramBody::root);
+    let followed = last.is_some_and(|root| {
+        matches!(
+            root,
+            Root::IndexField(..) | Root::ViewIndexField(..) | Root::Aggregate(_)
+        )
+    });
+    let program = program_ending(c, !followed)?;
+    let charged = CHARGED.get_or_init(|| uncharged(EngineCharge::measured));
+    let charged = if followed {
+        charged.followed
+    } else {
+        charged.last
+    };
+    // The next charge of the text meets the refusal.
+    charge(Pass::Normalise, charged).ok();
+    Ok(program)
+}
+
+/// What normalising the uniques and indexes of the engine's own relation variables charges past a
+/// first step, which is the same in every schema. They come before every other body that reads a
+/// row of an index and before the aggregates.
+struct EngineCharge {
+    /// With another body after them, whose first step measures the last of their terms.
+    followed: usize,
+    /// With none.
+    last: usize,
+}
+
+impl EngineCharge {
+    fn measured() -> EngineCharge {
+        let schema = crate::schema::build(&[]).expect("the engine's declarations build");
+        let charged = |engine, stepped| {
+            let c = Compiled::new(&schema, bodies(&schema, None, Judged::Here, engine).0);
+            charged_by(|| {
+                program_ending(&c, stepped).expect("the engine's declarations normalise");
+            })
+        };
+        let without = charged(EngineIndexes::Charged, true);
+        EngineCharge {
+            followed: charged(EngineIndexes::Checked, true) - without,
+            last: charged(EngineIndexes::Checked, false) - without,
+        }
+    }
 }
 
 /// Normalise checked ad hoc text, inlining the functions of `p`.
@@ -466,6 +530,11 @@ impl<'a> Normaliser<'a> {
         let x = self.out.var(&info.name, info.ty.clone());
         self.free.insert((arena, v), x);
         x
+    }
+
+    /// Charge a step after the last body, `last`, and the terms it added after its own last step.
+    fn step_after(&mut self, last: Root) -> Result<(), Error> {
+        at(last, self.budget.spend(&self.out))
     }
 
     fn root(&mut self, root: Root, t: Tm) -> Result<Tm, Error> {

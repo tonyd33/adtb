@@ -29,20 +29,40 @@ pub fn check_schema<S: AsSchema>(schema: S) -> Result<Compiled<S>, Vec<FileDiag>
     checked_as(schema, Judged::Here)
 }
 
+/// Check `schema` as [`checked_as`] does and return only why it does not check, with the same
+/// charge. The uniques and indexes of the engine's own relation variables are charged and not
+/// checked while the schema checks within its allowance; one that does not is checked whole, so
+/// that its refusal names what met it.
+pub(crate) fn judge_schema(schema: &Schema, judged: Judged) -> Result<(), Vec<FileDiag>> {
+    let checks = || checked_over(schema, judged, EngineIndexes::Charged).is_ok();
+    if crate::limit::charged_if(checks) {
+        return Ok(());
+    }
+    checked_as(schema, judged).map(drop)
+}
+
 /// Check `schema` as [`check_schema`] does, `judged` saying where two uniques or two indexes of a
 /// relation variable that are one are judged.
 pub(crate) fn checked_as<S: AsSchema>(
     schema: S,
     judged: Judged,
 ) -> Result<Compiled<S>, Vec<FileDiag>> {
-    let (program, mut diags) = bodies(schema.as_schema(), None, judged, EngineIndexes::Checked);
+    checked_over(schema, judged, EngineIndexes::Checked)
+}
+
+fn checked_over<S: AsSchema>(
+    schema: S,
+    judged: Judged,
+    engine: EngineIndexes,
+) -> Result<Compiled<S>, Vec<FileDiag>> {
+    let (program, mut diags) = bodies(schema.as_schema(), None, judged, engine);
     let poisoned = diags.iter().any(|d| d.diag.kind == DiagKind::Poisoned);
     diags.retain(|d| d.diag.kind != DiagKind::Poisoned);
     if !diags.is_empty() || poisoned {
         return Err(diags);
     }
     let c = Compiled::new(schema, program);
-    let diags = crate::analysis::schema_diags(&c);
+    let diags = crate::analysis::schema_diags(&c, engine);
     if !diags.is_empty() {
         return Err(diags);
     }

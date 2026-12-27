@@ -521,7 +521,7 @@ impl Built {
     /// Returns the errors of checking the schema in file `file`, a declaration an operator
     /// writes, judged as declaration text.
     pub(super) fn errors_in(&self, file: FileId) -> Vec<Diag> {
-        check::check_schema(&self.schema)
+        check::judge_schema(&self.schema, check::Judged::Here)
             .err()
             .unwrap_or_default()
             .into_iter()
@@ -532,7 +532,7 @@ impl Built {
 
     /// Returns the errors of checking the schema.
     pub(super) fn errors(&self) -> Vec<FileDiag> {
-        checked_in_migration(&self.schema).err().unwrap_or_default()
+        judged_in_migration(&self.schema).err().unwrap_or_default()
     }
 
     /// Returns the errors of checking the schema in a file `read` takes at a name that denotes
@@ -902,7 +902,7 @@ impl Model {
         };
         match self.built(&[], &[]) {
             Err(ds) => Some(first(ds)),
-            Ok((b, _)) => checked_in_migration(&b.schema).err().map(first),
+            Ok((b, _)) => judged_in_migration(&b.schema).err().map(first),
         }
     }
 
@@ -942,6 +942,11 @@ pub(super) fn checked_in_migration<S: check::AsSchema>(
     schema: S,
 ) -> Result<check::Compiled<S>, Vec<FileDiag>> {
     check::checked_as(schema, check::Judged::ByMigration)
+}
+
+/// Returns why `schema` does not check, as [`checked_in_migration`] judges it.
+pub(super) fn judged_in_migration(schema: &Schema) -> Result<(), Vec<FileDiag>> {
+    check::judge_schema(schema, check::Judged::ByMigration)
 }
 
 /// Refuse an operator that reads declarations failing with `ds`, by the first failure.

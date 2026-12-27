@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use crate::capability::{self, RootKind};
-use crate::elab::{Adhoc, AsSchema, Compiled, Judge};
+use crate::elab::{Adhoc, AsSchema, Compiled, EngineIndexes, Judge};
 use crate::kernel::{Terms, Tm};
 use crate::norm::{self, Root, RootBody};
 use crate::schema::{DefaultValue, Schema};
@@ -95,7 +95,9 @@ fn root_site(schema: &Schema, root: Root) -> (FileId, Span) {
 }
 
 /// Normalise a checked schema's bodies and apply the acceptance rules over their normal forms.
-pub(crate) fn schema_diags(c: &Compiled<impl AsSchema>) -> Vec<FileDiag> {
+///
+/// Precondition: the bodies of `c` were walked as `engine` says.
+pub(crate) fn schema_diags(c: &Compiled<impl AsSchema>, engine: EngineIndexes) -> Vec<FileDiag> {
     let (schema, p) = (c.schema(), c.program());
     let site = |root: Root, message: String| {
         let (file, span) = root_site(schema, root);
@@ -116,7 +118,11 @@ pub(crate) fn schema_diags(c: &Compiled<impl AsSchema>) -> Vec<FileDiag> {
     if !refused.is_empty() {
         return refused;
     }
-    let n = match norm::program(c) {
+    let normal = match engine {
+        EngineIndexes::Checked => norm::program(c),
+        EngineIndexes::Charged => norm::program_charging(c),
+    };
+    let n = match normal {
         Ok(n) => n,
         Err(e) => {
             let (file, span) = root_site(schema, e.root);

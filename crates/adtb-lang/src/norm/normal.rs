@@ -31,8 +31,12 @@ impl NormalProgram {
     /// Returns the normal form of every body of `p`, refused with the first term that breaks a
     /// typing invariant, is not closed over its body's variables, is not in normal form or sits
     /// where its kind may not, or with the first broken node of `p`'s arena or of the normal
-    /// forms', charged to the first body.
-    pub(super) fn normalised(c: &Compiled<impl AsSchema>) -> Result<NormalProgram, Error> {
+    /// forms', charged to the first body. With `stepped`, a last step measures the terms the last
+    /// body added.
+    pub(super) fn normalised(
+        c: &Compiled<impl AsSchema>,
+        stepped: bool,
+    ) -> Result<NormalProgram, Error> {
         let (schema, p) = (c.schema(), c.program());
         let mut n = Normaliser::new(c, p.terms());
         let mut functions = vec![None; p.functions().len()];
@@ -127,6 +131,9 @@ impl NormalProgram {
                     }
                 }
             }
+        }
+        if stepped && let Some(body) = p.roots().last() {
+            n.step_after(body.root())?;
         }
         let program = NormalProgram {
             terms: Arc::new(n.out),
