@@ -4,13 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use crate::btree::{BTree, Index};
-use crate::heap::{FieldType, Heap};
-use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
-use crate::mvcc::{Transactions, Writers};
-use crate::storage::{PageKind, Pager, Pid};
-use crate::verify::{self, Inventory, Owner, Problem, Report, Sum};
+use adtb_heap::heap::{FieldType, Heap};
+use adtb_heap::verify::{self, Inventory, Owner, Problem, Report, Sum};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::btree::{BTree, Index};
+use adtb_store::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
+use adtb_store::mvcc::{Transactions, Writers};
+use adtb_store::storage::{PageKind, Pager, Pid};
 use adtb_store::test_world::options;
 use adtb_testkit::process::finished;
 
@@ -169,7 +169,7 @@ fn a_check_without_the_log_reads_only_the_structures() {
 
 /// Supersede key 2 by a running transaction, then free the successor as if it were dead.
 /// Returns the transaction and the TID of the old version.
-fn orphan_a_successor(db: &Db) -> (crate::mvcc::Begun, Tid) {
+fn orphan_a_successor(db: &Db) -> (adtb_store::mvcc::Begun, Tid) {
     let at = db
         .index
         .probe(&db.pager, &[Value::I64(2)])
@@ -183,9 +183,9 @@ fn orphan_a_successor(db: &Db) -> (crate::mvcc::Begun, Tid) {
     assert!(!u.heap_only);
     let gone = |w: &Writers| {
         Ok(if w.inserted_by(x) {
-            crate::mvcc::Fate::Remove
+            adtb_store::mvcc::Fate::Remove
         } else {
-            crate::mvcc::Fate::Keep
+            adtb_store::mvcc::Fate::Keep
         })
     };
     let done = db.heaps[0]
@@ -216,24 +216,20 @@ fn a_successor_freed_after_its_writer_resolved_may_dangle() {
     });
 }
 
-fn a_large_value(db: &Db) -> crate::heap::Pointer {
-    db.heaps[0].out_of_line(&db.pager).unwrap().unwrap()[0]
-}
-
 #[test]
 fn a_head_counting_too_many_versions_is_overcounted() {
     run(10, |db| {
-        let p = a_large_value(db);
+        let first = db.heaps[0].out_of_line(&db.pager).unwrap().unwrap()[0].first;
         db.heaps[0]
             .large()
-            .plant_count(&db.pager, p.first, 3)
+            .plant_count(&db.pager, first, 3)
             .unwrap();
         let report = db.verify();
         assert_eq!(
             vec![(
-                Pid::of(p.first),
+                Pid::of(first),
                 Problem::Overcounted {
-                    slot: p.first.slot(),
+                    slot: first.slot(),
                     count: 3,
                     versions: 1
                 }

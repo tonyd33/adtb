@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
-use crate::mvcc::{Begun, Status, Transactions, Xid};
-use crate::test_world::recovery::verify_after_crash;
-use crate::verify::Inventory;
+use adtb_heap::test_world::recovery::verify_after_crash;
+use adtb_heap::verify::Inventory;
 use adtb_sim::{Config, Fate, Finding, Ledger, Recovered, Sim, SimRuntime};
+use adtb_store::mvcc::{Begun, Status, Transactions, Xid};
 use adtb_store::storage::{HEADER_LEN, PageKind, Pager, Pid};
 use adtb_store::test_world::options;
 use adtb_sys::runtime::Faults;

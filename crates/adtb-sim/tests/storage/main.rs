@@ -24,3 +24,4 @@ mod replay;
 mod take_back;
 mod truncated_open;
 mod unarmed;
+mod verify;

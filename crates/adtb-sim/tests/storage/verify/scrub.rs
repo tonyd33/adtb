@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use crate::runtime::{Clock, Threads};
 use adtb_store::storage::{Options, PageKind, Pager};
 use adtb_sys::os::{Backend, OsRuntime};
+use adtb_sys::runtime::{Clock, Threads};
 use adtb_testkit::profile;
 use adtb_testkit::scratch::Scratch;
 

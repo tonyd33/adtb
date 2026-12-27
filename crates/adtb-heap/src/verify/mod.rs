@@ -1,8 +1,6 @@
 //! Check a file's structures against each other and report each problem.
 
 mod mend;
-#[cfg(test)]
-mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
