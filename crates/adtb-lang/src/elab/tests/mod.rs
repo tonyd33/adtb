@@ -166,7 +166,7 @@ fn adhoc_in(
         );
     }
     let program = check_schema(&s).expect("the schema checks");
-    let _spend = crate::limit::Spend::of_tokens(parsed.tokens());
+    let _spend = limit::Spend::of_tokens(parsed.tokens());
     let items = parsed.ok().expect("parsed");
     match check_adhoc_recording(&program, &items, &tys, &known, None) {
         Ok(a) => {

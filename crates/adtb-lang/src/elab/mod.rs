@@ -10,6 +10,7 @@ use crate::capability::RootKind;
 use crate::kernel::{
     Build, CaseArm, Frees, IndexField, IndexFieldAt, Kind, PathStep, Terms, Tm, Var,
 };
+use crate::limit::{self, Pass};
 use crate::resolve::{Scope, Visible};
 use crate::schema::{
     self, Committed, CtorField, DefaultValue, FN_RELATION, FN_TYPE_ARGUMENT, FieldRef, FnTypes,
@@ -526,6 +527,8 @@ impl<'a> Checker<'a> {
 
     /// Bind `name` in the innermost scope. Returns its variable.
     fn bind(&mut self, name: &str, ty: Ty, rows: Option<RelId>, provenance: Provenance) -> Var {
+        // The checker meets a refusal at its next charge, which names this pass.
+        limit::charge(Pass::Check, ty.nodes()).ok();
         let var = self.terms.var(name, ty.clone());
         self.scope.bind(
             name,

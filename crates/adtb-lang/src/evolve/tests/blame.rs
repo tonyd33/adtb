@@ -9,7 +9,7 @@ add type T = { id: I64, n: I64, m: I64 }
 add relation ts : T key id index (n + 1) index (n * m + n)";
 
 /// Allowances to past the last at which an operator of [`TEXT`] is blamed.
-const ALLOWED: usize = 360;
+const ALLOWED: usize = 900;
 
 /// Returns why the operator adding `ts` is refused under each allowance, `None` where it is not.
 fn refused(start: &Source, m: &MigrationFile) -> Vec<Option<String>> {

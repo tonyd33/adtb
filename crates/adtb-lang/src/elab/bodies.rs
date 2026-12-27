@@ -269,7 +269,7 @@ impl<'s> Bodies<'s, '_> {
             out.extend(c.refs.take_in(file));
         }
         // A charge that ran out without failing its step fails the body here.
-        let spent = crate::limit::charge(crate::limit::Pass::Check, 0);
+        let spent = limit::charge(Pass::Check, 0);
         match r.and_then(|t| spent.map(|()| t).map_err(|s| s.at(Span::default()))) {
             Ok(t) => Some(t),
             Err(d) => {
@@ -439,7 +439,7 @@ impl<'s> Bodies<'s, '_> {
     fn charge_engine_indexes(&mut self) {
         static CHARGED: OnceLock<usize> = OnceLock::new();
         let charged = *CHARGED.get_or_init(|| {
-            crate::limit::charged_by(|| {
+            limit::charged_by(|| {
                 let named = self.record.as_ref().map(|record| record.len());
                 for (i, r) in self.schema.relations.iter().enumerate() {
                     if r.file.is_engine() {
@@ -453,7 +453,7 @@ impl<'s> Bodies<'s, '_> {
             })
         });
         // A body checked after this meets the refusal at its next charge.
-        crate::limit::charge(crate::limit::Pass::Check, charged).ok();
+        limit::charge(Pass::Check, charged).ok();
     }
 
     /// Check each element of each unique and index of `o`, and refuse a unique or index that is

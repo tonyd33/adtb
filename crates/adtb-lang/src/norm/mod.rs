@@ -1,6 +1,7 @@
 //! Normalise checked programs to the terms planners and the reference interpreter run.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -597,7 +598,7 @@ impl<'a> Normaliser<'a> {
         }
     }
 
-    fn free_vars(&mut self, arena: usize, t: Tm) -> FreeVars {
+    fn free_vars(&mut self, arena: usize, t: Tm) -> Result<FreeVars, Cause> {
         let mut stack = vec![t];
         while let Some(&s) = stack.last() {
             if self.fv[arena].contains_key(&s) {
@@ -612,58 +613,69 @@ impl<'a> Normaliser<'a> {
             if open.is_empty() {
                 stack.pop();
                 let fv = self.own_free_vars(arena, s);
+                charge(Pass::Normalise, fv.len()).map_err(|s| Cause::TooLarge(Some(s)))?;
                 self.fv[arena].insert(s, fv);
             } else {
                 stack.extend(open);
             }
         }
-        self.fv[arena][&t].clone()
+        Ok(self.fv[arena][&t].clone())
     }
 
     /// Returns the free variables of `t` with their numbers of occurrences, whose children's are known.
     fn own_free_vars(&self, arena: usize, t: Tm) -> FreeVars {
         let node = self.node(arena, t);
         let mut out: Vec<(Var, usize)> = Vec::new();
-        let add = |n: &Self, s: Tm, bound: &[Var], out: &mut Vec<(Var, usize)>| {
-            for &(v, k) in n.fv[arena][&s].iter() {
-                if bound.contains(&v) {
-                    continue;
-                }
-                match out.iter_mut().find(|(w, _)| *w == v) {
-                    Some((_, c)) => *c = c.saturating_add(k),
-                    None => out.push((v, k)),
+        out.extend(node.kind.as_var().map(|v| (v, 1)));
+        let mut at: HashMap<Var, usize> = HashMap::new();
+        for (c, bound) in node.kind.children().into_iter().zip(node.kind.bound()) {
+            let of = &self.fv[arena][&c];
+            if out.is_empty() {
+                out.extend(of.iter().filter(|(v, _)| !bound.contains(v)));
+                continue;
+            }
+            if at.len() < out.len() {
+                at.extend(out.iter().enumerate().map(|(i, (v, _))| (*v, i)));
+            }
+            for &(v, k) in of.iter().filter(|(v, _)| !bound.contains(v)) {
+                match at.entry(v) {
+                    Entry::Occupied(i) => out[*i.get()].1 = out[*i.get()].1.saturating_add(k),
+                    Entry::Vacant(i) => {
+                        i.insert(out.len());
+                        out.push((v, k));
+                    }
                 }
             }
-        };
-        out.extend(node.kind.as_var().map(|v| (v, 1)));
-        for (c, bound) in node.kind.children().into_iter().zip(node.kind.bound()) {
-            add(self, c, &bound, &mut out);
         }
         Rc::new(out)
     }
 
     /// Returns the memo key of `t` in `cx`, or `None` when a free variable of `t` is bound to a function.
     /// The key leaves out the site of `cx`: a body reused from the memo keeps its first site.
-    fn key(&mut self, t: Tm, cx: &Cx) -> Option<MemoKey> {
-        let fv = self.free_vars(cx.arena, t);
+    fn key(&mut self, t: Tm, cx: &Cx) -> Result<Option<MemoKey>, Cause> {
+        let fv = self.free_vars(cx.arena, t)?;
         let mut vals = Vec::with_capacity(fv.len());
         for (v, _) in fv.iter() {
             match cx.env.get(*v) {
                 Some(Val::Tm(x)) => vals.push(Some(*x)),
-                Some(_) => return None,
+                Some(_) => return Ok(None),
                 None => vals.push(None),
             }
         }
-        Some(MemoKey {
+        Ok(Some(MemoKey {
             arena: cx.arena,
             term: t,
             targs: cx.within.targs.to_vec(),
             vals,
-        })
+        }))
     }
 
     fn norm(&mut self, t: Tm, cx: &Cx) -> Result<Val, Cause> {
         self.budget.spend(&self.out)?;
+        if !cx.within.targs.is_empty() {
+            let copied = cx.within.targs.iter().map(Ty::nodes).sum();
+            charge(Pass::Normalise, copied).map_err(|s| Cause::TooLarge(Some(s)))?;
+        }
         self.budget.depth += 1;
         let v = self.norm_step(t, cx);
         self.budget.depth -= 1;
@@ -671,7 +683,7 @@ impl<'a> Normaliser<'a> {
     }
 
     fn norm_step(&mut self, t: Tm, cx: &Cx) -> Result<Val, Cause> {
-        let key = self.key(t, cx);
+        let key = self.key(t, cx)?;
         if let Some(k) = &key
             && let Some(o) = self.memo.get(k)
         {
@@ -819,7 +831,7 @@ impl<'a> Normaliser<'a> {
             };
             if links && is_if != in_if {
                 in_if = is_if;
-                let key = self.key(t, &cx);
+                let key = self.key(t, &cx)?;
                 if let Some(k) = &key
                     && let Some(o) = self.memo.get(k)
                 {
@@ -858,7 +870,7 @@ impl<'a> Normaliser<'a> {
                 }
                 Form::Let(v, a, b) => {
                     match self.norm(a, &cx)? {
-                        Val::Tm(bound) if self.substitutes(bound, v, b, &cx) => {
+                        Val::Tm(bound) if self.substitutes(bound, v, b, &cx)? => {
                             cx = cx.with(v, Val::Tm(bound));
                         }
                         Val::Tm(bound) => {
@@ -930,15 +942,15 @@ impl<'a> Normaliser<'a> {
 
     /// Returns whether binding `var` to `t` in `body` substitutes `t` at each use: `t` is copyable,
     /// and it does not branch or `body` uses `var` at most once.
-    fn substitutes(&mut self, t: Tm, var: Var, body: Tm, cx: &Cx) -> bool {
-        self.copyable(t) && (!self.out.kind(t).is_branch() || self.uses(cx.arena, body, var) <= 1)
+    fn substitutes(&mut self, t: Tm, var: Var, body: Tm, cx: &Cx) -> Result<bool, Cause> {
+        Ok(self.copyable(t)
+            && (!self.out.kind(t).is_branch() || self.uses(cx.arena, body, var)? <= 1))
     }
 
-    fn uses(&mut self, arena: usize, t: Tm, var: Var) -> usize {
-        self.free_vars(arena, t)
-            .iter()
-            .find_map(|&(v, k)| (v == var).then_some(k))
-            .unwrap_or(0)
+    fn uses(&mut self, arena: usize, t: Tm, var: Var) -> Result<usize, Cause> {
+        let fv = self.free_vars(arena, t)?;
+        let uses = fv.iter().find_map(|&(v, k)| (v == var).then_some(k));
+        Ok(uses.unwrap_or(0))
     }
 
     /// Returns `kind`, its children normalised, at the type `ty` it was checked at.
@@ -1256,7 +1268,7 @@ impl<'a> Normaliser<'a> {
     /// used at most once, keeping a `let` for any other.
     fn bind(&mut self, var: Var, bound: Val, body: Tm, cx: &Cx, ty: Ty) -> Result<Val, Cause> {
         match bound {
-            Val::Tm(b) if self.substitutes(b, var, body, cx) => {
+            Val::Tm(b) if self.substitutes(b, var, body, cx)? => {
                 let cx = cx.with(var, Val::Tm(b));
                 self.norm(body, &cx)
             }

@@ -422,23 +422,30 @@ const SPENT_NORMALISING: &str = "the text spends past this build's limits normal
 
 #[test]
 fn a_query_and_a_migration_past_their_spend_are_refused_naming_the_pass() {
+    // The type of a function of n parameters is checked at each: n squared over two nodes.
+    let many = if adtb_testkit::profile::every_case() {
+        2048
+    } else {
+        768
+    };
     let params = |n| {
         (0..n)
             .map(|i| format!("x{i}: I64"))
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let _base = adtb_simkit::limits::base_spend();
     let query = |n| format!("import shop\nquery big ({}) -> I64 = x0\n", params(n));
-    let wide = format!("define fn wide ({}) -> I64 = x0", params(2048));
+    let wide = format!("define fn wide ({}) -> I64 = x0", params(many));
     let mut sim = shop_sim(390);
     run(&mut sim, |rt| {
         let pins = &[SHOP, GRANTS];
         let db = shop_at(&rt, pins);
-        let past = register(&db, "web", &bundle("big-1.0", pins, &query(2048)));
+        let past = register(&db, "web", &bundle("big-1.0", pins, &query(many)));
         let past = past.map_err(|e| format!("{e:?}"));
         let detail = format!("query `big`: {SPENT_CHECKING}");
         let refused = format!("Rejected {{ reason: Invalid {{ detail: {detail:?} }} }}");
-        assert_eq!(Err(refused), past, "a query of 2048 parameters");
+        assert_eq!(Err(refused), past, "a query of many parameters");
         let at = register(&db, "web", &bundle("fits-1.0", pins, &query(2)));
         assert_eq!(
             Ok(()),
@@ -461,7 +468,7 @@ fn a_query_and_a_migration_past_their_spend_are_refused_naming_the_pass() {
         let refused = format!(
             "MigrationRefused {{ version: 3, reason: Rejected {{ reason: SchemaRefused {{ operator: {wide:?}, detail: {SPENT_CHECKING:?} }} }} }}"
         );
-        assert_eq!(Err(refused), got, "a function of 2048 parameters");
+        assert_eq!(Err(refused), got, "a function of many parameters");
     });
 }
 

@@ -58,6 +58,7 @@ type Witness<'f> = (
 
 #[test]
 fn every_wide_witness_is_compiled_or_refused_within_a_multiple_of_its_spend() {
+    let _base = adtb_simkit::limits::base_spend();
     let scratch = adtb_testkit::scratch::Scratch::new("spend-fixtures", "spend");
     let rt = OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
     let log = Log::new(["module app\nadd module app\n"]);

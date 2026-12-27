@@ -944,9 +944,9 @@ fn a_text_is_refused_at_every_allowance_its_check_runs_out_in() {
     let spent = |pass: &str| vec![format!("the text spends past this build's limits {pass}")];
     let mut refused = 0;
     for left in 0.. {
-        let _spend = crate::limit::Spend::of(left);
+        let _spend = limit::Spend::of(left);
         let got = check_adhoc(&program, &items, &BTreeMap::new());
-        let ran_out = crate::limit::charge(crate::limit::Pass::Check, 0).is_err();
+        let ran_out = limit::charge(Pass::Check, 0).is_err();
         match got {
             Err(ds) => {
                 let got: Vec<String> = ds.into_iter().map(|d| d.message).collect();

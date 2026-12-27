@@ -45,7 +45,7 @@ pub(super) fn within_run_bound(
     Ok(())
 }
 
-/// The written out size and the height of each term of an arena, up to the terms measured so far.
+/// The written out size, each term and each node of its type one, and the height of each term of an arena, up to the terms measured so far.
 #[derive(Debug, Default)]
 pub struct Written(Vec<(usize, u32)>);
 
@@ -59,7 +59,9 @@ impl Written {
             let size = kind
                 .children()
                 .iter()
-                .fold(1usize, |n, c| n.saturating_add(self.0[c.0 as usize].0));
+                .fold(1 + terms.ty(Tm(at as u32)).nodes(), |n, c| {
+                    n.saturating_add(self.0[c.0 as usize].0)
+                });
             let height = stack_height(kind, |c| self.0[c.0 as usize].1);
             self.0.push((size, height));
         }
@@ -115,11 +117,10 @@ pub(super) struct Budget {
 impl Budget {
     /// Charge a step and each term added to `out` since the last, refusing a root past any limit.
     pub(super) fn spend(&mut self, out: &Terms) -> Result<(), Cause> {
-        limit::charge(
-            Pass::Normalise,
-            1 + out.len().saturating_sub(self.shapes.len()),
-        )
-        .map_err(|s| Cause::TooLarge(Some(s)))?;
+        let added = self.shapes.len()..out.len();
+        let nodes = |at| 1 + out.ty(Tm(at as u32)).nodes();
+        limit::charge(Pass::Normalise, 1 + added.map(nodes).sum::<usize>())
+            .map_err(|s| Cause::TooLarge(Some(s)))?;
         for at in self.shapes.len()..out.len() {
             let at = Tm(at as u32);
             let inner = out

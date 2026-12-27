@@ -67,12 +67,15 @@ impl Drop for Held {
     }
 }
 
-/// The spend a text may take whatever its length: about four times the most spent by any text of
-/// the conformance suite and the engine scripts.
-pub static BASE_SPEND: Limit = Limit::new(1 << 20);
+/// The spend a text may take whatever its length: about seven times the most spent by any text of
+/// the conformance suite. A unit is one node of a type, a term or a scope a pass visits or makes,
+/// where a constructor of an anonymous sum is a node of its type. Over texts that double at each
+/// link a unit took at most 135 bytes held at once and 7,200 instructions, so that this spend
+/// takes at most 256 MiB.
+pub static BASE_SPEND: Limit = Limit::new(1400 << 10);
 
-/// The spend each token of a text adds to [`BASE_SPEND`]: about seven times the most spent per
-/// token by any of those texts of over a thousand tokens.
+/// The spend each token of a text adds to [`BASE_SPEND`]: a list of ten thousand records that
+/// each hold an anonymous sum spends 14 a token, and a list of as many constructors 50.
 pub static SPEND_PER_TOKEN: Limit = Limit::new(64);
 
 /// Returns the spend a text of `tokens` tokens is allowed.
@@ -208,9 +211,9 @@ pub fn tokens(text: &str) -> usize {
     crate::lex::lex(text).0.len()
 }
 
-/// Charge `n` to the text this thread compiles in `pass`. Fails when less is left, naming the
-/// first pass that found too little; every later charge under the same spend fails naming that
-/// pass, until [`afresh`] returns, which restores what was left before it.
+/// Charge `n` units to the text this thread compiles in `pass`, before the work they stand for.
+/// Fail when less is left, naming the first pass that found too little; every later charge under
+/// the same spend fails naming that pass, until [`afresh`] returns, which restores what was left before it.
 pub(crate) fn charge(pass: Pass, n: usize) -> Result<(), Spent> {
     match LEFT.get() {
         Some((Ok(left), whole)) if left >= n => {

@@ -5,6 +5,7 @@ use crate::ast::{
 };
 use crate::ids::{EngineRel, engine_rel, engine_type};
 use crate::kernel::alpha_equal;
+use crate::limit::{self, Pass};
 use crate::privilege::Statement;
 use crate::schema::{Committed, FN_QUERY_RESULT, Temp, TempRow};
 
@@ -277,7 +278,12 @@ impl Checker<'_> {
         self.sums.begin(self.terms.len(), self.terms.var_count());
         let checked = self.adhoc_item_open(item);
         self.close_sums();
-        checked
+        match (checked, limit::charge(Pass::Check, 0)) {
+            (Err(d), _) if d.kind == DiagKind::Spent => Err(d),
+            // What was checked past the allowance, or failed there, is not judged.
+            (_, Err(s)) => Err(s.at(Span::default())),
+            (checked, Ok(())) => checked,
+        }
     }
 
     fn adhoc_item_open(&mut self, item: &AdhocItem) -> R<Checked> {
@@ -1063,12 +1069,6 @@ fn checked_items(
     }
     if let Some(out) = record {
         out.extend(c.refs.take_checked());
-    }
-    // A charge that ran out without failing its item fails the text here.
-    if diags.is_empty()
-        && let Err(s) = crate::limit::charge(crate::limit::Pass::Check, 0)
-    {
-        diags.push(s.at(Span::default()));
     }
     if !diags.is_empty() {
         return Err(diags);

@@ -1369,6 +1369,8 @@ impl Checker<'_> {
             }
         };
         let set_ty = Ty::Set(Box::new(elem));
+        limit::charge(Pass::Check, outs.len().saturating_mul(set_ty.nodes()))
+            .map_err(|s| s.at(span))?;
         let provenance = outs
             .iter()
             .map(|o| o.provenance)

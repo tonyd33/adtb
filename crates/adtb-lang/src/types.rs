@@ -857,15 +857,18 @@ impl Ty {
         }
     }
 
-    /// Returns the number of nodes of the type's tree.
+    /// Returns how many nodes the type's tree has, each constructor of an anonymous sum one of
+    /// them.
     pub fn nodes(&self) -> usize {
-        let mut nodes = 0;
-        let mut stack = vec![self];
-        while let Some(t) = stack.pop() {
-            nodes += 1;
-            stack.extend(t.children());
+        let mut nodes = 1;
+        match self {
+            Ty::Sum { ctors, .. } => nodes += ctors.len(),
+            Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => return 1,
+            Ty::Data { args, .. } if args.is_empty() => return 1,
+            Ty::Set(t) => return 1 + t.nodes(),
+            _ => {}
         }
-        nodes
+        nodes + self.children().into_iter().map(Ty::nodes).sum::<usize>()
     }
 
     /// Returns the types the type holds directly, in the order it writes them.
