@@ -23,11 +23,11 @@
 "crates/adtb-client" = 8023
 "crates/adtb" = 342112
 "crates/adtb-codegen" = 4766
-"crates/adtb-exec" = 115473
+"crates/adtb-exec" = 115469
 "crates/adtb-file" = 6897
 "crates/adtb-heap" = 49512
 "crates/adtb-lang" = 369189
-"crates/adtb-server" = 12151
+"crates/adtb-server" = 12146
 "crates/adtb-wire" = 14539
 "crates/adtb-shell" = 10200
 "crates/adtb-store" = 122304
@@ -37,7 +37,7 @@
 
 [test]
 "crates/adtb-client" = 7
-"crates/adtb" = 161008
+"crates/adtb" = 160993
 "crates/adtb-codegen" = 1010
 "crates/adtb-codegen-tests" = 4584
 "crates/adtb-conformance" = 88616
