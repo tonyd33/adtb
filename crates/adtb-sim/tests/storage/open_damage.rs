@@ -11,7 +11,7 @@ use adtb::{CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOption
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
-use adtb_store::storage::ordered_for_test;
+use adtb_store::mvcc::Serializer;
 use adtb_store::storage::{
     Crc32c, Damage, HEADER_LEN, Lsn, Options, PageError, Pager, Pid, Quarantine, Record,
 };
@@ -231,7 +231,7 @@ fn a_marked_open_resolves_no_id() {
     let (files, _) = seeded(21, status_page);
     let mut sim = Sim::with_files(21, Config::default(), files);
     let marks = with_pager(&mut sim, |p| {
-        p.quarantine(Quarantine::Database, &ordered_for_test())
+        p.quarantine(Quarantine::Database, &Serializer::default().ordered())
             .unwrap();
         p.quarantine_page()
     });
@@ -649,7 +649,7 @@ fn marked_by_hand(seed: u64) -> (Files, Pid) {
         db.close().unwrap();
     });
     let marks = with_pager(&mut sim, |p| {
-        p.quarantine(Quarantine::Database, &ordered_for_test())
+        p.quarantine(Quarantine::Database, &Serializer::default().ordered())
             .unwrap();
         p.quarantine_page()
     });

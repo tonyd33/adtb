@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::runtime::{Entropy, FatalIo, IoError, OpKind, Runtime};
+use crate::storage::record::Edit;
 use crate::storage::{
-    Damage, Edit, Finding, HEADER_LEN, LATCHES_PER_THREAD, LogFinding, LogProblem, Lsn, OpenError,
+    Damage, Finding, HEADER_LEN, LATCHES_PER_THREAD, LogFinding, LogProblem, Lsn, OpenError,
     Options, PageError, PageKind, Pager, Pid, Unread,
 };
 use adtb_sim::{

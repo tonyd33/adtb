@@ -844,10 +844,10 @@ fn retain_beside_inserts(seed: u64, n: u32, inserters: u32) {
         let (p, d, i) = (pager.clone(), deleted.clone(), inserted);
         threads.push(rt.spawn("retain", move || {
             let before = i.load(Relaxed);
-            let n = tree
-                .retain(&p, |e| !dropped(id_of(e)), &mut || true)
-                .expect("retain")
-                .count();
+            let walk = tree.retain(&p, |e| !dropped(id_of(e)), &mut || true);
+            let Ok(Walk::Done(n)) = walk else {
+                panic!("nothing stops the pass: {walk:?}")
+            };
             *d.lock().unwrap() = (n, i.load(Relaxed) - before);
         }));
         for t in threads {

@@ -236,25 +236,13 @@ impl<R: Runtime> Pager<R> {
         }
     }
 
-    /// Apply `changes` to their pages and log them, every page or none.
-    ///
-    /// Returns the LSN of the last record logged. Fails, changing nothing, if a page is damaged.
-    ///
-    /// Panic if a page appears twice, if the pool cannot hold every page at once, or if an
-    /// edit writes the page's LSN or checksum or past its end.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn change(&self, changes: &[(Pid, Vec<Edit>)]) -> Result<Lsn, PageError> {
-        let pids: Vec<Pid> = changes.iter().map(|(p, _)| *p).collect();
-        let edits: Vec<Vec<Edit>> = changes.iter().map(|(_, e)| e.clone()).collect();
-        self.with_latched(&pids, |pager, guards| pager.apply(guards, edits, None))
-    }
-
     /// Modify `pids` together through `f`, which sees a copy of every page at once, and log what
     /// changed.
     ///
     /// Returns the LSN of the last record logged. Fails, calling nothing, if a page is damaged.
     ///
-    /// Panic if `f` changes a page's LSN or checksum, or as [`Pager::change`] does.
+    /// Panic if `f` changes a page's LSN or checksum, if a page appears twice, or if the pool cannot
+    /// hold every page at once.
     pub fn update<F>(&self, pids: &[Pid], f: F) -> Result<Lsn, PageError>
     where
         F: FnOnce(&mut [&mut [u8]]),

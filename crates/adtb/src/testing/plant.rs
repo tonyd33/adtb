@@ -2,7 +2,7 @@ use crate::catalog::{Catalog, Unbegun};
 use crate::key::{Entry, Tid, Value};
 use crate::runtime::Runtime;
 use crate::write::Recorded;
-use adtb_store::storage::{Damage, PageKind, Pid, Quarantine};
+use adtb_store::storage::{Damage, PageError, PageKind, Pid, Quarantine, Walk, set_owner};
 
 use super::{Failed, Object, Testing};
 
@@ -125,7 +125,7 @@ impl<R: Runtime> Testing<'_, R> {
             Plant::DropEntry { index, entry } => {
                 let index = self.index_object(index)?;
                 let kept = index.retain(pager, |e| *e != entry, &mut || true)?;
-                changed(kept.count() > 0)?;
+                changed(kept != Walk::Done(0))?;
             }
             Plant::MisorderLeaf { index, page } => self.tree(index)?.misorder_leaf(pager, page)?,
             Plant::EndLeftmostLeaf { index } => {
@@ -143,7 +143,7 @@ impl<R: Runtime> Testing<'_, R> {
                 })?;
             }
             Plant::FlipOwner(page) => {
-                pager.update(&[page], |p| adtb_store::storage::flip_owner(p[0]))?;
+                self.flip_owner(page)?;
             }
             Plant::Replace { page, from } => pager.replace_contents(page, from, None)?,
             Plant::NamingSequences => {
@@ -169,6 +169,13 @@ impl<R: Runtime> Testing<'_, R> {
             Plant::Unseed(name) => self.unseed(&name)?,
         }
         Ok(Planted::Done)
+    }
+
+    fn flip_owner(self, page: Pid) -> Result<(), PageError> {
+        let pager = self.db.tested_pager();
+        let owner = pager.read(page)?.owner();
+        pager.update(&[page], |p| set_owner(p[0], owner ^ 1))?;
+        Ok(())
     }
 
     fn add_raw_entry(self, index: Object, entry: &Entry) -> Result<(), Failed> {

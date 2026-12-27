@@ -203,7 +203,7 @@ impl crate::exec::Reads for VacuumOnFetch {
             &sum,
             &self.db.history(),
             usize::MAX,
-            &vacuum::Progress::new(),
+            &vacuum::Progress::default(),
             &mut || true,
         )
         .expect("vacuum");

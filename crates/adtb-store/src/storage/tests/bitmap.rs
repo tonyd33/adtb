@@ -133,7 +133,14 @@ fn assert_second_group_refused(files: Files, named: Pid, damage: Damage, what: &
         assert_eq!(lost, pager.free(named).unwrap_err(), "{what}: free");
         assert_eq!(
             Some(BTreeSet::from([Holder::Bitmap])),
-            pager.holders_of(Pid::from_raw(SMALL_SPAN), Phase::Opening, |_| {}),
+            pager
+                .holders_meeting(
+                    &BTreeSet::from([Pid::from_raw(SMALL_SPAN)]),
+                    Phase::Opening,
+                    |_| {}
+                )
+                .remove(&Pid::from_raw(SMALL_SPAN))
+                .flatten(),
             "{what}"
         );
         pager.close();

@@ -143,7 +143,7 @@ impl Db {
     }
 
     fn vacuum(&mut self, budget: usize) -> Report {
-        self.vacuum_paced(budget, &vacuum::Progress::new(), &mut || true)
+        self.vacuum_paced(budget, &vacuum::Progress::default(), &mut || true)
             .expect("vacuum")
     }
 
@@ -1274,7 +1274,7 @@ fn a_vacuum_its_pace_stops_calls_it_no_more_and_leaves_a_sound_database() {
     finished(&mut sim, move |rt| {
         let mut db = dead_rows(rt);
         let mut calls = 0;
-        let report = db.vacuum_paced(usize::MAX, &vacuum::Progress::new(), &mut || {
+        let report = db.vacuum_paced(usize::MAX, &vacuum::Progress::default(), &mut || {
             calls += 1;
             true
         });
@@ -1293,7 +1293,7 @@ fn a_vacuum_its_pace_stops_calls_it_no_more_and_leaves_a_sound_database() {
         finished(&mut sim, move |rt| {
             let mut db = dead_rows(rt);
             let mut calls = 0;
-            let got = db.vacuum_paced(usize::MAX, &vacuum::Progress::new(), &mut || {
+            let got = db.vacuum_paced(usize::MAX, &vacuum::Progress::default(), &mut || {
                 calls += 1;
                 calls != stop_at
             });
@@ -1315,7 +1315,7 @@ fn each_heap_shows_done_once_its_pages_are_pruned() {
     let mut sim = Sim::new(42, Config::default());
     finished(&mut sim, |rt| {
         let mut db = dead_rows(rt);
-        let progress = vacuum::Progress::new();
+        let progress = vacuum::Progress::default();
         let mut mixed = 0;
         let report = db.vacuum_paced(usize::MAX, &progress, &mut || {
             let rows = progress.rows();

@@ -37,7 +37,6 @@
 "crates/adtb-heap/src/heap/dir.rs" = 10
 "crates/adtb-heap/src/heap/fixed.rs" = 1
 "crates/adtb-heap/src/heap/handle/mod.rs" = 5
-"crates/adtb-heap/src/heap/handle/observe.rs" = 1
 "crates/adtb-heap/src/heap/handle/successor.rs" = 1
 "crates/adtb-heap/src/heap/large.rs" = 4
 "crates/adtb-heap/src/heap/page.rs" = 1
@@ -312,7 +311,7 @@
 "crates/adtb-heap/src/heap/dir.rs" = 2
 "crates/adtb-heap/src/heap/dir_planted.rs" = 8
 "crates/adtb-heap/src/heap/handle/mod.rs" = 2
-"crates/adtb-heap/src/heap/handle/observe.rs" = 11
+"crates/adtb-heap/src/heap/handle/observe.rs" = 8
 "crates/adtb-heap/src/heap/large.rs" = 3
 "crates/adtb-heap/src/heap/mod.rs" = 8
 "crates/adtb-heap/src/heap/page.rs" = 3
@@ -329,7 +328,6 @@
 "crates/adtb-heap/src/test_world/rows.rs" = 10
 "crates/adtb-heap/src/vacuum/mod.rs" = 1
 "crates/adtb-heap/src/vacuum/pace.rs" = 2
-"crates/adtb-heap/src/vacuum/run.rs" = 1
 "crates/adtb-heap/src/verify/mod.rs" = 5
 "crates/adtb-lang/src/evolve/logged.rs" = 1
 "crates/adtb-lang/src/evolve/memo.rs" = 4
@@ -358,8 +356,7 @@
 "crates/adtb-store/src/mvcc/wait.rs" = 6
 "crates/adtb-store/src/ranks.rs" = 2
 "crates/adtb-store/src/steps.rs" = 8
-"crates/adtb-store/src/storage/alloc.rs" = 1
-"crates/adtb-store/src/storage/checkpoint.rs" = 2
+"crates/adtb-store/src/storage/checkpoint.rs" = 1
 "crates/adtb-store/src/storage/crc.rs" = 4
 "crates/adtb-store/src/storage/create.rs" = 4
 "crates/adtb-store/src/storage/damage_log.rs" = 2
@@ -368,11 +365,11 @@
 "crates/adtb-store/src/storage/evidence_reads.rs" = 3
 "crates/adtb-store/src/storage/header.rs" = 2
 "crates/adtb-store/src/storage/log.rs" = 2
-"crates/adtb-store/src/storage/mod.rs" = 11
-"crates/adtb-store/src/storage/order.rs" = 2
-"crates/adtb-store/src/storage/page.rs" = 2
+"crates/adtb-store/src/storage/mod.rs" = 7
+"crates/adtb-store/src/storage/order.rs" = 1
+"crates/adtb-store/src/storage/page.rs" = 1
 "crates/adtb-store/src/storage/policy.rs" = 1
-"crates/adtb-store/src/storage/quarantine.rs" = 8
+"crates/adtb-store/src/storage/quarantine.rs" = 6
 "crates/adtb-store/src/storage/record.rs" = 5
 "crates/adtb-store/src/storage/recovery.rs" = 1
 "crates/adtb-store/src/storage/refusal.rs" = 2

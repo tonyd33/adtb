@@ -66,7 +66,7 @@ impl Db {
             &self.sum(),
             &history,
             budget,
-            &vacuum::Progress::new(),
+            &vacuum::Progress::default(),
             &mut || true,
         )
         .expect("vacuum")
@@ -77,7 +77,7 @@ impl Db {
             &Vacuuming::unheld(&self.pager, &self.txns),
             &self.sum(),
             usize::MAX,
-            &vacuum::Progress::new(),
+            &vacuum::Progress::default(),
             &mut || true,
         )
         .expect("vacuum")
@@ -92,7 +92,7 @@ impl Db {
             &Vacuuming::unheld(&self.pager, &self.txns),
             &past,
             usize::MAX,
-            &vacuum::Progress::new(),
+            &vacuum::Progress::default(),
             &mut || true,
         )
         .expect("expire")
@@ -532,11 +532,19 @@ fn a_crash_at_every_flush_while_a_removed_constructors_heap_drops_keeps_its_past
             db.write(&all);
             marks.push((db.mark(), State::new()));
             db.vacuum_keeping();
-            assert!(db.heap().is_empty(&db.pager).expect("pages"));
+            assert_eq!(
+                Vec::<Pid>::new(),
+                db.heap().pages(&db.pager).expect("pages")
+            );
             marks
         },
         |db| {
-            db.heap.take().unwrap().drop_empty(&db.pager).expect("drop");
+            let heap = db.heap.take().unwrap();
+            let mut gone = db.pager.reserve();
+            for pid in heap.owned_pages(&db.pager).expect("pages") {
+                gone.free(pid);
+            }
+            db.pager.update_with(gone, &[], |_| {}).expect("drop");
         },
     );
     let recording = sim.recording();

@@ -1,15 +1,15 @@
 //! The damage mapper racing a thread that frees, restarts, allocates or retires the page it maps.
 
 use super::super::damage_log::MapPoint;
-use super::super::quarantine::each_page;
 
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::mvcc::Serializer;
 use crate::runtime::{Entropy, Threads};
-use crate::storage::order::{Ordered, Orders, ordered_for_test};
+use crate::storage::order::{Ordered, Orders};
 use crate::storage::page;
 use crate::storage::{Damage, Lsn, Options, PageKind, Pager, Pid, Quarantine};
 use crate::storage::{Holder, Phase};
@@ -81,7 +81,7 @@ impl Orders for Yielding<'_> {
         for _ in 0..self.0.next_u64() % LATE {
             self.0.yield_now();
         }
-        f(ordered_for_test())
+        f(Serializer::default().ordered())
     }
 }
 
@@ -210,10 +210,12 @@ fn race(seed: u64, files: &Files, pages: Pages, racer: Racer) -> Raced {
         pager.map_at(
             &MapPoint::pass(),
             |pids| {
-                each_page(pids, |_| {
-                    after_walk.start.store(true, Ordering::Release);
-                    Some(holder(object))
-                })
+                pids.iter()
+                    .map(|&p| {
+                        after_walk.start.store(true, Ordering::Release);
+                        (p, Some(holder(object)))
+                    })
+                    .collect()
             },
             &Yielding(&rt),
         );
@@ -278,12 +280,18 @@ fn a_page_allocated_or_retired_during_the_walk_is_held_as_the_walk_began_or_ende
     let mut sim = Sim::with_files(1, Config::default(), files);
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options()).unwrap();
-        let held = pager.holders_of(freed, Phase::Running, |_| {
-            let allocated = pager.allocate(1, PageKind::HeapSlotted, 7).unwrap();
-            assert_eq!(freed, allocated, "the walk allocates the free page");
-        });
+        let held = pager
+            .holders_meeting(&BTreeSet::from([freed]), Phase::Running, |_| {
+                let allocated = pager.allocate(1, PageKind::HeapSlotted, 7).unwrap();
+                assert_eq!(freed, allocated, "the walk allocates the free page");
+            })
+            .remove(&freed)
+            .flatten();
         assert_eq!(Some(BTreeSet::from([Holder::Free])), held, "allocated");
-        let held = pager.holders_of(p, Phase::Running, |_| pager.retire([p]));
+        let held = pager
+            .holders_meeting(&BTreeSet::from([p]), Phase::Running, |_| pager.retire([p]))
+            .remove(&p)
+            .flatten();
         assert_eq!(Some(BTreeSet::from([Holder::Retired])), held, "retired");
     });
 }

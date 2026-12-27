@@ -6,7 +6,7 @@ use crate::mvcc::{Begun, Status, Transactions, Xid};
 use crate::test_world::recovery::verify_after_crash;
 use crate::verify::Inventory;
 use adtb_sim::{Config, Fate, Finding, Ledger, Recovered, Sim, SimRuntime};
-use adtb_store::storage::{Edit, HEADER_LEN, PageKind, Pager, Pid};
+use adtb_store::storage::{HEADER_LEN, PageKind, Pager, Pid};
 use adtb_store::test_world::options;
 use adtb_sys::runtime::Faults;
 use adtb_testkit::crash::{Reopened, Rounds, crash_loop};
@@ -108,13 +108,9 @@ fn workload(rt: SimRuntime, root: Pid, pages: &[Pid], ledger: &Ledger, world: &M
                 let pid = pages[below(&rt, pages.len())];
                 let at = HEADER_LEN + below(&rt, 400) * 8;
                 pager
-                    .change(&[(
-                        pid,
-                        vec![Edit {
-                            offset: at as u32,
-                            bytes: x.get().to_le_bytes().to_vec(),
-                        }],
-                    )])
+                    .update(&[pid], |p| {
+                        p[0][at..at + 8].copy_from_slice(&x.get().to_le_bytes());
+                    })
                     .expect("write");
             }
             6 | 7 if !txns.running().is_empty() => {

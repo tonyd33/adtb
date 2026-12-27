@@ -133,31 +133,4 @@ impl Heap {
         let put = self.put_moved(pager, Successor::of(at, xid, row), to, None)?;
         Ok(put.kept(&Tested)?.0)
     }
-
-    /// Returns the number of positions of the heap's directory that name no page.
-    pub fn holes<R: Runtime>(&self, pager: &Pager<R>) -> Result<usize, PageError> {
-        let check = self.space.check(pager)?;
-        Ok(check.leaves.iter().filter(|l| l.is_none()).count())
-    }
-
-    /// Returns whether the heap has no page left: every version it held was freed.
-    pub fn is_empty<R: Runtime>(&self, pager: &Pager<R>) -> Result<bool, PageError> {
-        Ok(self.space.pages(pager)?.is_empty())
-    }
-
-    /// Free every page the heap owns in one pager update, and with it the heap.
-    ///
-    /// Preconditions: the heap has no page left, and nothing refers to it once the update is
-    /// applied.
-    ///
-    /// Panic if the heap has a page left.
-    pub fn drop_empty<R: Runtime>(self, pager: &Pager<R>) -> Result<(), PageError> {
-        assert!(self.is_empty(pager)?, "heap {} has pages left", self.id);
-        let mut gone = pager.reserve();
-        for pid in self.owned_pages(pager)? {
-            gone.free(pid);
-        }
-        pager.update_with(gone, &[], |_| {})?;
-        Ok(())
-    }
 }

@@ -110,11 +110,6 @@ pub struct Progress {
 }
 
 impl Progress {
-    #[cfg(any(test, feature = "testing"))]
-    pub fn new() -> Progress {
-        Progress::default()
-    }
-
     /// Returns the progress of every heap of a running vacuum, by heap id.
     pub fn rows(&self) -> Vec<Step> {
         self.lock().values().copied().collect()

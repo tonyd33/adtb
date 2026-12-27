@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::mvcc::Serializer;
 use crate::runtime::{Done, IoError, Op, OpKind, Runtime, Threads};
 use crate::steps::{Checkpoint, Step};
 use crate::storage::Bitmapped;
-use crate::storage::order::ordered_for_test;
 use crate::storage::{
     self, Damage, Finding, HEADER_LEN, Lsn, Options, PageError, PageKind, Pager, Pid, Quarantine,
     Unarmed, Uncheckable,
@@ -366,7 +366,7 @@ fn a_database_quarantined_whole_recycles_nothing_within_the_session() {
         storage::recycle_at_open(pager, None);
         let before = listed(rt, false);
         pager
-            .quarantine(Quarantine::Database, &ordered_for_test())
+            .quarantine(Quarantine::Database, &Serializer::default().ordered())
             .unwrap();
         let first = pager.checkpoint_lsn();
         paced(pager, rt, &pages, 6 * EVERY);

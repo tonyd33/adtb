@@ -74,12 +74,6 @@ impl<R: Runtime> Pager<R> {
             .0
     }
 
-    /// Take a checkpoint as [`Pager::log_checkpoint`] does. Returns its LSN.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn log_checkpoint_tested(&self) -> super::Lsn {
-        self.log_checkpoint().at
-    }
-
     /// Take a checkpoint as [`Pager::checkpoint`] does, holding the log from its redo LSN while
     /// the returned pin lives.
     pub(super) fn pinned_checkpoint(&self) -> (LogPin<'_, R>, LoggedCheckpoint) {

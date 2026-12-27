@@ -124,12 +124,6 @@ pub fn set_owner(page: &mut [u8], owner: u32) {
     page[OWNER..OWNER + 4].copy_from_slice(&owner.to_le_bytes());
 }
 
-/// Flip a bit of the page's owner, which a second flip undoes.
-#[cfg(any(test, feature = "testing"))]
-pub fn flip_owner(page: &mut [u8]) {
-    page[OWNER] ^= 1;
-}
-
 pub fn flags(page: &[u8]) -> u16 {
     u16_at(page, FLAGS)
 }

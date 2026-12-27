@@ -214,15 +214,6 @@ fn settled(mut walk: impl FnMut() -> Result<Vec<Pid>, Stopped>) -> Result<Vec<Pi
 /// found no holder.
 pub type HeldBy = BTreeMap<Pid, Option<BTreeSet<Holder>>>;
 
-/// Returns what `holders` returns of each page of `pids`.
-#[cfg(any(test, feature = "testing"))]
-pub fn each_page(
-    pids: &BTreeSet<Pid>,
-    mut holders: impl FnMut(Pid) -> Option<BTreeSet<Holder>>,
-) -> HeldBy {
-    pids.iter().map(|&pid| (pid, holders(pid))).collect()
-}
-
 /// What the walks of every object find of the damaged pages of one mapping.
 #[derive(Debug)]
 pub struct Holders {
@@ -1003,20 +994,6 @@ impl<R: Runtime> Pager<R> {
         drop(guard);
         self.wait_durable(lsn);
         Ok(())
-    }
-
-    /// Returns what holds the damaged page `pid` during `phase`, `None` when the mapping is
-    /// incomplete and found no holder, as [`Pager::holders_meeting`] does.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn holders_of(
-        &self,
-        pid: Pid,
-        phase: Phase,
-        walk: impl FnOnce(&mut Holders),
-    ) -> Option<BTreeSet<Holder>> {
-        self.holders_meeting(&BTreeSet::from([pid]), phase, walk)
-            .remove(&pid)
-            .flatten()
     }
 
     /// Returns what holds each damaged page of `pids` during `phase`. `walk` reports the pages of

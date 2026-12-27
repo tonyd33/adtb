@@ -569,7 +569,7 @@ fn inspect(db: &Db, world: &World) -> Reopen {
             ));
         }
         problems.extend(db.check_visibility_map());
-        db.vacuum(usize::MAX, &Progress::new());
+        db.vacuum(usize::MAX, &Progress::default());
     }
     Reopen::new(committed.iter().map(|x| x.get()).collect(), problems)
 }
@@ -590,7 +590,7 @@ fn vacuum_runs_beside_writers_and_readers_holding_snapshots() {
             let (db, _) = Db::create(&rt);
             let ids = db.ids;
             let db = Arc::new(db);
-            let progress = Arc::new(Progress::new());
+            let progress = Arc::new(Progress::default());
             let stop = Arc::new(AtomicBool::new(false));
             let seen = Arc::new(AtomicUsize::new(0));
             let watch = {
@@ -652,7 +652,7 @@ fn crash_rounds(seed: u64, faults: Faults, rounds: usize) -> (usize, usize) {
                 let Some(db) = Storage::reopen(&rt, &roots).ok().map(Db::of) else {
                     return;
                 };
-                process(rt, Arc::new(db), w, 60, Arc::new(Progress::new()));
+                process(rt, Arc::new(db), w, 60, Arc::new(Progress::default()));
             }));
             let mut w = world.lock().unwrap();
             if crashed {

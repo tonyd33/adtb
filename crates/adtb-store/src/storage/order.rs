@@ -28,11 +28,6 @@ impl Orders for Ordered<'_> {
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
-pub fn ordered_for_test() -> Ordered<'static> {
-    Ordered(PhantomData)
-}
-
 impl Serializer {
     /// Returns the witness that the caller holds the serialization lock.
     pub fn ordered(&mut self) -> Ordered<'_> {

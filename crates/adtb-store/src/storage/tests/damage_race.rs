@@ -3,8 +3,8 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::mvcc::Serializer;
 use crate::runtime::{Entropy, ThreadId, Threads};
-use crate::storage::ordered_for_test;
 use crate::storage::{
     Damage, Finding, HEADER_LEN, Lsn, Options, PageError, PageKind, Pager, Pid, Quarantine, Shape,
 };
@@ -325,7 +325,7 @@ fn marked_whole(files: &Files) -> Files {
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options()).unwrap();
         pager
-            .quarantine(Quarantine::Database, &ordered_for_test())
+            .quarantine(Quarantine::Database, &Serializer::default().ordered())
             .unwrap();
         pager.close();
     });

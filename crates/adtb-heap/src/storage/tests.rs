@@ -7,12 +7,13 @@ use std::sync::Arc;
 use crate::test_world::finished;
 use crate::verify::{self, Inventory, Problem};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::mvcc::Serializer;
 use adtb_store::storage::{
     self, Damage, Finding, HEADER_LEN, Lsn, MarkFailure, Options, PageError, PageKind, Pager, Pid,
     Quarantine,
 };
 use adtb_store::storage::{Holder, Phase};
-use adtb_store::storage::{Judged, MapPoint, each_page, ordered_for_test};
+use adtb_store::storage::{Judged, MapPoint};
 use adtb_store::test_world::{self as harness, backup_with};
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::profile::every_case;
@@ -259,11 +260,16 @@ fn mapped() -> (Sim, Vec<Pid>, Pid, Pid) {
 fn mapped_once(
     pager: &Pager<SimRuntime>,
 ) -> (BTreeMap<Quarantine, MarkFailure>, BTreeSet<Quarantine>) {
-    let holders = |pid| pager.holders_of(pid, Phase::Running, |_| {});
+    let holders = |pid| {
+        pager
+            .holders_meeting(&BTreeSet::from([pid]), Phase::Running, |_| {})
+            .remove(&pid)
+            .flatten()
+    };
     let failed = pager.map_at(
         &MapPoint::pass(),
-        |pids| each_page(pids, holders),
-        &ordered_for_test(),
+        |pids| pids.iter().map(|&p| (p, holders(p))).collect(),
+        &Serializer::default().ordered(),
     );
     (failed, pager.quarantined())
 }
@@ -290,7 +296,10 @@ fn a_damaged_map_page_met_in_session_is_recorded_unmarked_and_maps_to_the_databa
         assert_eq!(BTreeSet::new(), pager.quarantined(), "the walk");
         assert_eq!(Some(&damage), Probe::of(pager).records().pages().get(&leaf));
         for phase in [Phase::Opening, Phase::Running] {
-            let held = pager.holders_of(leaf, phase, |_| {});
+            let held = pager
+                .holders_meeting(&BTreeSet::from([leaf]), phase, |_| {})
+                .remove(&leaf)
+                .flatten();
             assert_eq!(Some(BTreeSet::from([Holder::LsnMap])), held, "{phase:?}");
         }
         let database = BTreeSet::from([Quarantine::Database]);
@@ -306,7 +315,10 @@ fn a_map_page_below_a_root_damaged_after_open_and_each_page_made_in_session_are_
         pager.damage_tested(root, Damage::Checksum);
         let recorded = Probe::of(pager).records().pages().clone();
         for phase in [Phase::Opening, Phase::Running] {
-            let held = pager.holders_of(leaf, phase, |_| {});
+            let held = pager
+                .holders_meeting(&BTreeSet::from([leaf]), phase, |_| {})
+                .remove(&leaf)
+                .flatten();
             assert_eq!(Some(BTreeSet::from([Holder::LsnMap])), held, "{phase:?}");
         }
         assert_eq!(&recorded, Probe::of(pager).records().pages());
@@ -319,7 +331,10 @@ fn a_map_page_below_a_root_damaged_after_open_and_each_page_made_in_session_are_
         let map = pager.map_pages().unwrap();
         assert_eq!(3, map.len(), "a root of height 2 and two leaves: {map:?}");
         for pid in map {
-            let held = pager.holders_of(pid, Phase::Running, |_| {});
+            let held = pager
+                .holders_meeting(&BTreeSet::from([pid]), Phase::Running, |_| {})
+                .remove(&pid)
+                .flatten();
             assert_eq!(Some(BTreeSet::from([Holder::LsnMap])), held, "{pid:?}");
         }
     });
@@ -522,7 +537,7 @@ fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list
     let before = sim.files();
     let marks_page = session(&mut sim, |pager, _| {
         pager
-            .quarantine(Quarantine::Index(3), &ordered_for_test())
+            .quarantine(Quarantine::Index(3), &Serializer::default().ordered())
             .unwrap();
         fill(pager, &pages[1..], 3 * SEGMENT);
         pager.quarantine_page()
@@ -536,8 +551,12 @@ fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list
         pager.damage_tested(pages[0], Damage::Checksum);
         let failed = pager.map_at(
             &MapPoint::pass(),
-            |pids| each_page(pids, |_| Some(BTreeSet::from([heap]))),
-            &ordered_for_test(),
+            |pids| {
+                pids.iter()
+                    .map(|&p| (p, Some(BTreeSet::from([heap]))))
+                    .collect()
+            },
+            &Serializer::default().ordered(),
         );
         let mapped = (pager.mapped_to(pages[0]), pager.marked_to(pages[0]));
         (loaded, failed, mapped, pager.quarantined())
@@ -600,7 +619,7 @@ fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list
     let [to, from] = [pages[0], pages[1]];
     session(&mut sim, |pager, _| {
         pager
-            .quarantine(Quarantine::Index(3), &ordered_for_test())
+            .quarantine(Quarantine::Index(3), &Serializer::default().ordered())
             .unwrap();
         put(pager, from, 9);
         fill(pager, &pages[2..], 3 * SEGMENT);
@@ -685,13 +704,14 @@ fn refused_then_freed(pid: Pid, pages: &[Pid], sim: &mut Sim) -> ([Lsn; 4], adtb
         pager.release_session_log();
         let [first, lost] = changed_after_its_write(pager, pid, pages);
         pager
-            .quarantine(Quarantine::Database, &ordered_for_test())
+            .quarantine(Quarantine::Database, &Serializer::default().ordered())
             .unwrap();
         pager.damage_tested(pid, Damage::Checksum);
         pager.flush_pages(usize::MAX);
         let dirty = Probe::of(pager).dirty();
         assert_eq!(Some(&first), dirty.get(&pid), "{dirty:?}");
-        let ck = pager.log_checkpoint_tested();
+        let ck = pager.appended();
+        pager.checkpoint();
         pager.release(Quarantine::Database).unwrap();
         let freed = pager.free(pid).unwrap();
         pager.flush_log();
@@ -722,7 +742,7 @@ fn a_change_refused_unwritten_is_replayed_by_the_next_open() {
             let change = |pager: &Pager<SimRuntime>| {
                 if whole {
                     pager
-                        .quarantine(Quarantine::Database, &ordered_for_test())
+                        .quarantine(Quarantine::Database, &Serializer::default().ordered())
                         .unwrap();
                 }
                 changed_after_its_write(pager, pid, &pages[1..]);

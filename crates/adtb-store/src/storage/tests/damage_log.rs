@@ -2,13 +2,12 @@
 //! again, folded by checkpoints into the damage list.
 
 use super::super::damage_log::MapPoint;
-use super::super::quarantine::each_page;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::mvcc::Serializer;
 use crate::mvcc::Transactions;
 use crate::runtime::{IoError, OpKind, Runtime};
 use crate::storage::Holder;
-use crate::storage::order::ordered_for_test;
 use crate::storage::{
     self, Damage, FIRST_EDITABLE, Finding, HEADER_LEN, LogFinding, LogProblem, Lsn, MarkFailure,
     Options, PageKind, Pager, Pid, Quarantine, Shape, Undecoded,
@@ -415,7 +414,7 @@ fn a_record_forced_before_a_whole_file_mark_is_kept_by_every_later_open_and_afte
         let refused = rotted_after_its_write(pager, rt, io, p);
         assert_eq!(Some(Damage::Checksum), refused, "the read refuses the page");
         pager
-            .quarantine(Quarantine::Database, &ordered_for_test())
+            .quarantine(Quarantine::Database, &Serializer::default().ordered())
             .unwrap();
     };
     let mut crash = Sim::with_files(SEED, Config::default(), files.clone());
@@ -758,23 +757,25 @@ fn a_record_superseded_during_its_walk_marks_nothing_and_what_replaced_it_maps_o
             let failed = pager.map_at(
                 &MapPoint::pass(),
                 |pids| {
-                    each_page(pids, |walked| {
-                        walks += 1;
-                        match supersede {
-                            Supersede::Settle => {
-                                drop(Transactions::open(rt.clone(), &pager, root).unwrap());
+                    pids.iter()
+                        .map(|&walked| {
+                            walks += 1;
+                            match supersede {
+                                Supersede::Settle => {
+                                    drop(Transactions::open(rt.clone(), &pager, root).unwrap());
+                                }
+                                Supersede::Damage => drop(pager.damage(walked, stale)),
+                                Supersede::Free => drop(pager.free(walked).unwrap()),
                             }
-                            Supersede::Damage => drop(pager.damage(walked, stale)),
-                            Supersede::Free => drop(pager.free(walked).unwrap()),
-                        }
-                        let holder = match supersede {
-                            Supersede::Settle => Holder::CommitLog,
-                            Supersede::Damage | Supersede::Free => heap(1),
-                        };
-                        Some(BTreeSet::from([holder]))
-                    })
+                            let holder = match supersede {
+                                Supersede::Settle => Holder::CommitLog,
+                                Supersede::Damage | Supersede::Free => heap(1),
+                            };
+                            (walked, Some(BTreeSet::from([holder])))
+                        })
+                        .collect()
                 },
-                &ordered_for_test(),
+                &Serializer::default().ordered(),
             );
             let superseded = (
                 failed,
@@ -785,8 +786,12 @@ fn a_record_superseded_during_its_walk_marks_nothing_and_what_replaced_it_maps_o
             );
             let failed = pager.map_at(
                 &MapPoint::pass(),
-                |pids| each_page(pids, |_| Some(BTreeSet::from([heap(2)]))),
-                &ordered_for_test(),
+                |pids| {
+                    pids.iter()
+                        .map(|&p| (p, Some(BTreeSet::from([heap(2)]))))
+                        .collect()
+                },
+                &Serializer::default().ordered(),
             );
             let replaced = (failed, pager.quarantined(), pager.mapped_to(pid));
             got.push((supersede, superseded, replaced));
@@ -871,8 +876,8 @@ fn one_damaged_page_past_the_lists_capacity_records_the_whole_file() {
             assert_eq!(full, unlisted, "{n} pages");
             pager.map_at(
                 &MapPoint::pass(),
-                |pids| each_page(pids, |_| Some(BTreeSet::new())),
-                &ordered_for_test(),
+                |pids| pids.iter().map(|&p| (p, Some(BTreeSet::new()))).collect(),
+                &Serializer::default().ordered(),
             );
             let database = BTreeSet::from([Quarantine::Database]);
             let marks = if full { database } else { BTreeSet::new() };
@@ -888,12 +893,14 @@ fn mapped_whole(pager: &Pager<SimRuntime>) -> (BTreeSet<Quarantine>, usize) {
     let failed = pager.map_at(
         &MapPoint::pass(),
         |pids| {
-            each_page(pids, |_| {
-                walked += 1;
-                Some(BTreeSet::from([Holder::CommitLog]))
-            })
+            pids.iter()
+                .map(|&p| {
+                    walked += 1;
+                    (p, Some(BTreeSet::from([Holder::CommitLog])))
+                })
+                .collect()
         },
-        &ordered_for_test(),
+        &Serializer::default().ordered(),
     );
     assert_eq!(BTreeMap::new(), failed);
     (pager.quarantined(), walked)
@@ -929,7 +936,7 @@ fn a_file_marked_whole_writes_no_record_and_keeps_its_records_in_memory() {
         let (pager, _) = Pager::open(rt, &options(false)).unwrap();
         list = pager.damage_list_page();
         pager
-            .quarantine(Quarantine::Database, &ordered_for_test())
+            .quarantine(Quarantine::Database, &Serializer::default().ordered())
             .unwrap();
         let end = pager.appended();
         pager.damage(p, Damage::Checksum);
@@ -1056,7 +1063,9 @@ fn a_release_of_a_set_mark_takes_the_marks_page_and_fails_once_it_was_loaded_unc
     let mut sim = Sim::with_files(SEED, Config::default(), files);
     harness::finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options(false)).unwrap();
-        pager.quarantine(marked, &ordered_for_test()).unwrap();
+        pager
+            .quarantine(marked, &Serializer::default().ordered())
+            .unwrap();
         let page = pager.quarantine_page();
         let release = pager.releasing(&both).unwrap().unwrap();
         assert_eq!(page, release.page());

@@ -79,26 +79,20 @@ pub use header::FILE_FORMAT;
 #[cfg(any(test, feature = "testing"))]
 pub use header::set_formats;
 pub use ids::{Lsn, Pid};
-#[cfg(any(test, feature = "testing"))]
-pub use order::ordered_for_test;
 pub use order::{Opening, Ordered, Orders};
+#[cfg(any(test, feature = "testing"))]
+pub use page::seal;
 pub use page::{
     FIRST_EDITABLE, HEADER_LEN, PageKind, flags, format, header_edit, kind, kind_fault, lsn, owner,
     set_owner,
 };
-#[cfg(any(test, feature = "testing"))]
-pub use page::{flip_owner, seal};
 pub use pager::{
     LATCHES_PER_THREAD, Options, PageError, PageExclusive, PageOptimistic, PageShared, Pager,
 };
 pub use pitr::Point;
 pub use policy::{Fault, Holder, Mark, Pageless, Phase, mark, marks};
 pub use quarantine::StaleCopy;
-#[cfg(any(test, feature = "testing"))]
-pub use quarantine::each_page;
 pub use quarantine::{HeldBy, MarkFailure, Quarantine, Release, Stopped};
-#[cfg(any(test, feature = "testing"))]
-pub use record::Edit;
 pub use record::{Malformed, Reader};
 pub use stamp::{Body, LoggedCommit, LoggedStamp, POSITION_LEN, Stamp};
 #[cfg(any(test, feature = "testing"))]
@@ -113,15 +107,6 @@ pub enum Walk {
     Done(usize),
     /// Its pacer said to stop before the walk was done.
     Stopped(usize),
-}
-
-impl Walk {
-    #[cfg(any(test, feature = "testing"))]
-    pub fn count(self) -> usize {
-        match self {
-            Walk::Done(n) | Walk::Stopped(n) => n,
-        }
-    }
 }
 
 /// The place of a record in the primary's log: the epoch, which rises at each promotion and

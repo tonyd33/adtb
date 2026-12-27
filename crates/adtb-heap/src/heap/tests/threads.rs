@@ -443,14 +443,16 @@ fn large_values_written_beside_a_sweep_freeing_store_pages_stay_whole() {
                         db.heap
                             .prune(&db.pager, Pid::of(tid), dead_once_deleted, &[], false)
                             .unwrap();
-                        let n = large
+                        let swept = large
                             .sweep(
                                 &crate::vacuum::Vacuuming::unheld(&db.pager, &txns),
                                 |x| Ok(!x.get().is_multiple_of(2)),
                                 &mut || true,
                             )
-                            .unwrap()
-                            .count();
+                            .unwrap();
+                        let crate::storage::Walk::Done(n) = swept else {
+                            panic!("nothing stops the sweep: {swept:?}")
+                        };
                         freed.fetch_add(n, Ordering::Relaxed);
                         xid += 2;
                     }

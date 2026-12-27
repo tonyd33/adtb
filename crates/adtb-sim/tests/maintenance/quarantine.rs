@@ -2,7 +2,7 @@
 //! a restart and a release leave of them.
 
 use adtb::testing::{Object, Plant};
-use adtb_store::storage::{MapPoint, each_page};
+use adtb_store::storage::MapPoint;
 use adtb_testkit::process;
 use adtb_testkit::process::finished;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +15,7 @@ use adtb::runtime::{Clock, Runtime, Threads};
 use adtb::{Database, Error, FatalReason};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_store::btree::{self, BTree};
-use adtb_store::storage::ordered_for_test;
+use adtb_store::mvcc::Serializer;
 use adtb_store::storage::{
     Damage, Fault, HEADER_LEN, Holder, Mark, MarkFailure, Options, PageError, Pager, Phase, Pid,
     Quarantine, Stopped, Walk,
@@ -62,11 +62,11 @@ fn marks_survive_a_restart_until_released() {
     let mut sim = Sim::new(2, Config::default());
     create(&mut sim);
     with_pager(&mut sim, |p| {
-        p.quarantine(Quarantine::Heap(7), &ordered_for_test())
+        p.quarantine(Quarantine::Heap(7), &Serializer::default().ordered())
             .unwrap();
-        p.quarantine(Quarantine::Index(3), &ordered_for_test())
+        p.quarantine(Quarantine::Index(3), &Serializer::default().ordered())
             .unwrap();
-        p.quarantine(Quarantine::Heap(7), &ordered_for_test())
+        p.quarantine(Quarantine::Heap(7), &Serializer::default().ordered())
             .unwrap();
         assert!(p.is_quarantined(Quarantine::Heap(7)));
         assert!(
@@ -120,8 +120,12 @@ fn a_mark_failing_on_a_damaged_marks_page_leaves_its_record_unmapped() {
         p.damage_tested(pid, Damage::Checksum);
         let failed = p.map_at(
             &MapPoint::pass(),
-            |pids| each_page(pids, |_| Some(BTreeSet::from([heap]))),
-            &ordered_for_test(),
+            |pids| {
+                pids.iter()
+                    .map(|&p| (p, Some(BTreeSet::from([heap]))))
+                    .collect()
+            },
+            &Serializer::default().ordered(),
         );
         let refused = MarkFailure::Page(PageError {
             pid: page,
@@ -141,7 +145,7 @@ fn a_damaged_mark_page_quarantines_the_database() {
     let mut sim = Sim::new(4, Config::default());
     create(&mut sim);
     let page = with_pager(&mut sim, |p| {
-        p.quarantine(Quarantine::Index(5), &ordered_for_test())
+        p.quarantine(Quarantine::Index(5), &Serializer::default().ordered())
             .unwrap();
         p.quarantine_page()
     });
@@ -156,7 +160,7 @@ fn a_damaged_mark_page_quarantines_the_database() {
                 pid: page,
                 damage: Damage::Checksum,
             })),
-            p.quarantine(Quarantine::Heap(1), &ordered_for_test())
+            p.quarantine(Quarantine::Heap(1), &Serializer::default().ordered())
         );
     });
 }
@@ -169,9 +173,13 @@ fn a_page_vacuum_frees_during_the_walk_marks_nothing() {
         let pid = p
             .allocate(1, adtb_store::storage::PageKind::Quarantine, 0)
             .unwrap();
-        let held = marked(p.holders_of(pid, Phase::Running, |_| {
-            p.free(pid).unwrap();
-        }));
+        let held = marked(
+            p.holders_meeting(&BTreeSet::from([pid]), Phase::Running, |_| {
+                p.free(pid).unwrap();
+            })
+            .remove(&pid)
+            .flatten(),
+        );
         assert_eq!(Some(BTreeSet::new()), held);
     });
 }
@@ -292,10 +300,14 @@ fn mapping_a_page_of_one_tree_never_marks_a_tree_changing_beside_it() {
     let got = {
         let p = pager;
         mapped_under_churn(&rt, limit, mutate, move || {
-            marked(p.holders_of(damaged, Phase::Running, |h| {
-                h.walk(relation(Quarantine::Index(41)), || a.walk(&*p));
-                h.walk(relation(Quarantine::Index(43)), || c.walk(&*p));
-            }))
+            marked(
+                p.holders_meeting(&BTreeSet::from([damaged]), Phase::Running, |h| {
+                    h.walk(relation(Quarantine::Index(41)), || a.walk(&*p));
+                    h.walk(relation(Quarantine::Index(43)), || c.walk(&*p));
+                })
+                .remove(&damaged)
+                .flatten(),
+            )
         })
     };
     assert_eq!(1, got.len(), "{got:?}");
@@ -377,9 +389,13 @@ fn mapping_a_page_of_a_changing_tree_finds_that_tree_or_nothing() {
     let got = {
         let p = pager;
         mapped_under_churn(&rt, Duration::from_millis(300), mutate, move || {
-            marked(p.holders_of(damaged, Phase::Running, |h| {
-                h.walk(relation(Quarantine::Index(41)), || a.walk(&*p));
-            }))
+            marked(
+                p.holders_meeting(&BTreeSet::from([damaged]), Phase::Running, |h| {
+                    h.walk(relation(Quarantine::Index(41)), || a.walk(&*p));
+                })
+                .remove(&damaged)
+                .flatten(),
+            )
         })
     };
     assert!(!got.contains_key("Some({Database})"), "{got:?}");
@@ -406,12 +422,15 @@ fn scripted(
     script: &[Result<Vec<Pid>, Stopped>],
 ) -> (Option<BTreeSet<Quarantine>>, usize) {
     let mut walks = 0;
-    let held = p.holders_of(pid, Phase::Running, |h| {
-        h.walk(relation(Quarantine::Index(7)), || {
-            walks += 1;
-            script[(walks - 1).min(script.len() - 1)].clone()
-        });
-    });
+    let held = p
+        .holders_meeting(&BTreeSet::from([pid]), Phase::Running, |h| {
+            h.walk(relation(Quarantine::Index(7)), || {
+                walks += 1;
+                script[(walks - 1).min(script.len() - 1)].clone()
+            });
+        })
+        .remove(&pid)
+        .flatten();
     (marked(held), walks)
 }
 
@@ -495,9 +514,12 @@ fn every_walk_script_maps_its_page_as_the_walks_state() {
         }
         assert_reached("a walk script", checked, 5 + 25 + 125 + 625);
         let other = Pid::from_raw(pid.get() + 1);
-        let held = p.holders_of(pid, Phase::Running, |h| {
-            h.walk(Holder::Retired, || Err(Stopped::Damage(other)));
-        });
+        let held = p
+            .holders_meeting(&BTreeSet::from([pid]), Phase::Running, |h| {
+                h.walk(Holder::Retired, || Err(Stopped::Damage(other)));
+            })
+            .remove(&pid)
+            .flatten();
         assert_eq!(None, held);
     });
 }
@@ -771,7 +793,7 @@ fn the_page_of_marks_is_held_as_the_marks_page_in_either_phase() {
     let mut sim = Sim::new(1, Config::default());
     create(&mut sim);
     with_pager(&mut sim, |p| {
-        p.quarantine(Quarantine::Heap(7), &ordered_for_test())
+        p.quarantine(Quarantine::Heap(7), &Serializer::default().ordered())
             .unwrap();
         p.close();
     });
@@ -790,7 +812,9 @@ fn the_page_of_marks_is_held_as_the_marks_page_in_either_phase() {
         for phase in [Phase::Opening, Phase::Running] {
             assert_eq!(
                 Some(BTreeSet::from([Holder::MarksPage])),
-                p.holders_of(marks[0], phase, |_| {}),
+                p.holders_meeting(&BTreeSet::from([marks[0]]), phase, |_| {})
+                    .remove(&marks[0])
+                    .flatten(),
                 "{phase:?}"
             );
         }

@@ -448,10 +448,13 @@ fn a_map_pointer_out_of_shape_stops_a_holder_walk_and_another_heaps_damage_marks
         object: Quarantine::Heap(id),
         engine_module: false,
     };
-    let holders = pager.holders_of(b_map[3], Phase::Opening, |h| {
-        h.walk(heap(7), || a.held_pages(&pager));
-        h.walk(heap(8), || b.held_pages(&pager));
-    });
+    let holders = pager
+        .holders_meeting(&BTreeSet::from([b_map[3]]), Phase::Opening, |h| {
+            h.walk(heap(7), || a.held_pages(&pager));
+            h.walk(heap(8), || b.held_pages(&pager));
+        })
+        .remove(&b_map[3])
+        .flatten();
     assert_eq!(Some(BTreeSet::from([heap(8)])), holders);
     assert_eq!(
         vec![shaped(a.root(), Shape::Owner)],
