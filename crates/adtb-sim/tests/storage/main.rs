@@ -1,4 +1,5 @@
 mod backup;
+mod btree;
 mod checkpointer;
 mod clog_lost;
 mod commit;
@@ -12,6 +13,7 @@ mod heap_kind;
 mod interleavings;
 mod io_contract;
 mod latches;
+mod log_recycling;
 mod lost_bitmap;
 mod migration_crash;
 mod open_damage;

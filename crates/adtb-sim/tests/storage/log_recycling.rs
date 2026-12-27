@@ -1,21 +1,19 @@
 //! Recycling the log: what it removes, what it keeps, and the page LSN map it folds into first.
 
-use crate::testing::Probe;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::test_world::finished;
-use crate::verify::{self, Inventory, Problem};
+use adtb_heap::verify::{self, Inventory, Problem};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_store::mvcc::Serializer;
 use adtb_store::storage::{
-    self, Damage, Finding, HEADER_LEN, Lsn, MarkFailure, Options, PageError, PageKind, Pager, Pid,
-    Quarantine,
+    self, Damage, Finding, HEADER_LEN, Holder, Judged, Lsn, MapPoint, MarkFailure, Options,
+    PageError, PageKind, Pager, Phase, Pid, Quarantine,
 };
-use adtb_store::storage::{Holder, Phase};
-use adtb_store::storage::{Judged, MapPoint};
 use adtb_store::test_world::{self as harness, backup_with};
+use adtb_store::testing::Probe;
 use adtb_testkit::damage::{DataFile, Files};
+use adtb_testkit::process::finished;
 use adtb_testkit::profile::every_case;
 
 const PAGER: DataFile = DataFile::new(harness::NAME, harness::PAGE);

@@ -16,7 +16,7 @@ adtb-conformance = { workspace = true, features = ["scripts"] }
 adtb-lang.workspace = true
 adtb = { workspace = true, features = ["testing"] }
 adtb-exec = { workspace = true, features = ["testing"] }
-adtb-heap.workspace = true
+adtb-heap = { workspace = true, features = ["testing"] }
 adtb-reference.workspace = true
 adtb-client.workspace = true
 adtb-server.workspace = true

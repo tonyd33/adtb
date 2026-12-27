@@ -1,32 +1,27 @@
-use crate::test_world::crash_config;
-use crate::test_world::history::key_schema;
+//! The B-link tree against a model, its crash recovery and its bulk build, over a pager alone.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Bound, Range};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
-use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
-use crate::runtime::{Entropy, OpKind, Runtime, Threads};
-use crate::verify::Inventory;
+use adtb_heap::test_world::crash_config;
+use adtb_heap::test_world::history::key_schema;
+use adtb_heap::test_world::recovery::verify_after_crash;
+use adtb_heap::verify::Inventory;
 use adtb_sim::{Config, Match, Recording, Sim, SimRuntime};
-use adtb_store::btree::BuildError;
-use adtb_store::btree::{BTree, Cursor, Error, Index, Rot};
+use adtb_store::btree::{BTree, BuildError, Cursor, Error, Index, Rot};
+use adtb_store::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use adtb_store::steps::{Judging, Step};
-use adtb_store::storage::{Options, Pager, Pid, Walk};
-
-use crate::test_world as harness;
-use crate::test_world::recovery;
-use adtb_testkit::crash;
-use adtb_testkit::entropy;
-use adtb_testkit::{profile, seeds};
-
+use adtb_store::storage::{Damage, Options, PageError, Pager, Pid, Shape, Walk};
 use adtb_store::test_world::{PAGE, options};
-use crash::{Reopen, Rounds, crash_loop};
-use entropy::below;
-use harness::finished;
-use recovery::verify_after_crash;
-use seeds::{assert_reached, share, sweep};
+use adtb_sys::runtime::{Entropy, OpKind, Runtime, Threads};
+use adtb_testkit::crash::{Reopen, Rounds, crash_loop};
+use adtb_testkit::entropy::below;
+use adtb_testkit::process::finished;
+use adtb_testkit::profile;
+use adtb_testkit::seeds::{assert_reached, share, sweep};
 
 const FRAMES: usize = 64;
 
@@ -1010,11 +1005,8 @@ fn a_stray_refusal_follows_a_split_that_moves_its_entry_right() {
         });
         let got = index.refuse_stray(&pager, &stray);
         let now = moved.lock().unwrap().expect("the hook split the leaf");
-        let damage = crate::storage::Damage::Shape(crate::storage::Shape::Stray);
-        assert_eq!(
-            Error::Page(crate::storage::PageError { pid: now, damage }),
-            got
-        );
+        let damage = Damage::Shape(Shape::Stray);
+        assert_eq!(Error::Page(PageError { pid: now, damage }), got);
         assert_eq!(BTreeMap::from([(now, damage)]), pager.damaged());
     });
 }
