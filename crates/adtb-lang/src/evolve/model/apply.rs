@@ -318,6 +318,7 @@ impl Model {
                 );
                 let applied = next.operator_as(&mut run, &op.kind).and_then(|x| {
                     next.indexes_hold(&model)?;
+                    next.principal_holds(&model, &run, &op.kind)?;
                     if renames {
                         next.faithful(&model, &mut run)?;
                     }

@@ -275,6 +275,20 @@ fn a_printed_schema_replays_as_a_first_migration() {
     assert_eq!(flat_decls(&printed), flat_decls(&s));
 }
 
+#[test]
+fn an_install_past_the_first_migration_of_a_package_declaring_principal_is_refused() {
+    let mut s = applies(&running(), "module auth\nadd type Mark = On | Off");
+    s.packages.insert(
+        "who-1.0.adtx".into(),
+        "type Principal = EndUser { uid: Text } | Service { name: Text } | Anonymous".into(),
+    );
+    refuses(
+        &s,
+        "module auth\ninstall who \"1.0\" from \"who-1.0.adtx\"",
+        &["`Principal` is declared only in the schema's first migration"],
+    );
+}
+
 /// The running example with the package `geo-1.2.adtx` available to `install`.
 fn with_geo() -> Source {
     let mut s = running();

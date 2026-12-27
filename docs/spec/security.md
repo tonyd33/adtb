@@ -42,7 +42,10 @@ asserts about an end user (§1.3).
 The schema's `Principal` belongs to the root namespace, not to the
 module whose migration declares it, and resolves as `Principal` from
 every module and every bundle. It may be declared only in the schema's
-first migration. It then takes ids from the operator log like any
+first migration: a later migration is refused at the operator that
+gives a type the name `Principal`, whether by adding, installing or
+renaming it, except at a `revert` that puts back the one the first
+migration declared. It then takes ids from the operator log like any
 declared type and changes only by operators on it. A schema that never
 declares one has the default `type Principal = EndUser { name: Text }
 | Service { name: Text } | Anonymous`, whose ids are the fixed prelude

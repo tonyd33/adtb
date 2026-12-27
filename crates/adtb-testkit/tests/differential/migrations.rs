@@ -834,13 +834,13 @@ pub(super) fn unrestored(was: &Source, mid: &Source, now: &Source) -> Vec<String
     out
 }
 
-/// Returns the checker's refusal of `m` over `source`, if it refuses it.
+/// Returns the checker's refusal of `m` over `source` as new text, if it refuses it.
 fn judged(source: &Source, m: &Migration) -> Result<Option<adtb_lang::evolve::Refusal>, Finding> {
     let text = m.text();
     let file = parse_migration(&text, Options::default())
         .ok()
         .map_err(|ds| found("the migration does not parse", format!("{ds:?}")))?;
-    match source.migrate(&file, &text) {
+    match source.accept(&file, &text) {
         Ok(_) => Ok(None),
         Err(adtb_lang::evolve::Failed::Refused(r)) => Ok(Some(r)),
         Err(adtb_lang::evolve::Failed::Broken(d)) => {

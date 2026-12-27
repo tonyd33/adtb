@@ -8,6 +8,9 @@ use adtb_testkit::schemas::{Kind, Op, Reach};
 /// the precondition its draw breaks, or its names resolving.
 fn broken(kind: Kind, reach: Option<Reach>) -> &'static [&'static str] {
     match (kind, reach) {
+        (_, Some(Reach::LatePrincipal)) => {
+            &["`Principal` is declared only in the schema's first migration"]
+        }
         (Kind::DropUnique | Kind::DropIndex, Some(Reach::DropUnknownName)) => &["no `zz` in scope"],
         (Kind::DropUnique, Some(Reach::DropAbsentClause)) => &["`*` has no unique (*)"],
         (Kind::DropIndex, Some(Reach::DropAbsentClause)) => &["`*` has no index (*)"],

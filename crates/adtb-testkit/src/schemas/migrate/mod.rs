@@ -229,6 +229,8 @@ pub enum Reach {
     DropUnknownName,
     /// A broken drop of a unique or index whose names resolve, of a clause its relation lacks.
     DropAbsentClause,
+    /// A broken `add type` or `rename type` giving the name `Principal` past the first migration.
+    LatePrincipal,
 
     /// A merge routed `by match`, each arm carrying the source's field.
     MergeBy,
@@ -298,7 +300,7 @@ pub enum Reach {
 }
 
 impl Reach {
-    pub const ALL: [Reach; 29] = [
+    pub const ALL: [Reach; 30] = [
         Reach::MergeAcrossStages,
         Reach::MovedDownAction,
         Reach::ArmLater,
@@ -328,6 +330,7 @@ impl Reach {
         Reach::UncarriedDefault,
         Reach::DropUnknownName,
         Reach::DropAbsentClause,
+        Reach::LatePrincipal,
     ];
 
     /// The shapes of structural operators each drawn over a relation of its own.

@@ -475,7 +475,10 @@ impl Model {
                 out.push(op(kind, format!("drop module {m}")));
                 Some(out)
             }
-            Kind::AddType => Some(vec![if broke {
+            Kind::AddType => Some(vec![if broke && !self.version.is_multiple_of(4) {
+                let text = "add type Principal = EndUser { user: Text } | Service { name: Text } | Anonymous";
+                broken(kind, text.into()).reaching(Some(super::Reach::LatePrincipal))
+            } else if broke {
                 broken(kind, "add type V0 = Z".into())
             } else {
                 let t = self.fresh("X");
@@ -507,6 +510,12 @@ impl Model {
             Kind::RenameType => {
                 let i = rng.below(self.s.rels.len() as u64) as usize;
                 let from = self.rel(i).ty.clone();
+                if broke && !self.version.is_multiple_of(4) {
+                    let text = format!("rename type {from} to Principal");
+                    return Some(vec![
+                        broken(kind, text).reaching(Some(super::Reach::LatePrincipal)),
+                    ]);
+                }
                 if broke {
                     return Some(vec![broken(kind, format!("rename type {from} to V0"))]);
                 }

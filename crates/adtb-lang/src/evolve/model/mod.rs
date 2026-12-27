@@ -24,6 +24,7 @@ mod lift;
 mod moved;
 mod naming;
 mod op;
+mod principal;
 mod print;
 mod reselect;
 mod revert;
