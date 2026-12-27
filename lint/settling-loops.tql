@@ -1,0 +1,90 @@
+-- settling_loops: outside test code and constants, each loop of the passes that compile a text that its own
+-- header does not end and that charges no spend at each turn, outside the functions of `ends`,
+-- each of whose loops walks a chain of the text, or takes at each turn one thing more, or one
+-- less, of a set it is given. Such a loop is a `loop`; a `while` on any condition, or on a pattern
+-- of a value that is no `pop` or `next` of a list; and a `for` over a range with no end or a
+-- `repeat`, `repeat_with`, `cycle`, `successors` or `from_fn`. A charge counts where each turn
+-- comes to it: one within a branch, an arm or a closure of the body does not, though the condition
+-- of a branch does.
+-- Counted as a charge at each turn though a turn may pass it by: one in the exit of a `let .. else`,
+-- one after `&&` or `||`, one in an inner loop that may not run, and one that a `continue` or a `?`
+-- before it skips.
+-- Taken to end though it need not: a `for` over a range whose end no text bounds, as
+-- `0..usize::MAX`, and a `while let` on a `next` or a `pop` that every turn calls on a list or an
+-- iterator made anew, as `xs.iter().filter(..).next()`, or on a list a turn adds to again.
+-- Not seen: a recursion, a loop written in a macro's arguments, a `for` over a range or an
+-- iterator with no end that a name holds or an adaptor follows, an adaptor that runs one with no
+-- `for`, a function that loops for another and is outside these files, and a function under
+-- another name that charges or is named `charge` and does not.
+
+import Known (past);
+import TestGate (tested);
+
+ends = [
+  (r"adtb-lang/src/elab/mod\.rs$", "ctor_path"),
+  (r"adtb-lang/src/elab/bodies\.rs$", "run"),
+  (r"adtb-lang/src/elab/write\.rs$", "cascade_closure"),
+  (r"adtb-lang/src/norm/mod\.rs$", "spine"),
+  (r"adtb-lang/src/kernel_ends\.rs$", "every_end"),
+  (r"adtb-lang/src/kernel_ends\.rs$", "every_end"),
+  (r"adtb-lang/src/evolve/model/inverse/by_id\.rs$", "recreate"),
+  (r"adtb-lang/src/evolve/model/inverse/mod\.rs$", "of"),
+  (r"adtb-lang/src/evolve/model/structural/split\.rs$", "without_dependents"),
+  (r"adtb-exec/src/plan/lower/group\.rs$", "fused_group"),
+  (r"adtb/src/delta/mod\.rs$", "chain"),
+  (r"adtb/src/delta/mod\.rs$", "ordered"),
+  (r"adtb-lang/src/analysis/aggregate\.rs$", "resolve"),
+  (r"adtb-lang/src/elab/pat\.rs$", "witness"),
+  (r"adtb-lang/src/elab/query\.rs$", "binder_record"),
+  (r"adtb-lang/src/evolve/meaning\.rs$", "without_restrict"),
+  (r"adtb-lang/src/evolve/meaning\.rs$", "split_clauses"),
+  (r"adtb-lang/src/evolve/meaning\.rs$", "split_clauses"),
+  (r"adtb-lang/src/evolve/model/inverse/restore\.rs$", "after_awaited"),
+  (r"adtb-lang/src/kernel\.rs$", "layers"),
+  (r"adtb-lang/src/norm/mod\.rs$", "drop"),
+  (r"adtb-lang/src/norm/mod\.rs$", "get"),
+  (r"adtb-lang/src/norm/mod\.rs$", "under_lams"),
+  (r"adtb-lang/src/norm/mod\.rs$", "free_vars"),
+  (r"adtb-lang/src/reads/mod\.rs$", "occurrences"),
+  (r"adtb-lang/src/reads/mod\.rs$", "stored_field"),
+  (r"adtb-lang/src/reads/mod\.rs$", "chain"),
+  (r"adtb-lang/src/reads/mod\.rs$", "parameters"),
+  (r"adtb-lang/src/reads/origin\.rs$", "flow"),
+  (r"adtb-lang/src/reads/origin\.rs$", "called"),
+  (r"adtb-exec/src/plan/lower/mod\.rs$", "peel"),
+  (r"adtb-exec/src/plan/lower/mod\.rs$", "filtered"),
+  (r"adtb/src/delta/mod\.rs$", "peel")
+];
+
+-- Returns whether `p` runs its child `n` in some turns only.
+partial p n = is_kind :match_arm p `or` is_kind :else_clause p `or` is_kind :closure_expression p
+  `or` (is_kind :if_expression p `and` is_kind :block n);
+
+-- Returns whether each turn of loop `l` comes to `n`.
+each_turn l n = case run parent n of {
+  [] -> False;
+  p : _ -> if range p == range l then True else if partial p n then False else each_turn l p;
+};
+
+charges l = has (descendants | keep (is_kind :call_expression)
+  | keep (has (#function | keep (\f -> text f ~ r"(^|::|\.)charge$")))
+  | keep (each_turn l)) l;
+
+-- Returns whether the header of `while` loop `w` takes each turn from a list.
+listed w = has (#condition | keep (\c -> text c
+  ~ r"^let\b[^=]*=\s*[^&]*\.\s*(pop|pop_front|pop_first|next|next_if|next_batch)\s*\([^()]*\)\s*\??\s*(&&|$)")) w;
+
+open_ended v = text v ~ r"^\(?\s*\w+\s*\.\.\s*\)?$|\b(repeat|repeat_with|successors|from_fn)\s*(::\s*<.*>\s*)?\([^;]*\)$|\.\s*cycle\s*\(\s*\)$";
+
+endless = do {
+  f <- descendants_of_kind :for_expression;
+  guard $ has (#value | keep open_ended) f;
+  return f;
+};
+
+whiles = descendants_of_kind :while_expression | keep (\w -> not (listed w));
+
+sites = descendants_of_kind :loop_expression `alt` whiles `alt` endless
+  | keep (\l -> not (charges l `or` tested l `or` has (ancestors | keep (is_kind :const_item)) l));
+
+main = collect sites | arr (past ends);

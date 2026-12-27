@@ -1,0 +1,81 @@
+fn settles(mut xs: Vec<u32>) -> Vec<u32> {
+    loop {
+        let next = step(&xs);
+        if next == xs {
+            return xs;
+        }
+        xs = next;
+    }
+}
+fn flagged(xs: &mut Vec<u32>) {
+    let mut changed = true;
+    while changed {
+        changed = grow(xs);
+    }
+    while !settled(xs) {
+        grow(xs);
+    }
+}
+fn charged(xs: &mut Vec<u32>) -> Result<(), Spent> {
+    loop {
+        limit::charge(Pass::Check, 1)?;
+        if !grow(xs) {
+            return Ok(());
+        }
+    }
+}
+fn listed(mut xs: Vec<u32>) {
+    while let Some(x) = xs.pop() {
+        take(x);
+    }
+}
+fn called(xs: &mut Vec<u32>) {
+    while grow(xs) {}
+    while xs.len() != settled(xs) && grow(xs) {}
+    while let Some(next) = grown(xs) {
+        xs.push(next);
+    }
+    while {
+        grow(xs);
+        !settled(xs)
+    } {}
+}
+fn endless(xs: &mut Vec<u32>) {
+    for turn in 0.. {
+        if !grow(xs) {
+            break;
+        }
+    }
+    for _ in std::iter::repeat(()) {
+        grow(xs);
+    }
+    for x in 0..xs.len() {
+        take(x);
+    }
+    'turns: loop {
+        break 'turns;
+    }
+}
+fn charged_as_it_ends(xs: &mut Vec<u32>) -> Result<(), Spent> {
+    loop {
+        if !grow(xs) {
+            limit::charge(Pass::Check, 1)?;
+            return Ok(());
+        }
+    }
+}
+fn charged_by_an_arm(xs: &mut Vec<u32>) -> Result<(), Spent> {
+    loop {
+        match grow(xs) {
+            true => limit::charge(Pass::Check, 1)?,
+            false => return Ok(()),
+        }
+    }
+}
+fn charged_in_a_condition(xs: &mut Vec<u32>) {
+    loop {
+        if limit::charge(Pass::Check, 1).is_err() || !grow(xs) {
+            return;
+        }
+    }
+}

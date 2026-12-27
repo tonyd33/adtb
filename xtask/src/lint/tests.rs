@@ -797,6 +797,21 @@ fn a_file_whose_changes_are_another_type_counts_only_those_of_lock() {
 }
 
 #[test]
+fn a_loop_whose_header_does_not_end_it_is_a_site_unless_each_turn_charges() {
+    assert_eq!(
+        sites_of(
+            "settling-loops.tql",
+            "settling_loops",
+            "settling_loops.rs.txt"
+        ),
+        lines_of(
+            "settling_loops.rs.txt",
+            &[2, 12, 15, 33, 34, 35, 38, 44, 49, 55, 60, 68]
+        )
+    );
+}
+
+#[test]
 fn a_rank_made_by_path_or_value_or_under_a_rename_is_a_site() {
     assert_eq!(
         sites_of("rank-mints.tql", "rank_mints", "rank_mints.rs.txt"),

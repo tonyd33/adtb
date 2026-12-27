@@ -944,3 +944,26 @@ exclude = [
 kind = "zero"
 why = "A rank made outside the table of `adtb_store::ranks` has a place no reader of the table sees, and may equal or cross another's."
 fix = "Add the lock to the table and name its rank; a rename of `Rank`, a type alias or a function that wraps `Rank::new` in its place does not count."
+
+[[rule]]
+query = "settling-loops.tql"
+include = [
+  "crates/adtb-lang/src/analysis/**/*.rs",
+  "crates/adtb-lang/src/check/**/*.rs",
+  "crates/adtb-lang/src/elab/**/*.rs",
+  "crates/adtb-lang/src/evolve/**/*.rs",
+  "crates/adtb-lang/src/kernel*.rs",
+  "crates/adtb-lang/src/norm/**/*.rs",
+  "crates/adtb-lang/src/permission/**/*.rs",
+  "crates/adtb-lang/src/reads/**/*.rs",
+  "crates/adtb-lang/src/schema/**/*.rs",
+  "crates/adtb-lang/src/translate/**/*.rs",
+  "crates/adtb-exec/src/plan/lower/**/*.rs",
+  "crates/adtb/src/delta/**/*.rs",
+]
+exclude = ["**/tests.rs", "**/tests/**"]
+
+[rule.rows.settling_loops]
+kind = "zero"
+why = "A loop that goes on until nothing changes holds the thread that compiles a text for as long as the text keeps it going, and any role that may send ad hoc text can send one that never settles."
+fix = "Charge the text's spend at each turn through `limit::charge`, and end the loop where that fails and by a measure that rises at each turn. Name in the query's `ends` only a loop whose turns are bounded by the size of what it walks; a charge on the branch that ends the loop, a recursion or a helper that loops in its place does not count."
