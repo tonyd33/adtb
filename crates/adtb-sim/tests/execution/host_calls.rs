@@ -14,7 +14,7 @@ use adtb::runtime::{Clock, ThreadId, Threads};
 use adtb::test_world::open;
 use adtb::testing::Knobs;
 use adtb::{
-    CallOptions, Database, Determinism, Error, HostError, HostFns, Log, MetricsCallback,
+    AdHocTransaction, CallOptions, Database, Determinism, Error, HostError, HostFns, Log, MetricsCallback,
     OpenOptions, QueryMemory, RejectReason, TxnCallOptions, TxnOptions,
 };
 use adtb_sim::SimRuntime;
@@ -919,21 +919,10 @@ static BESIDE: [Beside; 5] = [
             let mut t = db.begin(&TxnOptions::default())?;
             t.query_text(UPDATE, &[], &TxnCallOptions::default())?;
             let got = run(db, &format!("apply migrations \"{dir}/0003-more.adt\""));
-            let Err(Error::Rejected {
-                reason: RejectReason::Invalid { detail },
-            }) = got
-            else {
-                panic!("the migration is refused: {got:?}");
-            };
-            let named = (detail.strip_prefix("transactions "))
-                .and_then(|d| d.strip_suffix(" stayed open; `apply migrations` applied nothing"));
-            let named: Vec<&str> = named.expect("the refusal names them").split(", ").collect();
-            assert!(named.contains(&t.id().get().to_string().as_str()));
-            assert_eq!(
-                2,
-                named.len(),
-                "it and the write that waits for it: {detail}"
-            );
+            // Not the write that waits for it, which began a second later.
+            let open = format!("transactions {} stayed open", t.id().get());
+            let want = format!("{open}; `apply migrations` applied nothing");
+            assert_eq!(Err(invalid(want)), got);
             t.commit(None).map(drop)
         },
         waits: true,
@@ -1125,4 +1114,188 @@ fn a_drop_of_the_last_handle_within_or_beside_a_metrics_callback_closes_the_data
             db.close().expect("the database closes");
         });
     }
+}
+
+/// How long the callback of a busy database runs: longer than a transaction may stay open while
+/// a migration or a compaction waits for the callback.
+const LONG: Duration = Duration::from_secs(9);
+
+/// Run a callback for [`LONG`], threads of short transactions of which some is open at every
+/// moment until it returns, and `waits` beside them.
+fn check_busy(waits: fn(&SimRuntime, &Database<SimRuntime>, &str) -> Ran) {
+    let dir = Scratch::new("callback-busy", "0003");
+    std::fs::write(dir.join("0003-more.adt"), MORE).expect("the file is written");
+    let dir = dir.path().display().to_string();
+    once(13, move |rt| {
+        let [began, returned]: [Arc<AtomicBool>; 2] = Default::default();
+        let (clock, began_in, returned_in) = (rt.clone(), began.clone(), returned.clone());
+        let (own, _, options) = reporting(move |db| {
+            drop(db);
+            began_in.store(true, Ordering::SeqCst);
+            sleep(&clock, LONG);
+            returned_in.store(true, Ordering::SeqCst);
+        });
+        let clock = rt.clone();
+        let slow = self::options(move |b| {
+            sleep(&clock, Duration::from_millis(300));
+            Ok(slugs(b))
+        });
+        let options = OpenOptions {
+            host_fns: slow.host_fns,
+            ..options
+        };
+        let db = open::opened(&rt, open::FILE, &Log::new([NOTES, LABELS]), &options);
+        note(&db);
+        *own.lock().unwrap() = Some(db.clone());
+        let on = rt.clone();
+        soon(
+            &rt,
+            || "the busy database".to_owned(),
+            move || {
+                while !began.load(Ordering::SeqCst) {
+                    sleep(&on, Duration::from_millis(10));
+                }
+                let [open, alone, ended]: [Arc<AtomicUsize>; 3] = Default::default();
+                let threads: Vec<ThreadId> = (0..3)
+                    .map(|_| {
+                        let (db, returned) = (db.clone(), returned.clone());
+                        let (open, alone, ended) = (open.clone(), alone.clone(), ended.clone());
+                        sleep(&on, Duration::from_millis(100));
+                        on.spawn("short transactions", move || {
+                            while !returned.load(Ordering::SeqCst) {
+                                open.fetch_add(1, Ordering::SeqCst);
+                                run(&db, SLUGS).expect("a read");
+                                ended.fetch_add(1, Ordering::SeqCst);
+                                let last = open.fetch_sub(1, Ordering::SeqCst) == 1;
+                                if last && !returned.load(Ordering::SeqCst) {
+                                    alone.fetch_add(1, Ordering::SeqCst);
+                                }
+                            }
+                        })
+                    })
+                    .collect();
+                let ran = waits(&on, &db, &dir);
+                assert_eq!(Ok(()), ran);
+                assert!(returned.load(Ordering::SeqCst), "it waits for the callback");
+                assert_eq!(0, alone.load(Ordering::SeqCst), "some transaction is open");
+                assert_reached("a short transaction", ended.load(Ordering::SeqCst), 60);
+                threads.into_iter().for_each(|t| on.join(t));
+                assert_eq!(
+                    Vec::<String>::new(),
+                    api::query(&db, "from f in sys::verify_findings select f")
+                );
+                db.close().expect("the database closes");
+            },
+        );
+    });
+}
+
+#[test]
+fn a_migration_waits_for_a_long_metrics_callback_beside_short_transactions() {
+    check_busy(|_, db, dir| run(db, &format!("apply migrations \"{dir}/0003-more.adt\"")));
+}
+
+#[test]
+fn a_compaction_waits_for_a_long_metrics_callback_beside_short_transactions() {
+    check_busy(|rt, db, _| job(rt, db, r#"compact into "outer.adt""#));
+}
+
+/// Run a callback for `runs` and, from its start on, `beside` on another thread.
+fn check_long(runs: Duration, beside: fn(&SimRuntime, &Database<SimRuntime>, &str, &AtomicBool)) {
+    let dir = Scratch::new("callback-long", &format!("{runs:?}"));
+    std::fs::write(dir.join("0003-more.adt"), MORE).expect("the file is written");
+    let dir = dir.path().display().to_string();
+    once(15, move |rt| {
+        let [began, returned]: [Arc<AtomicBool>; 2] = Default::default();
+        let (clock, began_in, returned_in) = (rt.clone(), began.clone(), returned.clone());
+        let (own, _, options) = reporting(move |db| {
+            drop(db);
+            began_in.store(true, Ordering::SeqCst);
+            sleep(&clock, runs);
+            returned_in.store(true, Ordering::SeqCst);
+        });
+        let db = open::opened(&rt, open::FILE, &Log::new([NOTES, LABELS]), &options);
+        note(&db);
+        run(&db, "set setting TransactionLimit = { limit: None }").expect("the setting");
+        *own.lock().unwrap() = Some(db.clone());
+        let on = rt.clone();
+        soon(
+            &rt,
+            || format!("beside a callback of {runs:?}"),
+            move || {
+                while !began.load(Ordering::SeqCst) {
+                    sleep(&on, Duration::from_millis(10));
+                }
+                beside(&on, &db, &dir, &returned);
+                db.close().expect("the database closes");
+            },
+        );
+    });
+}
+
+/// Begin a read-only transaction that holds its snapshot from here on.
+fn reading(db: &Database<SimRuntime>) -> AdHocTransaction<'_, SimRuntime> {
+    let opts = TxnOptions {
+        read_only: true,
+        ..TxnOptions::default()
+    };
+    let mut t = db.begin(&opts).expect("a transaction");
+    t.query_text("count(n for n in notes)", &[], &TxnCallOptions::default())
+        .expect("a read");
+    t
+}
+
+/// A reader writes nothing, so only its snapshot shows that it stays open.
+#[test]
+fn a_reader_that_stays_open_ends_the_wait_for_a_long_metrics_callback_and_is_named() {
+    check_long(Duration::from_secs(20), |rt, db, dir, returned| {
+        let t = reading(db);
+        let open = format!("transactions {} stayed open", t.id().get());
+        let got = run(db, &format!("apply migrations \"{dir}/0003-more.adt\""));
+        let want = format!("{open}; `apply migrations` applied nothing");
+        assert_eq!(Err(invalid(want)), got);
+        assert!(!returned.load(Ordering::SeqCst), "the callback runs on");
+        drop(t);
+        // The compaction first waits for each transaction open before it.
+        run(db, r#"compact into "outer.adt""#).expect("the job starts");
+        sleep(rt, Duration::from_millis(5));
+        let t = reading(db);
+        while !api::query(db, "from j in sys::jobs select j.id").is_empty() {
+            sleep(rt, Duration::from_millis(50));
+        }
+        assert!(!returned.load(Ordering::SeqCst), "the callback runs on");
+        let found = api::query(db, "from f in sys::verify_findings select f");
+        let open = format!("transactions {} stayed open", t.id().get());
+        let want = format!(
+            "where: \"compact into outer.adt: no moment came with no call running: {open}; \
+             the database stays the old file\""
+        );
+        assert!(found.len() == 1 && found[0].contains(&want), "{found:?}");
+    });
+}
+
+/// Each is open for under 8 seconds, and one of them is open for longer than that.
+#[test]
+fn a_migration_waits_for_a_long_metrics_callback_beside_one_long_transaction_after_another() {
+    check_long(Duration::from_secs(11), |rt, db, dir, returned| {
+        let (other, on) = (db.clone(), rt.clone());
+        let first = reading(db);
+        let applied = {
+            let (db, dir) = (db.clone(), dir.to_owned());
+            rt.spawn("the migration", move || {
+                run(&db, &format!("apply migrations \"{dir}/0003-more.adt\"")).expect("it applies");
+            })
+        };
+        let second = rt.spawn("the second transaction", move || {
+            sleep(&on, Duration::from_secs(4));
+            let t = reading(&other);
+            sleep(&on, Duration::from_secs(6));
+            drop(t);
+        });
+        sleep(rt, Duration::from_secs(5));
+        drop(first);
+        rt.join(second);
+        rt.join(applied);
+        assert!(returned.load(Ordering::SeqCst), "it waits for the callback");
+    });
 }

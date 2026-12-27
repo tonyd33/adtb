@@ -2,17 +2,36 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use adtb_lang::ids::{engine_ctor as k, engine_field as f};
 
 use crate::catalog::saturated;
 use crate::exec::Val;
-use crate::mvcc::Label;
-use crate::runtime::Runtime;
+use crate::mvcc::{Label, Xid};
+use crate::runtime::{Instant, Runtime};
 use crate::write::stats::{CtorKeys, Dead};
 
 use super::{Database, EngineRow, Error, Txn};
+
+/// The transactions open at every look of a row: those that write by their ids, and each that
+/// holds a snapshot by its label.
+pub(crate) struct StayingOpen {
+    since: Instant,
+    running: BTreeSet<Xid>,
+    labels: Vec<Arc<Label>>,
+}
+
+impl StayingOpen {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.running.is_empty() && self.labels.is_empty()
+    }
+
+    /// Returns how long before `now` the first look of the row was.
+    pub(crate) fn lasted(&self, now: Instant) -> Duration {
+        now.saturating_since(self.since)
+    }
+}
 
 /// How the activity relations name the holder of a transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,12 +153,32 @@ impl<R: Runtime> Database<R> {
         label.get(&self.rt).map(Tag::of)
     }
 
-    /// Returns the id its caller knows each transaction holding a snapshot by, of those it named.
-    pub(crate) fn holding(&self) -> BTreeSet<i64> {
-        self.session
-            .txns
-            .held_labels()
-            .iter()
+    /// Returns the transactions open now, the first look of a row.
+    pub(crate) fn open_now(&self) -> StayingOpen {
+        let txns = &self.session.txns;
+        StayingOpen {
+            since: self.rt.now(),
+            running: txns.running(),
+            labels: txns.held_labels(),
+        }
+    }
+
+    /// Look again: keep of `open` the transactions open still, or begin a new row with those open
+    /// now when none is.
+    ///
+    /// Postcondition: `open` is empty only when no transaction is open.
+    pub(crate) fn look_again(&self, open: &mut StayingOpen) {
+        let now = self.open_now();
+        open.running.retain(|x| now.running.contains(x));
+        (open.labels).retain(|l| now.labels.iter().any(|n| Arc::ptr_eq(l, n)));
+        if open.is_empty() {
+            *open = now;
+        }
+    }
+
+    /// Returns the id its caller knows each transaction of `open` by, of those it named.
+    pub(crate) fn names(&self, open: &StayingOpen) -> BTreeSet<i64> {
+        (open.labels.iter())
             .filter_map(|label| self.holder(label).map(Tag::txn))
             .collect()
     }

@@ -1626,14 +1626,17 @@ pass moves the job's phase and its done. Then the job looks, for at most
 a second, for a moment when no transaction is open and no call runs:
 calls that start while it waits for the running ones to end wait for it,
 and it pauses the program's metrics callback for the look, first waiting
-for a running one to return, until a transaction has stayed open for 8
-seconds of that wait, which counts as 8 looks that found no moment. When more
+for a running one to return, until one transaction has been open at every
+look for 8 seconds of that wait, which counts as 8 looks that found no
+moment; transactions that come and go do not end it. When more
 than 64 kept rows are left and fewer than 8 passes have run, or the look
 finds no such moment, it lets calls go and passes again. It stops when
 more than 64 kept rows are left after 8 passes, after 8 looks that found
 no moment, or when a commit kept no rows: the database stays the old
 file, the new one is removed, and a finding says why, that writes
-outpaced the copy or that no moment came with no call running.
+outpaced the copy or that no moment came with no call running, naming the
+transactions that stayed open all the while or, when none did, those that
+stayed open since the last look that found none of the ones before them.
 Otherwise, while calls wait, it closes the open window of
 `sys::query_windows` early and copies the at most 64 kept rows left, the
 key generators, and whole the deployment facts and the kept rows of

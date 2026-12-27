@@ -96,6 +96,7 @@ pub(crate) use eval::Kept;
 pub(crate) use finish::{Recorded, either};
 pub(crate) use grant::{Ask, Charge, Share};
 pub(crate) use held::{HeldSlots, HeldTerms, Holding, Origin, Replan, Runs, unheld, unserved};
+pub(crate) use holders::StayingOpen;
 use holders::Tag;
 pub(crate) use input::Local;
 pub(crate) use items::Items;

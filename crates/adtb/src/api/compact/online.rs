@@ -3,6 +3,7 @@
 //! it at a moment when no call runs and no transaction is open.
 
 use std::collections::BTreeSet;
+use std::convert::identity;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use crate::catalog::engine_relation;
 use crate::runtime::{Io, Op, Runtime};
 use crate::write;
 use crate::write::NetRows;
-use adtb_store::daemon::Role;
+use adtb_store::daemon::{Paused, Role};
 use adtb_store::storage::{self, Compaction};
 use adtb_sys::lock::WriteGuard;
 use adtb_sys::worker::OwnThread;
@@ -45,13 +46,51 @@ const PASSES: u32 = 8;
 const QUIET: Duration = Duration::from_secs(1);
 
 /// How many looks for a moment with no call running a job makes before it stops.
-const TRIES: usize = 8;
+const TRIES: u32 = 8;
 
 /// Why a job stops when commits change rows faster than it copies them.
 pub(crate) const OUTPACED: &str = "writes outpaced the copy; the database stays the old file";
 
-/// Why a job stops when it finds no moment with no call running.
-const UNQUIET: &str = "no moment came with no call running; the database stays the old file";
+/// The longest one transaction may stay open while a job or a migration waits for a moment with
+/// none open.
+const STAYS: Duration = QUIET.saturating_mul(TRIES);
+
+/// Why no moment came with no call running and no transaction open.
+pub(in crate::api) enum Unquiet {
+    /// The transactions that stayed open all the while, by the ids their callers know.
+    Stayed(BTreeSet<i64>),
+    /// The transactions open at every look since the last that found none of those before them
+    /// open. None stayed open all the while.
+    Passing(BTreeSet<i64>),
+    /// The wait failed, as it does once the engine closes.
+    Failed(Error),
+}
+
+impl Unquiet {
+    /// Returns what kept such a moment from coming, naming the transactions, or the failure of
+    /// the wait.
+    pub(in crate::api) fn cause(self) -> Result<String, Error> {
+        let (ids, how) = match self {
+            Unquiet::Stayed(ids) => (ids, "stayed open"),
+            Unquiet::Passing(ids) => (ids, "were open, none of them all the while"),
+            Unquiet::Failed(e) => return Err(e),
+        };
+        if ids.is_empty() {
+            return Ok("calls kept running".to_owned());
+        }
+        let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+        Ok(format!("transactions {} {how}", ids.join(", ")))
+    }
+
+    /// Returns the refusal of the compaction the wait was for.
+    fn of_compaction(self) -> Error {
+        self.cause().map_or_else(identity, |cause| {
+            Error::invalid(format!(
+                "no moment came with no call running: {cause}; the database stays the old file"
+            ))
+        })
+    }
+}
 
 /// The rows of user relations each switch of the process copied while calls waited.
 #[cfg(test)]
@@ -474,10 +513,9 @@ impl<R: Runtime> Engine<R> {
         job: &Job<'_, R>,
         passes: u32,
     ) -> Result<Option<String>, Ended> {
-        let quiet = self.pause_reporter(mapping).and_then(|paused| {
-            let paused = paused.ok_or_else(|| Error::invalid(UNQUIET))?;
-            Ok((paused, self.quiet_for_switch(mapping, &q, job, passes)?))
-        });
+        let paused = self.pause_reporters(mapping);
+        let quiet = (paused.map_err(Unquiet::of_compaction))
+            .and_then(|paused| Ok((paused, self.quiet_for_switch(mapping, &q, job, passes)?)));
         let (_paused, open) = match quiet {
             Ok(quiet) => quiet,
             Err(e) => {
@@ -605,9 +643,10 @@ impl<R: Runtime> Engine<R> {
         mut passes: u32,
     ) -> Result<Alone<'_>, Error> {
         let mut tries = 0;
+        let mut held = self.db.open_now();
         loop {
             job.phase("waiting for calls", 0.9);
-            let quiet = self.quiesce(mapping)?;
+            let quiet = self.quiesce(mapping, &mut held)?;
             if let Some(open) = quiet {
                 if self.db.pending() <= SETTLED {
                     return Ok(open);
@@ -618,7 +657,7 @@ impl<R: Runtime> Engine<R> {
             } else {
                 tries += 1;
                 if tries >= TRIES {
-                    return Err(Error::invalid(UNQUIET));
+                    return Err(self.unquiet(&held).of_compaction());
                 }
             }
             self.settle_passes(mapping, q, job, &mut passes)?;
@@ -626,31 +665,43 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Returns this engine held alone at a moment when no call runs and no
-    /// transaction is open, `None` once [`TRIES`] looks of [`QUIET`] each found none. Calls that
-    /// start meanwhile wait for it.
+    /// transaction is open. Calls that start meanwhile wait for it.
     ///
-    /// Fail with `Cancelled` once the engine closes.
+    /// Fail with `Stayed` or `Passing` once [`TRIES`] looks of [`QUIET`] each found no such
+    /// moment, and with `Failed` of a `Cancelled` once the engine closes.
     pub(in crate::api) fn quiet(
         &self,
         mapping: &write::Mapping<'_, R>,
-    ) -> Result<Option<Alone<'_>>, Error> {
+    ) -> Result<Alone<'_>, Unquiet> {
+        let mut held = self.db.open_now();
         for _ in 0..TRIES {
-            let quiet = self.quiesce(mapping)?;
-            if quiet.is_some() {
-                return Ok(quiet);
+            let quiet = (self.quiesce(mapping, &mut held)).map_err(Unquiet::Failed)?;
+            if let Some(alone) = quiet {
+                return Ok(alone);
             }
         }
-        Ok(None)
+        Err(self.unquiet(&held))
+    }
+
+    /// Returns the failure of a wait that ended now, the last look of the row `held`.
+    fn unquiet(&self, held: &write::StayingOpen) -> Unquiet {
+        let ids = self.db.names(held);
+        if held.lasted(self.rt.now()) >= STAYS {
+            Unquiet::Stayed(ids)
+        } else {
+            Unquiet::Passing(ids)
+        }
     }
 
     /// Returns this engine held alone at a moment when no call runs and no
-    /// transaction is open, `None` when [`QUIET`] passes without one. Calls that start while it
-    /// waits for the calls running to end wait for it.
+    /// transaction is open, `None` when [`QUIET`] passes without one, each look one of the row
+    /// `held`. Calls that start while it waits for the calls running to end wait for it.
     ///
     /// Fail with `Cancelled` once the engine closes.
-    pub(in crate::api) fn quiesce(
+    fn quiesce(
         &self,
         mapping: &write::Mapping<'_, R>,
+        held: &mut write::StayingOpen,
     ) -> Result<Option<Alone<'_>>, Error> {
         use std::sync::atomic::Ordering::SeqCst;
         let deadline = self.rt.now() + QUIET;
@@ -661,12 +712,14 @@ impl<R: Runtime> Engine<R> {
                 return Err(self.job_error(mapping, w));
             }
             self.pausing.store(true, SeqCst);
-            if let Some(open) = self.open.try_write() {
+            let open = self.open.try_write();
+            self.db.look_again(held);
+            if let Some(open) = open {
                 self.pausing.store(false, SeqCst);
                 if !*open {
                     return Err(Error::closed());
                 }
-                if self.db.idle() {
+                if held.is_empty() {
                     return Ok(Some(Alone {
                         open,
                         _running: self.db.holding_gate(),
@@ -704,37 +757,31 @@ impl<R: Runtime> Engine<R> {
         Ok(())
     }
 
-    /// Start no metrics callback until the hold drops, waiting for the one running to end unless
-    /// the calling thread runs it. Returns `None` once it has run for [`TRIES`] times [`QUIET`]
-    /// with a transaction open all the while, which it may wait for, and at once on a worker.
+    /// Start no metrics callback until the holds drop, waiting for each one running to end but
+    /// the one the calling thread runs.
     ///
-    /// Fail with `Cancelled` once the engine closes.
-    pub(in crate::api) fn pause_reporter(
+    /// Fail with `Stayed` once one transaction, which the callback may wait for, has stayed open
+    /// at every look for [`STAYS`] of that wait, with `Passing` at once on a worker, and with
+    /// `Failed` of a `Cancelled` once the engine closes.
+    pub(in crate::api) fn pause_reporters(
         &self,
         mapping: &write::Mapping<'_, R>,
-    ) -> Result<Option<impl std::marker::Sized + '_>, Error> {
-        let Some(reporter) = &self.reporter else {
-            return Ok(Some(None));
-        };
-        let most = QUIET * u32::try_from(TRIES).expect("a few looks");
-        let mut idle = self.rt.now();
-        let paused = reporter.pause(|| {
-            (self.db.rebuild_stopped()).map_err(|w| Some(self.job_error(mapping, w)))?;
-            let now = self.rt.now();
-            if self.db.idle() {
-                idle = now;
-            }
+    ) -> Result<Vec<Paused<'_, R>>, Unquiet> {
+        let mut held = None;
+        let mut wait = || {
+            let stopped = self.db.rebuild_stopped();
+            stopped.map_err(|w| Unquiet::Failed(self.job_error(mapping, w)))?;
+            let held = held.get_or_insert_with(|| self.db.open_now());
+            self.db.look_again(held);
             match OwnThread::here() {
-                Some(own) if now.saturating_since(idle) < most => self.db.pause_a_poll(own),
-                _ => return Err(None),
+                Some(own) if held.is_empty() || held.lasted(self.rt.now()) < STAYS => {
+                    self.db.pause_a_poll(own);
+                    Ok(())
+                }
+                _ => Err(self.unquiet(held)),
             }
-            Ok(())
-        });
-        match paused {
-            Ok(paused) => Ok(Some(Some(paused))),
-            Err(None) => Ok(None),
-            Err(Some(e)) => Err(e),
-        }
+        };
+        (self.reporter.iter()).map(|r| r.pause(&mut wait)).collect()
     }
 
     /// Stop every thread of this engine that reads its file and close the file as

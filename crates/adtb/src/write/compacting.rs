@@ -471,10 +471,4 @@ impl<R: Runtime> Database<R> {
             None => 0,
         }
     }
-
-    /// Returns whether no transaction is running and no snapshot is held.
-    pub(crate) fn idle(&self) -> bool {
-        let txns = &self.session.txns;
-        txns.running().is_empty() && txns.held_labels().is_empty()
-    }
 }
