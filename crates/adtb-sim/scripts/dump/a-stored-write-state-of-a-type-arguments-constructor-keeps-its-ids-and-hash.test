@@ -1,0 +1,84 @@
+# A stored log may name, by `r.C`, a constructor of a type argument of the relation's element type,
+# also where a set or a constructor of the rows has its name. It keeps the ids and hashes it was
+# logged with, moves the state of no constructor of the rows, opens, restores from a dump,
+# verifies clean, and takes a revert of it, and a rename and a drop of what it names. The dump
+# keeps too a `Principal` declared late and the state of a relation over a type of the engine's.
+migrate stored
+  module app
+  add module app
+  add type Price ordered = Low | High
+  add relation spans : Span Price key start
+  add type Both ordered = Low1 | Span
+  add relation clash : Span Both key start
+  add set Low1 of clash = Span
+  add relation keyed : catalog::IndexCtor key (index, ctor)
+  module app
+  deprecate spans.Low
+  deprecate clash.Low1
+  deprecate clash.Span
+  module app
+  add type Principal = EndUser { uid: Text } | Service { name: Text } | Anonymous
+  module app
+  deprecate keyed.IndexCtor
+
+run
+  dump to "d"
+
+restore d to copy.adt
+----
+
+reopen
+
+query rowsort
+  from m in catalog::migrations where m.version != catalog::migrations.key(4) select { v: m.version, h: m.hash }
+----
+{ v: migrations.key(1), h: 0xd85c25c6a27924438ca302698f94cfd18727a33053c1959f518f5ca129cb6914 }
+{ v: migrations.key(2), h: 0xcfc13d7d8dac271a7e1c2c0fb823ed9e257b3ffffade93e1dafc9c05addd001b }
+{ v: migrations.key(3), h: 0x55b64c0baccb19f4b2ed1e9d75a5a647490de7e9ef7bf2e3169a3bbbb7c4a426 }
+
+query rowsort
+  from o in catalog::migration_ops where o.migration == catalog::migrations.key(2) select o.op
+----
+Deprecate { target: InRelation { relation: 1027, ctor: 1025 } }
+Deprecate { target: InRelation { relation: 1031, ctor: 1029 } }
+Deprecate { target: InRelation { relation: 1031, ctor: 1030 } }
+
+query rowsort
+  from s in catalog::ctor_states where s.relation.module == "app" and s.relation.dropped == None select { r: s.relation.name, c: s.ctor.name, s: s.stage }
+----
+{ r: "clash", c: "Span", s: Enabled }
+{ r: "keyed", c: "IndexCtor", s: Deprecated }
+{ r: "spans", c: "Span", s: Enabled }
+
+query
+  from t in catalog::types where t.name == "Principal" and t.module == "app" select t.dropped
+----
+None
+
+probe holding verify
+----
+
+migrate
+  module app
+  revert 0002
+  module app
+  revert 0005
+  module app
+  rename constructor Price.Low to Least
+  rename type Price to Cost
+  rename relation spans to sps
+  module app
+  drop relation sps
+  drop type Cost
+  module app
+  revert 0008
+
+query rowsort
+  from s in catalog::ctor_states where s.relation.module == "app" and s.relation.dropped == None select { r: s.relation.name, c: s.ctor.name, s: s.stage }
+----
+{ r: "clash", c: "Span", s: Enabled }
+{ r: "keyed", c: "IndexCtor", s: Deprecated }
+{ r: "sps", c: "Span", s: Enabled }
+
+probe holding verify
+----

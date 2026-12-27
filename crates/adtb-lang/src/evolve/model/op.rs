@@ -1,3 +1,4 @@
+use super::run::Run;
 use super::*;
 use std::cell::RefCell;
 use std::ops::Range;
@@ -6,6 +7,7 @@ use crate::ast::{
     self, CtorOperator, CtorPlace, CtorSel, CtorTarget, Expr, FieldOperator, OperatorKind, QName,
 };
 use crate::canon::Names;
+use crate::ids::{PRINCIPAL, TYPES, is_prelude_type};
 use crate::lex::{Tok, lex};
 use crate::schema::Stage;
 use crate::span::{Diag, DiagKind, FileDiag, Span};
@@ -568,6 +570,8 @@ pub(super) struct Resolving<'a> {
     module: &'a str,
     /// The migration's text.
     text: &'a str,
+    /// Whether the log does not hold the text yet.
+    new_text: bool,
     /// The ranges of the text the operator copies into the declarations.
     copied: RefCell<Vec<Range<usize>>>,
     /// The object each name resolved so far names, by its span.
@@ -586,17 +590,19 @@ impl<'a> Resolving<'a> {
             model,
             module,
             text: "",
+            new_text: false,
             copied: RefCell::default(),
             ties: RefCell::default(),
         }
     }
 
-    /// Returns the resolving of the operators of migration text `text`.
-    pub(super) fn of(model: &'a Model, module: &'a str, text: &'a str) -> Resolving<'a> {
+    /// Returns the resolving of the operators of `run`.
+    pub(super) fn of(model: &'a Model, run: &Run<'a>) -> Resolving<'a> {
         Resolving {
             model,
-            module,
-            text,
+            module: run.module(),
+            text: run.text(),
+            new_text: run.is_new_text(),
             copied: RefCell::default(),
             ties: RefCell::default(),
         }
@@ -641,12 +647,30 @@ impl<'a> Resolving<'a> {
             Some(t) => Ok(self.tied(q.name.span, Space::Shared, t)),
             None => {
                 self.model.unheld(&m, Kind::Type, &q.name.text)?;
-                refuse_at(
-                    q.span(),
-                    format!("module `{m}` declares no type `{}`", q.name.text),
-                )
+                self.no_type(q, &m)
             }
         }
+    }
+
+    /// Refuse a name of a type module `m` does not declare, as `q` writes it.
+    fn no_type<T>(&self, q: &QName, m: &str) -> Res<T> {
+        let name = &q.name.text;
+        let shown = q
+            .module
+            .as_ref()
+            .map_or(name.clone(), |_| format!("{m}::{name}"));
+        let engine = match &q.module {
+            Some(_) => TYPES.iter().any(|t| (t.0, t.1) == (m, name.as_str())),
+            None => is_prelude_type(name) && !(name == PRINCIPAL && self.model.names_principal()),
+        };
+        refuse_at(
+            q.span(),
+            if engine {
+                format!("type `{shown}` is the engine's, which no migration changes")
+            } else {
+                format!("module `{m}` declares no type `{name}`")
+            },
+        )
     }
 
     pub(super) fn relation(&self, q: &QName) -> Res<u64> {
@@ -672,6 +696,7 @@ impl<'a> Resolving<'a> {
                 }
                 Ok(item)
             }
+            None if kind == Kind::Type => self.no_type(q, &m),
             None => refuse_at(
                 q.span(),
                 format!("module `{m}` declares no {} `{}`", kind.word(), q.name.text),
@@ -774,20 +799,23 @@ impl<'a> Resolving<'a> {
         match t {
             CtorTarget::Relation(rr) => {
                 let r = self.relation(&rr.relation)?;
-                let c = match &rr.sel {
-                    Some(CtorSel::One(c)) => self
-                        .model
-                        .relation_type(r)
-                        .and_then(|t| self.model.ctor_named(t, &c.text))
-                        .map(|k| (self.tied(c.span, Space::Shared, k), c)),
-                    _ => None,
+                let malformed = "a lifecycle operator names one constructor: `r.C` or `T.C`";
+                let Some(CtorSel::One(c)) = &rr.sel else {
+                    return refuse_at(rr.span, malformed);
                 };
-                let Some((k, c)) = c else {
-                    return refuse_at(
-                        rr.span,
-                        "a lifecycle operator names one constructor: `r.C` or `T.C`",
+                let found = self.model.row_ctor(r, &c.text, self.new_text, c.span)?;
+                let Some(k) = found else {
+                    let mut sets = self.model.sets_of(r).into_iter();
+                    if sets.any(|s| self.model.sets[&s].name == c.text) {
+                        return refuse_at(rr.span, malformed);
+                    }
+                    let why = format!(
+                        "the rows of `{}` have no constructor `{}`",
+                        self.model.relations[&r].name, c.text
                     );
+                    return refuse_at(c.span, why);
                 };
+                self.tie(c.span, Space::Shared, k);
                 Ok((
                     StateKey::Relation(r, k),
                     format!("{}.{}", self.model.relations[&r].name, c.text),

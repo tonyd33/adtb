@@ -1,12 +1,14 @@
+use super::decl::cat_rel;
 use super::field::Applied;
 use super::op::Kind;
-use super::op::{Res, Resolving, broken, refuse_at};
+use super::op::{Res, Resolving, broken, refuse_at, unchecked};
 use super::run::{Built, Late, Run, unbuilt};
 use super::*;
 use crate::ast::{self, CtorPlace, CtorSel};
 use crate::canon::canonical_term;
 use crate::evolve::text::ctor_extent;
 use crate::evolve::{ArmTarget, Clause, Cx, GrantSel, Granted, Place, Resolved, ResolvedCtor};
+use crate::ids::CatCtorId;
 use crate::schema::Stage;
 use crate::span::FileId;
 use crate::span::Span;
@@ -20,6 +22,51 @@ pub(super) struct ArmOf {
 }
 
 impl Model {
+    /// Returns constructor `name` of the type of the rows of relation variable `r`, whichever
+    /// module declares that type, or, in text the log holds, that of the first user type its
+    /// element type names, which the log may name.
+    ///
+    /// Refuse new text naming a constructor of both, at `at`, as the log would hold the second.
+    pub(super) fn row_ctor(
+        &self,
+        r: u64,
+        name: &str,
+        new_text: bool,
+        at: Span,
+    ) -> Res<Option<u64>> {
+        let logged = self.relation_type(r).and_then(|t| self.ctor_named(t, name));
+        if !new_text && logged.is_some() {
+            return Ok(logged);
+        }
+        let (built, _) = match self.built(&[], &self.ahead_inputs()) {
+            Ok(built) => built,
+            Err(ds) => return unchecked(&ds),
+        };
+        let schema = built.schema();
+        let Some(rel) = schema.ids().relation_of(cat_rel(r)) else {
+            return broken("a relation variable the built schema does not hold");
+        };
+        let ty = schema.ty(schema.relation(rel).elem_def);
+        let found = ty.ctor_refs().zip(ty.ctors()).find(|(_, c)| c.name == name);
+        let id = found.and_then(|(c, _)| schema.ids().ctor_id(c));
+        let id = id.map(CatCtorId::raw);
+        match (id, logged) {
+            (Some(c), Some(l)) if c != l => refuse_at(
+                at,
+                format!(
+                    "`{name}` names a constructor of the rows of `{}` and one of a type argument of theirs; rename the second",
+                    self.relations[&r].name
+                ),
+            ),
+            _ => Ok(id),
+        }
+    }
+
+    /// Returns whether the model or the engine declares constructor `c`.
+    pub(super) fn holds_ctor(&self, c: u64) -> bool {
+        self.ctors.contains_key(&c) || c < FIRST_LOG_ID
+    }
+
     /// Make record `t` a sum of its one constructor, the key fields of its relation variables
     /// moving to the header.
     fn record_to_sum(&mut self, run: &mut Run, t: u64) -> Res<()> {

@@ -584,6 +584,13 @@ transaction that can write into it, or while a delete action in the
 schema retags into it. `deprecate` applies only to an enabled
 constructor.
 
+`enable r.C`, `disable r.C` and `deprecate r.C` apply to a relation
+variable of the schema's own modules whichever module declares its
+type, an engine module included; `C` is a constructor of that type, never
+of a type argument of it, and one name for both is refused. `T.C` names
+a type of the schema's own modules; over an engine type it is refused,
+naming the type as the engine's.
+
 Constructors created by `add type` start enabled. A relation variable
 added after its type gained a constructor takes, for that constructor,
 the constructor's state in its type, kept in `catalog::value_states`:

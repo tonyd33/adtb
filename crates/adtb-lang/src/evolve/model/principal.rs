@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
-use super::Model;
 use super::op::{Kind, Res, refuse};
 use super::run::Run;
+use super::{AheadM, Item, Model};
 use crate::ast::OperatorKind;
 use crate::ids::PRINCIPAL;
-use crate::schema::KeyKind;
+use crate::schema::{AheadKind, KeyKind};
 
 impl Model {
     /// Refuse operator `op`, which left this model from `before`, when it makes a module declare
@@ -23,11 +23,22 @@ impl Model {
         refuse("`Principal` is declared only in the schema's first migration")
     }
 
+    /// Returns whether a module declares a type `Principal` or a refused operator of the
+    /// migration being applied would have.
+    pub(super) fn names_principal(&self) -> bool {
+        let refused = |a: &AheadM| a.kind == AheadKind::Type && a.name == PRINCIPAL;
+        !self.principals().is_empty() || self.ahead.iter().any(refused)
+    }
+
     /// Returns the modules declaring a type `Principal`.
     fn principals(&self) -> BTreeSet<&str> {
         self.decls
             .iter()
-            .filter(|d| Kind::of(d.item) == Kind::Type && self.decl_name(d.item) == PRINCIPAL)
+            .filter(|d| match d.item {
+                Item::Type(t) => self.types[&t].name == PRINCIPAL,
+                Item::Held(Kind::Type, k) => self.held[&k].name == PRINCIPAL,
+                _ => false,
+            })
             .map(|d| d.module.as_str())
             .collect()
     }

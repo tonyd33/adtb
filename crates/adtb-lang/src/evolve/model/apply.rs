@@ -705,7 +705,7 @@ impl Model {
         ) {
             self.schema_now(run)?;
         }
-        let resolving = Resolving::of(self, run.module(), run.text());
+        let resolving = Resolving::of(self, run);
         let resolved = resolving.op(op)?;
         resolving.tie_rest(op);
         for from in resolving.take_copied() {
@@ -718,7 +718,7 @@ impl Model {
             image,
         } = self.apply(run, resolved.clone())?;
         if run.is_copying() {
-            let after = Resolving::of(self, run.module(), run.text());
+            let after = Resolving::of(self, run);
             after.tie_declared(op);
             let mut ties = ties;
             ties.extend(after.into_ties());
@@ -926,19 +926,19 @@ impl Model {
 
     /// Forget the write states and grants of objects that are gone.
     fn settle(&mut self) {
-        let ctors = &self.ctors;
-        let rels = &self.relations;
-        let stores = &self.stores;
-        self.states.retain(
+        let mut states = std::mem::take(&mut self.states);
+        states.retain(
             |CtorOf {
                  relation: r,
                  ctor: c,
              },
              _| {
-                (rels.contains_key(r) || stores.contains_key(r))
-                    && (ctors.contains_key(c) || *c < FIRST_LOG_ID)
+                (self.relations.contains_key(r) || self.stores.contains_key(r))
+                    && self.holds_ctor(*c)
             },
         );
+        self.states = states;
+        let ctors = &self.ctors;
         self.value_states.retain(|c, _| ctors.contains_key(c));
         let live = |k: IdKind, x: u64| match k {
             IdKind::Relation => self.relations.contains_key(&x) || self.stores.contains_key(&x),

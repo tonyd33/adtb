@@ -868,7 +868,7 @@ impl Model {
         let held = |s: &StateKey| match *s {
             StateKey::Relation(r, c) => {
                 (self.relations.contains_key(&r) || self.stores.contains_key(&r))
-                    && self.ctors.contains_key(&c)
+                    && self.holds_ctor(c)
             }
             StateKey::Value(c) => self.ctors.contains_key(&c),
         };
