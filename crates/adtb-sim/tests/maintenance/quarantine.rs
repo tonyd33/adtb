@@ -22,10 +22,9 @@ use adtb_store::storage::{
 };
 use adtb_testkit::profile::assert_reached;
 
-use adtb::test_world::quarantine::{
-    ALL, API_PAGE, FILE, app_db, failed_on, heap_page, mark_named, marks, seed,
-};
+use adtb::test_world::quarantine::{ALL, API_PAGE, FILE, app_db, failed_on, heap_page, seed};
 use adtb_simkit::api;
+use adtb_simkit::verify::marked_names;
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::damage::DataFile;
 use adtb_testkit::scratch::Scratch;
@@ -569,13 +568,12 @@ fn written_whole(files: Files, pid: Pid, crash: bool) -> Files {
 #[test]
 fn a_lost_write_recovery_finds_is_marked_by_an_open_that_succeeds_and_refuses_the_next() {
     let mut sim = Sim::new(98, Config::default());
-    let (pid, users) = process::run(&mut sim, |rt| {
+    let pid = process::run(&mut sim, |rt| {
         let db = app_db(rt);
         seed(&db);
         let pid = heap_page(&db, "app::users", "User");
-        let users = mark_named(&db, "app::users", "User");
         db.close().unwrap();
-        (pid, users)
+        pid
     });
     let first = sim.files();
     let written = written_whole(first.clone(), pid, false);
@@ -593,12 +591,12 @@ fn a_lost_write_recovery_finds_is_marked_by_an_open_that_succeeds_and_refuses_th
             db.testing().probe().records().pages().get(&pid),
             "recovery records the lost write"
         );
-        assert_eq!(BTreeSet::from([users]), marks(&db));
+        assert_eq!(vec!["app::users.User"], marked_names(&db));
         db.close().unwrap();
     });
     process::run(&mut sim, |rt| {
         let db = app_db(rt);
-        assert_eq!(BTreeSet::from([users]), marks(&db));
+        assert_eq!(vec!["app::users.User"], marked_names(&db));
         assert_eq!(
             "app::users.User",
             failed_on(&db, "from u in users select u.id")
@@ -634,7 +632,7 @@ fn an_unreadable_commit_times_page_leaves_every_mapping_of_its_running_walk_inco
             t.probe().walks() > walked,
             "the call's end maps the records"
         );
-        assert_eq!(BTreeSet::new(), marks(&db));
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
         assert_eq!(None, t.probe().mapped_to(times), "the unreadable page");
         assert_eq!(None, t.probe().mapped_to(orphan), "the page no walk holds");
         let damaged = format!(
@@ -729,7 +727,7 @@ fn a_stale_page_a_commits_walk_meets_marks_only_the_structure_whose_walk_met_it(
             t.probe().records().pages().get(&leaf),
             "the commit's walk records the lost write"
         );
-        assert_eq!(BTreeSet::from([tags]), marks(&db));
+        assert_eq!(vec!["app::tags index (owner)"], marked_names(&db));
         assert_eq!(
             Some(BTreeSet::from([tags])),
             t.probe().mapped_to(leaf),
@@ -742,7 +740,7 @@ fn a_stale_page_a_commits_walk_meets_marks_only_the_structure_whose_walk_met_it(
             failed_on(&db, "insert tags { id: tags.key(3), owner: users.key(8) }")
         );
         assert_eq!(Some(BTreeSet::from([tags])), t.probe().mapped_to(leaf));
-        assert_eq!(BTreeSet::from([tags]), marks(&db));
+        assert_eq!(vec!["app::tags index (owner)"], marked_names(&db));
         db.close().unwrap();
     });
 }
@@ -768,7 +766,6 @@ fn a_stale_page_whose_header_names_another_structure_marks_only_the_structure_wh
         let tags = t
             .own_mark(t.index("app::tags", TAGS_INDEX).unwrap())
             .unwrap();
-        let users = t.own_mark(users_heap).unwrap();
         record_unheld_damage(&db);
         api::results(&db, r#"insert users { id: users.key(8), name: "n8" }"#);
         assert_eq!(
@@ -776,9 +773,7 @@ fn a_stale_page_whose_header_names_another_structure_marks_only_the_structure_wh
             t.probe().records().pages().get(&leaf),
             "the commit's walk records the lost write"
         );
-        let all = marks(&db);
-        assert!(!all.contains(&users), "{all:?}");
-        assert_eq!(BTreeSet::from([tags]), all);
+        assert_eq!(vec!["app::tags index (owner)"], marked_names(&db));
         assert_eq!(
             Some(BTreeSet::from([tags])),
             t.probe().mapped_to(leaf),

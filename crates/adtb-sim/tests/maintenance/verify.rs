@@ -14,7 +14,7 @@ use adtb_testkit::process;
 use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_simkit::verify::{
-    APP, NAME, PAGE_SIZE, run_text, seed_app, stressed, stressed_db, verified,
+    APP, NAME, PAGE_SIZE, marked_names, run_text, seed_app, stressed, stressed_db, verified,
 };
 use adtb_sys::runtime::Faults;
 use adtb_testkit::crash;
@@ -781,8 +781,7 @@ fn a_run_under_concurrent_writers_finds_nothing_when_nothing_is_wrong() {
                 let got = verified(&db, None);
                 assert_eq!(Vec::<String>::new(), got, "seed {seed}");
             });
-            let marks = db.testing().probe().marks();
-            assert!(marks.is_empty(), "seed {seed}: {marks:?}");
+            assert_eq!(Vec::<String>::new(), marked_names(&db), "seed {seed}");
         });
     }
     let floor = adtb_testkit::profile::deep(1) as usize;

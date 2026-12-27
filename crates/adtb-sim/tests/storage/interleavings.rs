@@ -14,6 +14,7 @@ use adtb_simkit::api;
 use adtb_simkit::elle::{self, Elems, Kind, Reply, Req, Worker};
 use adtb_simkit::racers::{Called, Txn};
 use adtb_simkit::steps::{self, Boundaries, Pair, Reached, Second, Stepping};
+use adtb_simkit::verify::marked_names;
 use adtb_testkit::isolation::{self as iso, Outcome};
 use adtb_testkit::process;
 use adtb_testkit::profile::{self, sweep};
@@ -660,7 +661,7 @@ fn a_call_that_succeeds_maps_the_damage_recorded_before_it() {
     process::run(&mut sim, |rt| {
         let e = Arc::new(Elems::open(&rt, &options()).expect("the workload opens"));
         let db = e.database();
-        let (_, _, mark) = damaged(&rt, &e);
+        damaged(&rt, &e);
         assert_eq!(
             BTreeSet::new(),
             db.testing().probe().marks(),
@@ -671,6 +672,6 @@ fn a_call_that_succeeds_maps_the_damage_recorded_before_it() {
             api::query(db, "from c in cells select c.id"),
             "a read of another heap"
         );
-        assert_eq!(BTreeSet::from([mark]), db.testing().probe().marks());
+        assert_eq!(vec!["elle::counters.Counter"], marked_names(db));
     });
 }

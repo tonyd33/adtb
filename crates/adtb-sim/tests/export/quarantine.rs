@@ -20,6 +20,7 @@ use adtb::test_world::quarantine::{
 };
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_simkit::verify::marked_names;
 use adtb_testkit::damage::DataFile;
 use adtb_testkit::scratch::Scratch;
 
@@ -28,6 +29,7 @@ const DATA: DataFile = DataFile::new(FILE, API_PAGE);
 const BY_USER: &str = "from i in identities.Google where i.user == users.key(3) select i.gid";
 const ROWS: &str = "from i in identities select i";
 const USER_INDEX: &str = "index (user) in (Google | Apple)";
+const USER_INDEX_NAME: &str = "app::identities index (user) in (Google | Apple)";
 
 fn index_page(db: &Database<SimRuntime>, relation: &str, clause: &str) -> Pid {
     let t = db.testing();
@@ -83,14 +85,14 @@ fn an_io_failure_sets_no_mark_and_stays_a_storage_failure() {
             "{:?}",
             api::failure(&db, ALL)
         );
-        assert!(marks(&db).is_empty());
+        assert!(marked_names(&db).is_empty());
         let unread = Error::Fatal {
             reason: FatalReason::Storage {
                 detail: format!("page {} is unreadable", apple(&db).get()),
             },
         };
         assert_eq!(Some(unread), db.verify(Some("identities")).err());
-        assert!(marks(&db).is_empty(), "verify marks no I/O failure");
+        assert!(marked_names(&db).is_empty(), "verify marks no I/O failure");
     });
 }
 
@@ -120,8 +122,8 @@ fn concurrent_readers_of_one_damaged_page_set_one_mark() {
                 rt.join(r);
             }
             assert_eq!(
-                BTreeSet::from([apple_mark(&db)]),
-                marks(&db),
+                vec!["app::identities.Apple"],
+                marked_names(&db),
                 "seed {seed_no}"
             );
             assert!(db.testing().probe().durable() > before, "seed {seed_no}");
@@ -148,7 +150,7 @@ fn verify_findings_mark_the_index_they_name() {
         .unwrap();
         let found = api::printed(db.verify(Some("identities")).unwrap());
         assert!(found[0].starts_with("Missing"), "{found:?}");
-        assert_eq!(BTreeSet::from([user_index_mark(&db)]), marks(&db));
+        assert_eq!(vec![USER_INDEX_NAME], marked_names(&db));
         assert_eq!(1, api::query(&db, BY_USER).len());
     });
     let mut sim = Sim::new(34, Config::default());
@@ -172,7 +174,7 @@ fn verify_findings_mark_the_index_they_name() {
         .unwrap();
         let found = api::printed(db.verify(None).unwrap());
         assert!(found.iter().any(|r| r.starts_with("Orphan")), "{found:?}");
-        assert_eq!(BTreeSet::from([user_index_mark(&db)]), marks(&db));
+        assert_eq!(vec![USER_INDEX_NAME], marked_names(&db));
     });
 }
 
@@ -246,12 +248,22 @@ fn two_finders_of_different_objects_keep_both_marks() {
             for t in finders {
                 rt.join(t);
             }
-            assert_eq!(2, marks(&db).len(), "seed {s}: {:?}", marks(&db));
+            assert_eq!(
+                2,
+                marked_names(&db).len(),
+                "seed {s}: {:?}",
+                marked_names(&db)
+            );
             db.close().unwrap();
         });
         process::run(&mut sim, |rt| {
             let db = app_db(rt);
-            assert_eq!(2, marks(&db).len(), "seed {s}: {:?}", marks(&db));
+            assert_eq!(
+                2,
+                marked_names(&db).len(),
+                "seed {s}: {:?}",
+                marked_names(&db)
+            );
         });
     }
 }
@@ -302,7 +314,7 @@ fn two_damaged_pages_of_one_index_mark_the_index() {
             })
             .unwrap();
         db.verify(Some("identities")).unwrap();
-        assert_eq!(BTreeSet::from([user_index_mark(&db)]), marks(&db));
+        assert_eq!(vec![USER_INDEX_NAME], marked_names(&db));
     });
 }
 
@@ -328,7 +340,7 @@ fn a_damaged_root_and_leaf_of_one_index_mark_the_index() {
             })
             .unwrap();
         db.verify(None).unwrap();
-        assert_eq!(BTreeSet::from([user_index_mark(&db)]), marks(&db));
+        assert_eq!(vec![USER_INDEX_NAME], marked_names(&db));
     });
 }
 
@@ -367,7 +379,7 @@ fn an_io_failure_in_the_walk_marks_nothing() {
             },
         };
         assert_eq!(Some(unread), db.verify(None).err());
-        assert!(marks(&db).is_empty(), "{:?}", marks(&db));
+        assert!(marked_names(&db).is_empty(), "{:?}", marked_names(&db));
     });
 }
 
@@ -395,7 +407,7 @@ fn rot_on_a_free_page_marks_nothing() {
             .unwrap();
         let found = api::printed(db.verify(None).unwrap());
         assert!(found.iter().any(|r| r.starts_with("Checksum")), "{found:?}");
-        assert_eq!(BTreeSet::new(), marks(&db));
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
     });
 }
 
@@ -421,7 +433,7 @@ fn an_allocated_page_every_walk_misses_marks_the_database() {
             })
             .unwrap();
         db.verify(None).unwrap();
-        assert_eq!(BTreeSet::from([Quarantine::Database]), marks(&db));
+        assert_eq!(vec!["the database"], marked_names(&db));
     });
 }
 
@@ -434,7 +446,7 @@ fn rot_in_the_kept_store_is_a_finding_with_no_mark() {
         db.testing().plant(Plant::RefuseKeptStore).unwrap();
         let found = api::printed(db.verify(None).unwrap());
         assert!(found.iter().any(|r| r.starts_with("Checksum")), "{found:?}");
-        assert_eq!(BTreeSet::new(), marks(&db));
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
     });
 }
 
@@ -446,6 +458,8 @@ fn an_io_failure_on_the_marks_page_fails_the_load_and_marks_nothing() {
         let t = db.testing();
         let page = t.root(Object::Marks).unwrap();
         t.plant(Plant::Mark(Quarantine::Index(5))).unwrap();
+        let before = marked_names(&db);
+        assert_eq!(1, before.len(), "{before:?}");
         db.testing()
             .plant(Plant::Refuse {
                 page,
@@ -457,7 +471,7 @@ fn an_io_failure_on_the_marks_page_fails_the_load_and_marks_nothing() {
             other => panic!("the page cannot be read: {other:?}"),
         };
         assert_eq!(Damage::Unreadable, e.damage);
-        assert_eq!(BTreeSet::from([Quarantine::Index(5)]), t.probe().marks());
+        assert_eq!(before, marked_names(&db));
     });
 }
 
@@ -534,7 +548,7 @@ fn writers_and_vacuum_under_verify_set_no_false_mark() {
             for t in writers {
                 rt.join(t);
             }
-            assert_eq!(BTreeSet::new(), db.testing().probe().marks(), "seed {s}");
+            assert_eq!(Vec::<String>::new(), marked_names(&db), "seed {s}");
         });
     }
 }
@@ -564,7 +578,7 @@ fn verify_of_indexes_that_are_changing_finds_and_marks_nothing() {
         rt.join(t);
     }
     assert!(runs > 0);
-    assert_eq!(BTreeSet::new(), marks(&db));
+    assert_eq!(Vec::<String>::new(), marked_names(&db));
 }
 
 #[test]
@@ -602,12 +616,11 @@ fn a_large_value_page_fails_as_storage_unmarked_while_its_store_walk_stops_then_
                 },
             };
             assert_eq!(failed, e, "attempt {attempt}");
-            assert_eq!(BTreeSet::new(), marks(&db), "attempt {attempt}");
+            assert_eq!(Vec::<String>::new(), marked_names(&db), "attempt {attempt}");
         }
         flip();
         assert_eq!("app::identities.Apple", failed_on(&db, ROWS));
-        let apple = mark_named(&db, "app::identities", "Apple");
-        assert_eq!(BTreeSet::from([apple]), marks(&db));
+        assert_eq!(vec!["app::identities.Apple"], marked_names(&db));
     });
 }
 
@@ -948,8 +961,7 @@ fn a_commit_writing_a_heap_whose_damage_is_recorded_and_not_yet_mapped_is_refuse
         assert_eq!(BTreeSet::new(), marks(&db));
         let what = quarantined(&t.commit(None).unwrap_err()).to_owned();
         assert_eq!("app::identities.Google", what);
-        let google = mark_named(&db, "app::identities", "Google");
-        assert_eq!(BTreeSet::from([google]), marks(&db));
+        assert_eq!(vec!["app::identities.Google"], marked_names(&db));
     });
 }
 
@@ -992,7 +1004,7 @@ fn a_commit_whose_record_of_the_retention_window_is_damaged_is_refused_naming_th
             db.testing().probe().records().pages().get(&past)
         );
         assert_eq!("the database", what);
-        assert_eq!(BTreeSet::from([Quarantine::Database]), marks(&db));
+        assert_eq!(vec!["the database"], marked_names(&db));
     });
 }
 
@@ -1009,7 +1021,6 @@ fn damage_another_thread_records_on_a_page_the_commits_walk_reads_marks_only_its
             let db = app_db(rt.clone());
             seed(&db);
             let (google_page, leaf) = (google(&db), user_index(&db));
-            let google = mark_named(&db, "app::identities", "Google");
             let mut t = db.begin(&TxnOptions::default()).unwrap();
             api::in_txn_results(&mut t, GOOGLE_901);
             db.testing().flush();
@@ -1048,7 +1059,11 @@ fn damage_another_thread_records_on_a_page_the_commits_walk_reads_marks_only_its
             }
             assert_ne!("the database", what, "step {step}");
             let index = user_index_mark(&db);
-            assert_eq!(BTreeSet::from([google, index]), marks(&db), "step {step}");
+            assert_eq!(
+                vec![USER_INDEX_NAME, "app::identities.Google"],
+                marked_names(&db),
+                "step {step}"
+            );
             assert_eq!(
                 Some(BTreeSet::from([index])),
                 db.testing().probe().mapped_to(leaf),
@@ -1095,7 +1110,6 @@ fn a_record_whose_last_mapping_was_incomplete_is_walked_at_each_call_end_and_by_
             walked.push(t.probe().walks());
         }
         assert_eq!(None, t.probe().mapped_to(unheld));
-        assert_eq!(BTreeSet::new(), marks(&db));
         let w0 = walked[0];
         assert_eq!(
             vec![w0, w0 + 2, w0 + 3, w0 + 4],
@@ -1112,19 +1126,19 @@ fn a_record_whose_last_mapping_was_incomplete_is_walked_at_each_call_end_and_by_
             t.probe().walks(),
             "a failing call walks it at its failure and at its end"
         );
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
     });
 }
 
 #[test]
 fn a_mark_a_crash_loses_before_it_is_written_is_set_again_by_the_next_open() {
     let mut sim = Sim::new(99, Config::default());
-    let (pid, google) = process::run(&mut sim, |rt| {
+    let pid = process::run(&mut sim, |rt| {
         let db = app_db(rt);
         seed(&db);
         let pid = google(&db);
-        let mark = mark_named(&db, "app::identities", "Google");
         db.close().unwrap();
-        (pid, mark)
+        pid
     });
     adtb_testkit::common::run_then_crash(
         &mut sim,
@@ -1141,7 +1155,7 @@ fn a_mark_a_crash_loses_before_it_is_written_is_set_again_by_the_next_open() {
     );
     process::run(&mut sim, |rt| {
         let db = app_db(rt);
-        assert_eq!(BTreeSet::from([google]), marks(&db));
+        assert_eq!(vec!["app::identities.Google"], marked_names(&db));
         db.close().unwrap();
     });
 }
@@ -1204,7 +1218,7 @@ fn an_insert_probes_again_when_its_orphan_entry_gives_way_to_a_row_of_its_key() 
                 "from i in identities.Google where i.id == identities.key(800) select i.gid"
             )
         );
-        assert_eq!(BTreeSet::new(), marks(&db));
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
     });
 }
 

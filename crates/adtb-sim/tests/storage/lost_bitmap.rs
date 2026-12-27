@@ -3,7 +3,7 @@
 
 use adtb::testing::{Knobs, Object, Plant};
 use adtb_testkit::process::finished;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::open_damage::{NOT_KEPT, UNREAD, places};
 use adtb::key::Value;
@@ -13,8 +13,9 @@ use adtb_heap::heap::{Slot, slots_of};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_simkit::verify::marked_names;
 use adtb_store::mvcc::{Status, statuses_of};
-use adtb_store::storage::{self, HEADER_LEN, Lsn, PageKind, Pid, Quarantine};
+use adtb_store::storage::{self, HEADER_LEN, Lsn, PageKind, Pid};
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::profile::sweep;
 
@@ -311,11 +312,7 @@ fn assert_committed_rows_never_read_as_aborted(files: &Files, what: &str) {
             },
         };
         assert_eq!(Err(database), text(db, SELECT), "{what}");
-        assert_eq!(
-            BTreeSet::from([Quarantine::Database]),
-            db.testing().probe().marks(),
-            "{what}"
-        );
+        assert_eq!(vec!["the database"], marked_names(db), "{what}");
     });
 }
 
@@ -332,13 +329,13 @@ fn a_blank_or_cut_status_page_of_committed_rows_refuses_the_select_and_marks_the
 }
 
 /// A role of zeroed pages, the pages, what the calls that meet them may write, the calls, and the
-/// mark they leave.
+/// name of the object they leave marked.
 type Zeroed = (
     &'static str,
     Vec<Pid>,
     Writes,
     &'static [&'static str],
-    Quarantine,
+    &'static str,
 );
 
 const OPEN_CALLS: &[&str] = &[SELECT, INSERT_OTHER];
@@ -377,12 +374,12 @@ fn zeroed_index() -> (Files, Vec<Zeroed>) {
             .unwrap()
             .into_iter()
             .filter(of(PageKind::VisibilityMap));
-        let (root, mark) = (vec![t.root(index).unwrap()], t.own_mark(index).unwrap());
+        let (root, mark) = (vec![t.root(index).unwrap()], "app::users index (tag)");
         let insert: &[&str] = &[INSERT_USER];
         rows.push(("index root", root.clone(), Row, PROBE, mark));
         rows.push(("index root", root, Row, insert, mark));
         rows.push(("index leaves", leaves, Row, insert, mark));
-        let heap_mark = t.own_mark(heap).unwrap();
+        let heap_mark = "app::users.User";
         rows.push(("vm root", vm.collect(), Open, &["vacuum users"], heap_mark));
         let (clog_root, clog_directory, status) = {
             let clog = t.transactions().commit_log();
@@ -398,7 +395,7 @@ fn zeroed_index() -> (Files, Vec<Zeroed>) {
             ("counters", t.root(Object::Sequences).unwrap()),
             ("status", status),
         ] {
-            rows.push((role, vec![page], Open, OPEN_CALLS, Quarantine::Database));
+            rows.push((role, vec![page], Open, OPEN_CALLS, "the database"));
         }
         db.close().unwrap();
     });
@@ -415,7 +412,7 @@ fn zeroed_resolved_status() -> (Files, Vec<Zeroed>) {
         insert_users(db, 10..11, "a");
         let (page, database) = (
             vec![t.transactions().commit_log().status_pages()[&0]],
-            Quarantine::Database,
+            "the database",
         );
         vec![("resolved status", page, Writes::Open, OPEN_CALLS, database)]
     })
@@ -432,19 +429,14 @@ fn a_zeroed_page_refuses_each_call_that_meets_it_and_marks_only_its_holder() {
         for (role, pages, writes, calls, mark) in rows {
             let mut zeroed = files.clone();
             pages.iter().for_each(|&p| DATA.zero(&mut zeroed, p));
-            let whole = mark == Quarantine::Database;
+            let whole = mark == "the database";
             damaged_writing(&zeroed, writes, role, |db| {
                 let refused: Vec<_> = calls.iter().map(|c| text(db, c).map(drop)).collect();
                 let verify = whole.then(|| places(&api::sorted(db.verify(None).unwrap())));
-                got.push((role, refused, db.testing().probe().marks(), verify));
+                got.push((role, refused, marked_names(db), verify));
             });
-            let what = match mark {
-                Quarantine::Database => "the database",
-                Quarantine::Index(_) => "app::users index (tag)",
-                Quarantine::Heap(_) => "app::users.User",
-            };
             let refused = Err(Error::Fatal {
-                reason: FatalReason::Quarantined { what: what.into() },
+                reason: FatalReason::Quarantined { what: mark.into() },
             });
             let verify = whole.then(|| {
                 let (expected, found) =
@@ -462,7 +454,7 @@ fn a_zeroed_page_refuses_each_call_that_meets_it_and_marks_only_its_holder() {
                 ];
                 rows.map(|(c, a)| (c.to_owned(), a.to_owned())).to_vec()
             });
-            let marks = BTreeSet::from([mark]);
+            let marks = vec![mark.to_owned()];
             want.push((role, vec![refused; calls.len()], marks, verify));
         }
     }
@@ -489,7 +481,7 @@ fn a_migration_over_a_zeroed_bitmap_is_refused_and_the_files_own_log_opens_for_v
         };
         assert_eq!((2, &database), (version, &reason));
         let db = Database::open_in(rt, FILE, &Log::new([APP]), &options(256)).unwrap();
-        assert!(db.testing().probe().marks().contains(&Quarantine::Database));
+        assert_eq!(vec!["the database"], marked_names(&db));
         adtb_testkit::refused_as(
             text(&db, SELECT),
             &database,
@@ -532,7 +524,7 @@ fn a_page_vacuum_frees_and_another_heap_reuses_under_a_reader_is_not_refused() {
         );
         assert_eq!(0, t.versions(heap, Some(&listing)).unwrap().len());
         t.refuse_named(heap, index, &held[0]).expect("not refused");
-        assert_eq!(BTreeSet::new(), t.probe().marks());
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
         assert_eq!(Vec::<String>::new(), text(&db, SELECT).unwrap());
     });
 }
@@ -592,7 +584,7 @@ fn lookups_racing_a_vacuum_that_frees_slots_of_a_page_it_keeps_are_not_refused()
                 first_users_page(&db),
                 "seed {seed}: the page survives"
             );
-            assert_eq!(BTreeSet::new(), db.testing().probe().marks(), "seed {seed}");
+            assert_eq!(Vec::<String>::new(), marked_names(&db), "seed {seed}");
             ran += 1;
         });
     }

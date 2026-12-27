@@ -12,6 +12,7 @@ use adtb::{ArrowSchema, CallOptions, Database, Error, FatalReason, LoadOptions, 
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_simkit::verify::marked_names;
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::process;
 
@@ -151,8 +152,7 @@ impl Fixture {
                 pid
             }]);
             assert_eq!(blamed, met, "{what}");
-            let only = BTreeSet::from([testing.own_mark(heap).unwrap()]);
-            assert_eq!(only, db.testing().probe().marks(), "{what}");
+            assert_eq!(vec![holder], marked_names(&db), "{what}");
             db.close().unwrap();
         });
         let mut after = sim.files();

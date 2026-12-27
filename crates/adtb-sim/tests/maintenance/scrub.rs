@@ -18,6 +18,7 @@ use adtb::{
 use adtb_sim::{Action, Config, Match, OpLog, Outcome, Plan, Sim, SimRuntime, Submitted};
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_simkit::verify::marked_names;
 use adtb_testkit::common;
 use adtb_testkit::damage::DataFile;
 use adtb_testkit::profile;
@@ -517,8 +518,9 @@ fn a_database_marked_whole_writes_nothing_past_the_mark() {
         status_page = Some(status);
         rot(&rt, status);
         nap(&rt, Duration::from_secs(660));
-        assert!(
-            db.testing().probe().marked(Quarantine::Database),
+        assert_eq!(
+            vec!["the database"],
+            marked_names(&db),
             "the page no relation holds marks the database"
         );
         held = db.testing().held_findings().len();
@@ -1163,8 +1165,8 @@ fn a_pass_reading_an_old_log_does_not_refuse_a_page_healed_since() {
         nap(&rt, Duration::from_secs(10));
         assert_eq!(Some(None), db.testing().scrub(), "the pass reached its end");
         assert_eq!(
-            BTreeSet::new(),
-            db.testing().probe().marks(),
+            Vec::<String>::new(),
+            marked_names(&db),
             "no pass marks the page reindex healed"
         );
         assert!(!db.testing().probe().refusals().contains_key(&root));
@@ -1193,7 +1195,7 @@ fn rot_on_a_free_page_is_no_finding() {
         rot(&rt, page);
         nap(&rt, Duration::from_secs(1300));
         assert_eq!(Vec::<String>::new(), found(&db));
-        assert_eq!(BTreeSet::new(), t.probe().marks());
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
     });
 }
 
@@ -1226,7 +1228,7 @@ fn rot_on_a_free_page_then_reused_is_no_finding_and_no_mark() {
             set_io(&db, "1.0");
             nap(&rt, Duration::from_secs(1));
             assert_eq!(Vec::<String>::new(), found(&db), "seed {seed}");
-            assert_eq!(BTreeSet::new(), t.probe().marks(), "seed {seed}");
+            assert_eq!(Vec::<String>::new(), marked_names(&db), "seed {seed}");
             assert_eq!(
                 next,
                 api::sorted(api::result(&db, USERS)).len() as i64,

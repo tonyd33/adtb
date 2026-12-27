@@ -17,6 +17,7 @@ use adtb::{
     RetryReason, TxnCallOptions, TxnOptions, Value,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_simkit::verify::marked_names;
 use adtb_simkit::{api, open};
 use adtb_testkit::Rng;
 use adtb_testkit::process::run;
@@ -700,12 +701,8 @@ fn a_registered_call_meeting_an_unreadable_commit_log_page_fails_as_storage() {
             got,
             "names, named u2, add"
         );
-        let refused = (t.commit_log_damage(), t.probe().marks());
-        assert_eq!(
-            (None, BTreeSet::new()),
-            refused,
-            "nothing is refused or marked"
-        );
+        let refused = (t.commit_log_damage(), marked_names(&db));
+        assert_eq!((None, Vec::new()), refused, "nothing is refused or marked");
         let unwritten = storage(format!(
             "the windows of sys::query_windows were not written: {detail}"
         ));

@@ -3,7 +3,7 @@
 //! read that meets no such page answers exactly, other relations read exactly,
 //! and the file reopens.
 
-use adtb::testing::{PageKind, Pid, Plant, Quarantine};
+use adtb::testing::{PageKind, Pid, Plant};
 use adtb_store::storage::{self as page, FIRST_EDITABLE};
 use adtb_testkit::process::finished;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,6 +12,7 @@ use adtb::{CallOptions, Database, Error, FatalReason, Log};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_simkit::verify::marked_names;
 use adtb_testkit::profile::{assert_reached, every_case};
 
 const FILE: &str = "directory_damage.adt";
@@ -294,8 +295,7 @@ fn an_entry_naming_a_foreign_page_quarantines_only_the_heap_of_its_directory() {
             point(db, root, t.pages(users).unwrap()[0], named);
             let got = text(db, &Op::Insert.text());
             assert_eq!("app::users.User", quarantined(got, &what));
-            let only = BTreeSet::from([t.own_mark(users).unwrap()]);
-            assert_eq!(only, t.probe().marks(), "{what}");
+            assert_eq!(vec![HOLDER], marked_names(db), "{what}");
             assert_eq!(vec![r#""o""#], text(db, OTHERS).unwrap(), "{what}");
         });
     }
@@ -327,8 +327,7 @@ fn a_read_over_an_entry_naming_a_large_value_or_map_page_blames_its_directory_pa
                 assert_eq!("app::users.User", quarantined(text(db, &read), w));
                 let met: BTreeSet<Pid> = t.probe().refusals().into_keys().collect();
                 assert_eq!(BTreeSet::from([root]), met, "{w}");
-                let only = BTreeSet::from([t.own_mark(users).unwrap()]);
-                assert_eq!(only, t.probe().marks(), "{w}");
+                assert_eq!(vec![HOLDER], marked_names(db), "{w}");
             });
             cases += 1;
         }
@@ -350,10 +349,6 @@ fn an_index_entry_outliving_its_page_refuses_the_index() {
             quarantined(text(db, &Op::Read.text()), &what)
         );
         assert_eq!(0, t.probe().refusals().len(), "{what}");
-        let marks = Vec::from_iter(t.probe().marks());
-        assert!(
-            matches!(marks[..], [Quarantine::Index(_)]),
-            "{what}: {marks:?}"
-        );
+        assert_eq!(vec!["app::users key id"], marked_names(db), "{what}");
     });
 }

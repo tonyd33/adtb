@@ -7,7 +7,6 @@ use adtb_store::storage::HEADER_LEN;
 use adtb_testkit::refused_as;
 use adtb_testkit::scratch::Scratch;
 use adtb_testkit::{common, process};
-use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +20,7 @@ use adtb_sim::{Action, Config, Match, Outcome, Plan, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_simkit::steps;
+use adtb_simkit::verify::marked_names;
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::{crash, seeds};
 
@@ -42,6 +42,7 @@ add relation identities : Identity key id generate sequence
 const FILE: &str = "reindex.adt";
 const API_PAGE: usize = 8192;
 const USER_INDEX: &str = "index (user) in (Google | Apple)";
+const USER_INDEX_NAME: &str = "app::identities index (user) in (Google | Apple)";
 const GID_INDEX: &str = "unique (gid) in Google";
 const USER_REINDEX: &str = "reindex identities index (user) in (Google | Apple)";
 const PHASES: [Reindex; 5] = [
@@ -96,16 +97,6 @@ fn verified_live(db: &Database<SimRuntime>) -> Vec<String> {
 
 fn findings(db: &Database<SimRuntime>) -> Vec<String> {
     api::printed(api::result(db, "from f in sys::verify_findings select f"))
-}
-
-fn marks(db: &Database<SimRuntime>) -> BTreeSet<Quarantine> {
-    db.testing().probe().marks()
-}
-
-fn user_mark(db: &Database<SimRuntime>) -> Quarantine {
-    let t = db.testing();
-    t.own_mark(t.index("app::identities", USER_INDEX).unwrap())
-        .unwrap()
 }
 
 fn user_index_pages(db: &Database<SimRuntime>) -> Vec<Pid> {
@@ -368,7 +359,7 @@ fn quarantine_user_index(db: &Database<SimRuntime>) {
         db,
         "from g in identities.Google where g.user == users.key(300) select g.gid",
     );
-    assert_eq!(BTreeSet::from([user_mark(db)]), marks(db));
+    assert_eq!(vec![USER_INDEX_NAME], marked_names(db));
 }
 
 fn both_examples_run(db: &Database<SimRuntime>, id: u32) {
@@ -393,7 +384,7 @@ fn a_quarantined_index_is_restored_whichever_page_is_damaged() {
             quarantine_user_index(&db);
             api::results(&db, USER_REINDEX);
             wait_for_jobs(&rt, &db);
-            assert_eq!(BTreeSet::new(), marks(&db), "top {top}");
+            assert_eq!(Vec::<String>::new(), marked_names(&db), "top {top}");
             both_examples_run(&db, 9000);
             assert_every_row_found(&db, 1..=2, "restored");
             assert_eq!(Vec::<String>::new(), verified(&db), "top {top}");
@@ -401,7 +392,11 @@ fn a_quarantined_index_is_restored_whichever_page_is_damaged() {
         });
         process::run(&mut sim, |rt| {
             let db = app_db(rt);
-            assert_eq!(BTreeSet::new(), marks(&db), "the release survives restart");
+            assert_eq!(
+                Vec::<String>::new(),
+                marked_names(&db),
+                "the release survives restart"
+            );
             assert_every_row_found(&db, 1..=2, "after restart");
             both_examples_run(&db, 9001);
             assert_eq!(Vec::<String>::new(), verified(&db), "top {top}");
@@ -429,7 +424,7 @@ fn restore_damaged_root(
         &db,
         "from g in identities.Google where g.user == users.key(3) select g.gid",
     );
-    assert_eq!(BTreeSet::from([user_mark(&db)]), marks(&db));
+    assert_eq!(vec![USER_INDEX_NAME], marked_names(&db));
     let clock = rt.clone();
     steps::on_reindex(&db, move |phase| {
         if phase == Reindex::Reclaim
@@ -459,7 +454,7 @@ fn a_crash_after_overwriting_a_damaged_root_replays_its_image() {
     );
     process::run(&mut sim, |rt| {
         let db = app_db(rt);
-        assert_eq!(BTreeSet::new(), marks(&db));
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
         assert_every_row_found(&db, 1..=5, "after the crash");
         assert_eq!(Vec::<String>::new(), verified(&db));
         db.close().unwrap();
@@ -478,10 +473,10 @@ fn the_mark_of_a_verify_finding_is_released_by_a_rebuild() {
         t.plant(Plant::DropEntry { index, entry: gone }).unwrap();
         let found = api::printed(db.verify(None).unwrap());
         assert!(found.iter().any(|f| f.contains("Missing")), "{found:?}");
-        assert_eq!(BTreeSet::from([user_mark(&db)]), marks(&db));
+        assert_eq!(vec![USER_INDEX_NAME], marked_names(&db));
         api::results(&db, "reindex identities");
         wait_for_jobs(&rt, &db);
-        assert_eq!(BTreeSet::new(), marks(&db));
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
         assert!(entries(&db, USER_INDEX).contains(&entry));
         assert_eq!(Vec::<String>::new(), verified_live(&db));
         db.close().unwrap();
@@ -528,24 +523,24 @@ fn a_crash_at_each_stage_of_a_release_leaves_the_mark_and_old_index_or_neither()
         assert_eq!(Outcome::Crashed, ran, "phase {phase:?}");
         process::run(&mut sim, |rt| {
             let db = app_db(rt.clone());
-            if marks(&db).is_empty() {
+            if marked_names(&db).is_empty() {
                 assert!(
                     [Reindex::Sweep, Reindex::Reclaim].contains(&phase),
                     "the swap had not run at {phase:?}"
                 );
                 assert_every_row_found(&db, 1..=2, &format!("{phase:?}"));
             } else {
-                assert_eq!(BTreeSet::from([user_mark(&db)]), marks(&db), "{phase:?}");
+                assert_eq!(vec![USER_INDEX_NAME], marked_names(&db), "{phase:?}");
                 api::results(&db, USER_REINDEX);
                 wait_for_jobs(&rt, &db);
-                assert_eq!(BTreeSet::new(), marks(&db), "{phase:?}");
+                assert_eq!(Vec::<String>::new(), marked_names(&db), "{phase:?}");
                 assert_every_row_found(&db, 1..=2, &format!("{phase:?}"));
             }
             db.close().unwrap();
         });
         process::run(&mut sim, |rt| {
             let db = app_db(rt);
-            assert_eq!(BTreeSet::new(), marks(&db), "{phase:?}");
+            assert_eq!(Vec::<String>::new(), marked_names(&db), "{phase:?}");
             assert_eq!(Vec::<String>::new(), verified(&db), "{phase:?}");
             db.close().unwrap();
         });
@@ -606,7 +601,10 @@ fn a_unique_duplicate_fails_the_rebuild_keeping_the_old_index_mark_and_no_new_pa
         api::results(&db, "reindex identities index (gid) in Google");
         wait_for_jobs(&rt, &db);
         assert_eq!(before, entries(&db, GID_INDEX));
-        assert_eq!(BTreeSet::from([mark]), marks(&db));
+        assert_eq!(
+            vec![format!("app::identities {GID_INDEX}")],
+            marked_names(&db)
+        );
         assert!(
             allocated.len() + 2 >= t.allocated().unwrap().len(),
             "the new pages are freed"
@@ -811,7 +809,7 @@ fn reindex_of_a_relation_rebuilds_its_key_index_too() {
         t.plant(Plant::Mark(mark)).unwrap();
         api::results(&db, "reindex identities");
         wait_for_jobs(&rt, &db);
-        assert_eq!(BTreeSet::new(), marks(&db));
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
         insert_user(&db, 99);
         assert_eq!(Vec::<String>::new(), verified_live(&db));
         db.close().unwrap();
@@ -876,7 +874,7 @@ fn a_quarantined_heap_fails_reindex_and_a_database_mark_stays() {
         t.plant(Plant::Mark(Quarantine::Database)).unwrap();
         let e = api::failure(&db, "reindex identities");
         assert!(format!("{e:?}").contains("Quarantined"), "{e:?}");
-        assert_eq!(BTreeSet::from([Quarantine::Database]), marks(&db));
+        assert_eq!(vec!["the database"], marked_names(&db));
     });
 }
 
@@ -961,7 +959,7 @@ fn a_real_file_restores_a_damaged_index_and_keeps_it_across_a_reopen() {
         },
         "fatal: app::identities index (user) in (Google | Apple) is quarantined",
     );
-    assert_eq!(1, db.testing().probe().marks().len());
+    assert_eq!(vec![USER_INDEX_NAME], marked_names(&db));
     run(&db, USER_REINDEX);
     let idle = |db: &Database| {
         let rows = run(db, "from j in sys::jobs select j.id").items.remove(0);
@@ -970,14 +968,14 @@ fn a_real_file_restores_a_damaged_index_and_keeps_it_across_a_reopen() {
     while !idle(&db) {
         std::thread::yield_now();
     }
-    assert!(db.testing().probe().marks().is_empty());
+    assert_eq!(Vec::<String>::new(), marked_names(&db));
     run(
         &db,
         r#"insert identities.Google { id: identities.key(100001), user: users.key(5), gid: "gnew" }"#,
     );
     db.close().unwrap();
     let db = Database::open(&path, &log, &real_options()).unwrap();
-    assert!(db.testing().probe().marks().is_empty());
+    assert_eq!(Vec::<String>::new(), marked_names(&db));
     run(&db, probe);
     db.close().unwrap();
 }

@@ -11,6 +11,7 @@ use adtb::{CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOption
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_simkit::verify::marked_names;
 use adtb_store::mvcc::Serializer;
 use adtb_store::storage::{
     Crc32c, Damage, HEADER_LEN, Lsn, Options, PageError, Pager, Pid, Quarantine, Record,
@@ -92,8 +93,7 @@ fn seeded(seed: u64, pick: fn(&Database<SimRuntime>) -> Pid) -> (Files, Pid) {
 /// Assert only `verify` runs on `db`, and its findings include the `Checksum` finding of page
 /// `checksum`, or with none are only the note that a run quarantined whole keeps no findings.
 fn assert_only_verify_runs(db: &Database<SimRuntime>, checksum: Option<Pid>) {
-    let marks = db.testing().probe().marks();
-    assert_eq!(BTreeSet::from([Quarantine::Database]), marks);
+    assert_eq!(vec!["the database"], marked_names(db));
     let none = CallOptions::default();
     for text in [SELECT, INSERT, "from nothing in nowhere select 1", "vacuum"] {
         let what = quarantined(db.query_text(text, &[], &none));
@@ -484,8 +484,7 @@ fn dropped_on_damage<R: adtb::runtime::Runtime>(db: &Database<R>, marked_first: 
         "the database",
         quarantined(db.query_text(SELECT, &[], &CallOptions::default()))
     );
-    let marks = db.testing().probe().marks();
-    assert_eq!(BTreeSet::from([Quarantine::Database]), marks);
+    assert_eq!(vec!["the database"], marked_names(db));
     page
 }
 

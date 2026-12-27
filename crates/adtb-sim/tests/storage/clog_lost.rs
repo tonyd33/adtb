@@ -4,17 +4,16 @@
 
 use adtb::testing::{Knobs, Object, Plant};
 use adtb_testkit::process;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use adtb::key::{Entry, Tid, Value};
 use adtb::{Database, Error, FatalReason, Log, TxnOptions};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_simkit::verify::marked_names;
 use adtb_store::mvcc::{Status, Xid};
-use adtb_store::storage::{
-    self, Damage, HEADER_LEN, Lsn, PageError, PageKind, Pager, Pid, Quarantine,
-};
+use adtb_store::storage::{self, Damage, HEADER_LEN, Lsn, PageError, PageKind, Pager, Pid};
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::profile::assert_reached;
 
@@ -210,7 +209,11 @@ fn a_settled_status_page_whose_log_is_recycled_is_a_finding_of_verify_that_marks
             api::results(&db, &format!("insert users {{ name: \"{name}{n}\" }}"));
             n += 1;
         }
-        assert_eq!(BTreeSet::new(), probe.marks(), "the open and the commits");
+        assert_eq!(
+            Vec::<String>::new(),
+            marked_names(&db),
+            "the open and the commits"
+        );
         db.close().unwrap();
         settled
     });
@@ -248,14 +251,14 @@ fn a_settled_status_page_whose_log_is_recycled_is_a_finding_of_verify_that_marks
         );
         let want = ("StalePage".to_owned(), format!("{of_page}{text}\""));
         assert_eq!(vec![want], rows);
-        assert_eq!(BTreeSet::new(), db.testing().probe().marks());
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
         db.close().unwrap();
     });
 }
 
 /// Assert a reopen of `sim` reads `bo` committed and refuses a query as quarantined whole.
 /// Assert a reopen of `sim` reads `bo` committed, keeps `marks` and serves the relation.
-fn served_after_restart(sim: &mut Sim, bo: &[Xid], marks: &BTreeSet<Quarantine>) {
+fn served_after_restart(sim: &mut Sim, bo: &[Xid], marks: &[&str]) {
     process::run(sim, |rt| {
         let db = open::opened(
             &rt,
@@ -264,7 +267,7 @@ fn served_after_restart(sim: &mut Sim, bo: &[Xid], marks: &BTreeSet<Quarantine>)
             &open::options(2),
         );
         assert_eq!(vec![Status::Committed; bo.len()], statuses(&db, bo));
-        assert_eq!(*marks, db.testing().probe().marks());
+        assert_eq!(marks, marked_names(&db));
         let names = api::query(&db, "from u in app::users select u.name");
         assert_eq!(vec!["\"ann\"", "\"bo\""], names);
     });
@@ -310,19 +313,19 @@ fn a_settled_status_page_is_reported_once_by_verify_and_marks_only_what_verify_m
                 Beside::Verify => (
                     findings(api::sorted(db.verify(None).unwrap())),
                     settled.clone(),
-                    BTreeSet::new(),
+                    Vec::new(),
                 ),
                 Beside::VerifyRelation => (
                     findings(api::sorted(db.verify(Some("app::users")).unwrap())),
                     Vec::new(),
-                    BTreeSet::new(),
+                    Vec::new(),
                 ),
                 Beside::Task => {
                     let owner = db.role_authority().session("owner").unwrap();
                     let rows = api::task_rows(&rt, &owner, "verify").unwrap();
                     api::task(&rt, &owner, "app::users").unwrap();
                     let found = rows.iter().map(|r| task_finding(r)).collect();
-                    (found, settled.clone(), BTreeSet::new())
+                    (found, settled.clone(), Vec::new())
                 }
                 Beside::IndexFinding => {
                     let ix = t.index("app::users", "key id").unwrap();
@@ -344,12 +347,12 @@ fn a_settled_status_page_is_reported_once_by_verify_and_marks_only_what_verify_m
                     (
                         findings(api::sorted(db.verify(Some("app::users")).unwrap())),
                         vec![("Orphan".to_owned(), at)],
-                        BTreeSet::from([t.own_mark(ix).unwrap()]),
+                        vec!["app::users key id"],
                     )
                 }
             };
             assert_eq!(want, found, "{beside:?}");
-            assert_eq!(marks, t.probe().marks(), "{beside:?}");
+            assert_eq!(marks, marked_names(&db), "{beside:?}");
             db.close().unwrap();
             marks
         });
@@ -435,30 +438,30 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
 
 /// Returns what each page of the commit log, the sequence counters, the roots heap and
 /// `app::users` is, and the mark its damage takes.
-fn kinds(db: &Database<SimRuntime>) -> BTreeMap<Pid, (&'static str, Quarantine)> {
+fn kinds(db: &Database<SimRuntime>) -> BTreeMap<Pid, (&'static str, &'static str)> {
     let t = db.testing();
     let mut kinds = BTreeMap::new();
     let clog = t.transactions().commit_log();
-    kinds.insert(clog.root(), ("root", Quarantine::Database));
+    kinds.insert(clog.root(), ("root", "the database"));
     for &p in clog.status_pages().values() {
-        kinds.insert(p, ("status", Quarantine::Database));
+        kinds.insert(p, ("status", "the database"));
     }
     for p in clog.directory_pages() {
-        kinds.insert(p, ("directory", Quarantine::Database));
+        kinds.insert(p, ("directory", "the database"));
     }
     drop(clog);
     let counters = t.root(Object::Sequences).unwrap();
-    kinds.insert(counters, ("counters", Quarantine::Database));
+    kinds.insert(counters, ("counters", "the database"));
     for p in t.owned(Object::CatalogRows).unwrap() {
-        kinds.insert(p, ("roots", Quarantine::Database));
+        kinds.insert(p, ("roots", "the database"));
     }
     let heap = t.heap("app::users", "User").unwrap();
     for p in t.owned(heap).unwrap() {
-        kinds.insert(p, ("heap", t.own_mark(heap).unwrap()));
+        kinds.insert(p, ("heap", "app::users.User"));
     }
     let index = t.index("app::users", "key id").unwrap();
     for p in t.pages(index).unwrap() {
-        kinds.insert(p, ("index", t.own_mark(index).unwrap()));
+        kinds.insert(p, ("index", "app::users key id"));
     }
     kinds
 }
@@ -497,7 +500,7 @@ fn each_lost_write_refused(
             k if k == PageKind::Quarantine as u16 => "marks",
             _ => "other",
         };
-        let (kind, mark) = *kinds.get(&page).unwrap_or(&(by_kind, Quarantine::Database));
+        let (kind, mark) = *kinds.get(&page).unwrap_or(&(by_kind, "the database"));
         *reached.entry(kind).or_insert(0) += 1;
         let lost = reverted(after.clone(), &before, page, DB);
         let settled = kind == "status";
@@ -547,13 +550,8 @@ fn each_lost_write_refused(
             let found = findings(api::sorted(db.verify(None).unwrap()));
             let want = ("StalePage".to_owned(), stale.clone());
             assert!(found.contains(&want), "{kind} page {page:?}: {found:?}");
-            let marks = db.testing().probe().marks();
-            let want = if settled {
-                BTreeSet::new()
-            } else {
-                BTreeSet::from([mark])
-            };
-            assert_eq!(want, marks, "{kind} page {page:?}");
+            let want = if settled { vec![] } else { vec![mark] };
+            assert_eq!(want, marked_names(&db), "{kind} page {page:?}");
             db.close().unwrap();
         });
     }
@@ -688,10 +686,7 @@ fn an_open_whose_log_cannot_settle_a_status_page_writes_no_mark() {
             old < at && at.get() <= base,
             "{at:?} between {old:?} and {base}"
         );
-        assert_eq!(
-            BTreeSet::from([Quarantine::Database]),
-            db.testing().probe().marks()
-        );
+        assert_eq!(vec!["the database"], marked_names(&db));
         db.close().unwrap();
     });
     let mut restored = reverted(sim.files(), &after, page, DB);
@@ -699,11 +694,11 @@ fn an_open_whose_log_cannot_settle_a_status_page_writes_no_mark() {
     let mut sim = Sim::with_files(6, Config::default(), restored);
     let marks = process::run(&mut sim, |rt| {
         let db = app_db(rt);
-        let marks = db.testing().probe().marks();
+        let marks = marked_names(&db);
         db.close().unwrap();
         marks
     });
-    assert_eq!(BTreeSet::new(), marks);
+    assert_eq!(Vec::<String>::new(), marks);
 }
 
 const ARCHIVE: &str = "store";
@@ -866,7 +861,7 @@ fn a_status_page_that_lost_a_resolution_settles_from_its_record_or_quarantines_w
                     (resolve, recycled, archived, open),
                     t.commit_log_damage(),
                     t.probe().records().pages().get(&lost.page).copied(),
-                    t.probe().marks(),
+                    marked_names(&db),
                     names,
                 ));
                 if !recycled {
@@ -884,7 +879,7 @@ fn a_status_page_that_lost_a_resolution_settles_from_its_record_or_quarantines_w
                     (resolve, recycled, archived, open),
                     Some(damage),
                     Some(lost.stale),
-                    BTreeSet::from([Quarantine::Database]),
+                    vec!["the database".to_owned()],
                     Err(quarantined()),
                 )
             } else {
@@ -893,7 +888,7 @@ fn a_status_page_that_lost_a_resolution_settles_from_its_record_or_quarantines_w
                     (resolve, recycled, archived, open),
                     None,
                     Some(Damage::Settled { expected, found }),
-                    BTreeSet::new(),
+                    Vec::new(),
                     Ok(names),
                 )
             });

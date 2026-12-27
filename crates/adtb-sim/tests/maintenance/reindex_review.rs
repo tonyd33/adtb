@@ -25,6 +25,7 @@ use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_simkit::steps;
+use adtb_simkit::verify::marked_names;
 use adtb_sys::runtime::Faults;
 use adtb_testkit::damage::DataFile;
 use adtb_testkit::profile::{self, assert_reached};
@@ -455,7 +456,7 @@ fn stress_writers_and_verify() {
     for (which, landed) in beside {
         assert_reached(&format!("a commit landing during `{which}`"), landed, 1);
     }
-    assert!(db.testing().probe().marks().is_empty());
+    assert_eq!(Vec::<String>::new(), marked_names(&db));
     assert_eq!(Vec::<String>::new(), api::printed(db.verify(None).unwrap()));
     let every = |db: &Database| {
         for m in &models {
@@ -717,7 +718,7 @@ fn a_statement_past_the_gate_loses_no_entry() {
         }
     });
     past_gate_rounds(&db, 3);
-    assert!(db.testing().probe().marks().is_empty());
+    assert_eq!(Vec::<String>::new(), marked_names(&db));
     db.close().unwrap();
 }
 
@@ -1054,10 +1055,6 @@ fn history_root(db: &Database<SimRuntime>) -> adtb::testing::Pid {
     t.root(t.history_index("app::ts").unwrap()).unwrap()
 }
 
-fn marks(db: &Database<SimRuntime>) -> BTreeSet<Quarantine> {
-    db.testing().probe().marks()
-}
-
 fn insert_ok(db: &Database<SimRuntime>, k: u32) -> bool {
     let t = format!("insert ts {{ id: ts.key({k}), v: {k} }}");
     db.query_text(&t, &[], &CallOptions::default()).is_ok()
@@ -1083,14 +1080,14 @@ fn a_damaged_history_key_index_is_rebuilt_from_the_history_heap() {
             &quarantined("app::ts key id"),
             "fatal: app::ts key id is quarantined",
         );
-        assert_eq!(1, marks(&db).len(), "{:?}", marks(&db));
+        assert_eq!(vec!["app::ts key id"], marked_names(&db));
         assert!(
             !insert_ok(&db, 500),
             "a write while the key index is marked"
         );
         api::results(&db, "reindex ts");
         wait_jobs(&rt, &db);
-        assert!(db.testing().probe().marks().is_empty());
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
         assert_eq!(
             Vec::<String>::new(),
             api::printed(api::result(&db, "from f in sys::verify_findings select f"))
@@ -1103,7 +1100,7 @@ fn a_damaged_history_key_index_is_rebuilt_from_the_history_heap() {
     });
     process::run(&mut sim, move |rt| {
         let db = open::opened(&rt, HIST_FILE, &Log::new([HIST]), &open::options(2));
-        assert!(db.testing().probe().marks().is_empty());
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
         assert_eq!(
             vec!["1007"],
             api::query(&db, &past.lock().unwrap()),
@@ -1136,14 +1133,14 @@ fn a_history_page_damaged_during_the_build_is_not_released_unrepaired() {
                 let key = t.own_mark(t.index("app::ts", "key id").unwrap()).unwrap();
                 assert_eq!(
                     BTreeSet::from([key]),
-                    marks(&d),
+                    d.testing().probe().marks(),
                     "a commit since the detection maps the damage"
                 );
             }
         });
         api::results(&db, "reindex ts");
         wait_jobs(&rt, &db);
-        assert!(db.testing().probe().marks().is_empty());
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
         let recorded = db.testing().probe().records().pages().clone();
         assert_eq!(
             BTreeMap::new(),
@@ -1174,8 +1171,7 @@ fn a_history_tree_that_cannot_be_rebuilt_keeps_the_mark() {
             &quarantined("app::ts key id"),
             "fatal: app::ts key id is quarantined",
         );
-        let before = marks(&db);
-        assert_eq!(1, before.len(), "{before:?}");
+        assert_eq!(vec!["app::ts key id"], marked_names(&db));
         db.testing()
             .plant(Plant::Refuse {
                 page,
@@ -1184,10 +1180,10 @@ fn a_history_tree_that_cannot_be_rebuilt_keeps_the_mark() {
             .unwrap();
         api::results(&db, "reindex ts");
         wait_jobs(&rt, &db);
+        let marked = marked_names(&db);
         assert!(
-            marks(&db).is_superset(&before),
-            "the mark stays: {:?}",
-            marks(&db)
+            marked.contains(&"app::ts key id".to_owned()),
+            "the mark stays: {marked:?}"
         );
         let found = api::printed(api::result(&db, "from f in sys::verify_findings select f"));
         assert!(found.iter().any(|f| f.contains("Structure")), "{found:?}");
@@ -1310,7 +1306,7 @@ fn a_panic_after_the_swap_ends_the_run_and_the_next_open_frees_no_page_of_the_ne
         }
         assert!(insert_ok(&db, 900), "the index takes a write");
         let t = db.testing();
-        assert!(t.probe().marks().is_empty());
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
         let rebuilt = t.pages(t.index("app::ts", "index (v)").unwrap()).unwrap();
         let allocated = t.allocated().unwrap();
         for p in rebuilt {
@@ -1375,7 +1371,7 @@ fn a_page_a_failed_sweep_freed_marks_the_database_once_reused_outside_every_walk
             })
             .unwrap();
         assert!(!insert_ok(&db, 900), "the commit maps the damage");
-        assert_eq!(BTreeSet::from([Quarantine::Database]), marks(&db));
+        assert_eq!(vec!["the database"], marked_names(&db));
     });
 }
 

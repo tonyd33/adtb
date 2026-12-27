@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb::key::{CtorId, Entry, Value};
-use adtb::testing::{Damage, Object, Pid, Plant, Quarantine, Shape};
+use adtb::testing::{Damage, Object, Pid, Plant, Shape};
 use adtb::{CallOptions, Database, Error, FatalReason, Log};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_simkit::verify::marked_names;
 use adtb_simkit::{api, open};
 use adtb_testkit::process;
 
@@ -132,11 +133,10 @@ impl Via {
     }
 }
 
-/// The one leaf of the index holding a stray entry, the mark refusing that leaf sets, and the
-/// name of the marked object.
+/// The one leaf of the index holding a stray entry, and the name of the object that refusing the
+/// leaf marks.
 struct Planted {
     leaf: Pid,
-    mark: Quarantine,
     what: &'static str,
     /// The id of the index verify names: the key index for the history key index.
     named: u64,
@@ -185,10 +185,8 @@ fn plant(db: &Database<SimRuntime>, target: Target) -> (Planted, Option<adtb::Po
     let Object::Index(id) = marked else {
         panic!("{marked:?} is an index");
     };
-    let mark = t.own_mark(marked).unwrap();
     let planted = Planted {
         leaf,
-        mark,
         what,
         named: id.get(),
         stray,
@@ -225,7 +223,7 @@ fn statement(via: Via, past: Option<adtb::Position>) -> String {
 struct Seen {
     got: Result<(), Error>,
     recorded: BTreeMap<Pid, Damage>,
-    marks: BTreeSet<Quarantine>,
+    marks: Vec<String>,
 }
 
 fn read(seed_no: u64, via: Via) -> (Seen, Planted) {
@@ -241,7 +239,7 @@ fn read(seed_no: u64, via: Via) -> (Seen, Planted) {
         let seen = Seen {
             got,
             recorded: probe.records().pages().clone(),
-            marks: probe.marks(),
+            marks: marked_names(&db),
         };
         (seen, planted)
     })
@@ -274,7 +272,7 @@ fn every_reader_of_an_entry_naming_an_unmapped_constructor_refuses_its_index_lea
         let expected = Seen {
             got: Err(refused(planted.what)),
             recorded: BTreeMap::from([(planted.leaf, Damage::Shape(Shape::Stray))]),
-            marks: BTreeSet::from([planted.mark]),
+            marks: vec![planted.what.to_owned()],
         };
         if got == expected {
             reached.insert(via);
@@ -299,7 +297,7 @@ fn a_query_reads_its_rows_from_the_heaps_once_the_stray_entry_refused_its_index(
 
 /// Returns verify's findings over a database whose `target` holds a stray entry, each as its
 /// index, constructor and place.
-fn verified(seed_no: u64, target: Target) -> (Vec<String>, BTreeSet<Quarantine>, Planted) {
+fn verified(seed_no: u64, target: Target) -> (Vec<String>, Vec<String>, Planted) {
     let mut sim = Sim::new(seed_no, Config::default());
     process::run(&mut sim, |rt| {
         let db = open::opened(&rt, open::FILE, &Log::new([APP]), &open::options(2));
@@ -316,7 +314,7 @@ fn verified(seed_no: u64, target: Target) -> (Vec<String>, BTreeSet<Quarantine>,
                 ))
             })
             .collect();
-        (fields, db.testing().probe().marks(), planted)
+        (fields, marked_names(&db), planted)
     })
 }
 
@@ -346,6 +344,6 @@ fn verify_finds_an_entry_naming_an_unmapped_constructor_as_an_orphan() {
             found,
             "{target:?}"
         );
-        assert_eq!(BTreeSet::from([planted.mark]), marks, "{target:?}");
+        assert_eq!(vec![planted.what], marks, "{target:?}");
     }
 }

@@ -10,6 +10,7 @@ use adtb::runtime::Threads as _;
 use adtb::testing::Plant;
 use adtb::{CallOptions, Error, FatalReason, Log, TxnCallOptions, TxnOptions};
 use adtb_simkit::open::{self, options};
+use adtb_simkit::verify::marked_names;
 use adtb_store::storage::Damage;
 
 const HELD: &str = r"module app
@@ -23,13 +24,13 @@ add relation counts : Count key id generate sequence
 const BUMP: &str = "update c in counts set { c with n: c.n + 1 }";
 
 /// What a call that met damage on the users heap left: its reply, a later call's in the same
-/// transaction, the commit's, and whether the users heap is marked.
+/// transaction, the commit's, and the objects marked.
 #[derive(Debug, PartialEq)]
 struct Undone {
     reply: Result<(), Error>,
     later: Result<(), Error>,
     commit: Result<(), Error>,
-    marked: bool,
+    marked: Vec<String>,
 }
 
 /// Run one call of an interactive transaction: an insert into `users`, then `BUMP`, which waits
@@ -86,9 +87,7 @@ fn undo_meets_damage(seed: u64, last: &str) -> Undone {
         rt.join(holder);
         let later = txn.query_text("1", &[], &opts).map(drop);
         let commit = txn.commit(None).map(drop);
-        let users = db.testing().heap("app::users", "User").expect("the heap");
-        let mark = db.testing().own_mark(users).expect("its mark");
-        let marked = db.testing().probe().marked(mark);
+        let marked = marked_names(&db);
         db.close().expect("the database closes");
         Undone {
             reply,
@@ -110,7 +109,7 @@ fn ended_by_damage() -> Undone {
         reply: quarantined.clone(),
         later: quarantined.clone(),
         commit: quarantined,
-        marked: true,
+        marked: vec!["app::users.User".to_owned()],
     }
 }
 

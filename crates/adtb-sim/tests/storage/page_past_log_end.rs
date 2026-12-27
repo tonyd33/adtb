@@ -10,6 +10,7 @@ use adtb::{
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_simkit::verify::marked_names;
 use adtb_store::storage::{self, HEADER_LEN, Lsn, Options, Pager, Pid};
 use adtb_testkit::common;
 use adtb_testkit::damage::DataFile;
@@ -132,15 +133,11 @@ fn scrub(db: &Database<SimRuntime>, rt: &SimRuntime) -> Met {
     );
     common::sleep(rt, Duration::from_secs(3600 + 60));
     let found = api::sorted(api::result(db, "from f in sys::verify_findings select f"));
-    let t = db.testing();
-    let heap = t
-        .own_mark(t.heap("app::identities", "Google").unwrap())
-        .unwrap();
     let named = format!("where: \"{GOOGLE} is quarantined\" }}");
     let (marks, rest): (Vec<String>, Vec<String>) = found
         .into_iter()
         .partition(|r| r.starts_with("Structure {") && r.ends_with(&named));
-    if marks.len() != usize::from(t.probe().marked(heap)) {
+    if marks.len() > 1 {
         return Met::Other(format!("the rows naming the mark: {marks:?}"));
     }
     Met::Found(rest)
@@ -247,11 +244,7 @@ fn sweep(files: &Files, name: &str, page: Pid, reported: &[String]) -> Vec<Strin
         let marked = process::run(&mut sim, |rt| {
             let db = open::opened(&rt, name, &Log::new([APP]), &options());
             defects.extend(wrong(entry, page, &enter(&db, &rt), reported));
-            let t = db.testing();
-            let heap = t
-                .own_mark(t.heap("app::identities", "Google").unwrap())
-                .unwrap();
-            let marked = t.probe().marked(heap);
+            let marked = marked_names(&db);
             if let Err(e) = db.close()
                 && !matches!(
                     e,
@@ -264,7 +257,7 @@ fn sweep(files: &Files, name: &str, page: Pid, reported: &[String]) -> Vec<Strin
             }
             marked
         });
-        if !marked && entry != "backup" {
+        if marked != [GOOGLE] && entry != "backup" {
             defects.push(format!("{entry}: {GOOGLE} is not quarantined"));
         }
         if DataFile::new(name, PAGE).page(&sim.files(), page) != bytes {
@@ -297,11 +290,7 @@ fn restored(damage: fn(&mut Files, Pid, Lsn)) -> (Files, Pid) {
             );
             api::results(&db, &apple);
         }
-        let t = db.testing();
-        let heap = t
-            .own_mark(t.heap("app::identities", "Google").unwrap())
-            .unwrap();
-        assert!(!t.probe().marked(heap));
+        assert_eq!(Vec::<String>::new(), marked_names(&db));
         api::results(&db, "backup to \"bk0\"");
         let (manifest, _) = storage::read_manifest(&rt, "bk0").unwrap();
         assert_eq!(vec![page], manifest.damaged);

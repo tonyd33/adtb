@@ -4,7 +4,8 @@
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process;
 
-use adtb::{CallOptions, Database, Log, OpenOptions};
+use adtb::runtime::Runtime;
+use adtb::{CallOptions, Database, Error, FatalReason, Log, OpenOptions};
 
 use crate::{api, open};
 
@@ -42,6 +43,26 @@ pub fn seed_app(db: &Database<SimRuntime>) {
 
 pub fn verified(db: &Database<SimRuntime>, relation: Option<&str>) -> Vec<String> {
     api::printed(db.verify(relation).expect("verify runs"))
+}
+
+/// Returns the name of each object quarantined, sorted, as the `Structure` rows of
+/// `sys::verify_findings` name it: `the database` alone for a database quarantined whole, which
+/// refuses the read. The read is a call, so damage recorded before it is mapped when it ends.
+pub fn marked_names<R: Runtime>(db: &Database<R>) -> Vec<String> {
+    let text = "from f in sys::verify_findings.Structure select f.where";
+    let rows = match db.query_text(text, &[], &CallOptions::default()) {
+        Ok(mut found) => api::sorted(found.items.remove(0)),
+        Err(Error::Fatal {
+            reason: FatalReason::Quarantined { what },
+        }) => return vec![what],
+        Err(e) => panic!("the findings are read: {e:?}"),
+    };
+    // The row of a job a mark stopped ends alike, with the job's name and a colon before.
+    let named = |row: &String| {
+        let name = row.trim_matches('"').strip_suffix(" is quarantined")?;
+        (!name.contains(": ")).then(|| name.to_owned())
+    };
+    rows.iter().filter_map(named).collect()
 }
 
 /// Run `body` as the one process of a simulation that switches threads often inside page memory.
