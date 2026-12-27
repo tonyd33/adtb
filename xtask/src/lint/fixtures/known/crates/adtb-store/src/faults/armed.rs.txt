@@ -1,0 +1,2 @@
+fn injected(pid: Pid) -> PageError { PageError { pid, damage: Damage::Unreadable } }
+fn other(pid: Pid) -> PageError { PageError { pid, damage: Damage::Unreadable } }

@@ -11,3 +11,6 @@ fn g(e: &E) -> bool { matches!(e, E::Fatal { reason: F::Storage { .. } }) }
 #[cfg(test)]
 mod tests { fn f(w: String) -> R { R::Internal { what: w } } }
 fn h() -> &'static str { "R::Internal { what }" } /* Corrupt { detail } */
+fn i(e: F) -> F { pick!(e, F::Storage { .. } => F::Storage { detail: d() }) }
+macro_rules! again { ($e:expr) => { match $e { F::Storage { .. } => F::Storage { detail: d() } } }; }
+macro_rules! tests { ($e:expr) => { matches!($e, F::Storage { detail, .. }) }; }

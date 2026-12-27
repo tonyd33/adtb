@@ -1,0 +1,2 @@
+fn fill(db: &Database) { let a = db.admit_restored_rows(); }
+fn other(db: &Database) { db.admit_restored_rows(); }

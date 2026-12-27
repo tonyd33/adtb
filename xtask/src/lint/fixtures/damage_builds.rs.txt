@@ -12,3 +12,7 @@ fn j(d: Damage) { if let Damage::Settled { at } = d { settle(at) } }
 #[cfg(any(test, feature = "testing"))]
 fn k(p: &Pager, pid: Pid) { p.plant(pid, Damage::Checksum); }
 fn l() -> &'static str { "Damage::Checksum" }
+fn m(e: E) -> Damage { pick!(e, E::Io => Damage::Checksum) }
+fn n(p: &Pager) { run!(p.refuse(&Damage::Checksum)); }
+fn o() { run!({ let d = Damage::Checksum; plant(d) }); }
+fn p(e: &PageError) { run!({ e.damage == Damage::Checksum }); }

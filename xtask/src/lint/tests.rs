@@ -1073,7 +1073,7 @@ fn each_internal_corrupt_or_storage_failure_built_renamed_or_written_in_a_macro_
  {
     assert_eq!(
         sites_of("error-causes.tql", "error_causes", "error_causes.rs.txt"),
-        lines_of("error_causes.rs.txt", &[1, 2, 3, 4, 5, 6, 7])
+        lines_of("error_causes.rs.txt", &[1, 2, 3, 4, 5, 6, 7, 14, 15])
     );
 }
 
@@ -1090,17 +1090,46 @@ fn each_damage_built_as_a_value_or_renamed_is_a_site_and_one_compared_matched_or
  {
     assert_eq!(
         sites_of("damage-builds.tql", "damage_builds", "damage_builds.rs.txt"),
-        lines_of("damage_builds.rs.txt", &[1, 2, 3, 4, 5, 6])
+        lines_of("damage_builds.rs.txt", &[1, 2, 3, 4, 5, 6, 15, 16, 17])
     );
 }
 
 #[test]
-fn each_sort_or_ordered_collect_of_key_fields_is_a_site_and_one_of_other_names_or_of_mapped_fields_is_not()
- {
+fn each_sort_or_ordered_collect_of_key_fields_is_a_site_and_one_of_other_names_is_not() {
     assert_eq!(
         sites_of("key-order.tql", "key_orders", "key_orders.rs.txt"),
-        lines_of("key_orders.rs.txt", &[1, 2, 3, 4, 5, 6])
+        lines_of(
+            "key_orders.rs.txt",
+            &[
+                1, 2, 3, 4, 5, 6, 7, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24, 25
+            ]
+        )
     );
+}
+
+/// Each fixture holds the sites its query allows the file, then one more.
+#[test]
+fn a_site_beside_the_one_each_function_of_a_known_file_is_allowed_is_a_site() {
+    let files = [
+        ("error", "adtb/src/api/cause", vec![4, 5]),
+        ("restored", "adtb/src/write/restore", vec![2]),
+        ("restored", "adtb/src/api/dump", vec![2]),
+        ("damage", "adtb-store/src/mvcc/clog", vec![3]),
+        ("damage", "adtb-store/src/faults/armed", vec![2]),
+        ("key", "adtb-lang/src/schema/ty", vec![2]),
+        ("key", "adtb-lang/src/evolve/ctor/mod", vec![2]),
+        ("key", "adtb-lang/src/translate/walk", vec![2]),
+    ];
+    for (rule, file, lines) in files {
+        let (query, row) = match rule {
+            "error" => ("error-causes.tql", "error_causes"),
+            "restored" => ("restored-rows.tql", "restored_rows"),
+            "damage" => ("damage-builds.tql", "damage_builds"),
+            _ => ("key-order.tql", "key_orders"),
+        };
+        let name = format!("known/crates/{file}.rs.txt");
+        assert_eq!(sites_of(query, row, &name), lines_of(&name, &lines));
+    }
 }
 
 #[test]

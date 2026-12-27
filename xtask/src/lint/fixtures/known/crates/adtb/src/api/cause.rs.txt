@@ -1,0 +1,5 @@
+fn storage(cause: Failure) -> F { F::Storage { detail: cause.to_string() } }
+fn internal(cause: Broken) -> R { R::Internal { what: cause.to_string() } }
+fn corrupt(cause: Corruption) -> O { O::Corrupt { detail: cause.to_string() } }
+fn internal(cause: Broken) -> R { R::Internal { what: cause.to_string() } }
+fn other(cause: Broken) -> R { R::Internal { what: cause.to_string() } }

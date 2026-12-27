@@ -1,0 +1,4 @@
+fn unresolved(pid: Pid) -> PageError {
+    let first = PageError { pid, damage: Damage::LogUnproven { at } };
+    PageError { pid, damage: Damage::LogUnproven { at } }
+}

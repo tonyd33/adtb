@@ -10,3 +10,17 @@ fn i(us: &Users) { let mut ids = us.key(7); ids.sort(); }
 fn j(r: &Relation) { let names = r.key.clone(); let mut others = r.fields.clone(); others.sort(); each(names); }
 #[cfg(test)]
 fn k(r: &mut Relation) { r.key.sort(); }
+fn l(r: &Relation) { each(r.key.iter().map(|f| f.name.clone()).collect::<BTreeSet<_>>()); }
+fn m(r: &Relation) { let names: BTreeSet<_> = r.key.iter().map(|f| f.name.clone()).collect(); each(names); }
+fn n(r: &Relation) { let Some(mut names) = r.key_fields.clone() else { return }; names.sort(); }
+fn o(r: &Relation) { if let P(mut names) = r.key.clone() { names.sort(); } }
+fn p(r: &Relation) { let mut names = Vec::new(); names.extend(r.key.iter().cloned()); names.sort(); }
+fn q(r: &Relation) { while let Some(mut names) = r.key.clone() { names.sort_unstable(); } }
+fn s(rows: &mut Vec<Row>, r: &Relation) { rows.sort(); let rows = r.key.clone(); each(rows); }
+fn t(r: &Relation) { let mut names; names = r.key.clone(); names.sort(); }
+fn u(r: &Relation) { let mut names = r.key.clone(); names.as_mut_slice().sort(); }
+fn v(r: &Relation) { let mut names = r.key.clone(); names[..].sort_unstable(); }
+fn w(r: &Relation) { each(r.key.iter().sorted()); }
+fn x(r: &Relation) { each(BTreeSet::from_iter(r.key.iter())); }
+fn y(r: &Relation) { each(BTreeSet::<&String>::from_iter(&r.key)); }
+fn z(r: &Relation) -> bool { r.key.is_sorted() && BTreeSet::from_iter(&r.fields).is_empty() }

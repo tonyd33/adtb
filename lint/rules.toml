@@ -228,7 +228,7 @@ fix = "Build it with `Error::schema_refused`, which makes a refusal with no reas
 [[rule]]
 query = "error-causes.tql"
 include = ["crates/adtb/src/**/*.rs"]
-exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb/src/api/cause.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**"]
 
 [rule.rows.error_causes]
 kind = "zero"
@@ -238,7 +238,7 @@ fix = "Name the cause as a variant of `Broken`, `Corruption` or `Failure` in `ap
 [[rule]]
 query = "restored-rows.tql"
 include = ["crates/adtb/src/**/*.rs"]
-exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb/src/write/restore.rs", "crates/adtb/src/api/dump.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**"]
 
 [rule.rows.restored_rows]
 kind = "zero"
@@ -258,8 +258,6 @@ exclude = [
   "**/tests/**",
   "**/test_world/**",
   "crates/adtb-store/src/storage/**",
-  "crates/adtb-store/src/faults/armed.rs",
-  "crates/adtb-store/src/mvcc/clog.rs",
   "crates/adtb/src/testing/**",
 ]
 
@@ -275,8 +273,6 @@ exclude = [
   "**/tests.rs",
   "**/tests/**",
   "**/test_world/**",
-  "crates/adtb-lang/src/schema/ty.rs",
-  "crates/adtb-lang/src/evolve/ctor/mod.rs",
 ]
 
 [rule.rows.key_orders]

@@ -16,6 +16,8 @@ module and headed with its name and the grammar, as `lint/Gates.tql` is. The run
   file's path and text: the runner holds it until one of them changes. tql 0.4.0 has no way to read
   another file; a version that has one needs such a query run whole.
 - A row a query emits that `rules.toml` does not declare is refused.
+- A file a zero row allows a site in is not excluded: the query names the file and the function
+  through `past` of `lint/Known.tql`, one entry per site, so one more site there fails.
 - Each row declares its `kind`, `why` (the harm it stops, one sentence) and `fix` (what to write
   instead, naming the rewrites that do not count as a fix). `cargo xtask lint` prints both once
   under each failing row's sites and refuses a row lacking either. A row two rules feed declares

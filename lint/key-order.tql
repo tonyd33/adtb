@@ -1,27 +1,66 @@
--- key_orders: outside test code, a call of a sort method on an expression that reads a relation's
--- key fields, `.key` or `.key_fields`, or on a name a `let` of the same function binds to one, and
--- a `collect` of the fields into a `BTreeSet` or `BTreeMap` that a `let`, a turbofish or the return
--- type of the function it ends names. A `.key(..)` call mints a key and reads no fields. Not seen:
--- fields that pass through a second name, another function or a `map` first, and an ordered
--- collection filled by `insert`.
+-- key_orders: outside test code, a call of a sort method, or of `sorted` and its kin, on an
+-- expression that reads a relation's key fields, `.key` or `.key_fields`, or on a name that holds
+-- them or a slice of it; a `collect` of the fields into a `BTreeSet` or `BTreeMap` that a `let`, a
+-- turbofish or the return type of the function it ends names; and a `from` or `from_iter` of either
+-- type that takes them. A name holds them when the function before binds it, in a `let`, `if let`
+-- or `while let` of any pattern, or assigns it to a value that reads them, or extends it by them. A `.key(..)` call mints a
+-- key and reads no fields. `known` allows the sort of `key_names`, the set `key_fields` tests
+-- membership in and the sets of ids `same_key` compares. Not seen: fields that pass through a second name, another function, a `match` arm
+-- or a closure's parameter first, an ordered collection filled by `insert` or `extend`, a
+-- `BTreeSet` or `BTreeMap` under another name, and a `collect` a struct's field or an argument gives its type.
 
+import Known (past);
 import TestGate (tested);
 
+known = [
+  (r"(^|/)crates/adtb-lang/src/schema/ty\.rs", "key_names"),
+  (r"(^|/)crates/adtb-lang/src/evolve/ctor/mod\.rs", "key_fields"),
+  (r"(^|/)crates/adtb-lang/src/translate/walk\.rs", "same_key")
+];
+
 reads n = text n ~ r"\.\s*key\s*([^\s\w(]|$)|\.\s*key_fields\b";
-collects n = (text n ~ r"\.\s*collect\b") `and` not (text n ~ r"\.\s*map\b");
+collects n = text n ~ r"\.\s*collect\b";
 ordered n = text n ~ r"\bBTree(Set|Map)\b";
 
--- Returns whether a `let` of the function holding `n` binds the name `n` to a read of key fields.
-bound n = has (ancestors | keep (is_kind :function_item) | descendants_of_kind :let_declaration
-  | keep (\l -> has (#pattern | keep (\p -> text p == text n)) l)
-  | #value | keep reads) n;
+self_or_within = Filter (\n -> n : run descendants n);
+
+-- Returns whether pattern `p` binds the name `n`.
+names n p = has (self_or_within | keep (is_kind :identifier) | keep (\i -> text i == text n)) p;
+
+-- Returns the nodes of `ns` before `n`.
+until n ns = case ns of {
+  [] -> [];
+  m : rest -> if range m == range n then [] else m : until n rest;
+};
+
+-- The nodes before `n` in the function holding it.
+before n = ancestors | keep (is_kind :function_item) | Filter (\f -> until n (run descendants f));
+
+-- Returns whether a `let` or an assignment before `n` gives the name `n` a read of key fields.
+bound n = has (before n
+  | keep (\l -> is_kind :let_declaration l `or` is_kind :let_condition l)
+  | keep (has (#pattern | keep (names n)))
+  | #value | keep reads) n `or` has (before n
+  | keep (is_kind :assignment_expression)
+  | keep (has (#left | keep (\l -> text l == text n)))
+  | #right | keep reads) n;
+
+-- Returns whether a call before `n` extends the name `n` by a read of key fields.
+extended n = has (before n | keep (is_kind :call_expression)
+  | keep (has (#arguments | keep reads))
+  | #function | keep (has (#field | keep (\m -> text m ~ r"^(extend|extend_from_slice|append)$")))
+  | #value | keep (\v -> text v == text n)) n;
+
+-- Returns whether `v` is a name that holds key fields, or a slice of one.
+holds v = (text v ~ r"^\(?\s*(&\s*mut\s+)?\w+\s*\)?(\[[^\]]*\]|\s*\.\s*(as_mut_slice|as_mut|make_mut|iter|into_iter)\s*\(\s*\))*$")
+  `and` has (self_or_within | keep (is_kind :identifier) | keep (\i -> bound i `or` extended i)) v;
 
 sorts = do {
   c <- descendants_of_kind :call_expression;
   f <- pure c | #function | keep (is_kind :field_expression);
-  guard $ has (#field | keep (\m -> text m ~ r"^sort(_unstable)?(_by)?(_key|_cached_key)?$")) f;
+  guard $ has (#field | keep (\m -> text m ~ r"^sort(ed)?(_unstable)?(_by)?(_key|_cached_key)?$")) f;
   v <- pure f | #value;
-  guard $ reads v `or` bound v;
+  guard $ reads v `or` holds v;
   return c;
 };
 
@@ -36,7 +75,14 @@ turbofish = do {
   c <- descendants_of_kind :call_expression;
   f <- pure c | #function;
   guard $ text f ~ r"\.\s*collect\s*::\s*<[^()]*BTree(Set|Map)[^()]*>$";
-  guard $ collects f `and` reads f;
+  guard $ reads f;
+  return c;
+};
+
+built = do {
+  c <- descendants_of_kind :call_expression;
+  guard $ has (#function | keep (\f -> text f ~ r"\bBTree(Set|Map)\s*(::\s*<.*>\s*)?::\s*from(_iter)?$")) c;
+  guard $ has (#arguments | keep reads) c;
   return c;
 };
 
@@ -47,4 +93,6 @@ returned = do {
   return f;
 };
 
-main = sorts `alt` lets `alt` turbofish `alt` returned | keep (\n -> not (tested n)) | arr range;
+sites = sorts `alt` lets `alt` turbofish `alt` built `alt` returned | keep (\n -> not (tested n));
+
+main = collect sites | arr (past known);

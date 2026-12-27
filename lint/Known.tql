@@ -1,0 +1,31 @@
+-- `past known sites` gives the range of each site but those `known` allows: an entry of `known`,
+-- a pattern the file's path matches and the name of a function in it, allows one site within that
+-- function. So a site past the entries, in such a function or beside it, is given; of several in
+-- one function, any. Functions of one name in one file share their entries.
+
+module Known (past) for rust;
+
+self_or_around = Filter (\n -> n : run ancestors n);
+
+allows entry n = case entry of {
+  (file, function) -> (case filename n of {
+    Just f -> f ~ file;
+    Nothing -> False;
+  }) `and` has (self_or_around | keep (is_kind :function_item) | #name | keep (\m -> text m == function)) n;
+};
+
+allowed known n = case known of {
+  [] -> False;
+  k : rest -> allows k n `or` allowed rest n;
+};
+
+-- Returns `known` without its first entry that allows `n`.
+less known n = case known of {
+  [] -> [];
+  k : rest -> if allows k n then rest else k : less rest n;
+};
+
+past known sites = case sites of {
+  [] -> [];
+  n : rest -> if allowed known n then past (less known n) rest else range n : past known rest;
+};

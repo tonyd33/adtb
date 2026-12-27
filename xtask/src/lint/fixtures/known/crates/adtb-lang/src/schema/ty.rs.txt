@@ -1,0 +1,2 @@
+fn key_names(r: &Relation) -> Vec<String> { let mut names = r.key.clone(); names.sort(); names }
+fn other(r: &mut Relation) { r.key.sort(); }

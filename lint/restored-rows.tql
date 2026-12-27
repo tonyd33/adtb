@@ -1,12 +1,21 @@
 -- restored_rows: each time the name `admit_restored_rows` is written outside test code, called,
--- passed as a value, imported, renamed or in a macro. Not seen: a call through a function of
--- another name that wraps it.
+-- passed as a value, imported, renamed or in a macro. `known` allows its definition and the one
+-- call of the function that fills a new database from a dump. Not seen: a call through a function
+-- of another name that wraps it.
 
+import Known (past);
 import TestGate (tested);
 
-main = do {
+known = [
+  (r"(^|/)crates/adtb/src/write/restore\.rs", "admit_restored_rows"),
+  (r"(^|/)crates/adtb/src/api/dump\.rs", "fill")
+];
+
+sites = do {
   n <- descendants_of_kind :identifier `alt` descendants_of_kind :field_identifier;
   guard $ text n == "admit_restored_rows";
   guard $ not (tested n);
   return n;
-} | arr range;
+};
+
+main = collect sites | arr (past known);

@@ -1,0 +1,2 @@
+fn same_key(a: &Relation) { let ids = a.key.iter().map(id).collect::<BTreeSet<_>>(); each(ids); }
+fn key_names(r: &mut Relation) { r.key.sort(); }

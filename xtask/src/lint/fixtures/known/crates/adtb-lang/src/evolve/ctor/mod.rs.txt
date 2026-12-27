@@ -1,0 +1,2 @@
+fn key_fields(r: &Relation) -> BTreeSet<String> { r.key.iter().cloned().collect() }
+fn other(r: &Relation) -> BTreeSet<String> { r.key.iter().cloned().collect() }

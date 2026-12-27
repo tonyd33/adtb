@@ -1,11 +1,21 @@
 -- damage_builds: a `Damage` built as a value outside test code: a variant by any path passed as an
 -- argument, written in a field of a struct, returned or bound, alone or with its fields; a `use ..
--- as` rename of the type; and a variant after a `(`, a `,` or a `:` in a macro call's arguments but
--- those of `matches!`. A variant compared by `==` or `!=` or written in a pattern only reads one.
--- Not seen: a variant a macro builds from tokens that do not spell its name, and one imported and
--- named without its type.
+-- as` rename of the type; and a variant after a `(`, a `,`, a `:`, a `[`, a `&`, a `=` or a `=>`
+-- in a macro call's arguments but those of `matches!`, `assert!`, `assert_eq!`, `assert_ne!` and
+-- their `debug_` forms, which read one. A variant compared by `==` or `!=` or written in a pattern
+-- only reads one. `known` allows the one build of the commit log's check of its retained log and
+-- of an armed fault. Not seen: a variant built in the arguments of an `assert!` or its kin, one
+-- that begins or ends a block in a macro's arguments, one a macro builds from tokens that do not
+-- spell its name, one in the body of a `macro_rules!`, and one imported and named without its
+-- type.
 
+import Known (past);
 import TestGate (tested);
+
+known = [
+  (r"(^|/)crates/adtb-store/src/mvcc/clog\.rs", "unresolved"),
+  (r"(^|/)crates/adtb-store/src/faults/armed\.rs", "injected")
+];
 
 variant = r"(^|::)Damage::[A-Z]\w*$";
 
@@ -40,8 +50,10 @@ renames = do {
 macro_args = do {
   m <- descendants_of_kind :macro_invocation;
   guard $ not (has (#macro | keep (\n -> text n ~ r"(^|::)(debug_)?(matches|assert\w*)$")) m);
-  guard $ text m ~ r"[(,:\[]\s*(\w+::)*Damage::[A-Z]";
+  guard $ text m ~ r"([(,:\[&]|=>|[^=!<>]=)\s*(\w+::)*Damage::[A-Z]";
   return m;
 };
 
-main = builds `alt` renames `alt` macro_args | keep (\n -> not (tested n)) | arr range;
+sites = builds `alt` renames `alt` macro_args | keep (\n -> not (tested n));
+
+main = collect sites | arr (past known);
