@@ -96,8 +96,9 @@ pub(super) fn bit(leaf: &[u8], i: u64) -> bool {
 
 /// Returns the index of every set bit of a leaf, in order.
 pub(super) fn set_bits(leaf: &[u8]) -> impl Iterator<Item = u64> {
-    words(leaf).enumerate().flat_map(|(at, word)| {
-        std::iter::successors((word != 0).then_some(word), |rest| {
+    let set = words(leaf).enumerate().filter(|(_, word)| *word != 0);
+    set.flat_map(|(at, word)| {
+        std::iter::successors(Some(word), |rest| {
             Some(rest & (rest - 1)).filter(|&next| next != 0)
         })
         .map(move |rest| at as u64 * 64 + u64::from(rest.trailing_zeros()))
@@ -106,11 +107,14 @@ pub(super) fn set_bits(leaf: &[u8]) -> impl Iterator<Item = u64> {
 
 /// Returns the bits of a leaf eight bytes at a time, the last word zero-filled past the page.
 fn words(leaf: &[u8]) -> impl Iterator<Item = u64> {
-    leaf[BODY..].chunks(8).map(|bytes| {
-        let mut word = [0; 8];
-        word[..bytes.len()].copy_from_slice(bytes);
-        u64::from_le_bytes(word)
-    })
+    let (whole, rest) = leaf[BODY..].as_chunks::<8>();
+    let mut last = [0; 8];
+    last[..rest.len()].copy_from_slice(rest);
+    let words = whole
+        .iter()
+        .copied()
+        .chain((!rest.is_empty()).then_some(last));
+    words.map(u64::from_le_bytes)
 }
 
 fn set_bit(leaf: &mut [u8], i: u64, on: bool) {
