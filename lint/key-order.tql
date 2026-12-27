@@ -1,0 +1,50 @@
+-- key_orders: outside test code, a call of a sort method on an expression that reads a relation's
+-- key fields, `.key` or `.key_fields`, or on a name a `let` of the same function binds to one, and
+-- a `collect` of the fields into a `BTreeSet` or `BTreeMap` that a `let`, a turbofish or the return
+-- type of the function it ends names. A `.key(..)` call mints a key and reads no fields. Not seen:
+-- fields that pass through a second name, another function or a `map` first, and an ordered
+-- collection filled by `insert`.
+
+import TestGate (tested);
+
+reads n = text n ~ r"\.\s*key\s*([^\s\w(]|$)|\.\s*key_fields\b";
+collects n = (text n ~ r"\.\s*collect\b") `and` not (text n ~ r"\.\s*map\b");
+ordered n = text n ~ r"\bBTree(Set|Map)\b";
+
+-- Returns whether a `let` of the function holding `n` binds the name `n` to a read of key fields.
+bound n = has (ancestors | keep (is_kind :function_item) | descendants_of_kind :let_declaration
+  | keep (\l -> has (#pattern | keep (\p -> text p == text n)) l)
+  | #value | keep reads) n;
+
+sorts = do {
+  c <- descendants_of_kind :call_expression;
+  f <- pure c | #function | keep (is_kind :field_expression);
+  guard $ has (#field | keep (\m -> text m ~ r"^sort(_unstable)?(_by)?(_key|_cached_key)?$")) f;
+  v <- pure f | #value;
+  guard $ reads v `or` bound v;
+  return c;
+};
+
+lets = do {
+  l <- descendants_of_kind :let_declaration;
+  guard $ has (#type | keep ordered) l;
+  guard $ has (#value | keep (\v -> collects v `and` reads v)) l;
+  return l;
+};
+
+turbofish = do {
+  c <- descendants_of_kind :call_expression;
+  f <- pure c | #function;
+  guard $ text f ~ r"\.\s*collect\s*::\s*<[^()]*BTree(Set|Map)[^()]*>$";
+  guard $ collects f `and` reads f;
+  return c;
+};
+
+returned = do {
+  f <- descendants_of_kind :function_item;
+  guard $ has (#return_type | keep ordered) f;
+  guard $ has (#body | named_children | keep (\e -> is_kind :call_expression e `and` collects e `and` reads e)) f;
+  return f;
+};
+
+main = sorts `alt` lets `alt` turbofish `alt` returned | keep (\n -> not (tested n)) | arr range;

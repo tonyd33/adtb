@@ -94,8 +94,8 @@ const EVERY_CHECK: [&str; 8] = [
 /// The test binaries that read files of the checkout outside what they link, each with its
 /// number and these. Every other one has the number 1. xtask's own is no node: its heap cap test
 /// starts every binary, so it runs in every check.
-const TESTS: [(&str, u32, &[&str]); 19] = [
-    ("adtb", 1, &["conformance", "crates"]),
+const TESTS: [(&str, u32, &[&str]); 18] = [
+    ("adtb", 1, &["conformance", "crates/adtb-sim/scripts"]),
     ("adtb-codegen-tests", 1, &["docs/manual"]),
     ("adtb-codegen-tests::calls", 1, &["docs/manual"]),
     ("adtb-codegen-tests::pages", 1, &["docs/manual"]),
@@ -104,7 +104,6 @@ const TESTS: [(&str, u32, &[&str]); 19] = [
         1,
         &["conformance", "docs/spec"],
     ),
-    ("adtb-heap", 1, &["crates/adtb", "crates/adtb-exec"]),
     ("adtb-heap-cap::cap", 1, &["crates"]),
     (
         "adtb-lang",

@@ -1,0 +1,13 @@
+use super::RejectReason::Internal as Bug;
+fn a(w: String) -> R { R::Internal { what: w } }
+fn b(what: String) -> R { Internal { what } }
+fn c() -> O { O::Corrupt { detail: d() } }
+fn d(d: &str) -> F { F::Storage { detail: d.to_string() } }
+fn e() -> Vec<F> { vec![F::Storage { detail: d() }] }
+macro_rules! bug { ($w:expr) => { R::Internal { what: $w } }; }
+enum R { Internal { what: String } }
+fn f(r: R) -> bool { match r { R::Internal { what } => what.is_empty() } }
+fn g(e: &E) -> bool { matches!(e, E::Fatal { reason: F::Storage { .. } }) }
+#[cfg(test)]
+mod tests { fn f(w: String) -> R { R::Internal { what: w } } }
+fn h() -> &'static str { "R::Internal { what }" } /* Corrupt { detail } */

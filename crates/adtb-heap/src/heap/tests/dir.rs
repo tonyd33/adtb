@@ -705,68 +705,6 @@ fn a_root_entry_past_the_last_position_refuses_the_root_within_a_bound() {
     );
 }
 
-/// Push `path::function` for each function under `dir` that records damage or builds a
-/// `Damage`, skipping the storage layer, test files and `tests` directories.
-fn damage_sites(src: &std::path::Path, dir: &std::path::Path, out: &mut BTreeSet<String>) {
-    for e in std::fs::read_dir(dir).expect("a source directory is readable") {
-        let path = e.expect("a directory entry").path();
-        let at = path
-            .strip_prefix(src)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        if path.is_dir() {
-            if at != "storage" && path.file_name() != Some("tests".as_ref()) {
-                damage_sites(src, &path, out);
-            }
-            continue;
-        }
-        if at.ends_with("tests.rs") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).expect("a source is readable");
-        let mut function = String::new();
-        for line in text.lines() {
-            if let Some((_, rest)) = line.split_once("fn ") {
-                let name = rest
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .next();
-                function = name.unwrap_or_default().to_owned();
-            }
-            let builds = ["(", "damage: "].iter().any(|before| {
-                [
-                    "Damage::",
-                    "storage::Damage::",
-                    "crate::storage::Damage::",
-                    "adtb_store::storage::Damage::",
-                ]
-                .iter()
-                .any(|d| line.contains(&format!("{before}{d}")))
-            });
-            if line.contains(".damage(") || builds {
-                out.insert(format!("{at}::{function}"));
-            }
-        }
-    }
-}
-
-#[test]
-fn damage_is_recorded_outside_storage_only_by_these_functions() {
-    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut found = BTreeSet::new();
-    for engine in ["adtb", "adtb-exec", "adtb-heap", "adtb-store"] {
-        let src = crates.join(engine).join("src");
-        damage_sites(&src, &src, &mut found);
-    }
-    let expected = [
-        "api/error.rs::a_damaged_page_met_writing_catalog_rows_is_a_storage_failure",
-        "faults/armed.rs::injected",
-        "mvcc/clog.rs::unresolved",
-        "write/verify.rs::every_other_problem_is_a_finding",
-    ];
-    assert_eq!(BTreeSet::from(expected.map(String::from)), found);
-}
-
 type MapRead = fn(&Vm, &Pager<OsRuntime>) -> Result<(), Refused>;
 
 const MAP_READS: [(&str, MapRead); 3] = [

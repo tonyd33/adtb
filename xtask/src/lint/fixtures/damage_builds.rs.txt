@@ -1,0 +1,14 @@
+use adtb_store::storage::Damage as Rot;
+fn a(pid: Pid) -> PageError { PageError { pid, damage: Damage::Checksum } }
+fn b(p: &Pager, pid: Pid) { p.refuse(pid, storage::Damage::Unreadable); }
+fn c(at: Lsn) -> Damage { Damage::LogUnproven { at } }
+fn d() -> Damage { let d = Damage::Shape(Shape::Owner); d }
+fn e(p: &Pager, pid: Pid) { run!(p.refuse(pid, Damage::Checksum)); }
+fn f(e: &PageError) -> bool { e.damage == Damage::Unreadable }
+fn g(e: &PageError) -> bool { e.damage != Damage::Shape(Shape::Owner) }
+fn h(d: Damage) -> u8 { match d { Damage::Checksum | Damage::Shape(_) => 0, Damage::Stale { .. } => 1, _ => 2 } }
+fn i(e: &PageError) -> bool { matches!(e.damage, Damage::Unreadable) }
+fn j(d: Damage) { if let Damage::Settled { at } = d { settle(at) } }
+#[cfg(any(test, feature = "testing"))]
+fn k(p: &Pager, pid: Pid) { p.plant(pid, Damage::Checksum); }
+fn l() -> &'static str { "Damage::Checksum" }

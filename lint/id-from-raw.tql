@@ -6,33 +6,13 @@
 -- through the call path with such a constant first, as `Lsn::plus(Lsn::MIN, n)`, which builds any
 -- id from a raw number, or written in a macro's arguments; a `macro_rules!` whose body calls either on
 -- a metavariable, as `$t::from_raw`; and a `use .. as` rename or a `type` alias of one of those
--- types, under which a call is not seen. A macro holding several counts once. A site inside an
--- item, statement or module an outer `cfg` attribute marks as test code does not count:
--- `cfg(test)`, `cfg(feature = "testing")`, `cfg(any(..))` naming only those two, or `cfg(all(..))`
--- naming one of them before any nested predicate. Not seen: a call through a function of another
+-- types, under which a call is not seen. A macro holding several counts once. A site in test
+-- code, as `TestGate` finds it, does not count. Not seen: a call through a function of another
 -- name that wraps one, an id built by a macro from tokens that do not spell the path, an offset
 -- from a constant first bound to a name, as `let m = Lsn::MIN; m.plus(n)`, and a tuple build such
 -- as `Pid(n)` inside the module that defines the type.
 
-test_gate = r"^#\[\s*cfg\s*\(\s*(test|feature\s*=\s*\x22testing\x22|any\s*\(\s*(test|feature\s*=\s*\x22testing\x22)(\s*,\s*(test|feature\s*=\s*\x22testing\x22))*\s*,?\s*\))\s*\)\s*\]$";
-all_gate = r"^#\[\s*cfg\s*\(\s*all\s*\(([^()]*,)?\s*(test|feature\s*=\s*\x22testing\x22)\s*[,)]";
-
--- Returns the nodes among the siblings `ns` that a test gate marks.
-marked gated ns = case ns of {
-  [] -> [];
-  n : rest -> if is_kind :attribute_item n then marked (gated `or` (text n ~ test_gate) `or` (text n ~ all_gate)) rest
-    else if is_extra n then marked gated rest
-    else if gated then n : marked False rest
-    else marked False rest;
-};
-
-among m ns = case ns of {
-  [] -> False;
-  n : rest -> (range n == range m) `or` among m rest;
-};
-
--- Returns whether `n` lies in a node a test gate marks.
-tested n = has (ancestors | keep (\a -> has (parent | keep (\p -> among a (marked False (run children p)))) a)) n;
+import TestGate (tested);
 
 paths = do {
   p <- descendants_of_kind :scoped_identifier;

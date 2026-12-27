@@ -1,0 +1,8 @@
+use crate::write::restore::admit_restored_rows as admit;
+fn a(db: &Database) { db.admit_restored_rows().write(); }
+fn b(db: &Database) { Database::admit_restored_rows(db); }
+const C: fn(&Database) = Database::admit_restored_rows;
+fn d(db: &Database) { run!(db.admit_restored_rows()); }
+#[cfg(test)]
+fn e(db: &Database) { db.admit_restored_rows(); }
+fn f() -> &'static str { "admit_restored_rows()" } // admit_restored_rows()

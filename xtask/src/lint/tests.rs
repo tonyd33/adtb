@@ -1069,6 +1069,41 @@ fn each_schema_refusal_built_renamed_or_written_in_a_macro_outside_its_gate_is_a
 }
 
 #[test]
+fn each_internal_corrupt_or_storage_failure_built_renamed_or_written_in_a_macro_outside_a_test_gate_is_a_site()
+ {
+    assert_eq!(
+        sites_of("error-causes.tql", "error_causes", "error_causes.rs.txt"),
+        lines_of("error_causes.rs.txt", &[1, 2, 3, 4, 5, 6, 7])
+    );
+}
+
+#[test]
+fn each_naming_of_the_unchecked_write_of_a_restore_outside_a_test_gate_is_a_site() {
+    assert_eq!(
+        sites_of("restored-rows.tql", "restored_rows", "restored_rows.rs.txt"),
+        lines_of("restored_rows.rs.txt", &[1, 2, 3, 4, 5])
+    );
+}
+
+#[test]
+fn each_damage_built_as_a_value_or_renamed_is_a_site_and_one_compared_matched_or_under_a_test_gate_is_not()
+ {
+    assert_eq!(
+        sites_of("damage-builds.tql", "damage_builds", "damage_builds.rs.txt"),
+        lines_of("damage_builds.rs.txt", &[1, 2, 3, 4, 5, 6])
+    );
+}
+
+#[test]
+fn each_sort_or_ordered_collect_of_key_fields_is_a_site_and_one_of_other_names_or_of_mapped_fields_is_not()
+ {
+    assert_eq!(
+        sites_of("key-order.tql", "key_orders", "key_orders.rs.txt"),
+        lines_of("key_orders.rs.txt", &[1, 2, 3, 4, 5, 6])
+    );
+}
+
+#[test]
 fn each_visible_child_module_of_a_file_is_a_site_unless_a_test_gate_marks_it() {
     assert_eq!(
         sites_of("facades.tql", "module_facades", "facades.rs.txt"),

@@ -370,36 +370,3 @@ impl<R: Runtime> Keyed<R> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    /// Add to `out` each source file under `dir` that names the unchecked write's constructor, by its
-    /// path under `root`, with the number of times it does.
-    fn callers(root: &Path, dir: &Path, out: &mut Vec<(String, usize)>) {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                callers(root, &path, out);
-                continue;
-            }
-            let text = std::fs::read_to_string(&path).unwrap();
-            let n = text.matches(concat!("admit_restored_rows", "(")).count();
-            if n > 0 {
-                let name = path.strip_prefix(root).unwrap().to_string_lossy();
-                out.push((name.replace('\\', "/"), n));
-            }
-        }
-    }
-
-    #[test]
-    fn only_a_restore_writes_rows_unchecked() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut found = Vec::new();
-        callers(&root, &root, &mut found);
-        found.sort();
-        let expected = [("api/dump.rs", 1), ("write/restore.rs", 1)];
-        assert_eq!(expected.map(|(p, n)| (p.to_owned(), n)).to_vec(), found);
-    }
-}

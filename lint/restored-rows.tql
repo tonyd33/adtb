@@ -1,0 +1,12 @@
+-- restored_rows: each time the name `admit_restored_rows` is written outside test code, called,
+-- passed as a value, imported, renamed or in a macro. Not seen: a call through a function of
+-- another name that wraps it.
+
+import TestGate (tested);
+
+main = do {
+  n <- descendants_of_kind :identifier `alt` descendants_of_kind :field_identifier;
+  guard $ text n == "admit_restored_rows";
+  guard $ not (tested n);
+  return n;
+} | arr range;

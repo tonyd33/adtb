@@ -1,0 +1,12 @@
+fn a(s: &Schema, r: RelId) -> Vec<String> { let mut names = s.relation(r).key.clone(); names.sort(); names }
+fn b(r: &mut Relation) { r.key.sort_unstable(); }
+fn c(r: &Relation) { let names: BTreeSet<_> = r.key.iter().collect(); each(names); }
+fn d(r: &Relation) { each(r.key.iter().collect::<BTreeSet<_>>()); }
+fn e(r: &Relation) -> BTreeSet<&String> { r.key.iter().collect() }
+fn f(c: &Cx) { let mut names = c.key_fields; names.sort_by_key(String::len); }
+fn g(s: &Schema, r: &Relation) { each(r.key.iter().map(|f| s.field(f)).collect::<BTreeSet<_>>()); }
+fn h(rows: &mut Vec<Row>) { rows.sort_by_key(|r| r.id); }
+fn i(us: &Users) { let mut ids = us.key(7); ids.sort(); }
+fn j(r: &Relation) { let names = r.key.clone(); let mut others = r.fields.clone(); others.sort(); each(names); }
+#[cfg(test)]
+fn k(r: &mut Relation) { r.key.sort(); }

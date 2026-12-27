@@ -1,0 +1,37 @@
+-- error_causes: a `RejectReason::Internal`, `OpenError::Corrupt` or `FatalReason::Storage` value
+-- built outside test code: a struct expression of the variant by any path, a `use .. as` rename of
+-- one, and a variant before a brace in a macro call's arguments or a `macro_rules!` body, unless
+-- `..` follows it before the first closing brace, as a pattern that only tests the variant writes
+-- it. Not seen: a variant a macro builds from tokens that do not spell its name. A pattern in a
+-- macro that names every field without `..` counts as a build.
+
+import TestGate (tested);
+
+builds = do {
+  e <- descendants_of_kind :struct_expression;
+  n <- pure e | #name;
+  guard $ text n ~ r"(^|::)(Internal|Corrupt|Storage)$";
+  return e;
+};
+
+renames = do {
+  u <- descendants_of_kind :use_as_clause;
+  guard $ text u ~ r"(^|::)(Internal|Corrupt|Storage)\s+as\s";
+  return u;
+};
+
+writes n = (text n ~ r"\b(Internal|Corrupt|Storage)\s*\{") `and` not (text n ~ r"\b(Internal|Corrupt|Storage)\s*\{[^}]*\.\.");
+
+macro_args = do {
+  m <- descendants_of_kind :macro_invocation;
+  guard $ writes m;
+  return m;
+};
+
+macro_bodies = do {
+  d <- descendants_of_kind :macro_definition;
+  guard $ writes d;
+  return d;
+};
+
+main = builds `alt` renames `alt` macro_args `alt` macro_bodies | keep (\n -> not (tested n)) | arr range;

@@ -226,6 +226,65 @@ why = "A schema refusal built past its gate can reach a client with an empty rea
 fix = "Build it with `Error::schema_refused`, which makes a refusal with no reason an internal error; the variant under a `use .. as` rename or built in a macro's arguments does not count."
 
 [[rule]]
+query = "error-causes.tql"
+include = ["crates/adtb/src/**/*.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb/src/api/cause.rs"]
+
+[rule.rows.error_causes]
+kind = "zero"
+why = "An `Internal`, `Corrupt` or `Storage` failure built in place can reach a client with a text that names no cause the engine knows."
+fix = "Name the cause as a variant of `Broken`, `Corruption` or `Failure` in `api::cause` and build the error with `Error::internal`, `corrupt` or `Error::storage`; the variant under a `use .. as` rename or built in a macro's arguments does not count."
+
+[[rule]]
+query = "restored-rows.tql"
+include = ["crates/adtb/src/**/*.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb/src/write/restore.rs", "crates/adtb/src/api/dump.rs"]
+
+[rule.rows.restored_rows]
+kind = "zero"
+why = "`admit_restored_rows` writes rows no constraint has checked, which only a restore may do: it validates the whole database before any reader opens it."
+fix = "Write the rows as a change set, which checks them; a helper in the restore's files that writes them for you does not count."
+
+[[rule]]
+query = "damage-builds.tql"
+include = [
+  "crates/adtb/src/**/*.rs",
+  "crates/adtb-exec/src/**/*.rs",
+  "crates/adtb-heap/src/**/*.rs",
+  "crates/adtb-store/src/**/*.rs",
+]
+exclude = [
+  "**/tests.rs",
+  "**/tests/**",
+  "**/test_world/**",
+  "crates/adtb-store/src/storage/**",
+  "crates/adtb-store/src/faults/armed.rs",
+  "crates/adtb-store/src/mvcc/clog.rs",
+  "crates/adtb/src/testing/**",
+]
+
+[rule.rows.damage_builds]
+kind = "zero"
+why = "Damage named outside storage and the commit log's check of its retained log can mark an object quarantined for a page storage never found damaged."
+fix = "Refuse the page through `Pager::refuse_if` or the `refuse` of its latch, with the `Shape` it is out of, and pass on the `PageError` that answers; a variant under a `use .. as` rename or in a macro does not count."
+
+[[rule]]
+query = "key-order.tql"
+include = ["crates/**/*.rs"]
+exclude = [
+  "**/tests.rs",
+  "**/tests/**",
+  "**/test_world/**",
+  "crates/adtb-lang/src/schema/ty.rs",
+  "crates/adtb-lang/src/evolve/ctor/mod.rs",
+]
+
+[rule.rows.key_orders]
+kind = "zero"
+why = "Key fields ordered anywhere but in `key_names` can disagree with the order a key value holds them in, and each field is then read as another."
+fix = "Take the order from `schema::key_names`; a sort in a helper, or a sort of a copy under another name, does not count."
+
+[[rule]]
 query = "prelude.tql"
 include = ["crates/**/*.rs"]
 exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**"]

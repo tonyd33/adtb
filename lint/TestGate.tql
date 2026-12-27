@@ -1,0 +1,25 @@
+-- The outer `cfg` attributes that mark code as test code: `cfg(test)`,
+-- `cfg(feature = "testing")`, `cfg(any(..))` naming only those two, and `cfg(all(..))` naming one
+-- of them before any nested predicate. `tested n` holds when `n` lies in an item, statement or
+-- module one marks.
+
+module TestGate (tested) for rust;
+
+test_gate = r"^#\[\s*cfg\s*\(\s*(test|feature\s*=\s*\x22testing\x22|any\s*\(\s*(test|feature\s*=\s*\x22testing\x22)(\s*,\s*(test|feature\s*=\s*\x22testing\x22))*\s*,?\s*\))\s*\)\s*\]$";
+all_gate = r"^#\[\s*cfg\s*\(\s*all\s*\(([^()]*,)?\s*(test|feature\s*=\s*\x22testing\x22)\s*[,)]";
+
+-- Returns the nodes among the siblings `ns` that a test gate marks.
+marked gated ns = case ns of {
+  [] -> [];
+  n : rest -> if is_kind :attribute_item n then marked (gated `or` (text n ~ test_gate) `or` (text n ~ all_gate)) rest
+    else if is_extra n then marked gated rest
+    else if gated then n : marked False rest
+    else marked False rest;
+};
+
+among m ns = case ns of {
+  [] -> False;
+  n : rest -> (range n == range m) `or` among m rest;
+};
+
+tested n = has (ancestors | keep (\a -> has (parent | keep (\p -> among a (marked False (run children p)))) a)) n;

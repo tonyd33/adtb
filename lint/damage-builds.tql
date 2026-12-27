@@ -1,0 +1,47 @@
+-- damage_builds: a `Damage` built as a value outside test code: a variant by any path passed as an
+-- argument, written in a field of a struct, returned or bound, alone or with its fields; a `use ..
+-- as` rename of the type; and a variant after a `(`, a `,` or a `:` in a macro call's arguments but
+-- those of `matches!`. A variant compared by `==` or `!=` or written in a pattern only reads one.
+-- Not seen: a variant a macro builds from tokens that do not spell its name, and one imported and
+-- named without its type.
+
+import TestGate (tested);
+
+variant = r"(^|::)Damage::[A-Z]\w*$";
+
+-- The call or struct expression a variant heads.
+whole = parent | keep (\e -> is_kind :call_expression e `or` is_kind :struct_expression e);
+
+reads = [
+  :binary_expression, :let_condition, :match_pattern, :or_pattern, :tuple_struct_pattern,
+  :struct_pattern, :field_pattern, :tuple_pattern, :reference_pattern, :captured_pattern
+];
+
+one_of ks n = case ks of {
+  [] -> False;
+  k : rest -> is_kind k n `or` one_of rest n;
+};
+
+read_by n = has (parent | keep (one_of reads)) n;
+
+builds = do {
+  p <- descendants_of_kind :scoped_identifier `alt` descendants_of_kind :scoped_type_identifier;
+  guard $ text p ~ variant;
+  guard $ not (read_by p) `and` not (has (whole | keep read_by) p);
+  return p;
+};
+
+renames = do {
+  u <- descendants_of_kind :use_as_clause;
+  guard $ text u ~ r"(^|::)Damage\s+as\s";
+  return u;
+};
+
+macro_args = do {
+  m <- descendants_of_kind :macro_invocation;
+  guard $ not (has (#macro | keep (\n -> text n ~ r"(^|::)(debug_)?(matches|assert\w*)$")) m);
+  guard $ text m ~ r"[(,:\[]\s*(\w+::)*Damage::[A-Z]";
+  return m;
+};
+
+main = builds `alt` renames `alt` macro_args | keep (\n -> not (tested n)) | arr range;
