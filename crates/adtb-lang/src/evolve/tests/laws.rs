@@ -338,27 +338,23 @@ fn grants(s: &Source, objects: &BTreeMap<Object, u64>) -> Vec<Held> {
     out
 }
 
-/// Returns how the ids of `now`, after a revert of the operator that took `was` to `mid`,
-/// differ from those of `was`: an object `mid` holds the id of keeps it, the objects `mid`
-/// lacks are created again by the inverse with ids its space gave out after `mid`, a type before
-/// its constructors and constructors in listed order, and an object a later migration created,
-/// whose id in `was` `base` does not hold, keeps the id `mid` gives it. A field `mid` describes
-/// under another part of its type (a header field the revert makes a record field) is matched
-/// by type and name among the objects whose ids a later migration gave: ids `mid` holds and
-/// `cased`, the source after the case, and `base` do not. Twins, clauses of one text, are
-/// compared as a sequence in written order: those of `now` that `base` lacks against those of
-/// `mid` a later migration gave.
+/// Returns how the ids `on` of the objects of `now`, after a revert of the operator that took `was`
+/// to `mid`, differ from those `ow` of `was`: an object `mid` holds the id of keeps it, the objects
+/// `mid` lacks are created again by the inverse with ids its space gave out after `mid`, a type
+/// before its constructors and constructors in listed order, and an object a later migration
+/// created, whose id in `was` `base` does not hold, keeps the id `mid` gives it. A field `mid`
+/// describes under another part of its type (a header field the revert makes a record field) is
+/// matched by type and name among the objects whose ids a later migration gave: ids `mid` holds and
+/// `cased`, the source after the case, and `base` do not. Twins, clauses of one text, are compared
+/// as a sequence in written order: those of `now` that `base` lacks against those of `mid` a later
+/// migration gave.
 fn id_changes(
-    was: &Source,
+    [ow, on]: [&BTreeMap<Object, u64>; 2],
     mid: &Source,
     now: &Source,
     [base, cased]: [&Source; 2],
 ) -> Vec<(Aspect, String)> {
-    let (ow, om, on) = (
-        objects(was, "before"),
-        objects(mid, "after the operator"),
-        objects(now, "after the revert"),
-    );
+    let om = objects(mid, "after the operator");
     let held_base: BTreeSet<Obj> = objects(base, "before the case")
         .iter()
         .map(|(o, id)| o.space().obj(*id))
@@ -366,24 +362,24 @@ fn id_changes(
     let held = |m: &BTreeMap<Object, u64>| -> BTreeSet<Obj> {
         m.iter().map(|(o, id)| o.space().obj(*id)).collect()
     };
-    let (held_was, held_mid) = (held(&ow), held(&om));
+    let (held_was, held_mid) = (held(ow), held(&om));
     let held_cased = held(&objects(cased, "after the case"));
     let later = |o: &Object, id: u64| {
         !held_cased.contains(&o.space().obj(id)) && !held_base.contains(&o.space().obj(id))
     };
     let mut out = Vec::new();
     let mut twinned = BTreeSet::new();
-    for (o, &id) in &ow {
+    for (o, &id) in ow {
         let got = on.get(o).copied();
         if !held_base.contains(&o.space().obj(id)) {
             let d = unnumbered(o);
-            if [&ow, &om, &on].iter().any(|m| twins(m, &d).len() > 1) {
+            if [ow, &om, on].iter().any(|m| twins(m, &d).len() > 1) {
                 if twinned.insert(d.clone()) {
                     let want: Vec<u64> = twins(&om, &d)
                         .into_iter()
                         .filter(|&i| later(&d, i))
                         .collect();
-                    let now: Vec<u64> = twins(&on, &d)
+                    let now: Vec<u64> = twins(on, &d)
                         .into_iter()
                         .filter(|&i| !held_base.contains(&d.space().obj(i)))
                         .collect();
@@ -419,8 +415,8 @@ fn id_changes(
             out.push(format!("{o:?} is new"));
         }
     }
-    out.extend(fresh_order([mid, now], &on, &held_was, &held_mid));
-    out.extend(ctor_order(now, &on, &held_was, &held_mid));
+    out.extend(fresh_order([mid, now], on, &held_was, &held_mid));
+    out.extend(ctor_order(now, on, &held_was, &held_mid));
     out.into_iter().map(|l| (Aspect::Ids, l)).collect()
 }
 
@@ -542,25 +538,23 @@ fn differences(
             }
         }
     }
-    let (gw, gn) = (
-        grants(was, &objects(was, "before")),
-        grants(now, &objects(now, "after the revert")),
-    );
+    let (ow, on) = (objects(was, "before"), objects(now, "after the revert"));
+    let (gw, gn) = (grants(was, &ow), grants(now, &on));
     for g in gw.iter().filter(|g| !gn.contains(g)) {
         out.push((Aspect::Grants, format!("-{g:?}")));
     }
     for g in gn.iter().filter(|g| !gw.contains(g)) {
         out.push((Aspect::Grants, format!("+{g:?}")));
     }
-    out.extend(id_changes(was, mid, now, sources));
+    out.extend(id_changes([&ow, &on], mid, now, sources));
     out
 }
 
 /// Returns each object an operator of `logged` resolves to, `ops` in order, that neither the
-/// source before the operator nor the next source after it that builds holds, `next` being the
-/// source after the migration.
-fn outside(logged: &Logged, next: &Source, ops: &[ResolvedOp]) -> Vec<String> {
-    let mut sources = logged.states().expect("a logged migration replays");
+/// source before the operator nor the next source after it that builds holds, `states` being the
+/// source before the first operator and after each, and `next` the source after the migration.
+fn outside(logged: &Logged, states: Vec<Source>, next: &Source, ops: &[ResolvedOp]) -> Vec<String> {
+    let mut sources = states;
     sources.push(next.clone());
     let held = |s: &Source| -> BTreeSet<Reached> {
         s.ids
@@ -611,7 +605,15 @@ fn resolving(
 ) -> Result<Source, Vec<String>> {
     let next = migrate(src, text)?;
     let logged = next.log.last().expect("a migration is logged");
-    match logged.names() {
+    let replay = match model::replay(logged) {
+        Ok(replay) => replay,
+        Err(Failed::Refused(ds)) => {
+            unresolved.extend(ds.into_iter().map(|d| (Aspect::Unresolved, d.message)));
+            return Ok(next);
+        }
+        Err(Failed::Broken(d)) => panic!("{}", d.message),
+    };
+    match &replay.names {
         Ok(names) => {
             let ops: Vec<Span> = logged.operators().iter().map(|o| o.span).collect();
             unresolved.extend(
@@ -624,22 +626,17 @@ fn resolving(
                     }),
             );
         }
-        Err(Failed::Refused(ds)) => {
-            unresolved.extend(ds.into_iter().map(|d| (Aspect::Unresolved, d.message)));
+        Err(ds) => {
+            let why = ds.iter().map(|d| (Aspect::Unresolved, d.message.clone()));
+            unresolved.extend(why);
         }
-        Err(Failed::Broken(d)) => panic!("{}", d.message),
     }
-    match next.resolved(logged.number()) {
-        Err(Failed::Refused(ds)) => {
-            unresolved.extend(ds.into_iter().map(|d| (Aspect::Unresolved, d.message)));
-        }
-        Err(Failed::Broken(d)) => panic!("{}", d.message),
-        Ok(ops) => unresolved.extend(
-            outside(logged, &next, &ops)
-                .into_iter()
-                .map(|o| (Aspect::Unresolved, o)),
-        ),
-    }
+    let ops = replay.got.resolved();
+    unresolved.extend(
+        outside(logged, replay.states(), &next, &ops)
+            .into_iter()
+            .map(|o| (Aspect::Unresolved, o)),
+    );
     Ok(next)
 }
 
