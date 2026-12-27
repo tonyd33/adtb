@@ -47,6 +47,7 @@ mod ty;
 mod types;
 
 pub use crate::refs::{CtorRef, FieldPart, FieldRef, Ref};
+pub(crate) use build::type_name_taken;
 pub use engine::EngineCtors;
 pub(crate) use ids::{ElementRefs, objects};
 pub use ids::{

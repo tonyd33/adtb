@@ -85,6 +85,17 @@ impl<'a> Builder<'a> {
     }
 }
 
+/// Returns why no schema declares a type `name`, `None` when one may.
+pub(crate) fn type_name_taken(name: &str) -> Option<String> {
+    if RESERVED_TYPE_NAMES.contains(&name) {
+        Some(format!("`{name}` is a reserved type name"))
+    } else if name != PRINCIPAL && is_prelude_type(name) {
+        Some(format!("`{name}` is a prelude type"))
+    } else {
+        None
+    }
+}
+
 impl Builder<'_> {
     pub(super) fn err(&mut self, file: FileId, span: Span, msg: impl Into<String>) {
         self.diags.push(FileDiag {
@@ -227,15 +238,10 @@ impl Builder<'_> {
     }
 
     fn check_type_name(&mut self, file: FileId, name: &ast::Ident, principal_seen: bool) {
-        let text = name.text.as_str();
-        if RESERVED_TYPE_NAMES.contains(&text) {
-            self.err(file, name.span, format!("`{text}` is a reserved type name"));
-        } else if text == PRINCIPAL {
-            if principal_seen {
-                self.err(file, name.span, "the schema declares `Principal` once");
-            }
-        } else if is_prelude_type(text) {
-            self.err(file, name.span, format!("`{text}` is a prelude type"));
+        if let Some(why) = type_name_taken(&name.text) {
+            self.err(file, name.span, why);
+        } else if name.text == PRINCIPAL && principal_seen {
+            self.err(file, name.span, "the schema declares `Principal` once");
         }
     }
 

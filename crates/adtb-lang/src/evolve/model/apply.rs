@@ -1,6 +1,6 @@
 use super::field::{Applied, Maps};
 use super::lift::Lifting;
-use super::op::{CtorOp, Fail, FieldOp, Op, Refused, Res, Resolving, broken, refuse};
+use super::op::{CtorOp, Fail, FieldOp, Op, Refused, Res, Resolving, broken, refuse, refuse_each};
 use super::run::{Built, Gave, Late, Run, checked_in_migration};
 use super::structural::Restructured;
 use super::*;
@@ -1041,7 +1041,7 @@ impl Model {
     /// Refuse when a name of an object `before` names otherwise resolves otherwise in the build
     /// of a declaration that can bind names: a name a local binder of its spelling captures,
     /// naming the declaration and the binder. Accept declarations that did not build before the
-    /// rename either.
+    /// rename either. Refuse a type renamed to a name the build refuses it.
     ///
     /// Fail with a model fault on such a name the build resolves to other objects, and on
     /// declarations that built before the rename and do not after it.
@@ -1057,11 +1057,29 @@ impl Model {
         if was.is_empty() {
             return Ok(());
         }
-        let Ok((built, _)) = self.built(&[], &run.ahead(self)) else {
-            if before.built(&[], &run.ahead(before)).is_ok() {
-                return broken("a rename leaves declarations that built unbuilt");
+        let built = match self.built(&[], &run.ahead(self)) {
+            Ok((built, _)) => built,
+            Err(_) if before.built(&[], &run.ahead(before)).is_err() => return Ok(()),
+            Err(ds) => {
+                let renamed = |item: Item| {
+                    let Item::Type(t) = item else { return None };
+                    let obj = Space::Shared.obj(t);
+                    self.name(obj).filter(|n| before.name(obj) != Some(n))
+                };
+                let taken = |d: &Decl| crate::schema::type_name_taken(renamed(d.item)?);
+                if let Some(why) = self.decls.iter().find_map(taken) {
+                    return refuse(why);
+                }
+                let of_renamed = |d: &&FileDiag| {
+                    let decl = self.decls.get(d.file.get() as usize);
+                    decl.is_some_and(|d| renamed(d.item).is_some())
+                };
+                let own: Vec<FileDiag> = ds.iter().filter(of_renamed).cloned().collect();
+                if own.is_empty() {
+                    return broken("a rename leaves declarations that built unbuilt");
+                }
+                return refuse_each(&own);
             }
-            return Ok(());
         };
         for i in 0..self.decls.len() {
             if matches!(

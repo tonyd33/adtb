@@ -1,0 +1,35 @@
+# A type renamed to a name its declaration could not take, a scalar's, a prelude type's, a
+# reserved one or `Principal` of another shape, is refused for the reason the declaration is. A
+# stored log whose migration drops a type it so renamed replays.
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "rename type Price to Text", detail: "`Text` is a prelude type\n`Option` is a prelude type\n`Key` is a reserved type name\n`Principal` has exactly the constructors `EndUser`, `Service { name: Text }` and `Anonymous`" } } }
+  module app
+  add module app
+  add type Price ordered = Low | High
+  add relation ps : Span Price key start
+  rename type Price to Text
+  rename type Price to Option
+  rename type Price to Key
+  rename type Price to Principal
+
+migrate stored
+  module app
+  add module app
+  add type A = A1 | A2
+  add type B = B1 | B2
+  add type C = C1 | C2
+  module app
+  rename type A to Text
+  drop type Text
+  module app
+  rename type B to Key
+  drop type Key
+  module app
+  rename type C to Principal
+  drop type Principal
+
+query rowsort
+  from t in catalog::types where t.module == "app" select { n: t.name, d: t.dropped }
+----
+{ n: "A", d: Some { value: migrations.key(2) } }
+{ n: "B", d: Some { value: migrations.key(3) } }
+{ n: "C", d: Some { value: migrations.key(4) } }
