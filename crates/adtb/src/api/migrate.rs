@@ -15,6 +15,7 @@ use adtb_store::storage::{Opening, Pageless, Pager, Quarantine};
 
 use super::cause::{Broken, Failure, corrupt};
 use super::server::migration_commit_row;
+use super::stop::Stops;
 use super::text::parse_new;
 use super::{Engine, Error, FatalReason, Log, OpenError, Opened, TxnId, diverged, registered};
 
@@ -231,21 +232,25 @@ impl<R: Runtime> Engine<R> {
     ///   and the successor serves calls at the last of them.
     ///
     /// Fail with the refusal of [`Engine::log_with`] before waiting for calls; with `Invalid`
-    /// naming what kept calls running or transactions open when no moment came without them,
-    /// and when a compaction switched the database or a compaction or reindex job runs; with
-    /// the failure of the close's write of the query windows, the file opened again with no
-    /// migration; with the refusal of the first migration refused; and with `Storage` naming
-    /// the refused migration when the file does not open again after it.
+    /// naming the transaction that stayed open all the while it waited; with what `stops` it before
+    /// no call runs; and with `Invalid` when a compaction switched the database or a compaction or
+    /// reindex job runs; with the failure of the close's write of the query windows, the file
+    /// opened again with no migration; with the refusal of the first migration refused; and with
+    /// `Storage` naming the refused migration when the file does not open again after it.
     pub(super) fn switch_applying(
         &self,
         set: &[(u64, String)],
+        stops: &Stops<'_>,
     ) -> Result<std::ops::RangeInclusive<u64>, Error> {
         let from = self.catalog.source().version() + 1;
         let log = self.log_with(set)?;
         let through = set.last().map_or(0, |(n, _)| *n);
+        if through < from {
+            return Ok(from..=through);
+        }
         let mapping = self.db.mapping();
-        let quiet =
-            (self.pause_reporters(&mapping)).and_then(|paused| Ok((paused, self.quiet(&mapping)?)));
+        let quiet = (self.pause_reporters(&mapping, stops))
+            .and_then(|paused| Ok((paused, self.quiet(&mapping, stops)?)));
         let (_paused, open) = quiet.map_err(|e| {
             let e = match e.cause() {
                 Ok(cause) => {
@@ -268,9 +273,6 @@ impl<R: Runtime> Engine<R> {
             return Err(Error::invalid(
                 "a compaction or reindex job runs; `apply migrations` applied nothing",
             ));
-        }
-        if through < from {
-            return Ok(from..=through);
         }
         let closed = self.close_for_switch();
         #[cfg(target_os = "linux")]
@@ -309,11 +311,7 @@ impl<R: Runtime> Engine<R> {
             *engine.targets.lock(&engine.rt) = targets;
         });
         self.succeed(next, &why);
-        open.shut();
-        let sched = self.sched.lock(&self.rt).clone();
-        if let Some(s) = sched {
-            s.shutdown();
-        }
+        self.hand_over_scheduler(open);
         match (lost, refused) {
             (Some(lost), _) => Err(lost),
             (None, Some((_, reason))) => Err(reason),

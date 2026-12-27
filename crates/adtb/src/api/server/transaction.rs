@@ -435,6 +435,10 @@ impl<R: Runtime> Doing for Control<R> {
         Ok(Step::Done)
     }
 
+    fn begins(&self) -> bool {
+        matches!(&self.act, Act::Begin(b) if b.deferring.is_none())
+    }
+
     /// Withdraw the waker of a deferrable read's Begin and abort the read.
     fn release(&mut self) -> Option<Error> {
         let Act::Begin(b) = &mut self.act else {
@@ -613,6 +617,10 @@ impl<R: Runtime> Through<'_, R> {
             return Err(Error::invalid("only a read-only transaction is deferrable"));
         }
         let handle = self.engine()?;
+        let open = handle.call_until(&Stops {
+            deadline: opts.deadline,
+            ..Stops::default()
+        })?;
         let from = self.session.live.caller();
         let (origin, queued) = match self.binding {
             Some(b) => (
@@ -647,18 +655,18 @@ impl<R: Runtime> Through<'_, R> {
             deferring: None,
         };
         let act = Act::Begin(Box::new(begin));
-        control(&handle, &handle.call()?, entry, false, act, None, None)
+        control(&handle, &open, entry, false, act, None, None)
     }
 
     fn end(&self, txn: TxnId, commit: bool, request: Option<RequestId>) -> Result<Task<R>, Error> {
         let handle = self.engine()?;
+        let e = &handle.within()?;
         self.session.authority().principal(self.session, None)?;
         let r = if commit {
             Naming::Commit
         } else {
             Naming::Rollback
         };
-        let e = &handle.call()?;
         let request = match request {
             Some(id) => {
                 let args = *blake3::hash(&txn.get().to_le_bytes()).as_bytes();
@@ -730,6 +738,7 @@ impl<R: Runtime> Through<'_, R> {
         opts: TaskOptions,
     ) -> Result<Task<R>, Error> {
         let e = self.engine()?;
+        let _open = e.within()?;
         let origin = CallOrigin::AdHoc(text_hash(text));
         let (claim, opts) = self.call_in(&e, txn, opts, origin, || {
             let given = params.iter().map(|(n, t, v)| (*n, t, v)).collect();
@@ -857,6 +866,8 @@ impl<R: Runtime> RoleBinding<R> {
         let submitted = || {
             let t = self.through();
             let e = t.engine()?;
+            e.enter().refused_whole().map_or(Ok(()), Err)?;
+            let _open = e.within()?;
             let origin = self.origin(ordinal)?;
             let mut row = CallRow::new(self.session(), origin.clone())?;
             let (claim, opts) = t.call_in(&e, txn, opts, origin, || {

@@ -146,7 +146,9 @@ row of the audit.
   where they are met, before the ending is decided.
 - A row of the audit commits before the reply can be observed, and a
   failure of the row is the reply. A call stopped before it started, and
-  not being checked, answers at once, whether or not a worker is free;
+  not being checked, answers at once, whether or not a worker is free,
+  and so does any call stopped while a compaction or `apply migrations`
+  waits to switch or switches and keeps its row from being written;
   its row, which holds that answer, follows, and is lost when the
   database closes or stops first.
 - A request that finishes, fails, is stopped, is handed back by the
@@ -159,6 +161,14 @@ row of the audit.
 
 Final delivery needs no result capacity, so an exhausted stream
 cannot prevent error or commit metadata from becoming observable.
+
+A fatal I/O failure of the log or the data file, on whatever thread it is
+met, wakes every call of the scheduler once, where the database stops,
+whatever each waits for: its next step finds the database stopped and ends
+it with that failure. The wake takes no lock. A thread of the program's
+that waits within a call looks for the failure at each poll and raises it.
+An engine's thread that waits for the bundle writer lock waits until its
+holder, which the failure ends, lets go.
 
 Notifications signal that an observation may make progress; they
 carry no execution ownership and may be coalesced or spurious. The
@@ -251,9 +261,11 @@ names `certificate`, so an untrusted or expired certificate answers
 `AuthFailed` as every other failure does.
 
 A server's connections attach to the scheduler it was made with. A
-scheduler a compaction's switch shuts down names the scheduler of the
-database's new file its successor first, and a connection accepted
-later attaches to the last successor.
+scheduler that a compaction's switch or `apply migrations` shuts down
+names the scheduler of the engine opened after it its successor first, and
+a connection accepted later attaches to the last successor. It closes its
+connections before calls go again, so none of theirs begins on that
+engine.
 
 Each listener is a daemon of the store's daemon primitive that latches
 no page and that a process may end without. It keeps one `Accept` in
@@ -962,25 +974,31 @@ I/O waits, commit's wait for durability among them, block their worker,
 which hands on the completions it receives.
 
 A step of a call runs, and a connection's step enters the engine, only
-under one hold of the engine, which neither gets while a compaction or
-`apply migrations` waits to switch or switches, nor while an offline
+under one hold of the engine, which it does not get while a compaction or
+`apply migrations` that waits to switch holds it back ([storage.md
+§10.5](storage.md#105-compaction)) or switches, nor while an offline
 rebuild holds writes to `catalog::audit` or `catalog::requests`; it looks
-again every 5 ms, holding no worker. While a step holds it no switch
-starts, and a rebuild of either relation waits for the step's end before
-it holds writes, so no audit row a step writes waits for one. During such
-a rebuild every step of a served call waits, a read's too, since its
-`Call` row commits before it settles. A call stopped meanwhile settles
-once its row commits, except at a shutdown, which writes none.
+again every 5 ms, holding no worker. A call runs only on the engine that
+admitted it: one the switch leaves behind is stopped as by a shutdown.
+While a step holds it no switch starts, and a rebuild of either relation
+waits for the step's end before it holds writes, so no audit row a step
+writes waits for one. During such a rebuild every step of a served call
+waits, a read's too, since its `Call` row commits before it settles. A
+call stopped meanwhile settles once its row commits, except at a shutdown,
+which writes none.
 
 A login's `Login` row commits before its `Ready` or `AuthFailed`, and one
 step writes the row and queues the answer: a login answered has its one
-row, and one the handshake limit closes unanswered has none. A request
-the engine does not let in waits in its connection, in order, within the
-stream bound and with the credit that arrives for it. A Cancel answers a
-call that waits so `Cancelled` with no audit row, since it never started,
-and is ignored on a Begin, a Commit or a Rollback; the connection's other
-frames are consumed meanwhile. A Goodbye or a disconnect drops each
-request that waits so, a Commit too, as one that never arrived.
+row, and one the handshake limit closes unanswered has none. A request the
+engine does not let in waits in its connection, within the stream bound
+and with the credit that arrives for it. A Cancel answers a call that
+waits so `Cancelled` with no audit row, since it never started, as its
+deadline answers a call and a Begin `DeadlineExceeded`, and is ignored on
+a Begin, a Commit or a Rollback; the requests that name a transaction wait
+in order, and one that waits to begin a transaction holds back none of an
+open one; the connection's other frames are consumed meanwhile. A Goodbye
+or a disconnect drops each request that waits so, a Commit too, as one
+that never arrived.
 
 One lock excludes each other the writes that replace rows of the deployed
 bundles, their plans, the settings, roles, grants, credentials and peer

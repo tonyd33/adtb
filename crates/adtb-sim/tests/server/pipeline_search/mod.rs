@@ -27,6 +27,7 @@ use adtb_testkit::profile::{assert_reached, every_case};
 
 use crate::registry::answered_begin;
 use model::{Answer, Item};
+pub(crate) use search::meets_the_stop;
 
 const APP: &str = "module app
 add module app

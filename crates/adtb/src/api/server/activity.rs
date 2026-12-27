@@ -172,6 +172,8 @@ pub(super) enum Wait {
     /// names.
     Writer(String),
     Gate(Gate),
+    /// A migration or a compaction, before it begins a transaction.
+    Switch,
     /// The vacuum it asked for.
     Vacuum,
     /// Another write of the deployed bundles, or an offline rebuild.
@@ -201,6 +203,7 @@ impl Wait {
             Wait::Writer(of) => Reason::Internal(format!("a concurrent writer of {of}")),
             Wait::Gate(Gate::VacuumHolder) => internal("the vacuum lock"),
             Wait::Gate(Gate::Offline) => internal("an offline rebuild of a relation it writes"),
+            Wait::Switch => internal("a migration or a compaction of the database"),
             Wait::Vacuum => internal("the vacuum it asked for"),
             Wait::BundleWriter => internal("the lock of the deployed bundles' writers"),
             Wait::Capacity => internal("capacity for its next batch"),

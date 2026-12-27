@@ -313,6 +313,8 @@ pub(super) struct Inner {
     /// The threads parked until each job of a run has ended.
     ending: Arc<Changes>,
     stop: AtomicBool,
+    /// Set to have the deadline thread wake every call.
+    failed: AtomicBool,
     ran: AtomicUsize,
     deadlines: Lock<Option<Poke>>,
 }
@@ -397,6 +399,26 @@ impl<R: Runtime> Wake for Wakeup<R> {
     }
 }
 
+/// The wake of every call of a scheduler, which takes no lock.
+struct WakeAll<R: Runtime> {
+    rt: R,
+    inner: Weak<Inner>,
+    deadlines: Poke,
+}
+
+impl<R: Runtime> Wake for WakeAll<R> {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        if let Some(inner) = self.inner.upgrade() {
+            inner.failed.store(true, Ordering::Release);
+            self.deadlines.poke(&self.rt);
+        }
+    }
+}
+
 impl<R: Runtime> Scheduler<R> {
     /// Start `workers` worker threads through the runtime, admitting calls within the default
     /// bounds.
@@ -413,6 +435,7 @@ impl<R: Runtime> Scheduler<R> {
             idle: Lock::ranked(ranks::IDLE, Vec::new()),
             ending: Arc::default(),
             stop: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
             ran: AtomicUsize::new(0),
             deadlines: Lock::new(None),
         });
@@ -448,6 +471,17 @@ impl<R: Runtime> Scheduler<R> {
             threads,
             successor: OnceLock::new(),
         })
+    }
+
+    /// Returns a waker that wakes every call admitted before its wake, whatever each waits for, and
+    /// takes no lock. It wakes none once the scheduler has shut down.
+    pub fn wakes_all(&self) -> Waker {
+        let deadlines = self.deadlines.poker();
+        Waker::from(Arc::new(WakeAll {
+            rt: self.rt.clone(),
+            inner: Arc::downgrade(&self.inner),
+            deadlines: deadlines.expect("the deadline thread runs until the shutdown"),
+        }))
     }
 
     /// Name `next` the scheduler that takes the connections attached after this one shuts down.
@@ -630,10 +664,16 @@ impl<R: Runtime> Scheduler<R> {
     }
 
     /// Refuse every later connection and wake every attached one, whose later steps see the
-    /// scheduler closing. Then, unless called on one of its workers, wait until each has ended.
-    pub fn end_connections(&self) {
+    /// scheduler closing.
+    pub fn refuse_connections(&self) {
         self.links.close(&self.rt);
         self.inner.unpark_idle(&self.rt);
+    }
+
+    /// Refuse and wake connections as [`Scheduler::refuse_connections`] does. Then, unless called
+    /// on one of its workers, wait until each has ended.
+    pub fn end_connections(&self) {
+        self.refuse_connections();
         if !self.runs_on(self.rt.current()) {
             self.links.wait_ended(&self.rt);
         }
@@ -863,7 +903,7 @@ fn work<R: Runtime>(rt: &R, inner: &Inner, links: &Links<R>, i: usize) {
 }
 
 /// Stop queued, ready and waiting calls as their deadlines pass, sleeping on runtime timers
-/// between them.
+/// between them, and wake every call when asked to.
 fn keep_deadlines<R: Runtime>(run: &mut Running<R>, rt: &R, inner: &Inner) {
     let mut timers: BTreeMap<Ticket, Instant> = BTreeMap::new();
     loop {
@@ -872,6 +912,10 @@ fn keep_deadlines<R: Runtime>(run: &mut Running<R>, rt: &R, inner: &Inner) {
         }
         if inner.stop.load(Ordering::Acquire) {
             return;
+        }
+        if inner.failed.swap(false, Ordering::AcqRel) {
+            let all: Vec<CallId> = inner.calls.lock(rt).slots.keys().copied().collect();
+            all.into_iter().for_each(|id| inner.wake(rt, id));
         }
         let (stopped, woken) = {
             let mut q = inner.queue.lock(rt);

@@ -1620,34 +1620,86 @@ since the last pass kept, with a snapshot holding exactly those commits,
 and writes into the new file, in one statement, the last change of each
 row the kept rows name, in LSN order.
 
-Passes repeat while calls run until at most 64 kept rows are left, a
-pass leaves no fewer than the one before it, or 8 passes have run; each
-pass moves the job's phase and its done. Then the job looks, for at most
-a second, for a moment when no transaction is open and no call runs:
-calls that start while it waits for the running ones to end wait for it,
-and it pauses the program's metrics callback for the look, first waiting
-for a running one to return, until one transaction has been open at every
-look for 8 seconds of that wait, which counts as 8 looks that found no
-moment; transactions that come and go do not end it. When more
-than 64 kept rows are left and fewer than 8 passes have run, or the look
-finds no such moment, it lets calls go and passes again. It stops when
-more than 64 kept rows are left after 8 passes, after 8 looks that found
-no moment, or when a commit kept no rows: the database stays the old
-file, the new one is removed, and a finding says why, that writes
-outpaced the copy or that no moment came with no call running, naming the
-transactions that stayed open all the while or, when none did, those that
-stayed open since the last look that found none of the ones before them.
-Otherwise, while calls wait, it closes the open window of
-`sys::query_windows` early and copies the at most 64 kept rows left, the
-key generators, and whole the deployment facts and the kept rows of
-`verify` and of `sys::query_windows`, with the counters the engine holds
-and without the rows of groups the database no longer holds. A
-deployment fact replaces the fact of its key in the new file, and a lease
-latched expired keeps the later renewal. The keyed storage holds one
-deployment fact per bundle and family, the findings of `verify` and the
-windows of `sys::query_windows`. The memory a compaction holds
-is the base copy, every live row of the database at once, and at most
-64 MiB of kept rows.
+Passes repeat while calls run until at most 64 kept rows are left, a pass
+leaves no fewer than the one before it, or 8 passes have run; each pass
+moves the job's phase and its done. Then the job pauses the program's
+metrics callback, first waiting for a running one to return unless one
+same transaction stays open for 8 seconds of that wait, and looks for its
+moment as below. When more than 64 kept rows are left and fewer than 8
+passes have run, or a look finds no moment, it lets calls go and passes
+again. It stops when more than 64 kept rows are left after 8 passes, when
+a commit kept no rows, or when one same transaction stayed open or one
+same call ran for 8 seconds: the database stays the old file, the new one
+is removed, and a finding says why, that writes outpaced the copy or that
+no moment came with no call running, naming what stayed. Otherwise, while
+calls wait, it closes the open window of `sys::query_windows` early
+and copies the at most 64 kept rows left, the key generators, and whole
+the deployment facts and the kept rows of `verify` and of
+`sys::query_windows`, with the counters the engine holds and without the
+rows of groups the database no longer holds. A deployment fact replaces
+the fact of its key in the new file, and a lease latched expired keeps the
+later renewal. The keyed storage holds one deployment fact per bundle and
+family, the findings of `verify` and the windows of `sys::query_windows`.
+The memory a compaction holds is the base copy, every live row of the
+database at once, and at most 64 MiB of kept rows.
+
+An `apply migrations` whose set is applied already looks for no moment.
+Otherwise `apply migrations` and a compaction find a moment when no transaction is
+open and no call runs in the same way, by looks. A look shuts a door, and
+polls every 5 ms until its moment, for at most 8 seconds:
+
+- What would begin a transaction outside every other waits at the door: a
+  call in process, a submit, a Begin, a request of a connection that names
+  no transaction, and a submitted call that has yet to begin one or to
+  begin its next. It holds no worker and no memory grant, and ends as soon
+  as its deadline, cancel or a close would end it.
+- What is part of a transaction open, or of a call that runs, passes: the
+  statements, Commit and Rollback of an interactive transaction, the calls
+  the program's code makes within a statement, command or job, and the
+  reruns of a call within one step. So do the engine's own transactions,
+  each of which ends without waiting for a call: a login, the audit row of
+  a call that ended, a window of statistics, a seal, a finding, a renewed
+  lease.
+- A vacuum no call waits for gathers statistics last, at a snapshot. A
+  look that finds no other holder has it give the gather up; what the
+  vacuum freed stays counted, and the gather is left to the background
+  worker. The worker begins it once the looks that stood have ended,
+  whatever they came to, and later ones wait for that. Such a gather is
+  given up for no look: it runs past the vacuum budget while one waits for
+  it, so a relation's statistics come at the second try, and only one that
+  takes 8 seconds so refuses a switch.
+- Once a poll finds no transaction open and no call running but steps of
+  workers, further steps wait too, until those have ended. A step waits
+  for no client, and for no call but one a host function's body makes,
+  within its statement's transaction, so that ends.
+- The wait ends with its refusal, naming it, only once one same holder, a
+  transaction open or a call running that is no step, was there at every
+  poll for 8 seconds, those of the looks before included. Holders that come
+  and go never refuse. After 8 seconds without one the door opens and the
+  next look begins.
+- What waits at the door, of a session's connection the first of its
+  requests that wait, goes in once each look that had begun as it came has
+  ended, and a later look, of the same switch or another, finds no moment
+  before it has. So a call waits for at most one look of each switch that
+  waits as it comes, 8 seconds, and the switch itself. A place at the door
+  not looked from for a second no longer keeps a look from its moment.
+
+Nothing a look waits for needs what it holds back:
+
+| A call waits for | It is held by | Which |
+| --- | --- | --- |
+| memory | a call running or of an open transaction | runs on |
+| memory | a committed call, or a client yet to take its output | its steps run while the call that waits does; a client that never takes it ends the look by the call that waits |
+| memory | a call at the door | gives it back there |
+| the vacuum lock | a command, a job or a vacuum a session asked for | runs on a thread of its own or within one step |
+| the bundle writer lock | a command in process, or one step | runs on |
+| a safe snapshot, a row | a transaction open | passes the door |
+| an offline rebuild that holds writes | a reindex job | the job's thread, which no look holds back; it frees them once it has swapped its trees |
+| for a resend, the end of the first request of its number | the first request | no look waits for a resend, which holds no transaction, memory or worker as it waits; the first, a call as any other here, frees it as it ends |
+| capacity, or a drain | its client | keeps only the call's transaction open, whose steps run; it ends the look by that transaction |
+
+A compaction so looks as often as it takes, one look at least after each
+pass, and lets calls go between two looks.
 
 The new file's header then names, as its ended epochs, the database
 file's history followed by its current epoch ended at its durable end,

@@ -32,9 +32,14 @@ mod tests;
 mod transaction;
 mod unchecked;
 
+use std::sync::Arc;
+
+use adtb_sys::lock::Lock;
+
 use crate::api::entered::{Enters, RETRY, WeakHandle};
 use std::collections::BTreeSet;
 
+use super::door::Entrance;
 use super::text::Prepared;
 use adtb_lang::ast::{AdhocItem, OperatorKind, Revoke};
 pub use adtb_lang::evolve::Capability;
@@ -96,6 +101,7 @@ impl<R: Runtime> RoleAuthority<R> {
                 engine: self.engine.clone(),
                 id: role.id,
                 name: role.name,
+                entrance: Arc::new(Lock::new(Entrance::beginning())),
             })
         })
     }
@@ -309,14 +315,15 @@ impl<R: Runtime> RoleAuthority<R> {
         store::run(engine, write, &mut body)
     }
 
-    /// Run `f`, a step of a connection on a worker of the database's scheduler, unless the engine
-    /// switches or an offline rebuild holds writes to a relation the step may write. Else return
-    /// how soon to try again, having run nothing.
+    /// Run `f`, a step of a connection on a worker of the database's scheduler that begins no
+    /// call but one within an open transaction, unless the engine switches or an offline rebuild
+    /// holds writes to a relation the step may write. Else return how soon to try again, having run
+    /// nothing. [`RoleSession::step`] runs a step that begins another call.
     ///
     /// Postcondition: no call `f` makes of the database holds the worker for either.
     pub fn step<T>(&self, f: impl FnOnce() -> T) -> Result<T, std::time::Duration> {
         let handle = self.engine.upgrade();
-        let entered = handle.as_ref().map(Enters::step);
+        let entered = handle.as_ref().map(|h| h.step(&mut Entrance::within()));
         if let Some(Ok(None)) = entered {
             return Err(RETRY);
         }

@@ -17,6 +17,7 @@ mod compact;
 #[cfg(test)]
 pub(crate) use compact::{CAUGHT_WHILE_WAITING, OUTPACED};
 mod describe;
+mod door;
 mod dump;
 mod entered;
 mod error;
@@ -420,9 +421,10 @@ struct Engine<R: Runtime> {
     /// Whether the engine is open. A call holds it shared while it runs; close holds it
     /// exclusively.
     open: RwLock<bool>,
-    /// Set while a compaction waits to hold `open` exclusively: a call entering from outside
-    /// every call waits until it clears.
-    pausing: std::sync::atomic::AtomicBool,
+    /// Shut while a switch waits to hold `open` exclusively and until it has ended.
+    door: Arc<door::Door<R>>,
+    /// How many switches led to this engine from the one the database opened with.
+    generation: u64,
     /// Set while an `apply migrations` runs.
     applying: Arc<std::sync::atomic::AtomicBool>,
     /// Held across a whole close, the files' release included.
@@ -629,7 +631,11 @@ impl<R: Runtime> Engine<R> {
     fn scheduler(&self) -> Arc<Scheduler<R>> {
         self.sched
             .lock(&self.rt)
-            .get_or_insert_with(|| Scheduler::start(self.rt.clone(), self.workers))
+            .get_or_insert_with(|| {
+                let started = Scheduler::start(self.rt.clone(), self.workers);
+                self.pager.stop().on_stop(started.wakes_all());
+                started
+            })
             .clone()
     }
 }
@@ -708,22 +714,26 @@ impl<R: Runtime> Database<R> {
         params: &[(&str, Ty, Val)],
         opts: &CallOptions,
     ) -> Result<TextResults, Error> {
-        if let Ok(parsed) = &parsed
-            && let [item] = parsed.items()
-            && let Some((at, attempts)) = self.role_authority().manage(item, params)?
-        {
-            return Ok(TextResults {
-                items: Vec::new(),
-                attempts,
-                commit: Some(at),
-                snapshot: None,
-            });
-        }
         let claim = apply::presented(&parsed)
             .then(|| self.claim_applying())
             .transpose()?;
         let paths = {
-            let e = &self.engine.call()?;
+            // A switch waits for its own moment, and is refused rather than held for another.
+            let e = &match &claim {
+                Some(_) => self.engine.within()?,
+                None => self.engine.call_until(&opts.stops())?,
+            };
+            if let Ok(parsed) = &parsed
+                && let [item] = parsed.items()
+                && let Some((at, attempts)) = self.role_authority().manage(item, params)?
+            {
+                return Ok(TextResults {
+                    items: Vec::new(),
+                    attempts,
+                    commit: Some(at),
+                    snapshot: None,
+                });
+            }
             let caller = e.principal(opts.assert.as_ref())?;
             let p = e.admit_text(parsed.and_then(|parsed| {
                 Prepared::of_items(
@@ -755,7 +765,7 @@ impl<R: Runtime> Database<R> {
             None => self.claim_applying()?,
         };
         Ok(TextResults {
-            items: self.apply_migrations(&paths, claim)?,
+            items: self.apply_migrations(&paths, claim, &opts.stops())?,
             attempts: 1,
             commit: None,
             snapshot: None,
@@ -1223,6 +1233,7 @@ impl<R: Runtime> Engine<R> {
         Ok(Engine {
             reaper: expiry::Reaper::new(rt.clone(), db.txns().standstill()),
             sealer: ledger::Sealer::started(&verifier, shared, options),
+            door: door::Door::new(rt.clone()),
             rt,
             sums: error_value::Sums::new(parts.compiled.committed()),
             compiled: parts.compiled,
@@ -1248,7 +1259,7 @@ impl<R: Runtime> Engine<R> {
             reporters,
             archiver,
             open,
-            pausing: std::sync::atomic::AtomicBool::new(false),
+            generation: 0,
             applying: Arc::default(),
             closing,
             close: Arc::default(),

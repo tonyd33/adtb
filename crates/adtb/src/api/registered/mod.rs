@@ -1140,7 +1140,7 @@ impl<R: Runtime> Registered<R> {
     /// limit. The call passes admission as [`Database::query_text`] does.
     pub fn call(&self, ordinal: u32, args: &[Val], opts: &CallOptions) -> Result<Called, Error> {
         let e = self.engine()?;
-        let e = &e.call()?;
+        let e = &e.call_until(&opts.stops())?;
         let AdmittedCall {
             entry,
             prepared: p,
@@ -1277,7 +1277,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
                 "a registration calls only in a transaction of its own database",
             ));
         }
-        let e = &self.engine.call()?;
+        let e = &self.engine.within()?;
         self.expire(e)?;
         let AdmittedCall {
             entry,

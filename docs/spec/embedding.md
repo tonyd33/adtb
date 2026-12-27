@@ -273,12 +273,14 @@ flush were not acknowledged: their calls never returned. The next open
 recovers as step 3 of §2.1 states. A program that stops the unwinding
 of such a failure and calls the database again, through any handle on
 it, has each call end the same way, a close and the drop of its last
-handle included: no call after the failure runs. A task submitted to it
-that is queued or waiting, or that meets the failure as it runs, fails
-with a storage failure naming it. Work the engine is running for that database when the failure
-happens writes nothing more to its file or its log. Such a failure
-stops only that database: another database the program has open, and
-the one a restore builds, stops only at a failure of its own.
+handle included: no call after the failure runs. A call that waits on
+another thread of the program as the failure happens ends that way too,
+whatever it waits for. A task submitted to it that is queued or
+waiting, or that meets the failure as it runs, fails with a storage
+failure naming it. Work the engine is running for that database when
+the failure happens writes nothing more to its file or its log. Such a
+failure stops only that database: another database the program has
+open, and the one a restore builds, stops only at a failure of its own.
 
 A broken internal invariant ends the process before any of the engine's
 state it held is released. A panic the program raises in its own code
@@ -959,6 +961,13 @@ A bulk append into one relation has a wire form, the Append stream
 are authentication, credit, compression, Ping, and request numbers for
 idempotent writes: in process no reply is lost, so a call that returns
 an error has not committed.
+
+A program that serves connections of its own steps their calls through
+the session each belongs to, `RoleSession::step`, which refuses a step
+that would begin a call while a migration or a compaction waits for it
+([evolution.md §2.3](evolution.md#23-applying-a-migration-set)), saying
+how soon to try again. A caller that tries less often than once a second
+may wait through migrations and compactions asked for later too.
 
 The parity run, `cargo conformance --parity`, makes each conformance
 file and engine script both through this API and through the Rust

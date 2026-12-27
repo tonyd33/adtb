@@ -329,6 +329,7 @@ impl<R: Runtime> RoleSession<R> {
     ) -> Result<Task<R>, Error> {
         let submitted = || {
             let e = self.engine.upgrade().ok_or_else(Error::closed)?;
+            let _open = e.call_until(&opts.call.stops())?;
             let mut row = CallRow::new(self, CallOrigin::AdHoc(text_hash(text)))?;
             let admitted = self.admit_text(&e, text, None, true, params, &opts, &mut row);
             submit_admitted(&e, self, row, admitted, opts, None)
@@ -648,6 +649,9 @@ mod tests {
                     engine: crate::api::entered::WeakHandle::new(),
                     id: RoleId(1),
                     name: "w".to_owned(),
+                    entrance: Arc::new(adtb_sys::lock::Lock::new(
+                        super::super::super::door::Entrance::beginning(),
+                    )),
                 },
                 items: Vec::new(),
                 params: Vec::new(),

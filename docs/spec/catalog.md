@@ -2497,8 +2497,15 @@ writes every live version into a new file:
 - Online, by `compact into "path"`, while the database serves calls:
   the engine copies the database at a snapshot into the new file at
   `path`, catches up with the commits made since, and switches to the
-  new file at a moment when no call is between statements. Both files
-  exist for the duration. The switch renames the new file onto the
+  new file at a moment when no transaction is open and no call runs. As
+  it waits for one, and switches, the calls that would begin a
+  transaction wait and those of the transactions open run on, as beside
+  `apply migrations`
+  ([evolution.md §2.3](evolution.md#23-applying-a-migration-set)). A call
+  that waits in a server is answered `Retry { reason: Shutdown }` once the
+  compaction has closed the old file to switch, whether the switch takes
+  effect or fails, and goes on when the compaction stops before that. Both
+  files exist for the duration. The switch renames the new file onto the
   database file, so `path` must not exist, its directory must exist and
   it must be on the file system of the database file; it is refused
   otherwise, and while another compaction or a reindex of the database
@@ -2514,8 +2521,9 @@ writes every live version into a new file:
   that fails, or that the database's close stops, leaves the old file the
   database, removes what it built and records why as a `Structure`
   finding of `sys::verify_findings`; so does a compaction that stops
-  because writes outpaced the copy, because no moment came with no
-  call running, so that the pause stays bounded, or because an entry of
+  because writes outpaced the copy, because one same transaction stayed
+  open, or one same call ran, for a bounded time as it waited to switch, or
+  because an entry of
   the ledger cannot be sealed, a row of it being gone or having no wire
   encoding ([security.md §8.3](security.md#83-ledger)); so does a failure after the switch,
   which leaves the new file the database. When the database does not

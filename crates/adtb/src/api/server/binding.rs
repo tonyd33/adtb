@@ -300,6 +300,8 @@ impl<R: Runtime> RoleBinding<R> {
     ) -> Result<Task<R>, Error> {
         let submitted = || {
             let e = self.session.engine.upgrade().ok_or_else(Error::closed)?;
+            e.enter().refused_whole().map_or(Ok(()), Err)?;
+            let _open = e.call_until(&opts.call.stops())?;
             let mut row = CallRow::new(&self.session, self.origin(ordinal)?)?;
             let admitted = self.admit_registered(&e, ordinal, &args, &opts, None, &mut row);
             submit_admitted(&e, &self.session, row, admitted, opts, None)

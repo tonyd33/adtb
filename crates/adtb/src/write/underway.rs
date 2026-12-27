@@ -35,7 +35,13 @@ impl<R: Runtime> Database<R> {
     /// Count `by`, a command or a job, as run by the calling thread until the returned mark
     /// drops. What the thread enters within it is part of it.
     pub(crate) fn running(&self, by: &'static str) -> Underway {
+        self.call_runs(by);
         self.enter(Some(by), by, WorkHold::Open)
+    }
+
+    /// Returns the command or job the calling thread runs.
+    pub(super) fn running_command(&self) -> Option<&'static str> {
+        self.innermost(|e| e.names.then_some(e.by))
     }
 
     /// Count a call as run by the calling thread until the returned mark drops.
@@ -85,6 +91,13 @@ impl<R: Runtime> Database<R> {
             Some(by) => Err(own_hold(by, held)),
             None => Ok(()),
         }
+    }
+
+    /// Returns whether the program's code now running was called within work on this database.
+    pub(crate) fn within_own_work(&self) -> bool {
+        let depth = outside::depth();
+        self.innermost(|e| (e.depth < depth).then_some(()))
+            .is_some()
     }
 
     fn outside_hold(&self, hold: WorkHold, held: &str) -> Result<(), Error> {

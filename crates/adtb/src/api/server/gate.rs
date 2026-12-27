@@ -186,9 +186,6 @@ impl<R: Runtime> RoleBinding<R> {
         row: &mut CallRow,
     ) -> Result<AdmittedAs<'e, R>, GateRefusal> {
         let session = self.session();
-        if let Some(refused) = e.enter().refused_whole() {
-            return Err(refused.into());
-        }
         let assertion = opts.call.assert.clone();
         self.admit_call(ordinal, assertion.as_ref(), row)?;
         let entered = e.call()?;

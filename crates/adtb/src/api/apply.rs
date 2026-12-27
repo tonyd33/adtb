@@ -12,6 +12,7 @@ use adtb_lang::check::Command;
 use crate::runtime::Runtime;
 
 use super::error::RejectReason;
+use super::stop::Stops;
 use super::text::{DynRows, Parsed, Prepared};
 use super::{CallOptions, Database, Engine, Error};
 
@@ -117,12 +118,13 @@ impl<R: Runtime> Database<R> {
         self.engine.enter().claim_applying()
     }
 
-    /// Run `apply migrations` of the files at `paths`, holding `claim`. Returns one row of
-    /// `catalog::migrations` per version it produced.
+    /// Run `apply migrations` of the files at `paths`, holding `claim`, unless `stops` stops it
+    /// before it has its moment. Returns one row of `catalog::migrations` per version it produced.
     pub(super) fn apply_migrations(
         &self,
         paths: &[String],
         claim: Applying,
+        stops: &Stops<'_>,
     ) -> Result<Vec<DynRows>, Error> {
         let produced = {
             let e = self.engine.enter();
@@ -131,7 +133,7 @@ impl<R: Runtime> Database<R> {
             for path in paths {
                 set.push((number(path)?, e.read_text(path, false)?));
             }
-            e.switch_applying(&set)?
+            e.switch_applying(&set, stops)?
         };
         drop(claim);
         let versions: Vec<String> = produced

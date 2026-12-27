@@ -1296,6 +1296,9 @@ mod credit;
 #[path = "wire_peer.rs"]
 mod peer;
 
+#[path = "wire_switch.rs"]
+mod switch;
+
 #[path = "wire_waits.rs"]
 mod waits;
 

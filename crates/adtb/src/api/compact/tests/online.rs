@@ -2,6 +2,7 @@
 //! after the switch, and the compactions that stop and keep the old file.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -326,13 +327,32 @@ fn phase(db: &Database<SimRuntime>) -> Option<String> {
     }
 }
 
-/// Wait until the one job of `db` shows `want` as its phase.
-fn await_phase(rt: &SimRuntime, db: &Database<SimRuntime>, want: &str) {
+/// Returns `options` with a metrics callback that runs from its first interval until the flag is
+/// set. A compaction then waits for it once it has caught up, letting calls go.
+fn lingering(rt: &SimRuntime, options: OpenOptions) -> (OpenOptions, Arc<AtomicBool>) {
+    let over = Arc::new(AtomicBool::new(false));
+    let (rt, until) = (rt.clone(), over.clone());
+    let callback = crate::MetricsCallback::new(Duration::from_millis(1), move |_| {
+        while !until.load(Ordering::Acquire) {
+            nap(&rt, Duration::from_millis(1));
+        }
+    });
+    let options = OpenOptions {
+        on_metrics: Some(callback),
+        ..options
+    };
+    (options, over)
+}
+
+/// Start a compaction of `db`, opened with [`lingering`], and wait until it has made its copy.
+fn copied(rt: &SimRuntime, db: &Database<SimRuntime>) {
+    nap(rt, Duration::from_millis(5));
+    printed(db, &format!(r#"compact into "{COPY}""#));
     loop {
         match phase(db) {
-            Some(now) if now == want => return,
+            Some(now) if now.starts_with("catching up") => return,
             Some(_) => nap(rt, Duration::from_millis(1)),
-            None => panic!("the job ended before its phase was {want}"),
+            None => panic!("the job ended before it caught up"),
         }
     }
 }
@@ -386,10 +406,9 @@ fn deployment_facts_written_during_a_compaction_are_in_the_new_file() {
             !before.expired.contains_key(&brief),
             "brief-1.0 not latched yet"
         );
-        let db = open::opened(&rt, FILE, &log, &open::options(2));
-        printed(&db, &format!(r#"compact into "{COPY}""#));
-        let open_txn = db.begin(&crate::TxnOptions::default()).unwrap();
-        await_phase(&rt, &db, "waiting for calls");
+        let (options, over) = lingering(&rt, open::options(2));
+        let db = open::opened(&rt, FILE, &log, &options);
+        copied(&rt, &db);
         let authority = db.role_authority();
         let owner = authority.session("owner").unwrap();
         authority
@@ -397,7 +416,7 @@ fn deployment_facts_written_during_a_compaction_are_in_the_new_file() {
             .unwrap();
         run(&db, "set setting LeaseGrace = { grace: 3h }").unwrap();
         let old = file_id_at(&rt, FILE).unwrap();
-        open_txn.commit(None).unwrap();
+        over.store(true, Ordering::Release);
         wait_jobs(&rt, &db);
         assert_ne!(old, file_id_at(&rt, FILE).unwrap(), "switched");
         db.close().unwrap();
@@ -426,20 +445,19 @@ fn deployment_facts_written_during_a_compaction_are_in_the_new_file() {
 /// outpaced the copy and the commit is in the database.
 #[test]
 fn a_compaction_whose_kept_rows_pass_the_budget_stops_and_keeps_the_old_file() {
-    crate::write::KEPT_LIMIT.store(1, std::sync::atomic::Ordering::Relaxed);
+    crate::write::KEPT_LIMIT.store(1, Ordering::Relaxed);
     let mut sim = Sim::with_files(10, Config::default(), seeded(10));
     process::run(&mut sim, |rt| {
-        let db = open::opened(&rt, FILE, &Log::default(), &no_create());
+        let (options, over) = lingering(&rt, no_create());
+        let db = open::opened(&rt, FILE, &Log::default(), &options);
         let old = file_id_at(&rt, FILE).unwrap();
-        printed(&db, &format!(r#"compact into "{COPY}""#));
-        let blocker = db.begin(&crate::TxnOptions::default()).unwrap();
-        await_phase(&rt, &db, "waiting for calls");
+        copied(&rt, &db);
         run(
             &db,
             &format!("insert entries {{ id: {}, by: 0 }}", 2 * SEEDED),
         )
         .unwrap();
-        blocker.commit(None).unwrap();
+        over.store(true, Ordering::Release);
         wait_jobs(&rt, &db);
         let found = printed(&db, "sys::verify_findings");
         let stopped = format!("where: \"compact into {COPY}: {OUTPACED}\" }}");
@@ -542,7 +560,8 @@ fn an_archive_during_a_compaction_removes_its_blocks_and_rows_from_the_new_file(
     let archive = dir.path().join("a.txt");
     let mut sim = Sim::new(10, Config::default());
     process::run(&mut sim, move |rt| {
-        let db = open::opened(&rt, FILE, &log(), &open::options(2));
+        let (options, over) = lingering(&rt, open::options(2));
+        let db = open::opened(&rt, FILE, &log(), &options);
         for block in 0..3 {
             for i in 0..3 {
                 run(
@@ -554,9 +573,7 @@ fn an_archive_during_a_compaction_removes_its_blocks_and_rows_from_the_new_file(
             nap(&rt, Duration::from_millis(1100));
         }
         printed(&db, "ledger digest");
-        printed(&db, &format!(r#"compact into "{COPY}""#));
-        let open_txn = db.begin(&crate::TxnOptions::default()).unwrap();
-        await_phase(&rt, &db, "waiting for calls");
+        copied(&rt, &db);
         let before = ledger_of(&db);
         let first = &before.seals[0];
         let gone: Vec<_> = (before.descriptors.iter())
@@ -579,7 +596,7 @@ fn an_archive_during_a_compaction_removes_its_blocks_and_rows_from_the_new_file(
             first.number
         );
         let old = file_id_at(&rt, FILE).unwrap();
-        open_txn.commit(None).unwrap();
+        over.store(true, Ordering::Release);
         wait_jobs(&rt, &db);
         assert_ne!(old, file_id_at(&rt, FILE).unwrap(), "switched");
         let now = ledger_of(&db);

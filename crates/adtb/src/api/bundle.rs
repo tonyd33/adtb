@@ -1177,9 +1177,25 @@ impl StoredLock {
         self.stored.lock(rt).clone()
     }
 
-    /// Returns the writer lock, holding the thread `_own` while another has it.
-    pub(super) fn write<R: Runtime>(&self, rt: &R, _own: OwnThread) -> LockGuard<'_, ()> {
-        self.writer.lock(rt)
+    /// Returns the writer lock, holding the thread `own` while another has it. Raise the failure
+    /// that stopped the database meanwhile on a thread of the program's.
+    pub(super) fn write<R: Runtime>(
+        &self,
+        rt: &R,
+        db: &write::Database<R>,
+        own: OwnThread,
+    ) -> LockGuard<'_, ()> {
+        // A stop that joins an engine's thread needs the release to wake it.
+        if adtb_sys::fatal::serves() {
+            return self.writer.lock(rt);
+        }
+        crate::ranks::BUNDLE_WRITER.check();
+        loop {
+            if let Some(held) = self.writer.try_lock() {
+                return held;
+            }
+            db.pause_a_poll(own);
+        }
     }
 }
 
@@ -1197,7 +1213,7 @@ impl<R: Runtime> Engine<R> {
         match wait {
             OnWait::Park(own) => Ok(BundleWriter {
                 engine: self,
-                _held: self.deployed.write(&self.rt, own),
+                _held: self.deployed.write(&self.rt, &self.db, own),
                 _rows: None,
             }),
             OnWait::Suspend(rerun) => (self.try_bundle_writer()).ok_or(write::Error::Blocked {

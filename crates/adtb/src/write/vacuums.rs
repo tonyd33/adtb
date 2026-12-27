@@ -103,18 +103,19 @@ impl<R: Runtime> Database<R> {
 
     /// Charge the vacuum step that began at `began` to the pacer and sleep as it says on `io`,
     /// looking at `stop` and for a close at least every `NAP` and on each unpark; at a budget of
-    /// 0, until one of them fails the vacuum. Sets `began` to the end of the sleep, failed or not.
+    /// 0, until one of them fails the vacuum, but no longer once `wakes` holds. Sets `began` to the end of the sleep, failed or not.
     pub(super) fn pace(
         &self,
         stop: &Stop,
         began: &mut Instant,
         io: &mut Option<R::Io>,
+        wakes: &dyn Fn() -> bool,
     ) -> Result<(), Error> {
         let until = self
             .pacer
             .charge(&self.rt, *began)
             .map(|gap| self.rt.now() + gap);
-        let slept = self.sleep_until(stop, until, io, stop.wait.parks()?);
+        let slept = self.sleep_until(stop, until, io, stop.wait.parks()?, wakes);
         *began = self.rt.now();
         slept
     }
@@ -125,9 +126,11 @@ impl<R: Runtime> Database<R> {
         until: Option<Instant>,
         io: &mut Option<R::Io>,
         own: OwnThread,
+        wakes: &dyn Fn() -> bool,
     ) -> Result<(), Error> {
         loop {
             let left = until.map_or(NAP, |at| at.saturating_since(self.rt.now()));
+            let left = if wakes() { Duration::ZERO } else { left };
             if left.is_zero() {
                 self.rebuild_stopped()?;
                 return Ok(stop.check(self.rt.now())?);
@@ -137,7 +140,8 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Fail with what stops the call, and with `Cancelled` once the engine closes; else park the
-    /// thread `own` until it is unparked, or `most` or `NAP` has passed, waiting on `io`.
+    /// thread `own` until it is unparked, or `most` or `NAP` has passed, waiting on `io`. Raise the
+    /// failure that stopped the database meanwhile on a thread of the program's.
     pub(super) fn stopped_or_nap(
         &self,
         stop: &Stop,
@@ -153,6 +157,7 @@ impl<R: Runtime> Database<R> {
         });
         self.rt.park();
         while io.poll().is_some() {}
+        self.raise_stop();
         Ok(())
     }
 
@@ -268,6 +273,8 @@ pub(super) struct Dead {
     /// vacuumed since open.
     rows: Option<RowsVacuum>,
     rows_freed: RowsFreed,
+    /// The relations vacuumed whose stale statistics are yet to be gathered.
+    gathers: BTreeSet<RelId>,
     /// For each heap, by its watermark's id, an id below which no version of the heap names an
     /// aborted transaction or one ended with its abort unrecorded: the bound of its last finished
     /// vacuum.
@@ -308,6 +315,11 @@ impl Dead {
         (self.of(h) > 0)
             .then(|| self.below.get(&h).copied())
             .flatten()
+    }
+
+    /// Record that no statistics of `rel` are left to gather.
+    pub(super) fn gathered(&mut self, rel: RelId) {
+        self.gathers.remove(&rel);
     }
 
     /// Mark the worker woken if it is idle. Returns the worker to poke.
@@ -382,6 +394,8 @@ pub(crate) enum Target {
     Rel(RelId),
     /// The catalog's rows heap, which also holds the kept rows.
     Rows,
+    /// The stale statistics of a relation, which a vacuum left.
+    Gather(RelId),
 }
 
 /// What is due a background vacuum, else when the next is due by the clock.
@@ -418,7 +432,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns the first target outside `skipped` after `last`, in turn, due a background
-    /// vacuum at `now`: by its dead versions or the truncation of the commit log, or, for a
+    /// vacuum at `now`, statistics left to gather first: by its dead versions or the truncation of the commit log, or, for a
     /// relation under a retention window of `window`, by a quarter of the window passing since
     /// its last vacuum that left history began. Marks the worker idle when none is due.
     pub(crate) fn due_vacuum(
@@ -429,6 +443,11 @@ impl<R: Runtime> Database<R> {
     ) -> Due {
         let mut d = self.session.dead.lock(&self.rt);
         let now = self.rt.now();
+        let left = d.gathers.iter().map(|&r| Target::Gather(r));
+        if let Some(target) = left.into_iter().find(|t| !skipped.contains(t)) {
+            d.idle = false;
+            return Due::Now(target);
+        }
         let mut next = None;
         let rows = self.structures.rows().map(|_| Target::Rows);
         let (after, before): (Vec<_>, Vec<_>) = (self.rels.keys().map(|&r| Target::Rel(r)))
@@ -441,7 +460,7 @@ impl<R: Runtime> Database<R> {
                     self.session.dead_due(&d, rel),
                     d.kept.get(&rel).map(|&at| at + window / 4),
                 ),
-                Target::Rows => (self.rows_due(&d), None),
+                Target::Rows | Target::Gather(_) => (self.rows_due(&d), None),
             };
             if due || clock.is_some_and(|at| at <= now) {
                 d.idle = false;
@@ -518,6 +537,7 @@ impl<R: Runtime> Database<R> {
                 *count = count.saturating_sub(*n);
             }
         }
+        d.gathers.insert(rel);
         d.pages.insert(rel, pages);
         d.horizon.insert(rel, horizon);
         if kept {
@@ -557,7 +577,7 @@ impl<'d, R: Runtime> VacuumHold<'d, R> {
             db.grant,
             &db.vacuums.progress,
             &mut || {
-                let paced = db.pace(stop, &mut began, &mut io);
+                let paced = db.pace(stop, &mut began, &mut io, &|| false);
                 paced.map_err(|e| halted.set(Some(e))).is_ok()
             },
         );

@@ -18,6 +18,7 @@ use crate::runtime::{Clock, FatalIo, Runtime};
 use crate::write::Txn;
 
 use super::super::carried::Carrying;
+use super::super::door::Entrance;
 use super::super::expiry::Lent;
 use super::super::{
     CancelToken, Closes, Entered, Error, Limit, Position, RejectReason, RetryReason, TxnId,
@@ -63,7 +64,7 @@ impl CallRow {
         if !checked && !is_denied(&error) {
             return error;
         }
-        let e = match handle.call() {
+        let e = match handle.within() {
             Ok(e) => e,
             Err(closed) => return closed,
         };
@@ -278,6 +279,10 @@ pub(super) struct Owed<R: Runtime> {
     pub(super) grant: Option<Arc<Grant>>,
     /// What stopped the request, while its audit row waits.
     stopping: Option<Error>,
+    /// How a step that begins a transaction comes to the engine, its place kept while it waits.
+    entrance: Entrance<R>,
+    /// The engine that admitted the request, by its generation.
+    generation: u64,
 }
 
 impl<R: Runtime> Owed<R> {
@@ -306,6 +311,8 @@ impl<R: Runtime> Owed<R> {
             claim,
             grant: None,
             stopping: None,
+            entrance: Entrance::beginning(),
+            generation: handle.enter().generation,
         }
     }
 
@@ -481,6 +488,12 @@ pub(super) trait Doing: Send + 'static {
     /// what it is then answered.
     fn step(&mut self, e: &Entered<'_, Self::R>, waker: &Waker) -> Result<Step, Error>;
 
+    /// Returns whether its next step may begin a transaction, being part of none.
+    fn begins(&self) -> bool;
+
+    /// Leave the queue for a grant, as a step that waits at the door does.
+    fn leave_queue(&mut self) {}
+
     /// Withdraw the request's waker and end the transaction it holds. Returns the failure of the
     /// record of the abort.
     fn release(&mut self) -> Option<Error>;
@@ -535,7 +548,7 @@ impl<D: Doing> Serving<D> {
     /// End a request its submit refuses with `err` once it has a number or a row to answer for.
     /// Returns the answer.
     pub(super) fn refuse(mut self, handle: &Handle<D::R>, err: Error) -> Error {
-        let failed = match handle.call() {
+        let failed = match handle.within() {
             Ok(e) => self.fail(Some(&e), err),
             Err(closed) => self.fail(None, closed),
         };
@@ -546,8 +559,22 @@ impl<D: Doing> Serving<D> {
 impl<D: Doing> Resumable for Serving<D> {
     fn run(&mut self, waker: &Waker) -> Step {
         let handle = self.0.owed().engine();
-        let entered = (handle.as_ref()).map_or_else(|| Err(Error::closed()), Enters::step);
+        let begins = self.0.begins() && self.0.owed().stopping.is_none();
+        let mut passing = Entrance::within();
+        let owed = self.0.owed();
+        let entrance = if begins {
+            &mut owed.entrance
+        } else {
+            &mut passing
+        };
+        let entered = (handle.as_ref()).map_or_else(|| Err(Error::closed()), |h| h.step(entrance));
         let step = match entered {
+            Ok(Some(e)) if e.generation != owed.generation => {
+                drop(e);
+                let kept = owed.stopping.take();
+                self.unentered(kept, stopped(Stopped::ShutDown));
+                Step::Done
+            }
             Ok(Some(e)) => {
                 let owed = self.0.owed();
                 owed.shared.resumed();
@@ -560,7 +587,14 @@ impl<D: Doing> Resumable for Serving<D> {
                     Step::Done
                 })
             }
-            Ok(None) => return Step::WaitUntil(self.0.owed().shared.rt.now() + RETRY),
+            Ok(None) => {
+                if begins && handle.as_ref().is_some_and(|h| h.enter().door.is_shut()) {
+                    self.0.leave_queue();
+                    self.0.owed().give_back_grant();
+                    self.0.owed().shared.waits(Wait::Switch);
+                }
+                return Step::WaitUntil(self.0.owed().shared.rt.now() + RETRY);
+            }
             Err(err) => {
                 let kept = self.0.owed().stopping.take();
                 self.unentered(kept, err);
@@ -581,7 +615,7 @@ impl<D: Doing> Resumable for Serving<D> {
             .filter(|_| !matches!(why, Stopped::Refused(_)))
         {
             None => drop(self.fail(None, err)),
-            Some(handle) => match handle.step() {
+            Some(handle) => match handle.step(&mut Entrance::within()) {
                 Ok(Some(e)) => drop(self.fail(Some(&e), err)),
                 Ok(None) if audited && why != Stopped::ShutDown => {
                     let record = self.0.release();
@@ -589,11 +623,14 @@ impl<D: Doing> Resumable for Serving<D> {
                     if record.is_some() {
                         owed.shared.fix();
                     }
-                    owed.stopping = Some(record.unwrap_or(err));
                     owed.give_back_grant();
+                    let switches = handle.enter().door.is_shut();
+                    let err = owed.shared.stopped(record.unwrap_or(err), switches);
+                    owed.stopping = Some(err);
                     if owed.due.as_ref().is_none_or(|d| d.carrying.is_none()) {
                         owed.claim = None;
                     }
+                    owed.wake();
                     return handle.enter().scheduler().resume(self);
                 }
                 unanswered => {
@@ -826,6 +863,22 @@ impl<R: Runtime> Shared<R> {
     /// Fail with what the call's owner asked, once it has asked the call to stop.
     pub(super) fn requested(&self) -> Result<(), Error> {
         self.passes(|_| {})
+    }
+
+    /// Decide that a call stopped with `err`, whose row of the audit waits for the engine, is
+    /// answered so, or as its owner asked before. Answer it at once when it has not started, or
+    /// when the engine `switches`; else its row commits first. Returns the answer.
+    fn stopped(&self, err: Error, switches: bool) -> Error {
+        self.defer(|s| {
+            let asked = s.request.filter(|_| !s.fixed);
+            let err = served(asked.map_or(err, Request::error));
+            if !switches && (s.started || s.checking) {
+                return (err, [None, None]);
+            }
+            s.fixed = true;
+            s.settle(Completion::Failed(err.clone()));
+            (err, s.wakers())
+        })
     }
 
     /// Record that the reply is the failure met, whatever the call's owner asks.

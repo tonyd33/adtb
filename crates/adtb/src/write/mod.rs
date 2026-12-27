@@ -96,8 +96,8 @@ pub(crate) use eval::Kept;
 pub(crate) use finish::{Recorded, either};
 pub(crate) use grant::{Ask, Charge, Share};
 pub(crate) use held::{HeldSlots, HeldTerms, Holding, Origin, Replan, Runs, unheld, unserved};
-pub(crate) use holders::StayingOpen;
 use holders::Tag;
+pub(crate) use holders::{RunningCall, RunsCall, StayingOpen};
 pub(crate) use input::Local;
 pub(crate) use items::Items;
 pub(crate) use past::position;
@@ -558,6 +558,7 @@ pub(crate) struct Database<R: Runtime> {
     /// How many times a holder that does not yield took the vacuum lock.
     vacuum_takes: AtomicU64,
     offline: Lock<reindex::OfflineWrites>,
+    calls: Lock<holders::RunningCalls>,
     /// The holder's thread each thread waiting for the vacuum lock or a rebuild's gate waits on.
     waiting: Lock<BTreeMap<ThreadId, ThreadId>>,
     /// Set once the engine closes: rebuilds stop and their gates refuse.
@@ -700,6 +701,7 @@ impl<R: Runtime> Database<R> {
             kept: compacting::Kept::default(),
             waiting: Lock::default(),
             rebuilds_stopped: AtomicBool::new(false),
+            calls: Lock::default(),
             retained: None,
             hosts: Arc::default(),
             volatile: Lock::default(),
@@ -1149,16 +1151,18 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Vacuum `target` as the background worker, if no one holds the vacuum lock, stopping with
-    /// `Cancelled` once another caller waits for the lock. Returns `None` if one holds it.
-    pub(crate) fn vacuum_background(&self, target: Target) -> Result<Option<Vacuumed>, Error> {
+    /// `Cancelled` once another caller waits for the lock. Returns whether it gathered statistics,
+    /// `None` if another holds the lock.
+    pub(crate) fn vacuum_background(&self, target: Target) -> Result<Option<bool>, Error> {
         let _running = self.running("background vacuum");
         let stop = Stop::parking(OwnThread::current());
         let Some(one) = self.try_hold_yielding(stop.cancel.clone()) else {
             return Ok(None);
         };
         match target {
-            Target::Rel(rel) => one.vacuum(rel, &stop).map(Some),
-            Target::Rows => one.vacuum_rows(&stop).map(Some),
+            Target::Rel(rel) => one.vacuum(rel, &stop).map(|v| Some(v.gathered)),
+            Target::Rows => one.vacuum_rows(&stop).map(|v| Some(v.gathered)),
+            Target::Gather(rel) => one.gather_stale(rel, &stop, &mut None, true).map(Some),
         }
     }
 
@@ -1450,7 +1454,7 @@ impl<R: Runtime> VacuumHold<'_, R> {
         let mut io = None;
         let halted = Cell::new(None);
         let ran = self.vacuum_sum(r, &sum, &mut || {
-            let paced = db.pace(stop, &mut began, &mut io);
+            let paced = db.pace(stop, &mut began, &mut io, &|| false);
             paced.map_err(|e| halted.set(Some(e))).is_ok()
         });
         db.pacer.charge(&db.rt, began);
@@ -1468,16 +1472,7 @@ impl<R: Runtime> VacuumHold<'_, R> {
         let pages = (report.scanned - report.removed) as u64;
         db.vacuumed(rel, started, horizon, &freed, pages, kept);
         db.swept(shown.iter().map(|(_, h)| *h), report.clean_below);
-        let mut began = db.rt.now();
-        let gathered = self.gather_stale(rel, &mut || {
-            let paced = db.pace(stop, &mut began, &mut io);
-            paced.map_err(|e| halted.set(Some(e))).is_ok()
-        });
-        db.pacer.charge(&db.rt, began);
-        let gathered = gathered.map_err(|e| match e {
-            Error::Exec(exec::Error::Cancelled) => halted.take().unwrap_or(e),
-            e => e,
-        })?;
+        let gathered = self.gather_stale(rel, stop, &mut io, false)?;
         let ctors = (shown.iter())
             .map(|(id, heap)| (*id, report.heaps.get(heap).copied().unwrap_or_default()))
             .collect();

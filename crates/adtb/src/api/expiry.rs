@@ -279,20 +279,41 @@ impl<R: Runtime> Slot<R> {
             };
             (tx, cause)
         };
+        let ending = Ending { slot: self, engine };
         let ended = engine.abandon_expired(self.id, tx, cause.clone());
-        let mut h = self.held.lock(&self.rt);
-        match ended {
-            Ok(Ok(_)) => h.state = State::Ended(cause),
-            Ok(Err(failed)) => {
-                h.state = State::Ended(cause);
-                h.unrecorded = Some(failed);
+        {
+            let mut h = self.held.lock(&self.rt);
+            match ended {
+                Ok(Ok(_)) => h.state = State::Ended(cause),
+                Ok(Err(failed)) => {
+                    h.state = State::Ended(cause);
+                    h.unrecorded = Some(failed);
+                }
+                Err(tx) => h.state = State::Open(tx),
             }
-            Err(tx) => h.state = State::Open(tx),
+        }
+        drop(ending);
+        Watched::Done
+    }
+}
+
+/// The reaper's end of a transaction. As it drops, it wakes the threads that wait for it; when the
+/// fatal I/O failure that stopped the database unwinds it, the transaction ended with that.
+struct Ending<'s, R: Runtime> {
+    slot: &'s Slot<R>,
+    engine: &'s Engine<R>,
+}
+
+impl<R: Runtime> Drop for Ending<'_, R> {
+    fn drop(&mut self) {
+        let mut h = self.slot.held.lock(&self.slot.rt);
+        if matches!(h.state, State::Ending) {
+            let failed = self.engine.failed_storage();
+            h.state = State::Ended(failed.unwrap_or_else(Error::closed));
         }
         for t in h.waiting.drain(..) {
-            self.rt.unpark(t);
+            self.slot.rt.unpark(t);
         }
-        Watched::Done
     }
 }
 

@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::io::Write;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::task::Waker;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IoError {
@@ -55,18 +56,49 @@ impl std::fmt::Display for FatalIo {
 
 /// The fatal I/O failure that stopped one database, shared by every clone.
 #[derive(Clone, Debug, Default)]
-pub struct Stop(Arc<OnceLock<FatalIo>>);
+pub struct Stop(Arc<Stopping>);
+
+#[derive(Debug, Default)]
+struct Stopping {
+    failure: OnceLock<FatalIo>,
+    wakers: Mutex<Vec<Waker>>,
+}
+
+impl Stopping {
+    fn wakers(&self) -> MutexGuard<'_, Vec<Waker>> {
+        self.wakers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Record `failure` unless one came before, and wake what waits for one. Returns the first.
+    fn fail(&self, failure: FatalIo) -> &FatalIo {
+        let first = self.failure.get_or_init(|| failure);
+        let woken = std::mem::take(&mut *self.wakers());
+        woken.into_iter().for_each(Waker::wake);
+        first
+    }
+}
 
 impl Stop {
     /// Returns the failure that stopped the database, `None` while it runs.
     pub fn stopped(&self) -> Option<&FatalIo> {
-        self.0.get()
+        self.0.failure.get()
+    }
+
+    /// Wake `waker` once a failure stops the database, at once when one has.
+    ///
+    /// Precondition: its wake takes no lock a thread that meets a failure may hold.
+    pub fn on_stop(&self, waker: Waker) {
+        self.0.wakers().push(waker);
+        if self.stopped().is_some() {
+            let woken = std::mem::take(&mut *self.0.wakers());
+            woken.into_iter().for_each(Waker::wake);
+        }
     }
 
     /// Raise the failure that stopped the database again, as [`fatal`] raised it, once one has.
     #[track_caller]
     pub fn check(&self) {
-        if let Some(failure) = self.0.get() {
+        if let Some(failure) = self.stopped() {
             raise(failure.clone());
         }
     }
@@ -75,7 +107,7 @@ impl Stop {
     /// again as [`Stop::check`] does, or, while the thread unwinds, return its cause.
     #[track_caller]
     pub fn refuse(&self) -> Result<(), IoError> {
-        match self.0.get() {
+        match self.stopped() {
             None => Ok(()),
             Some(failure) if std::thread::panicking() => Err(failure.cause),
             Some(failure) => raise(failure.clone()),
@@ -94,6 +126,11 @@ pub fn serving(body: impl FnOnce() + Send + 'static) -> impl FnOnce() + Send + '
         SERVING.with(|s| s.set(true));
         body();
     }
+}
+
+/// Returns whether the calling thread runs a body [`serving`] marked.
+pub fn serves() -> bool {
+    SERVING.with(Cell::get)
 }
 
 /// Returns whether `payload`, which ended the calling thread, ends only that thread: a fatal I/O
@@ -124,7 +161,7 @@ pub fn fatal(stop: &Stop, context: impl Into<String>, cause: IoError) -> ! {
         context: context.into(),
         cause,
     };
-    raise(stop.0.get_or_init(|| failure).clone())
+    raise(stop.0.fail(failure).clone())
 }
 
 /// Stop the database of `stop` as [`fatal`] does, raising the failure only while the thread does
@@ -138,7 +175,7 @@ pub fn fail(stop: &Stop, context: impl Into<String>, cause: IoError) {
         context: context.into(),
         cause,
     };
-    let failure = stop.0.get_or_init(|| failure);
+    let failure = stop.0.fail(failure);
     drop(writeln!(std::io::stderr().lock(), "{failure}"));
 }
 

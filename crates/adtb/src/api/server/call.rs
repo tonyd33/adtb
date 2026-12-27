@@ -1281,6 +1281,26 @@ impl<R: Runtime> Doing for Call<R> {
         }
     }
 
+    fn begins(&self) -> bool {
+        let begun = match &self.phase {
+            Phase::Start => false,
+            Phase::Writing(w) => w.tx.is_some(),
+            Phase::Commanding(c) => c.tx.is_some(),
+            Phase::Deferring(_)
+            | Phase::InTxn(_)
+            | Phase::Output(_)
+            | Phase::Drain(_)
+            | Phase::Over => true,
+        };
+        !begun && self.owed.claim.is_none() && self.safe.is_none()
+    }
+
+    fn leave_queue(&mut self) {
+        if self.ticket.take().is_some() {
+            self.turn = Turn::Again;
+        }
+    }
+
     /// Withdraw the call's waker and abort its open transaction.
     fn release(&mut self) -> Option<Error> {
         let phase = std::mem::replace(&mut self.phase, Phase::Over);

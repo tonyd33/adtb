@@ -24,6 +24,8 @@ use crate::write::{self, Charge, Due, Found, Target};
 use adtb_store::storage::{Pid, RetainedLog, Unread};
 
 use super::Engine;
+use super::door::Entrance;
+use super::entered::RETRY;
 use super::settings::Settings;
 use super::verify::{Cursor, Job, RunStamp, Verifier};
 use super::{Error, OpenError, OpenOptions, TxnId, corrupt, micros};
@@ -289,6 +291,7 @@ impl<R: Runtime> Background<R> {
         let mut failures = 0;
         let lag = self.control.lock(&self.rt).lag;
         let lag = lag.unwrap_or_else(|| db.txns().commit_log().ids_per_page());
+        let mut entrance = Entrance::beginning();
         loop {
             let (stop, budget, window) = {
                 let c = self.control.lock(&self.rt);
@@ -299,6 +302,10 @@ impl<R: Runtime> Background<R> {
             }
             failures = self.truncate(lag, failures);
             let until = match db.due_vacuum(window, &skipped, last) {
+                // A gather left for a switch begins once those that stood as it was left have ended.
+                Due::Now(Target::Gather(_)) if budget > 0.0 && !self.passes(&mut entrance) => {
+                    self.rt.now() + RETRY
+                }
                 Due::Now(target) if budget > 0.0 => match self.vacuum(target) {
                     Ok(Some(_)) => {
                         last = Some(target);
@@ -319,6 +326,16 @@ impl<R: Runtime> Background<R> {
             };
             run.nap(until);
         }
+    }
+
+    /// Returns whether no switch that stood as `entrance` first came to the door stands.
+    fn passes(&self, entrance: &mut Entrance<R>) -> bool {
+        let engine = self.engine.lock(&self.rt).upgrade();
+        let passes = engine.is_none_or(|e| entrance.passes(&e.enter().door));
+        if passes {
+            entrance.entered();
+        }
+        passes
     }
 
     /// Truncate the commit log as far as the vacuums let it, past `failures` looks running whose
@@ -350,11 +367,11 @@ impl<R: Runtime> Background<R> {
     /// Vacuum `target` in the background, a pass of its own, and replan the stored plans of the
     /// engine when the vacuum gathered statistics or an earlier replan failed. A failed replan
     /// leaves the vacuum's outcome as it was and is owed to the next vacuum.
-    fn vacuum(&self, target: Target) -> Result<Option<write::Vacuumed>, write::Error> {
+    fn vacuum(&self, target: Target) -> Result<Option<bool>, write::Error> {
         let _pass = self.verifier.db.mapping();
         let done = self.verifier.db.vacuum_background(target)?;
         let engine = self.engine.lock(&self.rt).upgrade();
-        let gathered = done.as_ref().is_some_and(write::Vacuumed::gathered);
+        let gathered = done == Some(true);
         if (gathered || self.replan_owed.load(Ordering::Acquire))
             && let Some(e) = &engine
         {

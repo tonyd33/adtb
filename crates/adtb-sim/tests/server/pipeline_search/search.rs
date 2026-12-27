@@ -210,7 +210,7 @@ struct Case {
 
 /// Run `call` on the database a failed write of its log stops, and require it to raise that
 /// failure.
-pub(super) fn meets_the_stop(call: impl FnOnce()) {
+pub(crate) fn meets_the_stop(call: impl FnOnce()) {
     let raised = catch_unwind(AssertUnwindSafe(call)).expect_err("the call meets the stop");
     let failure = raised.downcast_ref::<FatalIo>();
     assert_eq!(Some(IoError::Failed), failure.map(FatalIo::cause));

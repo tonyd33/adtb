@@ -218,14 +218,25 @@ differs from the log's. A set refused so waits for nothing.
 
 `apply migrations` runs in no transaction and is the only item of its
 text; beside another item, or inside a transaction, it is refused with
-`Rejected { reason: Invalid }`. Calls that arrive while it applies wait
-and then run at the version it produced. It first waits for every
-transaction open to end, for a bounded time; when one stays open it
-applies nothing and is refused with `Rejected { reason: Invalid }`
-naming the open transactions. It applies nothing and is refused the
+`Rejected { reason: Invalid }`. When every migration of its set is
+applied already it waits for nothing and succeeds. Otherwise it first
+waits for every transaction open to end and every call running to
+return. Meanwhile, and while it applies, a call that would begin a
+transaction waits, in process and through a server alike, and the calls
+of the transactions open run on. A call that waits ends at its deadline
+and at its cancel as any other. Otherwise it goes on once `apply
+migrations` has ended, whatever other switch is asked for by then, at
+the version the database is at. One that waits in a server is answered
+`Retry { reason: Shutdown }` instead once `apply migrations` has come
+to apply a migration, whether that migration is applied or refused; it
+goes on when `apply migrations` is refused before that. When one same
+transaction stays open, or one same call runs, for a bounded time,
+`apply migrations` applies nothing and is refused with `Rejected {
+reason: Invalid }` naming the transactions and calls that did; those
+that come and go never refuse it. It applies nothing and is refused the
 same way, naming the cause, while a compaction or reindex job runs, and
 when a compaction switches the database to its compacted file while it
-waits.
+waits. It ends at its own deadline and cancel only while it waits.
 
 While a staged migration is pending (§3.4), applying a migration is
 refused with `Rejected { reason: MigrationInProgress }`, as is an

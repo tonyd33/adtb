@@ -178,6 +178,10 @@ impl<R: Runtime> Doing for Unchecked<R> {
         call.step(e, waker)
     }
 
+    fn begins(&self) -> bool {
+        self.checked.as_ref().is_some_and(|call| call.begins())
+    }
+
     fn release(&mut self) -> Option<Error> {
         self.checked.as_mut()?.release()
     }

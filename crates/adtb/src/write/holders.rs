@@ -1,5 +1,6 @@
 //! Who holds each transaction, as `sys::horizons`, `sys::sessions` and `sys::conflicts` name it.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -9,22 +10,57 @@ use adtb_lang::ids::{engine_ctor as k, engine_field as f};
 use crate::catalog::saturated;
 use crate::exec::Val;
 use crate::mvcc::{Label, Xid};
-use crate::runtime::{Instant, Runtime};
+use crate::runtime::{Instant, Runtime, ThreadId};
 use crate::write::stats::{CtorKeys, Dead};
 
 use super::{Database, EngineRow, Error, Txn};
 
-/// The transactions open at every look of a row: those that write by their ids, and each that
-/// holds a snapshot by its label.
+/// The transactions open at every look of a row, those that write by their ids and each that
+/// holds a snapshot by its label, and the calls running at every look of a row that watches calls.
 pub(crate) struct StayingOpen {
     since: Instant,
     running: BTreeSet<Xid>,
     labels: Vec<Arc<Label>>,
+    /// `None` in a row that watches no calls.
+    calls: Option<Vec<RunningCall>>,
+}
+
+/// A call on a thread that no worker's step holds.
+#[derive(Clone, Debug)]
+pub(crate) struct RunningCall {
+    number: u64,
+    /// When it began, on the wall clock, in microseconds.
+    pub(crate) since: i64,
+    /// The command or job it runs, once it runs one.
+    pub(crate) by: Option<&'static str>,
+}
+
+/// The calls that run on threads that no worker's step holds, by thread.
+#[derive(Debug, Default)]
+pub(super) struct RunningCalls {
+    next: u64,
+    calls: BTreeMap<ThreadId, RunningCall>,
+}
+
+/// The count of a call among those that run, until it drops.
+pub(crate) struct RunsCall<'d, R: Runtime>(&'d Database<R>);
+
+impl<R: Runtime> Drop for RunsCall<'_, R> {
+    fn drop(&mut self) {
+        let db = self.0;
+        db.calls.lock(&db.rt).calls.remove(&db.rt.current());
+    }
 }
 
 impl StayingOpen {
     pub(crate) fn is_empty(&self) -> bool {
-        self.running.is_empty() && self.labels.is_empty()
+        let calls = self.calls.as_ref().is_none_or(Vec::is_empty);
+        self.running.is_empty() && self.labels.is_empty() && calls
+    }
+
+    /// Returns the calls that ran at every look.
+    pub(crate) fn calls(&self) -> &[RunningCall] {
+        self.calls.as_deref().unwrap_or_default()
     }
 
     /// Returns how long before `now` the first look of the row was.
@@ -153,22 +189,61 @@ impl<R: Runtime> Database<R> {
         label.get(&self.rt).map(Tag::of)
     }
 
-    /// Returns the transactions open now, the first look of a row.
-    pub(crate) fn open_now(&self) -> StayingOpen {
+    /// Count the call the calling thread makes among those that run until the returned guard
+    /// drops, `None` when a call of the thread is counted.
+    pub(crate) fn runs_call(&self) -> Option<RunsCall<'_, R>> {
+        let since = self.rt.wall().duration_since(UNIX_EPOCH);
+        let by = self.running_command();
+        let mut c = self.calls.lock(&self.rt);
+        let number = c.next;
+        let Entry::Vacant(e) = c.calls.entry(self.rt.current()) else {
+            return None;
+        };
+        e.insert(RunningCall {
+            number,
+            since: since.map_or(0, |d| saturated(d.as_micros())),
+            by,
+        });
+        c.next += 1;
+        Some(RunsCall(self))
+    }
+
+    /// Name the call the calling thread makes, if it is counted, as running `by`.
+    pub(super) fn call_runs(&self, by: &'static str) {
+        let mut c = self.calls.lock(&self.rt);
+        if let Some(call) = c.calls.get_mut(&self.rt.current()) {
+            call.by = Some(by);
+        }
+    }
+
+    /// Returns the transactions open now, the first look of a row, and the calls running now when
+    /// it `watches` calls.
+    pub(crate) fn open_now(&self, watches: bool) -> StayingOpen {
         let txns = &self.session.txns;
         StayingOpen {
             since: self.rt.now(),
             running: txns.running(),
             labels: txns.held_labels(),
+            calls: watches.then(|| {
+                let c = self.calls.lock(&self.rt);
+                c.calls.values().cloned().collect()
+            }),
         }
     }
 
-    /// Look again: keep of `open` the transactions open still, or begin a new row with those open
-    /// now when none is.
+    /// Look again: keep of `open` the transactions open and the calls running still, or begin a new
+    /// row with those of now when none is.
     ///
-    /// Postcondition: `open` is empty only when no transaction is open.
+    /// Postcondition: `open` is empty only when no transaction is open and no call it watches runs.
     pub(crate) fn look_again(&self, open: &mut StayingOpen) {
-        let now = self.open_now();
+        let now = self.open_now(open.calls.is_some());
+        if let (Some(calls), Some(now)) = (&mut open.calls, &now.calls) {
+            calls.retain_mut(|c| {
+                let still = now.iter().find(|n| n.number == c.number);
+                c.by = still.map_or(c.by, |n| n.by);
+                still.is_some()
+            });
+        }
         open.running.retain(|x| now.running.contains(x));
         (open.labels).retain(|l| now.labels.iter().any(|n| Arc::ptr_eq(l, n)));
         if open.is_empty() {

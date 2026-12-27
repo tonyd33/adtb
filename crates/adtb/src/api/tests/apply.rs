@@ -14,7 +14,10 @@ use adtb_testkit::scratch::Scratch;
 use super::super::entered::MOVED_TO_SUCCESSOR;
 use crate::runtime::{Clock, Io, Op, Runtime, Threads};
 use crate::test_world::open;
-use crate::{CallOptions, Database, Error, Log, OpenOptions, RejectReason, TxnOptions, Value};
+use crate::{
+    AdHocTransaction, CallOptions, Database, Error, Log, OpenOptions, RejectReason, TxnOptions,
+    Value,
+};
 
 const APP: &str = "module app\nadd module app\nadd type Entry = { id: I64 }\nadd relation entries : Entry key id\n";
 const NOTES: &str = "module app\nadd type Note = { id: I64 }\nadd relation notes : Note key id\n";
@@ -204,12 +207,12 @@ fn a_second_apply_while_the_first_waits_on_a_transaction_is_refused_as_in_progre
     });
 }
 
-/// Wait until `sys::jobs` of `db` shows a job in phase `want`.
-fn await_phase(rt: &SimRuntime, db: &Database<SimRuntime>, want: &str) {
+/// Wait until `sys::jobs` shows a job in phase `want`, read in `tx`, which no switch holds up.
+fn await_phase(rt: &SimRuntime, tx: &mut AdHocTransaction<'_, SimRuntime>, want: &str) {
     let text = format!("count(j for j in sys::jobs where j.phase == \"{want}\")");
     loop {
-        let mut results = db.query_text(&text, &[], &CallOptions::default()).unwrap();
-        let seen = results.items.pop().unwrap().next().unwrap().unwrap();
+        let mut results = tx.query_text(&text, &[], &Default::default()).unwrap();
+        let seen = results.pop().unwrap().next().unwrap().unwrap();
         if seen == Value::Int(1) {
             return;
         }
@@ -254,7 +257,7 @@ fn an_apply_waiting_while_a_compaction_switches_is_refused_naming_the_compaction
             let mut tx = db.begin_unlimited(&reader).unwrap();
             tx.query_text("count(e for e in entries)", &[], &Default::default())
                 .unwrap();
-            await_phase(&rt, &db, "waiting for calls");
+            await_phase(&rt, &mut tx, "waiting for calls");
             nap(&rt, Duration::from_millis(seed));
             let waiting = {
                 let (db, got, text) = (db.clone(), got.clone(), text.clone());

@@ -587,6 +587,18 @@ fn await_phase(rt: &SimRuntime, db: &Database<SimRuntime>, want: &str) {
     }
 }
 
+/// Wait until the one job waits for the calls to end, as `t` reads it, which the job lets run on.
+fn await_calls(rt: &SimRuntime, t: &mut adtb::AdHocTransaction<'_, SimRuntime>) {
+    let text = "count(j for j in sys::jobs where j.phase == \"waiting for calls\")";
+    loop {
+        let mut results = t.query_text(text, &[], &Default::default()).unwrap();
+        if results.pop().unwrap().next().unwrap().unwrap() == Value::Int(1) {
+            return;
+        }
+        nap(rt, Duration::from_millis(1));
+    }
+}
+
 /// Insert entry `id` in a transaction of `db` left open.
 fn insert_uncommitted(
     db: &Database<SimRuntime>,
@@ -619,10 +631,10 @@ fn a_switch_keeps_findings_counters_and_the_positions_of_commits_made_during_the
         let before = insert_uncommitted(&db, 1);
         let job = printed(&db, &format!(r#"compact into "{COPY}""#));
         assert_eq!(vec!["{ job: jobs.key(2) }".to_owned()], job);
-        let during = insert_uncommitted(&db, 2);
+        let mut during = insert_uncommitted(&db, 2);
         await_phase(&rt, &db, "waiting for older transactions");
         let first = before.commit(None).unwrap();
-        await_phase(&rt, &db, "waiting for calls");
+        await_calls(&rt, &mut during);
         let old = file_id_at(&rt, FILE).unwrap();
         let positions = [first, during.commit(None).unwrap()];
         wait_jobs(&rt, &db);

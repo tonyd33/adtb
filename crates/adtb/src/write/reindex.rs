@@ -603,8 +603,9 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Fail with `Cancelled` once [`Database::stop_rebuilds`] has run or a fatal I/O failure has
-    /// stopped the database.
+    /// stopped the database, which a thread of the program's raises instead.
     pub(crate) fn rebuild_stopped(&self) -> Result<(), Error> {
+        self.raise_stop();
         if self.rebuilds_stopped.load(Ordering::Acquire) || self.pager.stop().stopped().is_some() {
             Err(Error::Exec(exec::Error::Cancelled))
         } else {
@@ -635,9 +636,19 @@ impl<R: Runtime> Database<R> {
         gated || self.session.waits().watched_on(holder)
     }
 
-    /// Block the calling thread, `own`, until `GATE_POLL` has passed.
+    /// Raise the fatal I/O failure that stopped the database again on a thread of the program's,
+    /// unless it unwinds.
+    pub(super) fn raise_stop(&self) {
+        if !adtb_sys::fatal::serves() && !std::thread::panicking() {
+            self.pager.stop().check();
+        }
+    }
+
+    /// Block the calling thread, `own`, until `GATE_POLL` has passed. Raise the failure that
+    /// stopped the database meanwhile on a thread of the program's.
     pub(crate) fn pause_a_poll(&self, own: OwnThread) {
         self.nap(&mut self.rt.io(), GATE_POLL, own);
+        self.raise_stop();
     }
 
     /// Block the calling thread, `own`, until `d` has passed, waiting on `io`.

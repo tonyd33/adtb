@@ -13,9 +13,11 @@ use crate::runtime::Runtime;
 use crate::write::{self, Bounds, Local, OnWait, Txn};
 
 use super::admitted::Admitted;
+use super::door::Entrance;
 use super::server::CommitBy;
 use super::stated::Hashes;
 use super::statements::Failure;
+use super::stop::Stops;
 use super::text::{DynRows, Prepared};
 use super::{
     CallOptions, Committed, Engine, Error, OWNER_ROLE, Position, RejectReason, TxnId, cause,
@@ -30,6 +32,8 @@ pub(super) struct Entered<'e, R: Runtime> {
     mapping: write::Mapping<'e, R>,
     /// Set for a step of a worker, whose rows of the engine's own then wait for no rebuild.
     _rows: Option<write::OwnRowsHold<'e, R>>,
+    /// Set for a call that is no step of a worker, which may wait.
+    _runs: Option<write::RunsCall<'e, R>>,
     _open: ReadGuard<'e, bool>,
     _running: write::Underway,
     _depth: Depth,
@@ -137,7 +141,7 @@ impl<R: Runtime> Handle<R> {
     /// engine that serves calls, again on its successor when a switch closed it meanwhile.
     fn opened<'h, T>(
         &'h self,
-        open: impl Fn(&'h Engine<R>) -> Result<T, Error>,
+        mut open: impl FnMut(&'h Engine<R>) -> Result<T, Error>,
     ) -> Result<(T, Inside), Error> {
         loop {
             let (engine, inside) = self.enter().detach();
@@ -214,7 +218,21 @@ pub(super) const RETRY: std::time::Duration = std::time::Duration::from_millis(5
 pub(super) trait Enters<R: Runtime> {
     /// Returns the engine held open for one call, the calling thread marked as running engine
     /// code until it drops, or refuses a call of a closed database.
-    fn call(&self) -> Result<Entered<'_, R>, Error>;
+    ///
+    /// On the program's own thread, outside every call, wait while a switch waits for its moment
+    /// and switches.
+    fn call(&self) -> Result<Entered<'_, R>, Error> {
+        self.call_until(&Stops::default())
+    }
+
+    /// Returns the engine held open as [`Enters::call`] does, failing with what `stops` the call
+    /// while it waits.
+    fn call_until(&self, stops: &Stops<'_>) -> Result<Entered<'_, R>, Error>;
+
+    /// Returns the engine held open as [`Enters::call`] does, for a call within an open
+    /// transaction or the row of the audit of a call that ended: it waits for no switch before
+    /// the switch has its moment.
+    fn within(&self) -> Result<Entered<'_, R>, Error>;
 
     /// Returns the engine held open for one call as [`Enters::call`] does, for a thread that runs
     /// no caller's code: fail the call of a stopped database with its storage failure instead of
@@ -222,12 +240,13 @@ pub(super) trait Enters<R: Runtime> {
     fn serve(&self) -> Result<Entered<'_, R>, Error>;
 
     /// Returns the engine held open for one step of a call or a connection on a worker as
-    /// [`Enters::serve`] does, `None`, to look again after [`RETRY`], while it switches or an
-    /// offline rebuild holds writes to a relation any such step may write.
+    /// [`Enters::serve`] does, `None`, to look again after [`RETRY`] with the same `entrance`,
+    /// while a switch holds back what comes by it or an offline rebuild holds writes to a
+    /// relation any such step may write.
     ///
     /// Postcondition: until it drops, no call within the step waits for a switch, nor its write of
     /// such a relation for a rebuild.
-    fn step(&self) -> Result<Option<Entered<'_, R>>, Error>;
+    fn step(&self, entrance: &mut Entrance<R>) -> Result<Option<Entered<'_, R>>, Error>;
 
     /// Returns the engine held open for one call as [`Enters::serve`] does, `None` when it is
     /// closed, closing or stopped.
@@ -235,7 +254,14 @@ pub(super) trait Enters<R: Runtime> {
 }
 
 impl<R: Runtime> Enters<R> for Handle<R> {
-    fn call(&self) -> Result<Entered<'_, R>, Error> {
+    fn call_until(&self, stops: &Stops<'_>) -> Result<Entered<'_, R>, Error> {
+        let mut entrance = Entrance::beginning();
+        let (mut entered, inside) = self.opened(|engine| engine.enter_by(&mut entrance, stops))?;
+        entered.inside = Some(inside);
+        Ok(entered)
+    }
+
+    fn within(&self) -> Result<Entered<'_, R>, Error> {
         let (mut entered, inside) = self.opened(Engine::enter)?;
         entered.inside = Some(inside);
         Ok(entered)
@@ -244,16 +270,16 @@ impl<R: Runtime> Enters<R> for Handle<R> {
     fn serve(&self) -> Result<Entered<'_, R>, Error> {
         let (mut entered, inside) = self.opened(|engine| match engine.failed_storage() {
             Some(failed) => Err(failed),
-            None => engine.held(),
+            None => engine.held(&mut Entrance::within(), &Stops::default()),
         })?;
         entered.inside = Some(inside);
         Ok(entered)
     }
 
-    fn step(&self) -> Result<Option<Entered<'_, R>>, Error> {
+    fn step(&self, entrance: &mut Entrance<R>) -> Result<Option<Entered<'_, R>>, Error> {
         let (entered, inside) = self.opened(|engine| match engine.failed_storage() {
             Some(failed) => Err(failed),
-            None => engine.stepped(),
+            None => engine.stepped(entrance),
         })?;
         Ok(entered.map(|mut entered| {
             entered.inside = Some(inside);
@@ -305,44 +331,73 @@ pub(super) fn call_hashes<R: Runtime>(
 impl<R: Runtime> Engine<R> {
     /// Returns the engine held open for one call, or refuses a call of a closed database. Raise
     /// the fatal I/O failure that stopped the database again once one has; while the thread
-    /// unwinds, refuse the call as of a closed database instead.
+    /// unwinds, refuse the call as of a closed database instead. It waits for no switch before the
+    /// switch has its moment.
     pub(super) fn enter(&self) -> Result<Entered<'_, R>, Error> {
+        self.enter_by(&mut Entrance::within(), &Stops::default())
+    }
+
+    /// Returns the engine held open as [`Engine::enter`] does, for a call that comes by `entrance`
+    /// and waits until `stops` stops it.
+    pub(super) fn enter_by(
+        &self,
+        entrance: &mut Entrance<R>,
+        stops: &Stops<'_>,
+    ) -> Result<Entered<'_, R>, Error> {
         if self.stopped() {
             return Err(Error::closed());
         }
-        self.held()
+        self.held(entrance, stops)
     }
 
-    /// Returns the engine held open for one call, or refuses a call of a closed database and one
-    /// on the thread that holds the open gate alone. A call from a thread inside no other waits
-    /// while a compaction waits to switch; on a worker, which enters by [`Enters::step`] first, it
-    /// is refused instead.
-    fn held(&self) -> Result<Entered<'_, R>, Error> {
+    /// Returns the engine held open for one call that comes by `entrance`, or refuses a call of a
+    /// closed database and one on the thread that holds the open gate alone. A call from a thread
+    /// inside no other waits at the door, and while a switch runs, until `stops` stops it; on a
+    /// worker, which enters by [`Enters::step`] first, it is refused instead. One the program's
+    /// code makes within work of the engine never waits at the door, on whatever thread of that
+    /// work.
+    fn held(&self, entrance: &mut Entrance<R>, stops: &Stops<'_>) -> Result<Entered<'_, R>, Error> {
         (self.db.outside_own_gate()).map_err(|e| self.refused_call(e))?;
-        if Depth::outermost() {
-            let Some(own) = OwnThread::here() else {
-                return self.try_held().ok_or_else(Error::closed);
+        if !Depth::outermost() || self.db.within_own_work() {
+            let open = self.open.read(&self.rt);
+            return match *open {
+                true => Ok(self.entered(open, None)),
+                false => Err(Error::closed()),
             };
-            self.wait_for_switch(own);
         }
-        let open = self.open.read(&self.rt);
-        if *open {
-            Ok(self.entered(open, None))
-        } else {
-            Err(Error::closed())
+        let Some(own) = OwnThread::here() else {
+            return self.try_held().ok_or_else(Error::closed);
+        };
+        loop {
+            if entrance.passes(&self.door)
+                && let Some(open) = self.open.try_read()
+            {
+                if !*open {
+                    return Err(Error::closed());
+                }
+                entrance.entered();
+                return Ok(self.entered(open, None));
+            }
+            stops.check(&self.rt)?;
+            self.db.pause_a_poll(own);
         }
     }
 
     /// Returns the engine held open as [`Enters::step`] does.
-    fn stepped(&self) -> Result<Option<Entered<'_, R>>, Error> {
-        if self.pausing.load(std::sync::atomic::Ordering::SeqCst) {
+    fn stepped(&self, entrance: &mut Entrance<R>) -> Result<Option<Entered<'_, R>>, Error> {
+        if !entrance.passes(&self.door) || self.door.holds_steps() {
             return Ok(None);
         }
         let Some(rows) = self.db.hold_own_rows(write::OwnRows::Step) else {
+            // A rebuild lasts longer than a switch may wait for what the door lets in.
+            entrance.entered();
             return Ok(None);
         };
         match self.open.try_read() {
-            Some(open) if *open => Ok(Some(self.entered(open, Some(rows)))),
+            Some(open) if *open => {
+                entrance.entered();
+                Ok(Some(self.entered(open, Some(rows))))
+            }
             Some(_) => Err(Error::closed()),
             None => Ok(None),
         }
@@ -356,18 +411,15 @@ impl<R: Runtime> Engine<R> {
         Entered {
             engine: self,
             mapping: self.db.mapping(),
+            _runs: match &rows {
+                Some(_) => None,
+                None => self.db.runs_call(),
+            },
             _rows: rows,
             _open: open,
             _running: self.db.running_call(),
             _depth: Depth::enter(),
             inside: None,
-        }
-    }
-
-    /// Hold the thread `own` while a compaction waits to switch.
-    fn wait_for_switch(&self, own: OwnThread) {
-        while self.pausing.load(std::sync::atomic::Ordering::SeqCst) {
-            self.db.pause_a_poll(own);
         }
     }
 

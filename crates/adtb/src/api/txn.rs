@@ -85,7 +85,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     pub fn wire_rows(&self, rows: &DynRows) -> Result<Vec<Vec<u8>>, Error> {
         match self.carried.temps() {
             Some(c) => rows.wire_rows(c.schema()),
-            None => rows.wire_rows(self.engine.call()?.compiled.schema()),
+            None => rows.wire_rows(self.engine.within()?.compiled.schema()),
         }
     }
 }
@@ -164,15 +164,15 @@ impl<R: Runtime> Database<R> {
         if opts.deferrable && !opts.read_only {
             return Err(Error::invalid("only a read-only transaction is deferrable"));
         }
-        let e = &self.engine.call()?;
-        let id = e.txn_id();
-        e.db.admit_database()
-            .map_err(|err| e.write_error(id, err))?;
         let txn = Stops {
             cancel: None,
             deadline: opts.deadline,
             limit: None,
         };
+        let e = &self.engine.call_until(&txn)?;
+        let id = e.txn_id();
+        e.db.admit_database()
+            .map_err(|err| e.write_error(id, err))?;
         txn.check(&e.rt)?;
         let caller = e.principal(opts.assert.as_ref())?;
         e.reads_after(opts.after)?;
@@ -294,7 +294,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         opts: &TxnCallOptions,
         load: bool,
     ) -> Result<Vec<DynRows>, Error> {
-        let e = &self.engine.call()?;
+        let e = &self.engine.within()?;
         self.expire(e)?;
         let compiled = self.carried.temps().unwrap_or(&e.compiled);
         let p = Prepared::new(
@@ -415,7 +415,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     ///
     /// A database without replicas commits at `local` whatever level `_durability` names.
     pub fn commit(mut self, _durability: Option<Durability>) -> Result<Position, Error> {
-        let e = &self.engine.call()?;
+        let e = &self.engine.within()?;
         let tx = self.take(e)?.consume();
         self.writing = None;
         let by = CommitBy {
@@ -438,7 +438,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         if let Some(failed) = unrecorded {
             return Err(failed);
         }
-        match (tx, self.engine.call()) {
+        match (tx, self.engine.within()) {
             #[expect(
                 clippy::disallowed_methods,
                 reason = "permanent: a rollback ends the transaction with no failure"
@@ -488,7 +488,7 @@ impl<R: Runtime> Drop for AdHocTransaction<'_, R> {
         let _inside = self.engine.enter();
         self.writing = None;
         if let (Some(tx), _) = self.slot.close()
-            && let Ok(entered) = self.engine.call()
+            && let Ok(entered) = self.engine.within()
             && let Err(e) = entered.abort(self.id, *tx)
             && !std::thread::panicking()
         {

@@ -62,6 +62,29 @@ impl Request {
             Request::Begin(_) | Request::Commit(_) | Request::Rollback(_) => false,
         }
     }
+
+    /// Returns whether it names an open transaction.
+    fn is_within(&self) -> bool {
+        match self {
+            Request::Call(Call { options, .. }) | Request::CallText(CallText { options, .. }) => {
+                options.txn.is_some()
+            }
+            Request::Begin(_) => false,
+            Request::Commit(_) | Request::Rollback(_) => true,
+        }
+    }
+
+    /// Returns the deadline of a call or a Begin.
+    fn deadline(&self) -> Option<SystemTime> {
+        let deadline = match self {
+            Request::Call(Call { options, .. }) | Request::CallText(CallText { options, .. }) => {
+                options.deadline
+            }
+            Request::Begin(b) => b.deadline,
+            Request::Commit(_) | Request::Rollback(_) => None,
+        };
+        deadline.map(instant)
+    }
 }
 
 /// A request the engine has not let in yet.
@@ -350,17 +373,22 @@ impl<R: Runtime> Wire<R> {
         self.open(turn);
     }
 
-    /// Open the stream of each request waiting, in order, or answer it with its final message.
+    /// Open the stream of each request waiting that the engine lets in, or answer it with its final
+    /// message, those naming a transaction in order.
     /// Returns how soon to try again where the engine lets no request in yet.
     fn open(&mut self, turn: &Turn<'_>) -> Option<Duration> {
         let Phase::Serving(s) = &mut self.phase else {
             return None;
         };
+        let mut again = None;
+        // How soon to try the requests of open transactions, which go in in order.
+        let mut within = None;
+        let mut at = 0;
         while let Some(Waiting {
             stream,
             request: r,
             credit,
-        }) = s.waiting.pop_front()
+        }) = s.waiting.remove(at)
         {
             let id = stream.0;
             let opened = if let Some(e) = &s.failed {
@@ -368,21 +396,30 @@ impl<R: Runtime> Wire<R> {
             } else if turn.draining {
                 Err(shutdown())
             } else {
-                self.opening = Some(id);
                 let authority = self.config.db.role_authority();
-                let opened = authority.step(|| {
-                    (authority.stream_idle_limit()).and_then(|limit| open_stream(s, &r, limit))
-                });
+                let open =
+                    || (authority.stream_idle_limit()).and_then(|limit| open_stream(s, &r, limit));
+                self.opening = Some(id);
+                let opened = match (r.is_within(), within) {
+                    (true, Some(after)) => Ok(Err(after)),
+                    (true, None) => Ok(authority.step(open)),
+                    (false, _) => s.role.step(r.deadline(), open),
+                };
                 self.opening = None;
                 match opened {
-                    Ok(opened) => opened,
-                    Err(after) => {
-                        s.waiting.push_front(Waiting {
+                    Ok(Ok(opened)) => opened,
+                    Err(ended) => Err(ended),
+                    Ok(Err(after)) => {
+                        let waiting = Waiting {
                             stream,
                             request: r,
                             credit,
-                        });
-                        return Some(after);
+                        };
+                        within = within.or(waiting.request.is_within().then_some(after));
+                        again = Some(after);
+                        s.waiting.insert(at, waiting);
+                        at += 1;
+                        continue;
                     }
                 }
             };
@@ -397,7 +434,7 @@ impl<R: Runtime> Wire<R> {
                 }
             }
         }
-        None
+        again
     }
 
     /// Take the handshake as far as what has arrived allows. Returns how soon to try again where

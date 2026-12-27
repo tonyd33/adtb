@@ -8,9 +8,11 @@
 //! since its snapshot inserted, less those they deleted. A gather needs the vacuum lock; a read of
 //! the statistics, or `explain`, scans nothing.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adtb_lang::ids::{engine_ctor as k, engine_field as f, held_id};
 use adtb_lang::schema::Schema;
@@ -22,11 +24,11 @@ use crate::exec::ctors;
 use crate::exec::{self, Estimates, F64, Frequent, Sketch, Val};
 use crate::mvcc::{Hold, On, Scope};
 use crate::plan::HeapId;
-use crate::runtime::Runtime;
+use crate::runtime::{Instant, Runtime};
 use adtb_store::storage::Quarantine;
 
 use super::vacuums::Changed;
-use super::{Database, EngineRow, Error, VacuumHold};
+use super::{Database, EngineRow, Error, Stop, VacuumHold};
 
 /// What the database knows of one constructor relation's rows.
 #[derive(Debug, Default)]
@@ -82,6 +84,8 @@ pub(super) struct Stats {
     heaps: Lock<BTreeMap<HeapId, Kept>>,
     /// The wall clock time each relation's last vacuum since the open finished.
     vacuumed: Lock<BTreeMap<RelId, i64>>,
+    /// When a gather was last pressed to let go of its snapshot, in nanoseconds of the clock.
+    pressed: AtomicU64,
     queries: super::query_stats::Queries,
 }
 
@@ -91,8 +95,21 @@ impl Default for Stats {
             gate: RwLock::ranked(crate::ranks::STATS_GATE, ()),
             heaps: Lock::default(),
             vacuumed: Lock::default(),
+            pressed: AtomicU64::new(0),
             queries: super::query_stats::Queries::default(),
         }
+    }
+}
+
+/// How long a gather that ends runs past the budget after it was pressed: longer than the poll of
+/// what presses it.
+const PRESSED: Duration = Duration::from_millis(50);
+
+impl<R: Runtime> Database<R> {
+    /// Press each gather of statistics that runs, for what waits for its snapshot.
+    pub(crate) fn press_gathers(&self) {
+        let now = self.rt.now().as_nanos();
+        self.stats.pressed.store(now, Ordering::Release);
     }
 }
 
@@ -596,19 +613,52 @@ impl<R: Runtime> Database<R> {
 }
 
 impl<R: Runtime> VacuumHold<'_, R> {
-    /// Gather the statistics of each constructor relation of `rel` whose statistics are stale.
-    /// Call `pace` before each page it reads, and stop with `Cancelled` once it returns false.
+    /// Gather the statistics of each constructor relation of `rel` whose statistics are stale,
+    /// within the budget of [`Database::pacer`], sleeping on `io` and stopping as `stop` says.
     /// Returns whether it gathered any.
+    ///
+    /// Each gather holds a snapshot. One pressed by [`Database::press_gathers`] stops, leaving its
+    /// relation to the background worker, but one that `ends` goes on at once past the budget.
     pub(super) fn gather_stale(
         &self,
         rel: RelId,
-        pace: &mut dyn FnMut() -> bool,
+        stop: &Stop,
+        io: &mut Option<R::Io>,
+        ends: bool,
     ) -> Result<bool, Error> {
-        let ofs = self.db().constructor_relations();
+        let db = self.db();
+        let from = db.rt.now();
+        let pressed = || {
+            let at = Instant::from_nanos(db.stats.pressed.load(Ordering::Acquire));
+            match ends {
+                true => db.rt.now().saturating_since(at) < PRESSED,
+                false => at > from,
+            }
+        };
+        let mut began = from;
+        let halted = Cell::new(None);
+        let mut pace = || {
+            let paced = db.pace(stop, &mut began, io, &pressed);
+            let paced = paced.map_err(|e| halted.set(Some(e))).is_ok();
+            paced && (ends || !pressed())
+        };
+        let ofs = db.constructor_relations();
         let mut gathered = false;
         for of in ofs.into_iter().filter(|o| o.rel == rel) {
-            gathered |= self.gather(of, pace)?;
+            match self.gather(of, &mut pace) {
+                Ok(any) => gathered |= any,
+                Err(Error::Exec(exec::Error::Cancelled)) => {
+                    let poke = db.session.dead.lock(&db.rt).wake();
+                    if let Some(p) = poke {
+                        p.poke(&db.rt);
+                    }
+                    return halted.take().map_or(Ok(gathered), Err);
+                }
+                Err(e) => return Err(e),
+            }
         }
+        db.pacer.charge(&db.rt, began);
+        db.session.dead.lock(&db.rt).gathered(rel);
         Ok(gathered)
     }
 
