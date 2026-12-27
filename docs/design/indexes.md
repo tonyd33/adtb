@@ -381,6 +381,8 @@ or the root out of any shape, and otherwise the page whose downlink or
 right link names it, while that page still names it and a validated
 read still finds the fault. A descent whose fault no longer holds
 starts again from the root.
+A read refuses the fault it meets: a range read decodes a leaf only up
+to the end of its range, and verify meets the rest.
 
 Invariants:
 

@@ -12,6 +12,15 @@ pub(super) struct Place {
     pub found: bool,
 }
 
+impl Place {
+    /// The place before every entry of a leaf.
+    pub(super) const FIRST: Place = Place {
+        cell: 0,
+        at: 0,
+        found: false,
+    };
+}
+
 /// Returns how `x` compares with the last entry of slot `i`.
 fn cmp_last(n: &Node, i: usize, x: &[u8]) -> Result<Ordering, Malformed> {
     let key = n.key(i)?;
@@ -69,20 +78,30 @@ pub(super) fn contains(n: &Node, x: &[u8]) -> Result<bool, Malformed> {
     Ok(find(n, x)?.found)
 }
 
-/// Returns the entries of leaf `n` at or after `place`, in order.
-pub(super) fn entries_from(n: &Node, place: Place) -> Result<Vec<Vec<u8>>, Malformed> {
+/// Returns the entries of leaf `n` at or after `place`, in order, up to the first that `within`
+/// refuses, and whether it refused one.
+pub(super) fn entries_within(
+    n: &Node,
+    place: Place,
+    within: impl Fn(&[u8]) -> bool,
+) -> Result<(Vec<Vec<u8>>, bool), Malformed> {
     let mut out = Vec::new();
     for i in place.cell..n.count() {
         let key = n.key(i)?;
-        match n.rest(i)? {
-            None => out.push(key.to_vec()),
-            Some(rest) => {
-                let skip = if i == place.cell { place.at } else { 0 };
-                out.extend(rest[skip..].iter().map(|r| [key, r].concat()));
+        let rest = match n.rest(i)? {
+            None => vec![&[][..]],
+            Some(rest) if i == place.cell => rest[place.at..].to_vec(),
+            Some(rest) => rest,
+        };
+        for r in rest {
+            let entry = [key, r].concat();
+            if !within(&entry) {
+                return Ok((out, true));
             }
+            out.push(entry);
         }
     }
-    Ok(out)
+    Ok((out, false))
 }
 
 /// Returns the entries of leaf `n` in their stored order.
@@ -100,14 +119,7 @@ pub(super) fn stored_entries(n: &Node) -> Result<Vec<Vec<u8>>, Malformed> {
 
 /// Returns the entries of leaf `n`, in order.
 pub(super) fn entries(n: &Node) -> Result<Vec<Vec<u8>>, Malformed> {
-    entries_from(
-        n,
-        Place {
-            cell: 0,
-            at: 0,
-            found: false,
-        },
-    )
+    Ok(entries_within(n, Place::FIRST, |_| true)?.0)
 }
 
 /// Returns the largest cost a posting may grow to in a page of `page_size`

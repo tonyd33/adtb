@@ -1227,20 +1227,20 @@ impl Cursor {
                 return Ok(None);
             };
             let (entries, resume) = self.tree.at_leaf(pager, &from, |n| {
-                let mut entries = Vec::new();
-                for e in leaf::entries(n)? {
-                    let past = match &self.after {
-                        Bound::Included(x) => e >= *x,
-                        Bound::Excluded(x) => e > *x,
-                        Bound::Unbounded => true,
-                    };
-                    if !past {
-                        continue;
+                let (place, passed) = match &self.after {
+                    Bound::Included(x) => (leaf::find(n, x)?, false),
+                    Bound::Excluded(x) => {
+                        let place = leaf::find(n, x)?;
+                        (place, place.found)
                     }
-                    if !below(&e, &self.hi) {
-                        return Ok((entries, None));
-                    }
-                    entries.push(e);
+                    Bound::Unbounded => (leaf::Place::FIRST, false),
+                };
+                let (mut entries, ended) = leaf::entries_within(n, place, |e| below(e, &self.hi))?;
+                if passed && !entries.is_empty() {
+                    entries.remove(0);
+                }
+                if ended {
+                    return Ok((entries, None));
                 }
                 let high = n.high()?.filter(|h| below(h, &self.hi));
                 Ok((entries, high.map(<[u8]>::to_vec)))
