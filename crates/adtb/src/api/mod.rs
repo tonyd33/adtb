@@ -9,6 +9,7 @@ mod bundle;
 mod carried;
 mod cause;
 mod chain;
+mod close;
 pub use chain::LedgerVerified;
 #[cfg(test)]
 pub(crate) use chain::{Gathered, verified_closed};
@@ -81,7 +82,7 @@ use adtb_lang::norm;
 use adtb_lang::parse::{Options as ParseOptions, parse_migration};
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::Ty;
-use adtb_sys::lock::{Lock, LockGuard, RwLock};
+use adtb_sys::lock::{Lock, RwLock};
 
 use crate::catalog::{self, Catalog, GrantOf, micros};
 use crate::exec::{self, Budget, Caller, Priority, Scheduler, Val};
@@ -93,6 +94,7 @@ use crate::write::{self, Setup};
 use adtb_store::daemon::{Daemon, Role};
 use adtb_store::storage::{self, Opening, Pager};
 
+use close::{LastHandle, Shut};
 use entered::Entered;
 
 pub use crate::write::{CtorMetrics, Metrics};
@@ -353,20 +355,6 @@ pub struct Database<R: Runtime = adtb_sys::os::OsRuntime> {
     schema: Arc<CommittedSchema>,
 }
 
-/// Shut the engine when the last handle goes, whatever else holds the engine, such as a rebuild
-/// job whose thread must be stopped and joined to release the file.
-#[derive(Debug)]
-struct LastHandle<R: Runtime>(Handle<R>);
-
-impl<R: Runtime> Drop for LastHandle<R> {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            // A drop has no caller to name a failed close to; `Database::close` names it.
-            drop(self.0.enter().shut());
-        }
-    }
-}
-
 impl<R: Runtime> Clone for Database<R> {
     fn clone(&self) -> Self {
         Database {
@@ -430,6 +418,9 @@ struct Engine<R: Runtime> {
     applying: Arc<std::sync::atomic::AtomicBool>,
     /// Held across a whole close, the files' release included.
     closing: Lock<()>,
+    /// Set once a close returned as another ran, which may be refused: the engine then closes all
+    /// the same.
+    promised: Lock<bool>,
     /// The close in progress, shared with every submitted call.
     close: Closes,
     /// The workers that run submitted tasks, started on the first submit.
@@ -514,52 +505,8 @@ impl<R: Runtime> Engine<R> {
         self.compiled.shared_schema()
     }
 
-    /// Close the engine once every running call has returned: end every connection attached to
-    /// its workers, stop every submitted task, write every changed page, take a checkpoint, close
-    /// the files and release the lock on the database file. Every later call is refused.
-    ///
-    /// A close on a scheduler thread, within the metrics callback, or on the thread already
-    /// closing the engine, returns at once while another close runs, which may wait for its
-    /// thread. The observers of the calls the close stops are woken once
-    /// it has ended.
-    ///
-    /// Stop and join the threads of a database a fatal I/O failure stopped instead, writing
-    /// nothing, and raise the failure as [`Engine::enter`] does.
-    ///
-    /// Fail with `Storage` naming the windows of `sys::query_windows` owed to the file when their
-    /// write fails; the close runs to its end first.
-    fn shut(&self) -> Result<(), Error> {
-        if self.pager.stop().stopped().is_some() {
-            if let Some(_closing) = self.closing_alone() {
-                self.halt();
-            }
-            if !std::thread::panicking() {
-                self.pager.stop().check();
-            }
-            return Ok(());
-        }
-        let me = self.rt.current();
-        if self
-            .close
-            .lock(&self.rt)
-            .as_ref()
-            .is_some_and(|c| c.by == me)
-        {
-            return Ok(());
-        }
-        let Some(closing) = self.closing_alone() else {
-            return Ok(());
-        };
-        let linked = self.sched.lock(&self.rt).clone();
-        // A connection's call holds the engine open until the connection stops it, and reaches
-        // its connection only while no close has deferred its wakers.
-        if let Some(s) = linked {
-            s.end_connections();
-        }
-        *self.close.lock(&self.rt) = Some(Close {
-            by: me,
-            kept: Vec::new(),
-        });
+    /// Stop and join the threads that work beside calls, before a close refuses calls.
+    fn stop_threads(&self) {
         self.db.stop_rebuilds();
         self.background.stop();
         self.reaper.stop();
@@ -569,45 +516,6 @@ impl<R: Runtime> Engine<R> {
         }
         #[cfg(any(test, feature = "testing"))]
         self.assert_none_dropped();
-        let was_open = std::mem::replace(&mut *self.open.write(&self.rt), false);
-        let sched = self.sched.lock(&self.rt).clone();
-        if let Some(s) = sched {
-            s.shutdown();
-        }
-        self.stop_reindexing();
-        let mut windows = Ok(());
-        if was_open {
-            windows = self.close_file();
-            #[cfg(target_os = "linux")]
-            {
-                let held = self.held.lock(&self.rt).take();
-                drop(held);
-            }
-        }
-        let kept = self.close.lock(&self.rt).take().map(|c| c.kept);
-        drop(closing);
-        for w in kept.into_iter().flatten() {
-            w.wake();
-        }
-        if let Some(next) = self.successor() {
-            next.enter().shut()?;
-        }
-        windows
-    }
-
-    /// Returns the hold on the engine's close once no other close runs, `None` while one does on
-    /// the thread running it and on a thread it may wait for: a scheduler thread, or one within
-    /// the metrics callback.
-    fn closing_alone(&self) -> Option<LockGuard<'_, ()>> {
-        let me = self.rt.current();
-        let closes = (self.close.lock(&self.rt).as_ref()).is_some_and(|c| c.by == me);
-        let sched = self.sched.lock(&self.rt).clone();
-        let on_worker = sched.is_some_and(|s| s.runs_on(me));
-        if closes || on_worker || self.reporters.iter().any(|r| r.in_step()) {
-            self.closing.try_lock()
-        } else {
-            Some(self.closing.lock(&self.rt))
-        }
     }
 
     /// Stop and join every thread of a database a fatal I/O failure stopped, writing nothing more.
@@ -646,7 +554,7 @@ impl<R: Runtime> Database<R> {
         let schema = engine.schema().clone();
         let handle = Handle::started(engine);
         handle.enter().report();
-        let handles = Arc::new(LastHandle(handle.clone()));
+        let handles = Arc::new(LastHandle::new(handle.clone()));
         Database {
             engine: handle,
             handles,
@@ -836,13 +744,30 @@ impl<R: Runtime> Database<R> {
     /// Errors:
     /// - `Invalid`, the database left open, when a host function's body calls it on the thread of
     ///   the statement, command or job that runs the body, which the close would wait for.
+    /// - `Invalid`, the database left open and nothing of it stopped, when it is called within a
+    ///   migration or a switch that holds another database alone, or on another's metrics callback,
+    ///   and the calls, jobs and callback it waits for have not ended after 8 seconds. When this was
+    ///   the last handle, or another close returned at once meanwhile, the database closes on a
+    ///   thread of its own once they have.
     /// - `Storage` naming the windows of `sys::query_windows` owed to the file when their write
     ///   fails; the close still runs to its end.
     pub fn close(self) -> Result<(), Error> {
-        let engine = self.engine.enter();
-        let refused = engine.db.outside_own_work("the database open");
-        refused.map_err(|e| engine.refused_call(e))?;
-        engine.shut()
+        let shut = {
+            let engine = self.engine.enter();
+            let refused = engine.db.outside_own_work("the database open");
+            refused.map_err(|e| engine.refused_call(e))?;
+            engine.shut()
+        };
+        match shut {
+            Shut::Closed(closed) => closed,
+            Shut::Refused { why, promised } => {
+                let last = Arc::into_inner(self.handles).and_then(LastHandle::given_up);
+                if let Some(engine) = last.or_else(|| promised.then(|| self.engine.clone())) {
+                    engine.shut_aside();
+                }
+                Err(why)
+            }
+        }
     }
 }
 
@@ -1265,6 +1190,7 @@ impl<R: Runtime> Engine<R> {
             generation: 0,
             applying: Arc::default(),
             closing,
+            promised: Lock::default(),
             close: Arc::default(),
             sched: Lock::ranked(ranks::SLOT, None),
             workers: options.workers(),

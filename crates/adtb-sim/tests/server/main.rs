@@ -30,6 +30,7 @@ mod server_commands;
 mod server_files;
 mod switch_door;
 mod switch_holders;
+mod switch_pairs;
 mod switch_waits;
 mod wire_conn;
 mod worker_loop;

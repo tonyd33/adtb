@@ -103,15 +103,19 @@ roles! {
     Reindex = "reindex", daemon: false, latches: true, changes: true, work: Asked;
     /// A compaction job.
     Compact = "compact", daemon: false, latches: true, changes: true, work: Asked;
+    /// The close of a database whose last handle dropped where it may not wait for the close.
+    Close = "close", daemon: false, latches: true, changes: true, work: Asked;
     /// A listener of the server, accepting connections on one socket.
     Listener = "listener", daemon: true, latches: false, changes: false, work: Asked;
     /// The waker of the server's connections at their deadlines, touching no socket.
     ConnReaper = "connection reaper", daemon: true, latches: false, changes: false, work: Asked;
 }
 
-/// Returns the threads beside the workers that may latch pages at once.
+/// Returns the threads beside the workers that may latch pages at once. That of [`Role::Close`]
+/// latches in place of the program's that dropped the handle.
 pub fn latching() -> usize {
-    Role::ALL.iter().filter(|r| r.latches()).count()
+    let own = |r: &&Role| r.latches() && **r != Role::Close;
+    Role::ALL.iter().filter(own).count()
 }
 
 /// Start a thread of `role`, a job a call asked for, running `body`, marked as serving the engine.

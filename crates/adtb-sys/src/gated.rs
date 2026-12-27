@@ -7,11 +7,17 @@ use std::sync::{Arc, Weak};
 use crate::panics::{Inside, inside};
 
 /// A shared value reached only through [`Gated::enter`], which marks the calling thread as
-/// running engine code for as long as the value is borrowed. The last handle's drop of the value
-/// runs marked too.
-pub struct Gated<T>(ManuallyDrop<Arc<T>>);
+/// running engine code for as long as the value is borrowed. The last handle to drop hands the
+/// value to [`Last::last`], marked too.
+pub struct Gated<T: Last>(ManuallyDrop<Arc<T>>);
 
-impl<T> Gated<T> {
+/// What a [`Gated`] value does once no handle is left on it.
+pub trait Last: Sized {
+    /// Drop the value, here or on another thread.
+    fn last(self) {}
+}
+
+impl<T: Last> Gated<T> {
     pub fn new(value: T) -> Gated<T> {
         Gated(ManuallyDrop::new(Arc::new(value)))
     }
@@ -34,21 +40,24 @@ impl<T> Gated<T> {
     }
 }
 
-impl<T> Clone for Gated<T> {
+impl<T: Last> Clone for Gated<T> {
     fn clone(&self) -> Self {
         Gated(ManuallyDrop::new(Arc::clone(&self.0)))
     }
 }
 
-impl<T> Drop for Gated<T> {
+impl<T: Last> Drop for Gated<T> {
     fn drop(&mut self) {
         let _inside = inside();
         // SAFETY: `self.0` is dropped once, here, and never used after.
-        unsafe { ManuallyDrop::drop(&mut self.0) }
+        let value = unsafe { ManuallyDrop::take(&mut self.0) };
+        if let Some(value) = Arc::into_inner(value) {
+            value.last();
+        }
     }
 }
 
-impl<T: std::fmt::Debug> std::fmt::Debug for Gated<T> {
+impl<T: Last + std::fmt::Debug> std::fmt::Debug for Gated<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Gated").field(&**self.0).finish()
     }
@@ -58,7 +67,7 @@ impl<T: std::fmt::Debug> std::fmt::Debug for Gated<T> {
 /// [`Gated`].
 pub struct GatedWeak<T>(Weak<T>);
 
-impl<T> GatedWeak<T> {
+impl<T: Last> GatedWeak<T> {
     /// Returns a handle that upgrades to nothing.
     pub fn new() -> GatedWeak<T> {
         GatedWeak(Weak::new())
@@ -80,7 +89,7 @@ impl<T> GatedWeak<T> {
     }
 }
 
-impl<T> Default for GatedWeak<T> {
+impl<T: Last> Default for GatedWeak<T> {
     fn default() -> Self {
         GatedWeak::new()
     }

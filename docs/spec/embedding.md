@@ -253,7 +253,8 @@ is queued or waiting on a lock, ends open interactive
 transactions by rolling them back, takes a checkpoint, and releases the
 lock. Dropping the last handle closes the database. A process that
 exits without closing loses nothing committed: the next open recovers
-from the log.
+from the log. A close made within work that holds another database may be
+refused, the database left open (§10.4).
 
 ```rust
 impl Database {
@@ -953,7 +954,20 @@ A call made there on another database is refused with `Invalid` once it
 has waited in all for a bounded time, whatever for: another call, a
 transaction, a job, a callback, a lock, memory or a switch. The time it
 works is not counted. The refusal names the work that runs the body or
-callback, and what the call waited for.
+callback, and what the call waited for. A `close` refused so has stopped
+nothing: the database stays open, and its calls and transactions go on.
+Calls begun on that database while such a close waits may wait too, each
+until its own deadline or cancel, for at most as long as the close does.
+A job the call starts is no part of it.
+
+A drop of the last handle there returns after that time, and the database
+closes on a thread of its own once what the close waits for has ended. So
+it does after a refused `close` of the last handle, and after a refused
+one beside which the metrics callback's own `close` returned (§13). No
+call answers what that close meets. A failure of it loses nothing
+committed: the next open recovers from the log, and fails as any open of
+that file does if it cannot. Only the windows of query statistics not yet
+written may be missing.
 
 Only a call made on the thread that runs the body or callback is bounded.
 The engine sees no wait of the program's own. So neither a body nor a
@@ -1118,7 +1132,8 @@ call of its own that closes the database or applies migrations:
 - a close or `apply migrations` waits for a running callback, but not for
   the one that calls it, which runs on once the call has returned;
 - a close the callback makes while another close runs returns at once,
-  before the file is released;
+  before the file is released, and the database closes even when the
+  other close is refused (§10.4), once the callback has returned;
 - once its `apply migrations` has opened the database at the new version,
   the callback may be invoked again before the invocation that applied it
   returns.

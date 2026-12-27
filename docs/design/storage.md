@@ -1699,6 +1699,18 @@ function that takes it. So two switches whose functions call each other's
 database end, and so do two callbacks that migrate each other's. A pause a
 vacuum makes for its budget is no such wait, but one at a budget of 0 is.
 
+A close asked for there cannot be left half done. It first waits, within the
+same 8 seconds, for another close to end, for each metrics callback to
+return, and, with the door shut, for the open gate with no job left, and is
+refused having stopped nothing. Once it holds these no code of the program
+runs on the database, and it goes on as any close. When a switch of the
+database gave it a new engine meanwhile, the close goes on with that one,
+within the same time. A close that answers another one already runs, as one on
+a metrics callback does, marks the database as to close, and a refused close
+that finds the mark hands the close to a thread of its own, as a refused drop
+of the last handle does. An engine whose last reference goes on a thread that
+may not wait is handed to such a thread whole.
+
 Nothing a look waits for needs what it holds back, but where another
 database is between them:
 

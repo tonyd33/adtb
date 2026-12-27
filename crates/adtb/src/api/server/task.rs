@@ -2,7 +2,7 @@
 //! results the transport observes in batches under the capacity it supplies.
 
 use crate::api::entered::{Enters, Handle};
-use adtb_sys::gated::Gated;
+use adtb_sys::gated::{Gated, Last};
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Wake, Waker};
@@ -137,6 +137,8 @@ struct Parts<R: Runtime> {
     shared: Arc<Shared<R>>,
     admitted: exec::Admitted<R>,
 }
+
+impl<R: Runtime> Last for Parts<R> {}
 
 impl<R: Runtime> std::fmt::Debug for Task<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

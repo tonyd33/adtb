@@ -229,7 +229,7 @@ impl<R: Runtime> Engine<R> {
             engine.sealer.stop();
             let schema = engine.schema().clone();
             let handle = Handle::starting(engine, false);
-            let handles = Arc::new(LastHandle(handle.clone()));
+            let handles = Arc::new(LastHandle::new(handle.clone()));
             Ok(Database {
                 engine: handle,
                 handles,
