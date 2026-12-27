@@ -31,6 +31,7 @@ use std::path::Path;
 
 use adtb_lang::ast::SchemaFile;
 use adtb_lang::check::{Compiled, check_adhoc, check_schema};
+use adtb_lang::limit::{self, Spend};
 use adtb_lang::parse::{Options, parse_adhoc, parse_schema};
 use adtb_lang::schema::build;
 use adtb_lang::span::FileId;
@@ -223,6 +224,7 @@ fn schema(body: &str, dir: &Path) -> Result<Run, String> {
         files.push((FileId::at(i), file));
     }
     let schema = build(&files).map_err(|ds| format!("{ds:?}"))?;
+    let _spend = Spend::of_tokens(limit::tokens(body));
     let compiled = check_schema(schema).map_err(|ds| format!("{ds:?}"))?;
     Ok(Run {
         compiled,
@@ -370,7 +372,10 @@ impl Run {
                 return Ok((vec![Ended::Refused("Invalid".into(), detail)], 1));
             }
         };
-        let adhoc = match check_adhoc(&self.compiled, &items, &BTreeMap::new()) {
+        let spend = Spend::of_tokens(limit::tokens(body));
+        let checked = check_adhoc(&self.compiled, &items, &BTreeMap::new());
+        drop(spend);
+        let adhoc = match checked {
             Ok(a) => a,
             Err(ds) => {
                 let detail = messages(body, ds.iter().map(|d| (d.span.range().start, &d.message)));

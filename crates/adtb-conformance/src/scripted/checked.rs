@@ -8,6 +8,7 @@ use adtb::Database;
 use adtb_lang::ast::SchemaFile;
 use adtb_lang::check::{Checker, Compiled, check_adhoc, check_schema};
 use adtb_lang::kernel::{IndexFieldAt, Terms, Tm, Var};
+use adtb_lang::limit::{self, Spend};
 use adtb_lang::norm;
 use adtb_lang::parse::{Options, parse_adhoc, parse_type};
 use adtb_lang::resolve::Visible;
@@ -128,7 +129,10 @@ fn adhoc(
     }
     let checked = parse_adhoc(body, Options::default())
         .ok()
-        .and_then(|items| check_adhoc(c, &items, &tys));
+        .and_then(|items| {
+            let _spend = Spend::of_tokens(limit::tokens(body));
+            check_adhoc(c, &items, &tys)
+        });
     let a = match checked {
         Ok(a) => a,
         Err(ds) => {

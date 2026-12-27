@@ -14,6 +14,7 @@ use adtb::{
 };
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::Source;
+use adtb_lang::limit::{self, Spend};
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::textual::{Form, print};
 use adtb_lang::types::Base;
@@ -516,8 +517,10 @@ impl Script {
             }),
             Head::Schema { fixture, refused } => {
                 let fixture = fixture.as_deref().unwrap_or_default();
-                match engine::declared(&format!("{fixture}{}", first.body)) {
+                let declared = format!("{fixture}{}", first.body);
+                match engine::declared(&declared) {
                     Ok((log, files)) => {
+                        let _spend = Spend::of_tokens(limit::tokens(&declared));
                         let built = checked::built(files);
                         let sound = built
                             .as_ref()

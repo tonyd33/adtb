@@ -13,6 +13,7 @@ use adtb::runtime::Runtime;
 use adtb::{CreateOptions, Database, Log, OpenOptions, Value};
 use adtb_lang::ast::AdhocItem;
 use adtb_lang::check::{check_adhoc, check_schema};
+use adtb_lang::limit::{self, Spend};
 use adtb_lang::parse::{Options, parse_adhoc, parse_schema};
 use adtb_lang::schema::build;
 use adtb_lang::span::{Diag, FileDiag, FileId, LineCol};
@@ -138,8 +139,8 @@ fn render_files(label: &str, files: &[(usize, String)], ds: &[FileDiag]) -> Stri
         .collect()
 }
 
-/// Check the schema and the text, when there is one, as the reference does, and return the
-/// text's items.
+/// Check the schema and the text, when there is one, as the reference does, each under its own
+/// allowance, and return the text's items.
 fn check(label: &str, schema: &str, text: Option<&str>) -> Result<Vec<AdhocItem>, String> {
     let files = modules(schema);
     let mut parsed = Vec::new();
@@ -152,7 +153,9 @@ fn check(label: &str, schema: &str, text: Option<&str>) -> Result<Vec<AdhocItem>
         parsed.push((FileId::at(i), file));
     }
     let built = build(&parsed).map_err(|ds| render_files(label, &files, &ds))?;
+    let spend = Spend::of_tokens(limit::tokens(schema));
     let program = check_schema(&built).map_err(|ds| render_files(label, &files, &ds))?;
+    drop(spend);
     let Some(text) = text else {
         return Ok(Vec::new());
     };
@@ -164,6 +167,7 @@ fn check(label: &str, schema: &str, text: Option<&str>) -> Result<Vec<AdhocItem>
     let items = parse_adhoc(text, Options::default())
         .ok()
         .map_err(rendered)?;
+    let _spend = Spend::of_tokens(limit::tokens(text));
     check_adhoc(&program, &items, &BTreeMap::new()).map_err(rendered)?;
     Ok(items)
 }
