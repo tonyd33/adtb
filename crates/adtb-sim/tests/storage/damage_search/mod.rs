@@ -1058,8 +1058,8 @@ fn known(
 }
 
 /// A case the default profile runs: its fault, the kind of the page its write-out writes, its
-/// seed and write-out, and the row of the stated table it asks.
-type Pinned = (Fault, Kind, u64, usize, Row);
+/// seed and write-out, and the rows of the stated table it asks.
+type Pinned = (Fault, Kind, u64, usize, &'static [Row]);
 
 /// The cases the default profile runs: a lost write of each structure whose damage is refused and
 /// marked, a settled status page, a flipped byte, an LSN map page stale at the open, which leaves
@@ -1072,23 +1072,22 @@ const PINNED: &[Pinned] = {
     use Held::{Bitmap, CatalogRoot, CommitLog, CommitTimes, Counters, LsnMap, MarksPage, Relation};
     use Phase::{Opening, Running};
     &[
-        (LostCurrent, Kind::Heap, 5, 930, (Damaged, Relation, Opening)),
-        (LostCurrent, Kind::Index, 5, 899, (Damaged, Relation, Opening)),
-        (LostCurrent, Kind::Engine, 5, 875, (Damaged, CatalogRoot, Opening)),
-        (LostCurrent, Kind::Engine, 5, 893, (Damaged, Counters, Opening)),
-        (LostCurrent, Kind::Engine, 5, 877, (Damaged, CommitTimes, Opening)),
-        (LostCurrent, Kind::CommitLog, 1001, 929, (Damaged, CommitLog, Opening)),
-        (LostCurrent, Kind::CommitLog, 5, 945, (Settled, CommitLog, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 951, (Damaged, LsnMap, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 951, (Unarmed, LsnMap, Opening)),
-        (LostCurrent, Kind::Bitmap, 5, 931, (Damaged, Bitmap, Opening)),
-        (LostCurrent, Kind::Marks, 5, 937, (Damaged, MarksPage, Opening)),
-        (LostCurrent, Kind::Heap, 1001, 930, (Damaged, Relation, Running)),
-        (Recycled, Kind::Heap, 1001, 913, (Damaged, Relation, Running)),
-        (Recycled, Kind::CommitLog, 2, 879, (Damaged, CommitLog, Running)),
-        (Flipped, Kind::Heap, 3, 903, (Damaged, Relation, Opening)),
-        (Flipped, Kind::CommitLog, 5, 879, (Damaged, CommitLog, Opening)),
-        (UnreadableLasting, Kind::LsnMap, 5, 951, (Unread, LsnMap, Opening)),
+        (LostCurrent, Kind::Heap, 5, 930, &[(Damaged, Relation, Opening)]),
+        (LostCurrent, Kind::Index, 5, 899, &[(Damaged, Relation, Opening)]),
+        (LostCurrent, Kind::Engine, 5, 875, &[(Damaged, CatalogRoot, Opening)]),
+        (LostCurrent, Kind::Engine, 5, 893, &[(Damaged, Counters, Opening)]),
+        (LostCurrent, Kind::Engine, 5, 877, &[(Damaged, CommitTimes, Opening)]),
+        (LostCurrent, Kind::CommitLog, 1001, 929, &[(Damaged, CommitLog, Opening)]),
+        (LostCurrent, Kind::CommitLog, 5, 945, &[(Settled, CommitLog, Opening)]),
+        (LostCurrent, Kind::LsnMap, 5, 951, &[(Damaged, LsnMap, Opening), (Unarmed, LsnMap, Opening)]),
+        (LostCurrent, Kind::Bitmap, 5, 931, &[(Damaged, Bitmap, Opening)]),
+        (LostCurrent, Kind::Marks, 5, 937, &[(Damaged, MarksPage, Opening)]),
+        (LostCurrent, Kind::Heap, 1001, 930, &[(Damaged, Relation, Running)]),
+        (Recycled, Kind::Heap, 1001, 913, &[(Damaged, Relation, Running)]),
+        (Recycled, Kind::CommitLog, 2, 879, &[(Damaged, CommitLog, Running)]),
+        (Flipped, Kind::Heap, 1001, 905, &[(Damaged, Relation, Opening)]),
+        (Flipped, Kind::CommitLog, 5, 879, &[(Damaged, CommitLog, Opening)]),
+        (UnreadableLasting, Kind::LsnMap, 5, 951, &[(Unread, LsnMap, Opening)]),
     ]
 };
 
@@ -1110,7 +1109,7 @@ fn dumped(kind: Kind, row: Row) -> bool {
     }
 }
 
-fn pin_fails(plan: &case::Plan, &(fault, kind, _, _, row): &Pinned, at: usize) -> Option<String> {
+fn pin_fails(plan: &case::Plan, &(fault, kind, _, _, rows): &Pinned, at: usize) -> Option<String> {
     if at >= plan.writes.len() {
         return Some(format!(
             "is past its plan's {} write-outs",
@@ -1126,28 +1125,30 @@ fn pin_fails(plan: &case::Plan, &(fault, kind, _, _, row): &Pinned, at: usize) -
         return Some("the fault does not take".into());
     };
     let v = &o.verdicts;
-    let unmet: Vec<Consumer> = CONSUMERS
-        .into_iter()
-        .filter(|c| *c != Consumer::Catalog)
-        .filter(|c| *c != Consumer::Settle || row.2 == Phase::Opening)
-        .filter(|c| *c != Consumer::Read || (row.0 != Class::Settled && kind != Kind::Index))
-        .filter(|c| *c != Consumer::Dump || dumped(kind, row))
-        .filter(|c| !v.met.contains(c))
-        .collect();
-    let named = match row.0 {
-        Class::Settled => "settled from the log",
-        Class::Damaged if fault == Fault::Flipped => "fails its checksum",
-        _ => "",
-    };
-    let misnamed = !named.is_empty() && !matches!(&v.named[..], [at] if at.contains(named));
-    (!v.rows.contains(&row) || !unmet.is_empty() || misnamed || !v.violations.is_empty()).then(
-        || {
-            format!(
-                "asks {:?}, meets no {unmet:?}, verify names it {:?}, shows {:?}",
-                v.rows, v.named, v.violations
-            )
-        },
-    )
+    rows.iter().find_map(|&row| {
+        let unmet: Vec<Consumer> = CONSUMERS
+            .into_iter()
+            .filter(|c| *c != Consumer::Catalog)
+            .filter(|c| *c != Consumer::Settle || row.2 == Phase::Opening)
+            .filter(|c| *c != Consumer::Read || (row.0 != Class::Settled && kind != Kind::Index))
+            .filter(|c| *c != Consumer::Dump || dumped(kind, row))
+            .filter(|c| !v.met.contains(c))
+            .collect();
+        let named = match row.0 {
+            Class::Settled => "settled from the log",
+            Class::Damaged if fault == Fault::Flipped => "fails its checksum",
+            _ => "",
+        };
+        let misnamed = !named.is_empty() && !matches!(&v.named[..], [at] if at.contains(named));
+        (!v.rows.contains(&row) || !unmet.is_empty() || misnamed || !v.violations.is_empty()).then(
+            || {
+                format!(
+                    "asks {:?}, meets no {unmet:?}, verify names it {:?}, shows {:?}",
+                    v.rows, v.named, v.violations
+                )
+            },
+        )
+    })
 }
 
 #[test]
@@ -1164,21 +1165,21 @@ fn a_pinned_case_of_each_row_asks_it_and_breaks_no_rule() {
         .zip(pool::map(
             &seeds,
             |s| format!("seed {s}"),
-            |&s| plans::plan(s, false),
+            |&s| plans::made(s, false),
         ))
         .collect();
     let failed: Vec<String> = pool::map(
         PINNED,
         |(fault, _, seed, at, _)| format!("{fault:?} seed {seed} at {at}"),
         |pin| {
-            let (fault, kind, seed, at, row) = *pin;
+            let (fault, kind, seed, at, rows) = *pin;
             let plan = &plans[&seed];
             let why = pin_fails(plan, pin, at)?;
             let nearest = (0..plan.writes.len())
                 .filter(|x| plan.kind(*x) == Some(kind))
                 .find(|x| pin_fails(plan, pin, *x).is_none());
             Some(format!(
-                "{fault:?} {kind:?} {row:?}: seed {seed} at {at} {why}; nearest write-out that \
+                "{fault:?} {kind:?} {rows:?}: seed {seed} at {at} {why}; nearest write-out that \
                  holds {nearest:?}"
             ))
         },

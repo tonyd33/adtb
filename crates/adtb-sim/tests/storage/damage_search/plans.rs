@@ -36,7 +36,7 @@ pub(super) fn plan(seed: u64, concurrent: bool) -> Plan {
     if let Some(plan) = read(&path, seed, concurrent) {
         return plan;
     }
-    let plan = case::plan(seed, generate::sequence(seed), concurrent);
+    let plan = made(seed, concurrent);
     let bytes = encode(&plan);
     assert!(
         plan == decode(seed, concurrent, &bytes),
@@ -46,6 +46,12 @@ pub(super) fn plan(seed: u64, concurrent: bool) -> Plan {
     remade(|| fs::write(&part, &bytes).and_then(|()| fs::rename(&part, &path)))
         .unwrap_or_else(|e| panic!("{} is kept: {e}", path.display()));
     plan
+}
+
+/// Returns the plan of sequence `seed`, with a vacuum beside each write when `concurrent`, made
+/// anew at the same cost in every run, and kept for no other.
+pub(super) fn made(seed: u64, concurrent: bool) -> Plan {
+    case::plan(seed, generate::sequence(seed), concurrent)
 }
 
 /// Returns `op`'s result, running it again in a directory made anew when another binary's run
@@ -468,7 +474,7 @@ fn a_kept_plan_equals_the_plan_made_fresh() {
         |&(seed, concurrent)| {
             drop(plan(seed, concurrent));
             let kept = read(&path(seed, concurrent), seed, concurrent);
-            let fresh = case::plan(seed, generate::sequence(seed), concurrent);
+            let fresh = made(seed, concurrent);
             assert!(
                 kept.is_some_and(|k| k == fresh),
                 "the kept plan of seed {seed}, concurrent {concurrent}, is the plan made fresh"
