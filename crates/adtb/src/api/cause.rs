@@ -110,6 +110,9 @@ impl fmt::Display for Broken {
             Broken::NoWire(Unwired::Result(ty), why) => {
                 write!(f, "a result of type {ty:?} has no wire encoding: {why}")
             }
+            Broken::NoWire(Unwired::Recorded(ty), why) => {
+                write!(f, "a recorded result is not read as type {ty:?}: {why}")
+            }
             Broken::Unnamed(on) => {
                 write!(
                     f,

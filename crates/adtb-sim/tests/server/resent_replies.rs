@@ -34,18 +34,22 @@ add type Sh = P { x: I64 } | Q { x: I64 }
 add type Kind = K { m: I64 } | L { m: I64 }
 add type Which = K | L
 add type Qty = new I64
-add type Item = { id: Key items, a: I64, b: I64, sh: Sh, k: Kind, q: Qty }
+add type Uid = { id: Key uids, n: I64 }
+add relation uids : Uid key id generate uuidv7
+add type Item = { id: Key items, a: I64, b: I64, sh: Sh, k: Kind, q: Qty, uid: Key uids }
 add relation items : Item key id generate sequence
 define fn shape (n: I64) -> Q | P { n: I64 } = if n > 1 then P { n: n } else Q
 ";
 
 const GRANTS: &str = "grant read items, insert items to web
+grant insert uids to web
 grant call fn shape to web";
 
 const APP: &str = r"import w
 txn put (a: I64, b: I64) -> { row: Item, sh: Sh } =
   transact
-    let c = insert items { a: a, b: b, sh: P { x: a }, k: Kind.K { m: b }, q: Qty(b) }
+    let u = insert uids { n: a }
+    let c = insert items { a: a, b: b, sh: P { x: a }, k: Kind.K { m: b }, q: Qty(b), uid: key u }
     return { row: c, sh: c.sh }
 ";
 
@@ -342,8 +346,8 @@ fn drawn_text(rng: &mut Rng, nth: usize) -> String {
         "c",
         "key c",
         "c.sh",
-        "c.q",
-        "{ y: c.b, x: c.a }",
+        "{ q: c.q, u: key u }",
+        "{ y: c.b, x: c.uid }",
         "w::shape(c.a)",
         "[w::shape(c.a), w::shape(0)]",
         "(if c.a > 1 then Yes { n: c.b } else No)",
@@ -367,7 +371,9 @@ fn drawn_text(rng: &mut Rng, nth: usize) -> String {
         _ => "",
     };
     format!(
-        "transact\n  let c = insert w::items {{ a: {a}, b: {b}, sh: {ctor} {{ x: {x} }}, k: w::Kind.K {{ m: {x} }}, q: w::Qty({b}) }}\n  return {result}\n{more}"
+        "transact\n  let u = insert w::uids {{ n: 1 }}\n  \
+         let c = insert w::items {{ a: {a}, b: {b}, sh: {ctor} {{ x: {x} }}, \
+         k: w::Kind.K {{ m: {x} }}, q: w::Qty({b}), uid: key u }}\n  return {result}\n{more}"
     )
 }
 
@@ -613,6 +619,8 @@ struct Reached {
     withheld: BTreeMap<(&'static str, Sender), usize>,
     /// Migrations of an open database.
     live: usize,
+    /// Replies returned that hold a row, and in it a key of each generator, of a type changed since.
+    keyed: usize,
 }
 
 fn position(first: &(Vec<Sent>, Completion)) -> Position {
@@ -700,6 +708,8 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
                 None => {
                     assert_eq!(Ok(first), got.as_ref(), "{of}");
                     *reached.returned.entry(r.sender).or_default() += 1;
+                    let retyped = at.state.retyped.iter().any(|c| r.retyped_by(*c));
+                    reached.keyed += usize::from(r.returns_row() && retyped);
                 }
             }
             for change in &undo {
@@ -743,7 +753,7 @@ fn a_resend_gets_the_reply_of_the_first_send_or_is_told_that_it_committed() {
         "returned {:?}\nwithheld {:?}",
         reached.returned, reached.withheld
     );
-    println!("live {}", reached.live);
+    println!("live {} keyed {}", reached.live, reached.keyed);
     for (change, shown) in &reached.shown {
         assert_reached(&format!("{change:?}"), *shown, 1);
     }
@@ -758,6 +768,7 @@ fn a_resend_gets_the_reply_of_the_first_send_or_is_told_that_it_committed() {
         assert_reached(&format!("a reply returned to {sender:?}"), returned, 1);
     }
     assert_reached("a migration of an open database", reached.live, 1);
+    assert_reached("a row of keys returned", reached.keyed, 5);
 }
 
 /// The Commit of a transaction is answered under its number whether or not its role still is: once

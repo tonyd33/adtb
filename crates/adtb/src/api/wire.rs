@@ -392,6 +392,8 @@ pub(in crate::api) enum Unwired {
     Report(String),
     /// A result of this type.
     Result(Ty),
+    /// A recorded result whose values are read as of this type.
+    Recorded(Ty),
 }
 
 /// Why values of a type have no wire encoding.
@@ -445,11 +447,23 @@ pub(in crate::api) fn report(
     })
 }
 
+/// Returns the wire type the values of `ty` take of `w`: `w` itself where `ty` may name the relation
+/// of a key or the newtype `w` is of, else what `w` holds under each key and newtype, as for the
+/// type [`structure`] gives `w`.
+fn bare<'w>(ty: &Ty, mut w: &'w Type) -> &'w Type {
+    if !matches!(ty, Ty::Data { .. } | Ty::Key { .. } | Ty::Param(_)) {
+        while let Type::Key { value: of, .. } | Type::Newtype { inner: of, .. } = w {
+            w = of;
+        }
+    }
+    w
+}
+
 /// Returns `v`, a value of `ty` with type arguments `env`, as a value of `w`, the wire type of
 /// `ty`. Each field and constructor of `w` is matched to `v`'s by name, or by catalog id for a
 /// declared sum's constructor.
 fn value(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Val) -> Option<Value> {
-    Some(match (ty, w, v) {
+    Some(match (ty, bare(ty, w), v) {
         (Ty::Base(Base::Bytes), Type::Uuid, Val::Bytes(b)) => Value::Uuid((**b).try_into().ok()?),
         (Ty::Base(_), _, v) => scalar(v)?,
         (Ty::Param(i), w, v) => value(schema, env.get(*i as usize)?, &[], w, v)?,
@@ -494,9 +508,6 @@ fn value(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Val) -> Option<Valu
             }
         }
         (Ty::Unit, _, Val::Record(xs)) if xs.is_empty() => Value::Record(Vec::new()),
-        (_, Type::Key { value: w, .. } | Type::Newtype { inner: w, .. }, v) => {
-            value(schema, ty, env, w, v)?
-        }
         _ => return None,
     })
 }
@@ -627,7 +638,7 @@ pub(in crate::api) fn from_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Value) -
 }
 
 fn back(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Value) -> Option<Val> {
-    Some(match (ty, w, v) {
+    Some(match (ty, bare(ty, w), v) {
         (Ty::Base(Base::Bytes), Type::Uuid, Value::Uuid(b)) => Val::Bytes(Arc::from(&b[..])),
         (Ty::Base(b), _, v) => unscalar(*b, v)?,
         (Ty::Param(i), w, v) => back(schema, env.get(*i as usize)?, &[], w, v)?,
@@ -666,9 +677,6 @@ fn back(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Value) -> Option<Val
             )
         }
         (Ty::Unit, _, Value::Record(xs)) if xs.is_empty() => Val::record(Vec::new()),
-        (_, Type::Key { value: w, .. } | Type::Newtype { inner: w, .. }, v) => {
-            back(schema, ty, env, w, v)?
-        }
         _ => return None,
     })
 }

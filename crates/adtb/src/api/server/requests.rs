@@ -21,8 +21,9 @@ use crate::runtime::Runtime;
 use crate::write::{self, Txn};
 
 use super::super::command::word;
+use super::super::error_value::unwired;
 use super::super::text::{DynRows, Prepared, rows};
-use super::super::wire::{from_wire, outdated_zone, result_type, structure};
+use super::super::wire::{Unencoded, Unwired, from_wire, outdated_zone, result_type, structure};
 use super::super::{Entered, Error, Position, RejectReason, TxnId, Unreturned};
 use super::call::Work;
 use super::ending::Reply;
@@ -150,7 +151,8 @@ impl RequestRow {
     ///
     /// Refuse with `RequestCommitted` a result whose recorded type is not that of `now` where `now`
     /// needs it, a zoned date-time whose offset the adopted zone rules do not give, and a damaged
-    /// reply.
+    /// reply. Fail with an internal error for a result that decodes by its recorded type and is
+    /// read as no other for none of these reasons.
     pub(super) fn results(&self, now: &Now<'_>) -> Result<Vec<DynRows>, Error> {
         let recorded = recorded(self.reply.as_deref().unwrap_or_default())
             .map_err(|_| self.unreturned(Unreturned::Damaged))?;
@@ -173,10 +175,11 @@ impl RequestRow {
                 let formed = (same.and_then(|ty| read(ty.clone())))
                     .or_else(|| (!now.fixed).then(|| read(structure(&w))).flatten());
                 let Some((ty, formed)) = formed else {
-                    return Err(self.unreturned(match vals.iter().any(outdated_zone) {
-                        true => Unreturned::ZoneRulesChanged,
-                        false => Unreturned::Retyped,
-                    }));
+                    if vals.iter().any(outdated_zone) {
+                        return Err(self.unreturned(Unreturned::ZoneRulesChanged));
+                    }
+                    let read = Unwired::Recorded(same.cloned().unwrap_or_else(|| structure(&w)));
+                    return Err(Error::rejected(unwired(read, Unencoded::NotOfType)));
                 };
                 Ok(rows(now.schema, ty, formed).wired(w).delivered(ordered))
             })
