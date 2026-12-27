@@ -91,12 +91,14 @@ impl Supply {
     }
 
     fn sequence(&mut self, r: RelId) -> i64 {
-        let ints = self
-            .issued
-            .get(&r)
+        let most = Value::Int(i64::MAX);
+        let key = Value::key(most.clone());
+        let ints = [&most, &key]
             .into_iter()
-            .chain(self.held.get(&r))
-            .flatten()
+            .flat_map(|top| {
+                let sets = [&self.issued, &self.held].into_iter();
+                sets.filter_map(move |s| s.get(&r)?.range(..=top).next_back())
+            })
             .filter_map(|v| match v {
                 Value::Key(k) => match k.as_ref() {
                     Value::Int(i) => Some(*i),
