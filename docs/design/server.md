@@ -979,13 +979,16 @@ under one hold of the engine, which it does not get while a compaction or
 §10.5](storage.md#105-compaction)) or switches, nor while an offline
 rebuild holds writes to `catalog::audit` or `catalog::requests`; it looks
 again every 5 ms, holding no worker. A call runs only on the engine that
-admitted it: one the switch leaves behind is stopped as by a shutdown.
+admitted it: one the switch leaves behind is stopped as by a shutdown, but
+as the database stays open its row of the audit is written, by the engine
+the switch opened.
 While a step holds it no switch starts, and a rebuild of either relation
 waits for the step's end before it holds writes, so no audit row a step
 writes waits for one. During such a rebuild every step of a served call
 waits, a read's too, since its `Call` row commits before it settles. A
-call stopped meanwhile settles once its row commits, except at a shutdown,
-which writes none.
+call stopped meanwhile settles once its row commits, or before it where §1.3
+says so. The shutdown of a close writes no row for a call that waits so,
+that of a switch writes each.
 
 A login's `Login` row commits before its `Ready` or `AuthFailed`, and one
 step writes the row and queues the answer: a login answered has its one

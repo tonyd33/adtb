@@ -281,7 +281,8 @@ pub(super) struct Owed<R: Runtime> {
     stopping: Option<Error>,
     /// How a step that begins a transaction comes to the engine, its place kept while it waits.
     entrance: Entrance<R>,
-    /// The engine that admitted the request, by its generation.
+    /// The engine that admitted the request, by its generation, or the one its row of the audit
+    /// waits for once it is stopped.
     generation: u64,
 }
 
@@ -314,6 +315,11 @@ impl<R: Runtime> Owed<R> {
             entrance: Entrance::beginning(),
             generation: handle.enter().generation,
         }
+    }
+
+    /// Returns what stopped the request before, else the error of a stop for `why`.
+    fn stopped_for(&mut self, why: Stopped) -> Error {
+        self.stopping.take().unwrap_or_else(|| stopped(why))
     }
 
     pub(super) fn engine(&self) -> Option<Handle<R>> {
@@ -570,9 +576,8 @@ impl<D: Doing> Resumable for Serving<D> {
         let entered = (handle.as_ref()).map_or_else(|| Err(Error::closed()), |h| h.step(entrance));
         let step = match entered {
             Ok(Some(e)) if e.generation != owed.generation => {
-                drop(e);
-                let kept = owed.stopping.take();
-                self.unentered(kept, stopped(Stopped::ShutDown));
+                let err = owed.stopped_for(Stopped::ShutDown);
+                self.fail(Some(&e), err);
                 Step::Done
             }
             Ok(Some(e)) => {
@@ -608,8 +613,8 @@ impl<D: Doing> Resumable for Serving<D> {
     /// End the request as stopped, in a later step while its audit row waits for the engine.
     fn stop(mut self: Box<Self>, why: Stopped) {
         let owed = self.0.owed();
-        let err = (owed.stopping.take()).unwrap_or_else(|| stopped(why));
-        let audited = owed.audited();
+        let err = owed.stopped_for(why);
+        let (audited, admitted) = (owed.audited(), owed.generation);
         match owed
             .engine()
             .filter(|_| !matches!(why, Stopped::Refused(_)))
@@ -617,21 +622,26 @@ impl<D: Doing> Resumable for Serving<D> {
             None => drop(self.fail(None, err)),
             Some(handle) => match handle.step(&mut Entrance::within()) {
                 Ok(Some(e)) => drop(self.fail(Some(&e), err)),
-                Ok(None) if audited && why != Stopped::ShutDown => {
+                Ok(None)
+                    if audited
+                        && (why != Stopped::ShutDown || handle.enter().generation != admitted) =>
+                {
                     let record = self.0.release();
                     let owed = self.0.owed();
                     if record.is_some() {
                         owed.shared.fix();
                     }
                     owed.give_back_grant();
-                    let switches = handle.enter().door.is_shut();
+                    let e = handle.enter();
+                    let switches = e.door.is_shut();
                     let err = owed.shared.stopped(record.unwrap_or(err), switches);
                     owed.stopping = Some(err);
+                    owed.generation = e.generation;
                     if owed.due.as_ref().is_none_or(|d| d.carrying.is_none()) {
                         owed.claim = None;
                     }
                     owed.wake();
-                    return handle.enter().scheduler().resume(self);
+                    return e.scheduler().resume(self);
                 }
                 unanswered => {
                     let ended = unanswered.err().unwrap_or_else(|| stopped(why));

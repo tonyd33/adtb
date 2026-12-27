@@ -125,6 +125,8 @@ pub(super) enum Halt {
     Shutdown,
     /// Every write of its log fails.
     Fatal,
+    /// A migration switches the database, which stays open.
+    Switch,
 }
 
 /// What had happened to a request's session, role and database before its answer was taken.
@@ -134,8 +136,22 @@ pub(super) struct Past {
     pub(super) revoked: bool,
     pub(super) halted: Option<Halt>,
     /// How the database halts while the batch of the request runs: a request nobody saw the answer
-    /// of may then end by it, and one stopped before it started may leave no row of the audit.
+    /// of may then end by it.
     pub(super) halting: Option<Halt>,
+}
+
+impl Past {
+    /// Returns whether a request stopped before it started may leave no row of the audit, as the
+    /// database stops before it is written.
+    fn unwritten(self) -> bool {
+        matches!(self.halting, Some(Halt::Shutdown | Halt::Fatal))
+    }
+
+    /// Returns whether `e` is the answer of a request the end of the database stopped.
+    fn shut(self, e: &Error) -> bool {
+        let shut = matches!(self.halted, Some(Halt::Shutdown | Halt::Switch));
+        (shut_down(e) && shut) || (storage(e) && self.halted == Some(Halt::Fatal))
+    }
 }
 
 /// How a request was answered.
@@ -151,6 +167,13 @@ pub(super) enum Answer {
     Refused(Error),
     /// Its task was dropped.
     Unseen,
+}
+
+impl Answer {
+    /// Returns whether the end of its database, or a switch of it, stopped the request.
+    pub(super) fn shut_down(&self) -> bool {
+        matches!(self, Answer::Failed(e) if shut_down(e))
+    }
 }
 
 /// The rows of the audit a request leaves.
@@ -276,6 +299,15 @@ impl State {
         State {
             at: Some(at),
             ..self.clone()
+        }
+    }
+
+    /// Returns the states in which a migration may switch the database: it waits while the
+    /// transaction is open.
+    fn switched(&self) -> Option<State> {
+        match self.life {
+            Life::Open => self.expiring(),
+            _ => Some(self.clone()),
         }
     }
 
@@ -454,13 +486,14 @@ fn may_cut(r: &Request, stop: Stop, past: Past) -> bool {
     has_result && (stopped || past.terminated || past.halted.is_some())
 }
 
+fn shutting() -> Error {
+    Error::Retry {
+        reason: RetryReason::Shutdown,
+    }
+}
+
 pub(super) fn shut_down(e: &Error) -> bool {
-    matches!(
-        e,
-        Error::Retry {
-            reason: RetryReason::Shutdown
-        }
-    )
+    *e == shutting()
 }
 
 pub(super) fn storage(e: &Error) -> bool {
@@ -515,11 +548,16 @@ pub(super) fn left(
         states
     };
     let lost = || vec![(from.halted(), Audited::Unknown)];
+    let switched = || {
+        let row = Audited::Call(Some(shutting()));
+        from.switched().map(|s| (s, row))
+    };
     let failed = |e: &Error| match e {
         e if denied(e) && past.revoked => vec![(from.clone(), Audited::Denied)],
         e if shut_down(e) && past.halted == Some(Halt::Shutdown) => {
             vec![(from.clone(), Audited::Nothing)]
         }
+        e if shut_down(e) && past.halted == Some(Halt::Switch) => switched().into_iter().collect(),
         e if storage(e) && past.halted == Some(Halt::Fatal) => lost(),
         e if stopped_by(e, stop, past) => {
             let states = match e {
@@ -532,7 +570,7 @@ pub(super) fn left(
                 },
                 _ => either(),
             };
-            let halts = past.halting.is_some() && asked(e);
+            let halts = past.unwritten() && asked(e);
             (states.into_iter())
                 .map(|s| match halts {
                     true => (s, Audited::Unwritten(e.clone())),
@@ -556,9 +594,9 @@ pub(super) fn left(
             let cancelled = rejected(RejectReason::Cancelled);
             all.push((
                 from.clone(),
-                match past.halting {
-                    Some(_) => Audited::Unwritten(cancelled),
-                    None => Audited::Call(Some(cancelled)),
+                match past.unwritten() {
+                    true => Audited::Unwritten(cancelled),
+                    false => Audited::Call(Some(cancelled)),
                 },
             ));
             if past.terminated {
@@ -570,6 +608,7 @@ pub(super) fn left(
             match past.halted {
                 Some(Halt::Shutdown) => all.push((from.clone(), Audited::Nothing)),
                 Some(Halt::Fatal) => all.extend(lost()),
+                Some(Halt::Switch) => all.extend(switched()),
                 None => {}
             }
             all
@@ -633,6 +672,7 @@ fn ended(
     // A close answers the outcome of a commit it meets, a failure of the log only itself.
     let halted = |by: Option<Halt>| match by {
         Some(Halt::Shutdown) => vec![from.clone()],
+        Some(Halt::Switch) => from.switched().into_iter().collect(),
         Some(Halt::Fatal) => {
             let commits = matches!(r, Request::Commit(_)) && from.life == Life::Open;
             let mut states = vec![from.halted()];
@@ -662,12 +702,7 @@ fn ended(
             states.extend(from.expiring().filter(|_| commits));
             states
         }
-        Answer::Failed(e)
-            if (shut_down(e) && past.halted == Some(Halt::Shutdown))
-                || (storage(e) && past.halted == Some(Halt::Fatal)) =>
-        {
-            halted(past.halted)
-        }
+        Answer::Failed(e) if past.shut(e) => halted(past.halted),
         _ if from.life == Life::Stopped => Vec::new(),
         Answer::Failed(e) if over_requests(e) => doomed(from, r).into_iter().collect(),
         Answer::Ended { rows, cut: false } if want.as_ref().is_ok_and(|w| w == rows) => vec![next],
@@ -683,6 +718,7 @@ pub(super) fn alone(stop: Stop, past: Past, got: &Answer) -> Vec<(bool, Audited)
     // A close answers the outcome of a commit it meets, a failure of the log only itself.
     let halted = || match past.halted {
         Some(Halt::Shutdown) => vec![(false, Audited::Nothing)],
+        Some(Halt::Switch) => vec![failed(shutting())],
         Some(Halt::Fatal) => vec![(false, Audited::Unknown), (true, Audited::Call(None))],
         None => Vec::new(),
     };
@@ -695,7 +731,7 @@ pub(super) fn alone(stop: Stop, past: Past, got: &Answer) -> Vec<(bool, Audited)
                 (true, Audited::Call(None)),
                 failed(rejected(RejectReason::Cancelled)),
             ];
-            if past.halting.is_some() {
+            if past.unwritten() {
                 all.push((false, Audited::Unknown));
             }
             if past.terminated {
@@ -708,14 +744,9 @@ pub(super) fn alone(stop: Stop, past: Past, got: &Answer) -> Vec<(bool, Audited)
             all
         }
         Answer::Failed(e) if denied(e) && past.revoked => vec![(false, Audited::Denied)],
-        Answer::Failed(e)
-            if (shut_down(e) && past.halted == Some(Halt::Shutdown))
-                || (storage(e) && past.halted == Some(Halt::Fatal)) =>
-        {
-            halted()
-        }
+        Answer::Failed(e) if past.shut(e) => halted(),
         Answer::Failed(e) if stopped_by(e, stop, past) => {
-            if past.halting.is_some() && asked(e) {
+            if past.unwritten() && asked(e) {
                 vec![(false, Audited::Unwritten(e.clone()))]
             } else {
                 vec![failed(e.clone())]

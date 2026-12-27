@@ -11,24 +11,28 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 use std::task::Waker;
 use std::time::Duration;
 
-use adtb::runtime::{Clock, FatalIo, IoError, OpKind, Threads};
+use adtb::runtime::{Clock, FatalIo, IoError, OpKind, ThreadId, Threads};
 use adtb::{
     CallOptions, Capability, ConflictOn, Database, Error, Log, Observation, OpenOptions, Pins,
     Position, RejectReason, RequestId, RetryReason, RoleBinding, RoleSession, Task, TaskOptions,
     TxnId, TxnOptions, Value,
 };
+use adtb_lang::schema::Committed;
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 use adtb_simkit::api::{query, results};
 use adtb_simkit::open::{FILE, opened, options};
 use adtb_testkit::Rng;
+use adtb_testkit::common::sleep;
 use adtb_testkit::process::run;
 use adtb_testkit::profile::{assert_reached, sweep};
 
 use crate::server_adhoc::reads_schema;
 use crate::server_authority::bundle;
+use crate::switch_waits::{Answered, Files, call};
 
 use super::model::{Answer, Audited, Halt, IDLE, Item, Life, Past, Request, State, Stop, TEMPS};
 use super::model::{alone, denied, left, shut_down, stopped_by, storage};
@@ -50,10 +54,11 @@ const CALLS: &str = "import app
 query v (n: I64) -> Set I64 = from x in a where x.v != n select x.v
 ";
 
-/// The transactions of a seed, those of one that halts the database, and the most batches of each
-/// and requests of a batch.
+/// The transactions of a seed, those of one that halts the database and of one that switches it, and
+/// the most batches of each and requests of a batch.
 const TXNS: usize = 20;
 const HALTS: usize = 2;
+const SWITCHES: usize = 2;
 pub(super) const BATCHES: u64 = 4;
 const BATCH: u64 = 5;
 
@@ -104,6 +109,9 @@ struct Met {
     /// otherwise.
     beat: [usize; 2],
     outrun: [usize; 2],
+    /// The calls a migration stopped at its door as it switched, and those cancelled there before.
+    switched: usize,
+    withdrawn: usize,
     /// Requests a shutdown and a fatal failure answered.
     shut: usize,
     fatal: usize,
@@ -119,6 +127,11 @@ impl Met {
     /// database halted.
     fn raced(&mut self, stop: Stop, past: Past, got: &Answer) {
         let Some(halt) = past.halted else { return };
+        if halt == Halt::Switch {
+            let cancelled = rejected(RejectReason::Cancelled);
+            self.withdrawn += usize::from(*got == Answer::Failed(cancelled));
+            return;
+        }
         match got {
             Answer::Failed(e) if stopped_by(e, stop, past) => self.beat[halt as usize] += 1,
             Answer::Ended { .. } | Answer::Failed(_) => self.outrun[halt as usize] += 1,
@@ -128,6 +141,11 @@ impl Met {
 }
 
 impl Sent {
+    /// Returns whether it is a write beside the transaction.
+    fn beside(&self) -> bool {
+        matches!(self.request, Request::Alone(..))
+    }
+
     /// Returns whether it has yet to end or to form a result, discarding the layout it formed.
     fn runs(&self) -> bool {
         let task = self.task.as_ref().and_then(|t| t.as_ref().ok());
@@ -206,6 +224,19 @@ struct Case {
     /// The number the next row holds, and that the next request carries.
     next: i64,
     met: Met,
+    /// The migrations its switches apply, and how many the database holds.
+    files: Files,
+    version: usize,
+}
+
+/// A migration asked for beside requests: its thread and its answer.
+struct Switch {
+    thread: ThreadId,
+    applied: Answered,
+    /// The schema the database was at before it.
+    before: Arc<Committed>,
+    /// Whether the writes beside it are stopped only once it has switched the database.
+    late: bool,
 }
 
 /// Run `call` on the database a failed write of its log stops, and require it to raise that
@@ -742,17 +773,16 @@ impl Case {
         }
     }
 
-    /// End the database as `halt` says with the requests `sent` still running, half the time once
-    /// their owner has stopped those it stops, and close it.
-    fn halt(&mut self, by: &Conn, halt: Halt, sent: &mut VecDeque<Sent>, past: &mut Past) {
-        let turns = self.rng.below(2) * self.rng.below(TURNS / 2);
-        self.turns(turns);
-        let fails_first = self.rng.below(2) == 0;
-        let stops = self.rng.below(4) != 0;
-        if halt == Halt::Fatal && fails_first {
-            self.fail_the_log();
-        }
-        for s in sent.iter_mut().filter(|_| stops) {
+    /// Stop at once each of `sent` its owner is to stop, and half of those it is not, a session only
+    /// when `terminates`.
+    fn stop_now(
+        &mut self,
+        by: &Conn,
+        sent: &mut VecDeque<Sent>,
+        past: &mut Past,
+        terminates: bool,
+    ) {
+        for s in sent {
             if s.stop == Stop::Never && self.rng.below(2) == 0 {
                 s.stop = Stop::Cancel(0);
             }
@@ -764,11 +794,26 @@ impl Case {
                     s.task.take_if(|t| t.is_ok());
                     continue;
                 }
-                Stop::Terminate(_) if !fails_first => Stop::Terminate(0),
+                Stop::Terminate(_) if terminates => Stop::Terminate(0),
                 _ => continue,
             };
             let task = s.task.as_ref().and_then(|t| t.as_ref().ok());
             s.asked = Some(self.stopped(by, now, task, past));
+        }
+    }
+
+    /// End the database as `halt` says with the requests `sent` still running, half the time once
+    /// their owner has stopped those it stops, and close it.
+    fn halt(&mut self, by: &Conn, halt: Halt, sent: &mut VecDeque<Sent>, past: &mut Past) {
+        let turns = self.rng.below(2) * self.rng.below(TURNS / 2);
+        self.turns(turns);
+        let fails_first = self.rng.below(2) == 0;
+        let stops = self.rng.below(4) != 0;
+        if halt == Halt::Fatal && fails_first {
+            self.fail_the_log();
+        }
+        if stops {
+            self.stop_now(by, sent, past, !fails_first);
         }
         if halt == Halt::Fatal {
             if !fails_first {
@@ -782,8 +827,54 @@ impl Case {
         match halt {
             Halt::Shutdown => db.close().expect("the database closes"),
             Halt::Fatal => meets_the_stop(|| drop(db.close())),
+            Halt::Switch => unreachable!("a migration leaves the database open"),
         }
         past.halted = Some(halt);
+    }
+
+    /// Ask for a migration with the requests `sent` still running and more writes beside them sent
+    /// just before. The requests of the transaction come first, as the migration waits for its end.
+    fn switch(&mut self, by: &Conn, id: TxnId, sent: &mut VecDeque<Sent>) -> Switch {
+        let late = self.rng.below(4) != 0;
+        for _ in 0..5 + self.rng.below(4) {
+            let request = Request::Alone(self.drawn(), self.numbered());
+            let turns = self.rng.below(TURNS);
+            let stop = match self.rng.below(6) {
+                0 | 1 => Stop::Cancel(turns),
+                2 => Stop::Drop(turns),
+                _ => Stop::Never,
+            };
+            let task = Some(by.send(&self.rt, id, &request, stop));
+            sent.push_back(Sent {
+                request,
+                stop,
+                task,
+                asked: None,
+            });
+        }
+        sent.make_contiguous().sort_by_key(Sent::beside);
+        self.version += 1;
+        let before = self.db().schema();
+        let (db, apply) = (self.db().clone(), self.files.nth(self.version));
+        let (rt, applied) = (self.rt.clone(), Answered::default());
+        let out = applied.clone();
+        let thread = self.rt.spawn("the migration", move || {
+            let done = call(&db, &apply);
+            *out.lock().unwrap() = Some((done, rt.now()));
+        });
+        Switch {
+            thread,
+            applied,
+            before,
+            late,
+        }
+    }
+
+    /// Wait until `switch` has switched the database, its door still shut, or has ended.
+    fn await_moment(&self, switch: &Switch) {
+        while switch.waits() && Arc::ptr_eq(&switch.before, &self.db().schema()) {
+            self.rt.yield_now();
+        }
     }
 
     fn fail_the_log(&self) {
@@ -874,7 +965,9 @@ impl Case {
                 asked: None,
             });
         }
-        let halts_at = usize::from(sent.len() > 1 && self.rng.below(4) == 0);
+        let switches = halt == Some(Halt::Switch);
+        let halts_at = usize::from(!switches && sent.len() > 1 && self.rng.below(4) == 0);
+        let mut switch = None;
         let mut past = Past {
             halting: halt,
             ..Past::default()
@@ -884,8 +977,24 @@ impl Case {
         let mut settled = Vec::new();
         let mut n = 0;
         while !sent.is_empty() {
-            if let Some(halt) = halt.filter(|_| n == halts_at) {
-                self.halt(by, halt, &mut sent, &mut past);
+            match halt.filter(|_| n == halts_at) {
+                Some(Halt::Switch) => {
+                    switch = Some(self.switch(by, book.id, &mut sent));
+                    past.halted = halt;
+                }
+                Some(halt) => self.halt(by, halt, &mut sent, &mut past),
+                None => {}
+            }
+            if let Some(s) = &mut switch
+                && sent.front().is_some_and(Sent::beside)
+            {
+                if let Some((other, txn)) = holder.take() {
+                    self.let_go((&other, txn), row, book);
+                }
+                if std::mem::take(&mut s.late) {
+                    self.await_moment(s);
+                    self.stop_now(by, &mut sent, &mut past, false);
+                }
             }
             let Some(next) = sent.pop_front() else { break };
             let Sent {
@@ -895,14 +1004,16 @@ impl Case {
                 asked,
             } = next;
             let waits = matches!(&request, Request::Text(items, _) if items.iter().any(|i| matches!(i, Item::Bump(..))));
+            let beside = matches!(request, Request::Alone(..));
             let ran = asked.unwrap_or_else(|| {
                 let task = task.as_ref().and_then(|t| t.as_ref().ok());
                 self.stopped(by, stop, task, &mut past)
             });
             let bounded = matches!(stop, Stop::Deadline(_) | Stop::Limit(_));
+            let at_door = ran && beside && switch.as_ref().is_some_and(Switch::waits);
             if waits
                 && !bounded
-                && past.halted.is_none()
+                && (switches || past.halted.is_none())
                 && let Some((other, txn)) = holder.take()
             {
                 self.let_go((&other, txn), row, book);
@@ -921,15 +1032,19 @@ impl Case {
                 }
             };
             self.met.unstopped += usize::from(ran && request.ends());
-            if asked == Some(true) {
+            if asked == Some(true) || at_door {
                 self.met.raced(stop, past, &got);
             }
+            self.met.switched += usize::from(switches && beside && got.shut_down());
             self.meet(&request, &got, &mut declared, &mut lost, book);
             book.take(request, stop, past, (got, at));
             n += 1;
         }
-        if let Some((other, txn)) = holder.filter(|_| past.halted.is_none()) {
+        if let Some((other, txn)) = holder.filter(|_| switches || past.halted.is_none()) {
             self.let_go((&other, txn), row, book);
+        }
+        if let Some(s) = switch {
+            s.applied(&self.rt, &book.what);
         }
         for (n, task, (got, at)) in settled {
             let again = match (got, answered(&self.rt, &task)) {
@@ -970,6 +1085,20 @@ impl Case {
                 w.state.taken = Some((row, conflict.clone()));
             }
         }
+    }
+}
+
+impl Switch {
+    /// Returns whether it has yet to end.
+    fn waits(&self) -> bool {
+        self.applied.lock().unwrap().is_none()
+    }
+
+    /// Wait for it to end and require it to have applied.
+    fn applied(self, rt: &SimRuntime, what: &str) {
+        rt.join(self.thread);
+        let done = self.applied.lock().unwrap().take().map(|(done, _)| done);
+        assert_eq!(Some(Ok(())), done, "{what}: the migration");
     }
 }
 
@@ -1156,8 +1285,17 @@ impl Case {
             halted: halt.is_some(),
             revoked: false,
         };
-        let ends_in = (self.rng.below(2) == 0 || halt.is_some()).then_some(BATCHES);
-        let halts_in = halt.map(|_| BATCHES - self.rng.below(2) * self.rng.below(BATCHES));
+        let ends = self.rng.below(2) == 0 || halt.is_some();
+        let last = if halt == Some(Halt::Switch) {
+            1
+        } else {
+            BATCHES
+        };
+        let ends_in = ends.then_some(last);
+        let halts_in = halt.map(|h| match h {
+            Halt::Switch => last,
+            Halt::Shutdown | Halt::Fatal => BATCHES - self.rng.below(2) * self.rng.below(BATCHES),
+        });
         for row in 1..=BATCHES {
             let halt = halt.filter(|_| halts_in == Some(row));
             let past = self.batch(&by, &mut book, row as i64, ends_in == Some(row), halt);
@@ -1169,6 +1307,10 @@ impl Case {
                     if past.revoked {
                         grant(self.db());
                     }
+                    break;
+                }
+                Some(Halt::Switch) => {
+                    self.recorded(&book);
                     break;
                 }
                 None => {}
@@ -1231,6 +1373,19 @@ impl Case {
         panic!("{}: the requests sent hold their transaction", book.what);
     }
 
+    /// Wait until each call of `book` has left a row of the audit, for at most a second: that of one
+    /// stopped before it started follows its answer.
+    fn recorded(&self, book: &Book) {
+        let calls = book.asked.iter().filter(|a| !a.request.ends()).count();
+        for _ in 0..100 {
+            let rows = |f: &Found| f.calls.len() + f.denied;
+            if book.found(self.db()).iter().map(rows).sum::<usize>() >= calls {
+                return;
+            }
+            sleep(&self.rt, Duration::from_millis(10));
+        }
+    }
+
     /// Wait until every call of a role session has ended.
     fn quiet(&self, what: &str) {
         for _ in 0..10_000 {
@@ -1276,6 +1431,8 @@ fn transactions(
         rng: Rng::new(seed),
         next: REUSED as i64,
         met,
+        files: Files::new(&format!("pipeline-{seed}")),
+        version: 2,
     };
     grant(case.db());
     let by = Conn::new(case.db(), CLERK);
@@ -1300,9 +1457,15 @@ fn transactions(
 fn search(seeds: Range<u64>, per: usize, halts: &[Option<Halt>], floors: Floors) {
     let mut met = Met::default();
     let seeds = sweep(seeds);
+    // Rare switches leave the writes sent just before a migration waiting as it is asked for.
+    let switch_rate = if halts.contains(&Some(Halt::Switch)) {
+        0.1
+    } else {
+        0.2
+    };
     for seed in seeds.clone() {
         let config = || Config {
-            switch_rate: 0.2,
+            switch_rate,
             ..Config::default()
         };
         let mut sim = Sim::new(seed, config());
@@ -1397,5 +1560,16 @@ fn requests_a_halt_of_the_database_meets_are_answered_as_it_leaves_them() {
                 1,
             ),
         ]
+    });
+}
+
+/// Contract: as the searches above, of transactions beside which a migration switches the database.
+/// Each write beside one that waits for the migration, whether that or its owner stops it, leaves
+/// one row of the audit that states its answer.
+#[test]
+fn requests_a_migration_meets_are_answered_and_audited_as_it_leaves_them() {
+    search(5444..5445, 1, &[Some(Halt::Switch); SWITCHES], |met| {
+        let stopped = met.switched + met.withdrawn;
+        vec![("calls stopped at the door of a migration", stopped, 2)]
     });
 }
