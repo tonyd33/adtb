@@ -904,8 +904,8 @@ fn past_a_segment() -> Files {
     let mut sim = Sim::new(7, Config::default());
     adtb_testkit::process::run(&mut sim, |rt| {
         let db = open::opened(&rt, FILE, &app(), &open::options(2));
-        let name = "x".repeat(3000);
-        for id in 0..6000 {
+        let name = "x".repeat(200_000);
+        for id in 0..90 {
             let text = format!(r#"insert users {{ id: users.key({id}), name: "{name}" }}"#);
             api::results(&db, &text);
         }
