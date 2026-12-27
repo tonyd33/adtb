@@ -158,7 +158,7 @@ impl<R: Runtime> Entered<'_, R> {
             grant,
             asking,
         };
-        let _spend = p.planning();
+        p.refill();
         let query = p.tally().and_then(|t| t.key().0);
         self.db.tag_query(tx, query);
         tx.count_in(p.tally().cloned());

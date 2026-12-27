@@ -1,7 +1,7 @@
 -- new_text: each naming of a parse of text as ad hoc text, a bundle, a migration or a schema, or
 -- of the spend made from a count of tokens: a call, a value passed, a fn pointer or a `use .. as`
 -- rename. Not counted: an argument of a call of `parse_new`, the gate that bounds new text and
--- installs its spend, and a plain import. Not seen: a function of another name that wraps one.
+-- gives its allowance, and a plain import. Not seen: a function of another name that wraps one.
 
 called_with text_pattern p = has (parent | keep (\c -> text c ~ text_pattern)) p;
 

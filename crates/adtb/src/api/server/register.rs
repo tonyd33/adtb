@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use adtb_lang::limit::Purse;
+
 use crate::api::entered::Enters;
 use crate::catalog::Origin;
 use crate::exec::Grant;
@@ -66,8 +68,8 @@ impl<R: Runtime> Entered<'_, R> {
     ) -> Result<DynRows, Error> {
         let e = self;
         let stored = e.deployed.read(&e.rt);
-        let _spend = registered::spend(bundle)?;
-        let (checked, claim) = decide(e, by, bundle, &stored)?;
+        let purse = registered::purse(bundle)?;
+        let (checked, claim) = decide(e, by, bundle, &purse, &stored)?;
         let family = &claim.row.header.family;
         let family_owner = stored.deployed.families.get(family).copied();
         drop(stored);
@@ -116,10 +118,10 @@ impl<R: Runtime> Entered<'_, R> {
                     .map(|(id, _)| *id)
                     .or_else(|| deployed.call_id(c.name(), name))
             };
-            // A transaction that runs again plans again, under the same allowance.
-            let planned = adtb_lang::limit::afresh(|| {
-                e.replan_in(tx, &[&*checked], Owed::Both, &call_id, &mut write)
-            });
+            // A transaction that runs again plans again, under the same rest.
+            let planned = purse
+                .for_a_run()
+                .pay(|| e.replan_in(tx, &[&*checked], Owed::Both, &call_id, &mut write));
             let planned = planned.map_err(|err| e.write_error(id, err))?;
             let header = &claim.row.header;
             t.audit_register(e, changes, by_name, &header.name, header.pins)?;
@@ -192,6 +194,7 @@ fn decide<R: Runtime>(
     e: &Engine<R>,
     by: Registrant<'_>,
     bundle: &Registration,
+    purse: &Purse,
     stored: &Stored,
 ) -> Result<(Checked, Claim), Error> {
     if bundle.header().is_none() {
@@ -203,8 +206,15 @@ fn decide<R: Runtime>(
     let now = e.clock();
     let s = *e.settings.lock(&e.rt);
     let over = Over::new(&e.source, &e.compiled, &e.hash, &e.held_keys);
-    let checked =
-        registered::registration(&over, bundle, stored, now, &s, &mut Default::default())?;
+    let checked = registered::registration(
+        &over,
+        bundle,
+        purse,
+        stored,
+        now,
+        &s,
+        &mut Default::default(),
+    )?;
     let passed = checked
         .passed()
         .expect("a bundle's registration has a header");

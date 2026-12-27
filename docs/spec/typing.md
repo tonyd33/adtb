@@ -27,9 +27,17 @@ with `Invalid`, a migration with `SchemaRefused`
 with `Invalid`, except that a role that does not read the schema
 catalog relations is first answered with the one `Denied` of
 [security.md](security.md#45-ad-hoc-rights). The budget's value is not
-part of this specification. A body already stored is never charged
-apart from a new migration: not when a file opens or a logged
-migration is replayed, nor when a stored bundle is read again.
+part of this specification.
+
+A text pays for the declarations it states, and for those the database
+already holds only by what it adds to the cost of compiling them: a
+migration that changes no declaration a stored constraint, view or live
+bundle reads pays nothing for it. What the schema cost before a
+migration is what it is credited, whatever the migration drops: one that
+drops costly declarations may add as costly ones. Work over what the database holds is
+charged to no text, whatever text sets it off: not when a file opens, a
+logged migration is replayed, a stored bundle is read again, a dump or
+backup is restored, or `verify` checks a stored constraint.
 
 Rulings: engine/limits/observed/refusal-only, engine/limits/refusal-class/invalid, engine/limits/stored-open/free
 

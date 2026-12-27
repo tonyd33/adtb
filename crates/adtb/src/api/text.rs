@@ -5,7 +5,7 @@ use adtb_lang::ast::{AdhocItem, Command as AstCommand, Ident, QName};
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
-use adtb_lang::limit::{self, Spend};
+use adtb_lang::limit::{self, Purse};
 use adtb_lang::norm::{AdhocParts, NormalProgram};
 use adtb_lang::parse::{self, Options, parse_adhoc};
 use adtb_lang::permission::{self, ReadNeeds, Requirements};
@@ -187,8 +187,8 @@ pub(super) struct Prepared {
     origin: write::Origin,
     /// What the `Commit` row of its commit names as its origin.
     pub audit: CallOrigin,
-    /// What checking the text left of its spend, which each plan made for it charges.
-    rest: limit::Rest,
+    /// What checking the text left of its allowance, which each run of it plans under.
+    rest: Purse,
 }
 
 /// Why ad hoc items do not run.
@@ -198,11 +198,10 @@ pub(super) enum TextError {
     Other(Error),
 }
 
-/// New text parsed, and the spend what this thread compiles is charged to until it drops.
-#[must_use = "the text is charged only while this lives"]
+/// New text parsed, and the allowance each pass over what it states pays from.
 pub(super) struct New<T> {
     parsed: Result<T, Vec<Diag>>,
-    spend: Spend,
+    purse: Purse,
 }
 
 impl<T> New<T> {
@@ -210,10 +209,18 @@ impl<T> New<T> {
     pub(super) fn parsed(&self) -> &Result<T, Vec<Diag>> {
         &self.parsed
     }
+
+    pub(super) fn purse(&self) -> &Purse {
+        &self.purse
+    }
+
+    pub(super) fn into_purse(self) -> Purse {
+        self.purse
+    }
 }
 
-/// Returns new text `text` parsed by `parse`, charging the allowance of the tokens of `text` and
-/// of `with` while it lives.
+/// Returns new text `text` parsed by `parse`, with the allowance of the tokens of `text` and of
+/// `with`.
 ///
 /// Fail, before parsing it, when `text` is longer than [`TEXT_BYTES`].
 pub(super) fn parse_new<'w, T>(
@@ -230,15 +237,15 @@ pub(super) fn parse_new<'w, T>(
     let tokens = parsed.tokens() + with.map(limit::tokens).sum::<usize>();
     Ok(New {
         parsed: parsed.ok(),
-        spend: Spend::of_tokens(tokens),
+        purse: Purse::of_tokens(tokens),
     })
 }
 
-/// Ad hoc text and the items parsed from it, and the spend of compiling it.
+/// Ad hoc text, the items parsed from it and its allowance.
 pub(super) struct Parsed<'a> {
     text: &'a str,
     items: Vec<AdhocItem>,
-    _spend: Option<Spend>,
+    purse: Purse,
 }
 
 impl<'a> Parsed<'a> {
@@ -269,7 +276,7 @@ impl<'a> Parsed<'a> {
                 AstCommand::Verify(target),
                 Span::new(0, text.len()),
             )],
-            _spend: None,
+            purse: Purse::none(),
         }
     }
 }
@@ -312,14 +319,10 @@ impl Prepared {
 
     /// Returns the items of new text `text`, reading no schema, as [`parse_new`] parses it.
     pub(super) fn parsed(text: &str) -> Result<Parsed<'_>, Error> {
-        let New { parsed, spend } =
+        let New { parsed, purse } =
             parse_new(text, std::iter::empty(), parse_adhoc).map_err(Error::invalid)?;
         let items = parsed.map_err(|ds| Error::invalid(messages(&ds)))?;
-        Ok(Parsed {
-            text,
-            items,
-            _spend: Some(spend),
-        })
+        Ok(Parsed { text, items, purse })
     }
 
     /// Returns `parsed` checked as [`Prepared::new`] checks its text.
@@ -336,8 +339,26 @@ impl Prepared {
     }
 
     /// Returns `parsed` checked as [`Prepared::of_items`] does, its names finding only what
-    /// `scope` holds when given.
+    /// `scope` holds when given. The text pays for it.
     pub(super) fn naming(
+        over: &Over<'_>,
+        scope: Option<&Scope>,
+        bundles: &Bundles,
+        parsed: &Parsed<'_>,
+        params: &[(&str, Ty, Val)],
+        caller: Val,
+    ) -> Result<Prepared, TextError> {
+        let checked = || Self::checked(over, scope, bundles, parsed, params, caller);
+        let checked = parsed.purse.pay(checked)?;
+        let rest = parsed.purse.for_a_run();
+        Ok(Prepared {
+            origin: write::Origin::AdHoc(rest.for_a_run()),
+            rest,
+            ..checked
+        })
+    }
+
+    fn checked(
         over: &Over<'_>,
         scope: Option<&Scope>,
         bundles: &Bundles,
@@ -438,9 +459,9 @@ impl Prepared {
             registered: None,
             tally: None,
             pasts: past.programs(),
-            origin: write::Origin::AdHoc,
+            origin: write::Origin::AdHoc(Purse::none()),
             audit: CallOrigin::AdHoc(*blake3::hash(parsed.text.as_bytes()).as_bytes()),
-            rest: limit::rest(),
+            rest: Purse::none(),
         })
     }
 
@@ -472,9 +493,9 @@ impl Prepared {
             registered: None,
             tally: None,
             pasts: Vec::new(),
-            origin: write::Origin::AdHoc,
+            origin: write::Origin::AdHoc(Purse::none()),
             audit,
-            rest: limit::Rest::default(),
+            rest: Purse::none(),
         }
     }
 
@@ -491,11 +512,13 @@ impl Prepared {
         }
     }
 
-    /// Charge what this thread plans until the returned spend drops against what checking the text
-    /// left. A call that runs again plans under the same rest each time, so a rerun is refused only
-    /// where its first run would be.
-    pub(super) fn planning(&self) -> Spend {
-        self.rest.resume()
+    /// Give the plans of the run that begins what checking the text left. A call that runs again
+    /// plans under the same rest each time, so a rerun is refused only where its first run would
+    /// be.
+    pub(super) fn refill(&self) {
+        if let write::Origin::AdHoc(purse) = &self.origin {
+            purse.refill(&self.rest);
+        }
     }
 
     /// Returns this call of registered call `query`, whose body has fingerprint `fingerprint`,

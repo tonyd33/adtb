@@ -5,6 +5,9 @@ use adtb_lang::check::Compiled;
 use adtb_lang::depends;
 use adtb_lang::evolve::{self, Code, Migrated, Recorded, Resolved, RowMap, Source};
 use adtb_lang::kernel;
+use adtb_lang::limit::Account;
+#[cfg(test)]
+use adtb_lang::limit::Purse;
 use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::schema::{Schema, Stage};
@@ -88,9 +91,10 @@ impl Catalog {
         pager: &Pager<R>,
         txns: &Transactions<R>,
         text: &str,
+        account: &mut Account<'_>,
         author: Author<'_>,
     ) -> Result<(), Error> {
-        self.migrate_with(pager, txns, text, Grantees::Refuse, true, Some(author))
+        self.migrate_with(pager, txns, text, Grantees::Refuse, account, Some(author))
             .map(|_| ())
     }
 
@@ -102,7 +106,8 @@ impl Catalog {
         txns: &Transactions<R>,
         text: &str,
     ) -> Result<(), Error> {
-        self.migrate_with(pager, txns, text, Grantees::Refuse, true, None)
+        let account = &mut Account::of_new(Purse::none());
+        self.migrate_with(pager, txns, text, Grantees::Refuse, account, None)
             .map(|_| ())
     }
 
@@ -117,7 +122,8 @@ impl Catalog {
         txns: &Transactions<R>,
         text: &str,
     ) -> Result<Vec<Dormant>, Error> {
-        self.migrate_with(pager, txns, text, Grantees::Dormant, false, None)
+        let account = &mut Account::of_stored();
+        self.migrate_with(pager, txns, text, Grantees::Dormant, account, None)
     }
 
     /// Replay `text` as [`Catalog::replay`] does, a grant of `held`, by grantee, privilege and
@@ -141,12 +147,12 @@ impl Catalog {
         txns: &Transactions<R>,
         text: &str,
         grantees: Grantees,
-        new: bool,
+        account: &mut Account<'_>,
         author: Option<Author<'_>>,
     ) -> Result<Vec<Dormant>, Error> {
         let change = Change::begin(pager, txns, Scope::Every)?.mark(self.root)?;
         let before = (self.source.grants.clone(), self.sequences);
-        let applied = self.apply(&change, text, grantees, new, author);
+        let applied = self.apply(&change, text, grantees, account, author);
         let MigratedTo {
             catalog: c,
             dormant,
@@ -201,7 +207,7 @@ impl Catalog {
         change: &Change<'_, R>,
         text: &str,
         grantees: Grantees,
-        new: bool,
+        account: &mut Account<'_>,
         author: Option<Author<'_>>,
     ) -> Result<MigratedTo, Error> {
         let m = change.writes();
@@ -215,11 +221,14 @@ impl Catalog {
             Ok(f) => f,
             Err(ds) => return refused(ds.into_iter().map(|d| d.message).collect()),
         };
+        let new = account.is_new();
+        let held = self.source.clone();
+        let record = || self.source.record(&file, text, new);
         let Migrated {
             source: next,
             compiled,
             recorded,
-        } = match self.source.record(&file, text, new) {
+        } = match account.pay(move || drop(held.check_new()), record) {
             Ok(migrated) => migrated,
             Err(f) => {
                 let evolve::Failed::Refused(r) = &f else {
@@ -244,7 +253,7 @@ impl Catalog {
         let old = self.checking();
         let changed = depends::changed(old, compiled);
         let rewritten = change::rewritten(old.committed(), compiled.committed(), &changed);
-        let normal = self.admits(compiled, texts, &rewritten)?;
+        let normal = self.admits(compiled, texts, &rewritten, account)?;
         let prepared = Prepared {
             next,
             operators,
@@ -283,15 +292,25 @@ impl Catalog {
     /// Refuse the schema of `compiled`, whose index element texts are `texts`, when
     /// a constraint of it has no index-bounded incremental check over the heaps
     /// [`Catalog::heap_ids`] assigns a migration rewriting the relations `rewritten` names, and
-    /// its indexes; each reason. Returns the normal program of `compiled`.
+    /// its indexes; each reason. Returns the normal program of `compiled`. `account` pays for what
+    /// that costs more than the same of the schema the catalog holds.
     fn admits(
         &self,
         compiled: &Compiled,
         texts: &ElementTexts,
         rewritten: &BTreeSet<CatRelId>,
+        account: &mut Account<'_>,
     ) -> Result<NormalProgram, Error> {
         let (schema, program) = (compiled.committed(), compiled.program());
-        let normal = norm::program(compiled).map_err(|e| match e.cause {
+        let (held, over) = (self.checking().clone(), self.plan());
+        let normal = {
+            let held = held.clone();
+            account.pay(
+                move || drop(norm::new_program(&held)),
+                || norm::new_program(compiled),
+            )
+        };
+        let normal = normal.map_err(|e| match e.cause {
             norm::Cause::TooLarge(_) => Error::Refused(vec![e.to_string()]),
             norm::Cause::Stuck(_) | norm::Cause::Invalid(_) => Error::from(Broken::NotNormal(e)),
         })?;
@@ -310,7 +329,14 @@ impl Catalog {
             index_keys(schema, Some(&normal), spec, &self.hosts)?;
         }
         let catalog = planned(schema, specs.values(), &heaps);
-        let why = delta::refusals(schema, &normal, &catalog).map_err(|e| match e {
+        let admitted = move || {
+            // The pass before this one is credited with normalising it.
+            if let Ok(normal) = norm::program(&held) {
+                drop(delta::refusals(held.committed(), &normal, &over));
+            }
+        };
+        let why = account.pay(admitted, || delta::refusals(schema, &normal, &catalog));
+        let why = why.map_err(|e| match e {
             AdmissionError::Broken(b) => Error::from(Broken::Admission(b)),
             AdmissionError::Spent(s) => Error::Refused(vec![s.to_string()]),
             AdmissionError::Exec(c, e) => classify(&format!("constraint {c}"), e, |b| {

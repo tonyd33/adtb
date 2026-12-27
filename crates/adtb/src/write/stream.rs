@@ -92,13 +92,11 @@ impl<R: Runtime> Database<R> {
             super::Origin::Registered(super::Runs::Unplanned(e)) => {
                 return Err(Error::Exec(e.clone()));
             }
-            super::Origin::AdHoc => Arc::new(self.program(
-                text.schema,
-                terms.valid(),
-                root,
-                text.items.kind(),
-                text.items.pasts(),
-            )?),
+            super::Origin::AdHoc(purse) => {
+                let (kind, pasts) = (text.items.kind(), text.items.pasts());
+                let plan = || self.program(text.schema, terms.valid(), root, kind, pasts);
+                Arc::new(purse.pay(plan)?)
+            }
         };
         let options = exec::Options {
             fix_rounds: bounds.fix_rounds.unwrap_or(self.options.fix_rounds),

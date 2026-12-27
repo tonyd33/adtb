@@ -68,7 +68,9 @@ pub fn bundle_descriptor(log: &[&str], bundle: &str) -> Result<String, String> {
         Some(c) => Some((c.number, stated_hash("catalog version", c)?)),
         None => None,
     };
-    let checked = signature::bundle(&source, bundle, &OfLog::new(&source)).map_err(failed_text)?;
+    let of = OfLog::new(&source);
+    let checked = (new.purse()).pay(|| signature::bundle(&source, bundle, &of));
+    let checked = checked.map_err(failed_text)?;
     let schema: &Schema = &checked.schema;
     let mut calls = Vec::new();
     for c in &checked.calls {

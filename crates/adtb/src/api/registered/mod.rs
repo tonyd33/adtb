@@ -3,6 +3,7 @@
 
 use crate::key::hex_digits;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use std::time::SystemTime;
@@ -12,7 +13,7 @@ use adtb_lang::capability::RootKind;
 use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, Ids, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
-use adtb_lang::limit::Spent;
+use adtb_lang::limit::{Account, Purse, Spent};
 use adtb_lang::norm::{NormalProgram, NormalQuery, QueryParts};
 use adtb_lang::parse::{Options, parse_bundle, parse_bundle_body, parse_migration};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, ReadNeeds, Requirement, Requirements};
@@ -45,7 +46,7 @@ use super::settings::Settings;
 use super::stated::{self, Hashes, PinSites, Placing};
 use super::stop::Stops;
 use super::text::{DynRows, Normal, Prepared, rows};
-use super::text::{New, messages, parse_new};
+use super::text::{messages, parse_new};
 use super::txn::{AdHocTransaction, Committed, Evaluated, TxnCallOptions};
 use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
 
@@ -92,7 +93,7 @@ impl Registration {
     }
 
     /// Returns the registration of the stored bundle file `text`, of any length.
-    fn stored(text: String) -> Result<Registration, Error> {
+    pub(super) fn stored(text: String) -> Result<Registration, Error> {
         Registration::of(&parse_bundle(&text, Options::default()).ok(), text)
     }
 
@@ -109,6 +110,10 @@ impl Registration {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub(super) fn text(&self) -> &str {
+        &self.text
     }
 
     pub(super) fn header(&self) -> Option<&Header> {
@@ -622,37 +627,44 @@ pub(super) fn register(
                 r.name
             ))));
         }
-        let _spend = spend(r).map_err(refused)?;
-        out.push(registration(over, r, stored, now, s, &mut pins).map_err(refused)?);
+        // A bundle the file holds is read again, and no text pays for it.
+        let purse = if stored.holds(r) {
+            Purse::none()
+        } else {
+            purse(r).map_err(refused)?
+        };
+        out.push(registration(over, r, &purse, stored, now, s, &mut pins).map_err(refused)?);
     }
     Ok(out)
 }
 
-/// Returns new registration `r` parsed, charging its checking while it lives, refusing a text
-/// [`parse_new`] refuses.
-pub(super) fn spend(r: &Registration) -> Result<New<BundleFile>, Error> {
-    parse_new(&r.text, std::iter::empty(), parse_bundle).map_err(Error::invalid)
+/// Returns the allowance of new registration `r`, refusing a text [`parse_new`] refuses.
+pub(super) fn purse(r: &Registration) -> Result<Purse, Error> {
+    let new = parse_new(&r.text, std::iter::empty(), parse_bundle).map_err(Error::invalid)?;
+    Ok(new.into_purse())
 }
 
-/// Check and normalise registration `r` as [`register`] does.
+/// Check and normalise registration `r` as [`register`] does, `purse` paying for what its text
+/// states.
 pub(super) fn registration(
     over: &Over<'_>,
     r: &Registration,
+    purse: &Purse,
     stored: &Stored,
     now: i64,
     s: &Settings,
     pins: &mut Pins,
 ) -> Result<Checked, Error> {
     let Some((h, at)) = &r.header else {
-        let c = checked(over, r)?;
+        let c = purse.pay(|| checked(over, r))?;
         pinned_within(&c, over)?;
         return Ok(c);
     };
     let at_pin = pinned(over, h, *at, &r.text, pins)?;
-    let mut c = match &at_pin {
+    let mut c = purse.pay(|| match &at_pin {
         Some(pin) => checked(&pin.over(), r),
         None => checked(over, r),
-    }?;
+    })?;
     let (_, calls) = c.bundle().expect("a bundle's registration has a header");
     bundle::admitted(stored, h, &calls)?;
     if let Some(pin) = &at_pin {
@@ -675,7 +687,8 @@ pub(super) fn registration(
                 )),
             });
         }
-        let served = translations(&c, &pin.source, over.compiled, over.source)
+        let served = purse
+            .pay(|| translations(&c, &pin.source, over.compiled, over.source))
             .map_err(|e| {
                 e.map_or_else(
                     |b| Error::internal(*b),
@@ -856,11 +869,14 @@ pub(super) struct Live {
 /// `revoke` from its owner, or else the migration's first operator. A migration that does not
 /// apply or check is left for the catalog to refuse; fail with an internal error
 /// when the migration model fails on it.
-pub(super) fn recheck(
+///
+/// `account` is the migration's, which pays for translating the bundles.
+pub(super) fn recheck<'a>(
     catalog: &Catalog,
     text: &str,
-    live: &[Live],
+    live: &'a [Live],
     deployed: &[DeployedGrant],
+    account: &mut Account<'a>,
 ) -> Result<(), Error> {
     if live.is_empty() {
         return Ok(());
@@ -869,9 +885,13 @@ pub(super) fn recheck(
         return Ok(());
     };
     // Modelling and checking the migration again here charges it nothing.
-    let migrated = adtb_lang::limit::afresh(|| {
+    let held = || {
+        drop(catalog.source().check_new());
+        drop(catalog.source().check_new());
+    };
+    let migrated = account.repeat(held, || {
         let next = catalog.source().migrate(&file, text)?;
-        let compiled = next.check();
+        let compiled = next.check_new();
         Ok((next, compiled))
     });
     let (next, compiled) = match migrated {
@@ -886,6 +906,7 @@ pub(super) fn recheck(
     };
     let compiled = settled(compiled).map_err(Error::rejected)?;
     let mut lacking = Lacking::new(&next.grants, deployed);
+    let before = Rc::new((catalog.compiled().clone(), catalog.source().clone()));
     let mut operator = None;
     let mut blocked: BTreeMap<&str, Vec<(String, String)>> = BTreeMap::new();
     for l in live {
@@ -906,7 +927,12 @@ pub(super) fn recheck(
             ));
             continue;
         }
-        let translated = translations(c, &l.source, &compiled, &next);
+        let before = Rc::clone(&before);
+        let held = move || {
+            let (now, source) = &*before;
+            drop(translations(c, &l.source, now, source));
+        };
+        let translated = account.pay(held, || translations(c, &l.source, &compiled, &next));
         let served = translated.map_err(|e| {
             e.map_or_else(
                 |b| Error::internal(*b),

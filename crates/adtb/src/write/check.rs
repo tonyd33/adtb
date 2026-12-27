@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{Terms, Var};
-use adtb_lang::limit;
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::{Committed, Schema, TypeDefKind};
 use adtb_lang::types::{DenialIdx, RelId, Ty, TypeId};
@@ -40,8 +39,7 @@ impl Denial {
 }
 
 /// Returns the incremental checks of every constraint and check of `schema`, their terms added
-/// to `terms`, a copy of `normal`'s arena. The schema is admitted, so they charge nothing to the
-/// text this thread compiles.
+/// to `terms`, a copy of `normal`'s arena.
 ///
 /// Errors:
 /// - [`Error::Refused`] when a constraint has no index-bounded incremental check.
@@ -52,8 +50,7 @@ pub(super) fn denials(
     catalog: &Catalog,
     terms: &mut Terms,
 ) -> Result<Vec<Denial>, Error> {
-    let compiled = limit::uncharged(|| delta::compile(schema, normal, terms, catalog));
-    let checks = compiled.map_err(|e| match e {
+    let checks = delta::compile(schema, normal, terms, catalog).map_err(|e| match e {
         delta::Unadmitted::Refused(why) => {
             Error::Refused(why.into_iter().map(|r| (r.constraint, r.detail)).collect())
         }

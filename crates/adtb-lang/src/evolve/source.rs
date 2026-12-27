@@ -1,4 +1,5 @@
 use super::*;
+use crate::limit;
 use crate::span::DiagKind;
 
 /// A source migrated, with what the model gave.
@@ -138,8 +139,14 @@ impl Source {
         self.keep_refused();
     }
 
-    /// Build and type check the schema.
+    /// Build and type check a schema a database holds, which charges no text.
     pub fn check(&self) -> Result<Compiled<Schema>, Vec<FileDiag>> {
+        limit::uncharged(|| self.check_new())
+    }
+
+    /// Build and type check the schema new text states or changes, charging the text this thread
+    /// compiles.
+    pub fn check_new(&self) -> Result<Compiled<Schema>, Vec<FileDiag>> {
         check::check_schema(self.schema()?)
     }
 
@@ -209,7 +216,7 @@ impl Source {
         let refusals = got.refusals(m);
         let mut next = got.source();
         next.settled();
-        let checked = next.check();
+        let checked = next.check_new();
         let failing = got.applies().then(|| got.failing_steps(m)).flatten();
         if got.applies()
             && failing.is_none()

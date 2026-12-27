@@ -1,6 +1,5 @@
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{Build, Terms};
-use adtb_lang::limit;
 use adtb_lang::types::{RelId, Ty};
 
 use std::sync::Arc;
@@ -41,7 +40,7 @@ impl Changes {
         });
     }
 
-    /// Apply the rows in `tx`, charging no text for planning them, and the statement to `grant`, or when `None` to one of the
+    /// Apply the rows in `tx`, charging the statement to `grant`, or when `None` to one of the
     /// per-query bound outside the query memory budget. On a worker, fail with `Blocked` at a
     /// wait.
     pub(super) fn apply<R: Runtime>(
@@ -85,8 +84,7 @@ impl Changes {
             waited: e.waited(),
             ..Bounds::here(grant.cloned().unwrap_or_else(|| e.db.engine_grant()))
         };
-        let local = &mut Local::default();
-        limit::uncharged(|| e.db.statements(Leave::system(), tx, text, local, bounds))
+        e.db.statements(Leave::system(), tx, text, &mut Local::default(), bounds)
             .map(|_| ())
             .map_err(|failure| failure.error)
     }

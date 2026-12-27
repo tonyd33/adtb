@@ -88,7 +88,7 @@ pub(super) fn built(files: Vec<SchemaFile>) -> Result<Compiled, String> {
 
 /// Returns why compiled schema `c` does not normalise, if it does not.
 pub(super) fn sound(c: &Compiled) -> Result<(), String> {
-    norm::program(c)
+    norm::new_program(c)
         .map(drop)
         .map_err(|e| format!("the schema does not normalise: {e:?}"))
 }

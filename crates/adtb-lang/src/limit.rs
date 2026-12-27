@@ -1,7 +1,9 @@
 //! Limits of this build, each of which a build with the `testing` feature may change for its
 //! process.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 /// A limit of this build.
 #[derive(Debug)]
@@ -124,13 +126,30 @@ impl Spent {
     }
 }
 
-/// What the text this thread compiles has left to spend, or the pass it spent past its allowance
-/// in, and its whole allowance.
-type Left = Option<(Result<usize, Pass>, usize)>;
+/// What a text has left to spend.
+#[derive(Clone, Copy, Debug)]
+struct Left {
+    /// The units left, or the pass that found too few.
+    units: Result<usize, Pass>,
+    /// The whole allowance.
+    whole: usize,
+    /// Whether a pass ran out, one run [`afresh`] included.
+    ran_out: bool,
+}
+
+impl Left {
+    const fn all(whole: usize) -> Left {
+        Left {
+            units: Ok(whole),
+            whole,
+            ran_out: false,
+        }
+    }
+}
 
 thread_local! {
     /// The spend of the text this thread compiles; none while no spend is installed.
-    static LEFT: std::cell::Cell<Left> = const { std::cell::Cell::new(None) };
+    static LEFT: Cell<Option<Left>> = const { Cell::new(None) };
 }
 
 /// The spend left to the text this thread compiles. While one lives, each [`Pass`] on this thread
@@ -138,7 +157,7 @@ thread_local! {
 #[derive(Debug)]
 #[must_use = "the text is charged only while this lives"]
 pub struct Spend {
-    before: Left,
+    before: Option<Left>,
     thread: std::marker::PhantomData<*const ()>,
 }
 
@@ -146,11 +165,10 @@ impl Spend {
     /// Charge what this thread compiles until the returned spend drops to a text of `tokens`
     /// tokens, allowed [`BASE_SPEND`] and a multiple of them.
     pub fn of_tokens(tokens: usize) -> Spend {
-        let whole = allowance(tokens);
-        Spend::installing(Some((Ok(whole), whole)))
+        Spend::installing(Some(Left::all(allowance(tokens))))
     }
 
-    fn installing(left: Left) -> Spend {
+    fn installing(left: Option<Left>) -> Spend {
         Spend {
             before: LEFT.replace(left),
             thread: std::marker::PhantomData,
@@ -162,7 +180,7 @@ impl Spend {
 impl Spend {
     /// Charge what this thread compiles until the returned spend drops to an allowance of `left`.
     pub(crate) fn of(left: usize) -> Spend {
-        Spend::installing(Some((Ok(left), left)))
+        Spend::installing(Some(Left::all(left)))
     }
 }
 
@@ -172,34 +190,162 @@ impl Drop for Spend {
     }
 }
 
-/// What a text had left to spend when [`rest`] read it, for its later passes to charge on any
-/// thread; by default nothing to charge.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Rest(Left);
+/// The allowance of one new text, which each pass over what the text states pays from through
+/// [`Purse::pay`]. Work outside a `pay` is charged to no text, whatever text sets it off.
+#[derive(Debug)]
+pub struct Purse(Mutex<Option<Left>>);
 
-/// Returns what is left to the text this thread compiles.
-pub fn rest() -> Rest {
-    Rest(LEFT.get())
+impl Purse {
+    /// Returns the allowance of a text of `tokens` tokens.
+    pub fn of_tokens(tokens: usize) -> Purse {
+        Purse(Mutex::new(Some(Left::all(allowance(tokens)))))
+    }
+
+    /// Returns a purse of no text, whose [`Purse::pay`] charges what the thread charges already.
+    pub const fn none() -> Purse {
+        Purse(Mutex::new(None))
+    }
+
+    fn left(&self) -> MutexGuard<'_, Option<Left>> {
+        self.0
+            .lock()
+            .expect("no panic while a purse is read or set")
+    }
+
+    /// Run `f`, charging it to the text.
+    pub fn pay<T>(&self, f: impl FnOnce() -> T) -> T {
+        let left = *self.left();
+        if left.is_none() {
+            return f();
+        }
+        let _outer = Spend::installing(left);
+        let out = f();
+        *self.left() = LEFT.get();
+        out
+    }
+
+    /// Returns a purse holding what this one does, for a run of the text that may run again.
+    ///
+    /// Postcondition: neither purse pays for the other, so passes that share one allowance pay
+    /// from one purse.
+    #[must_use]
+    pub fn for_a_run(&self) -> Purse {
+        Purse(Mutex::new(*self.left()))
+    }
+
+    /// Set what is left to what `other` holds.
+    pub fn refill(&self, other: &Purse) {
+        let left = *other.left();
+        *self.left() = left;
+    }
 }
 
-impl Rest {
-    /// Charge what this thread compiles until the returned spend drops against what was left, or
-    /// nothing when no spend was installed.
-    pub fn resume(self) -> Spend {
-        Spend::installing(self.0)
+/// The passes of one text that go over declarations a database holds beside those the text states:
+/// the text pays for what each costs more than the same pass over what the database held before.
+///
+/// A pass is run against what is left first. Only when it runs out are the passes over what the
+/// database held run, each one the text has paid for so far, to add what they cost to the
+/// allowance, and the pass run again. So one account serves every such pass of a text: another
+/// would know nothing of what the first held.
+#[expect(missing_debug_implementations, reason = "it holds closures")]
+pub struct Account<'a> {
+    /// `None` for stored text, which pays for nothing.
+    purse: Option<Purse>,
+    /// The passes over what the database held whose cost the allowance lacks.
+    held: Vec<Box<dyn FnOnce() + 'a>>,
+}
+
+impl<'a> Account<'a> {
+    /// Returns the account of the new text whose allowance is `purse`.
+    pub fn of_new(purse: Purse) -> Account<'a> {
+        Account {
+            purse: Some(purse),
+            held: Vec::new(),
+        }
+    }
+
+    /// Returns the account of stored text, which pays for nothing.
+    pub fn of_stored() -> Account<'a> {
+        Account {
+            purse: None,
+            held: Vec::new(),
+        }
+    }
+
+    /// Returns whether the text is new.
+    pub fn is_new(&self) -> bool {
+        self.purse.is_some()
+    }
+
+    /// Return what `pass` returns, charged to the text for what it costs more than `held`, the
+    /// same pass over what the database held before the text.
+    ///
+    /// Preconditions: `pass` gives the same each time it runs.
+    pub fn pay<T>(&mut self, held: impl FnOnce() + 'a, pass: impl Fn() -> T) -> T {
+        let Some(purse) = &self.purse else {
+            return pass();
+        };
+        self.held.push(Box::new(held));
+        let before = *purse.left();
+        let out = purse.pay(&pass);
+        let ran_out = |left: Option<Left>| left.is_some_and(|l| l.ran_out);
+        if ran_out(before) || !ran_out(*purse.left()) {
+            return out;
+        }
+        let cost: usize = self.held.drain(..).map(charged_by).sum();
+        *purse.left() = before;
+        purse.pay(|| {
+            credit(cost);
+            pass()
+        })
+    }
+
+    /// Return what `pass` returns, a pass [`Account::pay`] charges elsewhere, run here against the
+    /// whole allowance and what `held` costs, charging the text nothing.
+    ///
+    /// Preconditions: `pass` gives the same each time it runs.
+    pub fn repeat<T>(&self, held: impl FnOnce(), pass: impl Fn() -> T) -> T {
+        let whole = |purse: &Purse| Purse(Mutex::new(purse.left().map(|l| Left::all(l.whole))));
+        let mut again = Account {
+            purse: self.purse.as_ref().map(whole),
+            held: Vec::new(),
+        };
+        again.pay(held, pass)
     }
 }
 
 /// Run `f` against the whole allowance of the text this thread compiles, charging the text
 /// nothing for it. A refusal `f` meets reaches the text only through what `f` returns.
 pub fn afresh<T>(f: impl FnOnce() -> T) -> T {
-    let _outer = Spend::installing(LEFT.get().map(|(_, whole)| (Ok(whole), whole)));
-    f()
+    let outer = Spend::installing(LEFT.get().map(|l| Left::all(l.whole)));
+    let out = f();
+    let ran_out = LEFT.get().is_some_and(|l| l.ran_out);
+    drop(outer);
+    LEFT.set(LEFT.get().map(|l| Left {
+        ran_out: l.ran_out || ran_out,
+        ..l
+    }));
+    out
+}
+
+/// Add `n` units to what is left to the text this thread compiles and to its allowance: what the
+/// passes that follow spend on declarations the text does not state.
+pub(crate) fn credit(n: usize) {
+    LEFT.set(LEFT.get().map(|l| Left {
+        units: l.units.map(|left| left.saturating_add(n)),
+        whole: l.whole.saturating_add(n),
+        ..l
+    }));
+}
+
+/// Returns whether what this thread compiles is charged to a text.
+pub(crate) fn charging() -> bool {
+    LEFT.get().is_some()
 }
 
 /// Run `f` with no spend installed: it charges the text this thread compiles nothing and is held to
 /// no allowance.
-pub fn uncharged<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn uncharged<T>(f: impl FnOnce() -> T) -> T {
     let _outer = Spend::installing(None);
     f()
 }
@@ -208,7 +354,7 @@ pub fn uncharged<T>(f: impl FnOnce() -> T) -> T {
 /// compiles. Otherwise charge the text nothing for it.
 pub(crate) fn charged_if(f: impl FnOnce() -> bool) -> bool {
     let before = LEFT.get();
-    let kept = f() && !matches!(LEFT.get(), Some((Err(_), _)));
+    let kept = f() && LEFT.get().is_none_or(|l| l.units.is_ok());
     if !kept {
         LEFT.set(before);
     }
@@ -218,10 +364,12 @@ pub(crate) fn charged_if(f: impl FnOnce() -> bool) -> bool {
 /// Run `f`, charging the text this thread compiles nothing for it. Returns what `f` charged.
 pub(crate) fn charged_by(f: impl FnOnce()) -> usize {
     let whole = usize::MAX;
-    let _outer = Spend::installing(Some((Ok(whole), whole)));
+    let _outer = Spend::installing(Some(Left::all(whole)));
     f();
     match LEFT.get() {
-        Some((Ok(left), _)) => whole - left,
+        Some(Left {
+            units: Ok(left), ..
+        }) => whole - left,
         _ => whole,
     }
 }
@@ -235,16 +383,18 @@ pub fn tokens(text: &str) -> usize {
 /// Fail when less is left, naming the first pass that found too little; every later charge under
 /// the same spend fails naming that pass, until [`afresh`] returns, which restores what was left before it.
 pub fn charge(pass: Pass, n: usize) -> Result<(), Spent> {
-    match LEFT.get() {
-        Some((Ok(left), whole)) if left >= n => {
-            LEFT.set(Some((Ok(left - n), whole)));
-            Ok(())
-        }
-        Some((Ok(_), whole)) => {
-            LEFT.set(Some((Err(pass), whole)));
-            Err(Spent(pass))
-        }
-        Some((Err(first), _)) => Err(Spent(first)),
-        None => Ok(()),
-    }
+    let Some(left) = LEFT.get() else {
+        return Ok(());
+    };
+    let (units, charged) = match left.units {
+        Ok(units) if units >= n => (Ok(units - n), Ok(())),
+        Ok(_) => (Err(pass), Err(Spent(pass))),
+        Err(first) => (Err(first), Err(Spent(first))),
+    };
+    LEFT.set(Some(Left {
+        units,
+        ran_out: left.ran_out || charged.is_err(),
+        ..left
+    }));
+    charged
 }

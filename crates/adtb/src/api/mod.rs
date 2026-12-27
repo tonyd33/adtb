@@ -1483,7 +1483,7 @@ fn commanded(
     let mut out = given.to_vec();
     for (name, text) in stored.commanded(now, s) {
         if given.iter().all(|r| r.name() != name) {
-            out.push(Registration::bundle(text).map_err(corrupt)?);
+            out.push(Registration::stored(text).map_err(corrupt)?);
         }
     }
     Ok(out)

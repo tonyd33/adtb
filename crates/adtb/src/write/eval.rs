@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use adtb_file::Record;
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{CaseArm, Form, Kind, Terms, Tm, Valid, ValidTerms, Var};
-use adtb_lang::limit;
+use adtb_lang::limit::Purse;
 use adtb_lang::schema::{Committed, Generator, Schema, Stage};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
@@ -124,6 +124,8 @@ pub(super) struct Stmt<'a, R: Runtime> {
     pub undo: RefCell<UndoLog>,
     plans: RefCell<HashMap<PlanKey, Arc<exec::Program>>>,
     planning: Planning<'a>,
+    /// What the plans of its own terms pay from, `None` where no text pays.
+    purse: Option<&'a Purse>,
     /// What each write and block term did over its runs, when the statement is metered.
     meters: Option<exec::Meters<Tm>>,
     /// The rows it writes, kept when it began while a compaction keeps commits' changes.
@@ -241,8 +243,12 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             load: Cell::default(),
             plans: RefCell::default(),
             planning: match text.items.origin() {
-                super::Origin::AdHoc => Planning::Fresh,
+                super::Origin::AdHoc(_) => Planning::Fresh,
                 super::Origin::Registered(runs) => Planning::Held(runs),
+            },
+            purse: match text.items.origin() {
+                super::Origin::AdHoc(purse) => Some(purse),
+                super::Origin::Registered(_) => None,
             },
             meters: None,
         })
@@ -336,6 +342,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             load: Cell::default(),
             plans: RefCell::default(),
             planning: Planning::Fresh,
+            purse: None,
             meters: None,
             changes: RefCell::new(super::compacting::StmtRows::none()),
         }
@@ -536,10 +543,8 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 let x = match a {
                     Arena::Statement => self.statement_program(t)?,
                     Arena::Program(kind) => {
-                        // The schema is admitted: its terms charge nothing to the statement's text.
-                        let x = limit::uncharged(|| {
-                            (self.db).program(self.schema, self.arena(a), t, kind, self.pasts)
-                        })?;
+                        let x =
+                            (self.db).program(self.schema, self.arena(a), t, kind, self.pasts)?;
                         Arc::new(if self.metered() { x.metered() } else { x })
                     }
                 };
@@ -593,6 +598,17 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         self.statement_program(t)
     }
 
+    /// Returns the plan of term `t` of the statement's own arena, its text paying for it. Every other
+    /// plan the statement makes is of terms the schema holds, and no text pays.
+    fn own_plan(&self, t: Tm) -> Result<crate::plan::Plan, Error> {
+        let terms = self.arena(Arena::Statement);
+        let plan = || self.db.plan(self.schema, terms, t, self.kind, self.pasts);
+        match self.purse {
+            Some(purse) => purse.pay(plan),
+            None => plan(),
+        }
+    }
+
     /// Plan term `t` of the statement's own arena into what it holds, or keep the error planning it
     /// fails with, when it holds what it plans and holds nothing for `t` yet.
     pub(super) fn hold_term(&self, t: Tm) {
@@ -602,11 +618,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         if terms.borrow().contains_key(&t) {
             return;
         }
-        let terms_of = self.arena(Arena::Statement);
-        let held = (self
-            .db
-            .plan(self.schema, terms_of, t, self.kind, self.pasts))
-        .and_then(|plan| self.db.held_term(self.schema, plan));
+        let held = (self.own_plan(t)).and_then(|plan| self.db.held_term(self.schema, plan));
         terms.borrow_mut().insert(t, held);
     }
 
@@ -634,10 +646,6 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     /// Fail with `Broken::Unheld` when its call holds no program of `t`, and with the error its
     /// planning failed with when its call has no plan.
     fn statement_program(&self, t: Tm) -> Result<Arc<exec::Program>, Error> {
-        let plan = || {
-            let terms = self.arena(Arena::Statement);
-            self.db.plan(self.schema, terms, t, self.kind, self.pasts)
-        };
         let metered = |x: exec::Program| Arc::new(if self.metered() { x.metered() } else { x });
         match &self.planning {
             Planning::Held(Runs::Held(held)) => {
@@ -656,7 +664,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     .map(|h| h.program().clone())
                     .map_err(Error::clone)
             }
-            Planning::Fresh => Ok(metered(self.db.compiled(self.schema, &plan()?)?)),
+            Planning::Fresh => Ok(metered(self.db.compiled(self.schema, &self.own_plan(t)?)?)),
         }
     }
 

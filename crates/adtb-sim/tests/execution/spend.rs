@@ -31,7 +31,7 @@ fn schema(text: &str) -> (usize, Option<String>) {
     let schema = build(&[(FileId::FIRST, file)]).expect("the witness builds");
     let _spend = Spend::of_tokens(tokens);
     let refused = match check_schema(schema) {
-        Ok(c) => norm::program(&c).err().map(|e| e.to_string()),
+        Ok(c) => norm::new_program(&c).err().map(|e| e.to_string()),
         Err(ds) => Some(ds[0].diag.message.clone()),
     };
     (tokens, refused)
@@ -213,8 +213,7 @@ fn a_bundle_at_its_allowance_registers_alike_in_the_migrating_process_and_after_
         let reopened = at_version("reopened.adt", 2);
         let spent = Err(Error::Rejected {
             reason: RejectReason::Invalid {
-                detail: "query `all`: the text spends past this build's limits normalising it"
-                    .to_owned(),
+                detail: "the text spends past this build's limits planning it".to_owned(),
             },
         });
         for (process, db) in [("migrating", &applied), ("reopened", &reopened)] {

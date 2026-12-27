@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use adtb_lang::ids::engine_rel;
 use adtb_lang::kernel::Tm;
+use adtb_lang::limit::Purse;
 use adtb_lang::schema::Committed;
 use adtb_sys::lock::{Lock, LockGuard};
 
@@ -98,10 +99,11 @@ impl Runs {
 }
 
 /// What a text's statements run.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) enum Origin {
-    /// Ad hoc text, which plans each statement.
-    AdHoc,
+    /// Ad hoc text, which plans each statement, paying from what checking it left, or a
+    /// statement of the engine's own, which pays from the purse of no text.
+    AdHoc(Purse),
     /// A registered call, which runs what its callable holds and plans nothing.
     Registered(Runs),
 }
@@ -111,7 +113,7 @@ impl Origin {
     /// runs none.
     pub(crate) fn plan(&self) -> Option<i64> {
         match self {
-            Origin::AdHoc => None,
+            Origin::AdHoc(_) => None,
             Origin::Registered(runs) => runs.plan(),
         }
     }

@@ -97,8 +97,14 @@ fn at<T>(root: Root, r: Result<T, Cause>) -> Result<T, Error> {
     r.map_err(|cause| Error { root, cause })
 }
 
-/// Normalise every body of a checked schema.
+/// Normalise every body of a checked schema a database holds, which charges no text.
 pub fn program(c: &Compiled<impl AsSchema>) -> Result<NormalProgram, Error> {
+    uncharged(|| new_program(c))
+}
+
+/// Normalise every body of a checked schema new text states or changes, charging the text this
+/// thread compiles.
+pub fn new_program(c: &Compiled<impl AsSchema>) -> Result<NormalProgram, Error> {
     program_ending(c, false)
 }
 
@@ -118,7 +124,7 @@ fn program_ending(c: &Compiled<impl AsSchema>, stepped: bool) -> Result<NormalPr
     Ok(program)
 }
 
-/// Normalise every body of a checked schema as [`program`] does, charging last what `c` lacks: the
+/// Normalise every body of a checked schema as [`new_program`] does, charging last what `c` lacks: the
 /// uniques and indexes of the engine's own relation variables. A refusal may name another body, or
 /// another allowance, than one of a program that holds them.
 ///

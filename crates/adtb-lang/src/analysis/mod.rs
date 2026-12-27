@@ -119,7 +119,7 @@ pub(crate) fn schema_diags(c: &Compiled<impl AsSchema>, engine: EngineIndexes) -
         return refused;
     }
     let normal = match engine {
-        EngineIndexes::Checked => norm::program(c),
+        EngineIndexes::Checked => norm::new_program(c),
         EngineIndexes::Charged => norm::program_charging(c),
     };
     let n = match normal {

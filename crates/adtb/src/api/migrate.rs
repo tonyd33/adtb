@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::check::Compiled;
+use adtb_lang::limit::Account;
 use adtb_lang::norm::{self, NormalProgram};
 use adtb_lang::parse::parse_migration;
 
@@ -38,15 +39,15 @@ pub(super) fn migrate<R: Runtime>(
         let version = catalog.source().version() + 1;
         let refused = move |reason| OpenError::MigrationRefused { version, reason };
         let decls = catalog.source().decls().iter().map(|d| d.text.as_str());
-        let _spend = replay
+        let new = replay
             .is_none()
             .then(|| parse_new(text, decls, parse_migration))
             .transpose()
             .map_err(|why| refused(Error::schema_refused(String::new(), vec![("", why)])))?;
-        registered::recheck(catalog, text, live, &deployed).map_err(refused)?;
-        let applied = if let Some(held) = replay {
-            catalog.replay_holding(pager, txns, text, held).map(drop)
-        } else {
+        let mut account =
+            new.map_or_else(Account::of_stored, |new| Account::of_new(new.into_purse()));
+        registered::recheck(catalog, text, live, &deployed, &mut account).map_err(refused)?;
+        let applied = if account.is_new() {
             let principal = super::server::owner_principal(catalog.schema()).map_err(refused)?;
             let commit = |rewrite: &catalog::Rewritten<'_>, n| {
                 migration_commit_row(rewrite, n, super::OWNER_ROLE, &principal)
@@ -56,7 +57,11 @@ pub(super) fn migrate<R: Runtime>(
                 principal: &principal,
                 commit: &commit,
             };
-            catalog.migrate_by(pager, txns, text, author)
+            catalog.migrate_by(pager, txns, text, &mut account, author)
+        } else {
+            let none = BTreeSet::new();
+            let held = replay.unwrap_or(&none);
+            catalog.replay_holding(pager, txns, text, held).map(drop)
         };
         applied.map_err(|e| match e {
             catalog::Error::Refused(why) => refused(Error::schema_refused(

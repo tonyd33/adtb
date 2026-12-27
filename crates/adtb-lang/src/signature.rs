@@ -5,6 +5,7 @@ use crate::ast::{self, BundleItem, FnDecl, Import, Operator, OperatorKind, QName
 use crate::capability::RootKind;
 use crate::check::{AsSchema, Compiled, Pasts, Query, Txn, check_query_in, check_txn_in};
 use crate::evolve::{Failed, Ids, Source, Uncommitted};
+use crate::limit;
 use crate::parse::{Options, parse_adhoc, parse_bundle, parse_migration};
 use crate::resolve::{Visible, lookup_value};
 use crate::schema::{
@@ -333,6 +334,7 @@ pub fn with_functions(
         ));
     };
     let module = &schema.module(home).name;
+    let held = source;
     let mut source = source.clone();
     for f in fns {
         let failed = |m: String| format!("fn `{}`: {m}", f.name.text);
@@ -355,8 +357,11 @@ pub fn with_functions(
                 f.map_refused(|ds| failed(joined(ds.iter().map(|d| d.message.as_str()))))
             })?;
     }
+    if limit::charging() {
+        limit::credit(limit::charged_by(|| drop(held.check_new())));
+    }
     source
-        .check()
+        .check_new()
         .map(Some)
         .map_err(|ds| Failed::Refused(file_diags(ds)))
 }

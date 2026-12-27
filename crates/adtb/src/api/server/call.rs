@@ -626,7 +626,7 @@ impl<R: Runtime> Call<R> {
             && matches!(p.terms().ty(p.items()[0]), Ty::Set(_) | Ty::NonEmpty(_));
         tx.count_in(p.tally().cloned());
         let produced = if streams {
-            let _spend = p.planning();
+            p.refill();
             e.db.produce(self.admitted.leave(), &tx, e.text(p), &self.bounds(e))
         } else {
             Ok(None)

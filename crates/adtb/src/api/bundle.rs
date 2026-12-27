@@ -349,6 +349,16 @@ impl Stored {
             .collect()
     }
 
+    /// Returns whether the file holds `r`, a bundle of its name registered from its text.
+    pub(super) fn holds(&self, r: &super::Registration) -> bool {
+        let rows = self.bundles.values();
+        r.header().is_some()
+            && rows.filter(|row| row.header.name == r.name()).any(|row| {
+                let held = self.deployed.registered.get(&row.id);
+                held.is_some_and(|m| m.text == r.text())
+            })
+    }
+
     /// Returns the id of the role bundle row `row` runs as.
     pub(super) fn owner_of(&self, row: &Row) -> i64 {
         self.deployed

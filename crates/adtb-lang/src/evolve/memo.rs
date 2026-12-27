@@ -310,7 +310,7 @@ impl RelabelMemo {
             #[cfg(any(test, feature = "testing"))]
             if crate::sampled::RELABELS.due() {
                 assert!(
-                    relabel() == out,
+                    crate::limit::uncharged(relabel) == out,
                     "a held relabel equals the relabel of its build again"
                 );
             }

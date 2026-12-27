@@ -118,7 +118,7 @@ impl Front {
             .unwrap_or_else(|ds| panic!("the fuzz schema does not build: {ds:?}"));
         let compiled = check_schema(schema)
             .unwrap_or_else(|ds| panic!("the fuzz schema does not check: {ds:?}"));
-        let program = norm::program(&compiled)
+        let program = norm::new_program(&compiled)
             .unwrap_or_else(|e| panic!("the fuzz schema does not normalise: {e}"));
         Front {
             compiled,
@@ -279,7 +279,7 @@ fn schema(text: &str) -> Reached {
         Ok(compiled) => compiled,
         Err(ds) => return failed(ds.iter().map(|d| &d.diag)),
     };
-    reached(norm::program(&compiled).map(|_| ()))
+    reached(norm::new_program(&compiled).map(|_| ()))
 }
 
 /// Returns the text of every `adt` block in the markdown files of `dir`, in file name order.
