@@ -1,6 +1,8 @@
 //! The rows of `sys::request_marks`, each a client's marks as `catalog::requests` holds them now.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
 
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f, engine_rel};
 use adtb_lang::schema::ctor;
@@ -8,6 +10,7 @@ use adtb_lang::schema::ctor;
 use crate::catalog::{self, engine_relation};
 use crate::exec::Val;
 use crate::runtime::Runtime;
+use adtb_store::storage::Position;
 
 use super::{Database, EngineRow, Error, Rot};
 
@@ -28,7 +31,44 @@ const MARK: [CatFieldId; 4] = [
     f::REQUEST_MARK_RECORDED,
 ];
 
+/// How long the reply of a request is returned once it committed, in microseconds.
+pub(super) struct Window(AtomicI64);
+
+impl Default for Window {
+    fn default() -> Window {
+        Window(AtomicI64::new(i64::MAX))
+    }
+}
+
 impl<R: Runtime> Database<R> {
+    /// Return the reply of a request for `window` once it committed, from now on.
+    pub(crate) fn keep_requests(&self, window: Duration) {
+        let micros = i64::try_from(window.as_micros()).unwrap_or(i64::MAX);
+        self.requests.0.store(micros, Ordering::Relaxed);
+    }
+
+    /// Returns the instant, in microseconds, of the oldest commit whose reply is returned now.
+    pub(crate) fn requests_since(&self) -> i64 {
+        (self.wall_micros()).saturating_sub(self.requests.0.load(Ordering::Relaxed))
+    }
+
+    /// Returns how often the expired records of requests are purged: a 24th of the window, so that
+    /// a record is read about 24 times before it is, but no less than a second nor more than a day.
+    pub(crate) fn requests_period(&self) -> Duration {
+        let window = self.requests.0.load(Ordering::Relaxed).unsigned_abs();
+        let (least, most) = (Duration::from_secs(1), Duration::from_secs(24 * 3600));
+        (Duration::from_micros(window) / 24).clamp(least, most)
+    }
+
+    /// Wait until the commit at `at`, which a read found, is durable.
+    pub(crate) fn wait_durable(&self, at: Position) {
+        let ours = self.pager.position(at.lsn).epoch == at.epoch;
+        // A restored row holds a position of the log it was dumped from.
+        if ours && self.pager.durable() <= at.lsn && at.lsn < self.pager.appended() {
+            self.pager.wait_durable(at.lsn);
+        }
+    }
+
     /// Returns a row of `sys::request_marks` for each client `catalog::requests` holds a row of,
     /// read now: the client id in lowercase hex, its low-water mark, one above the number of its
     /// row without a reply, else 0, and how many of its rows hold a reply. Keys follow the

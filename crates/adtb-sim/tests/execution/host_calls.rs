@@ -1417,6 +1417,8 @@ struct Pair {
     early: AtomicBool,
     /// Whether one callback began its call while the other's ran.
     overlapped: AtomicBool,
+    /// Whether the close of the first callback came before the second ran.
+    unmet: AtomicBool,
     returned: AtomicUsize,
     made: Mutex<Vec<(&'static str, Ran)>>,
 }
@@ -1474,6 +1476,17 @@ impl Pair {
         let got = paired(db, call, files);
         self.calling.fetch_sub(1, Ordering::SeqCst);
         self.made.lock().unwrap().push((call, got));
+        // A close may stop the callback of the new version before its first run.
+        let unmet = if first && call == "close" {
+            self.handles.lock().unwrap().pop()
+        } else {
+            None
+        };
+        if unmet.is_some() {
+            self.unmet.store(true, Ordering::SeqCst);
+            self.start.set(rt.now()).expect("one callback ran");
+            self.returned.fetch_add(1, Ordering::SeqCst);
+        }
         sleep(rt, Duration::from_millis(20));
         self.returned.fetch_add(1, Ordering::SeqCst);
     }
@@ -1567,5 +1580,6 @@ fn two_callbacks_that_close_migrate_or_compact_at_once_each_end_and_a_close_wait
 fn a_callback_of_the_new_version_beside_one_whose_migration_has_not_returned_ends() {
     let pairs = check_pairs(9, Duration::from_micros(1), false);
     let early = seen(&pairs, |p| &p.early);
+    println!("early {early}, unmet {}", seen(&pairs, |p| &p.unmet));
     assert_reached("a callback beside the migration that opened it", early, 1);
 }

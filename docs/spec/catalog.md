@@ -1010,7 +1010,7 @@ process, and each stays below 2^63, so its `I64` fields hold them
 | `PositionNotOnHistory` | a position names an epoch or log position not on this database's history | [transactions.md](transactions.md#8-commit-positions), [replication.md](replication.md#2-failover) |
 | `WrongVersion` | a time-travel read at a pinned version names a position whose relevant types differ from those at the pinned version | [derived.md](derived.md#6-reading-the-past) |
 | `ReadOnlyReplica` | a write call reached a replica that does not forward writes, or a load into several relations reached an embedded replica; `primary` names the primary | [replication.md](replication.md#13-writes-at-a-replica) |
-| `RequestExpired` | a request id with no record, and not running, is strictly below the client's low-water mark (§6.6); the request is not run | [wire.md](wire.md#65-idempotent-writes) |
+| `RequestExpired` | the record of a request id is past the `RequestWindow` setting, or one with no record, and not running, is strictly below the client's low-water mark (§6.6); the request is not run | [wire.md](wire.md#65-idempotent-writes) |
 | `RequestReused` | a request id already recorded is sent with a different call or arguments | [wire.md](wire.md#65-idempotent-writes) |
 | `RequestCommitted` | a request sent again committed, at `position`, and does not run again, and its reply is not returned, for the reason `unreturned` states: `NotPermitted`, `Retyped`, `ZoneRulesChanged` or `Damaged` | [wire.md](wire.md#65-idempotent-writes) |
 | `AuthFailed` | authentication failed | [wire.md](wire.md#33-authentication) |
@@ -1663,7 +1663,9 @@ relation pending_drops : PendingDrop volatile key (object, blocking)
 The server deduplicates writes by request id per client
 ([wire.md](wire.md#65-idempotent-writes)). For each client it keeps the
 recorded replies of committed requests within the `RequestWindow`
-setting and a low-water mark below which ids are no longer recorded:
+setting and a low-water mark, one above the highest number whose record
+was removed past that setting. An id below the mark is refused unless its
+own record is still within the setting:
 
 ```adt
 type RequestMark = { id: Key request_marks, client: Text, low: I64, recorded: I64 }

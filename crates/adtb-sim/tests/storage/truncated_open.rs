@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use adtb::key::Tid;
 use adtb::runtime::{Clock, Threads};
-use adtb::testing::{Failed, Pid, Plant, Quarantine};
+use adtb::testing::{Failed, Knobs, Pid, Plant, Quarantine};
 use adtb::{CallOptions, CreateOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_simkit::api;
@@ -280,23 +280,22 @@ fn select_answer(db: &Database<SimRuntime>, text: &str) -> Result<Vec<String>, E
         .map(|mut r| api::printed(r.items.remove(0)))
 }
 
-type Round = (Result<Vec<String>, Error>, BTreeSet<Quarantine>, Quarantine);
+type Round = (Result<Vec<String>, Error>, BTreeSet<Quarantine>);
 
-/// Returns, for each of two opens of `files`, how `text` ends, the marks after it, and the mark of
-/// the users heap.
+/// Returns, for each of two opens of `files`, how `text` ends and the marks after it.
 fn selected_twice(files: Files, text: &'static str) -> Vec<Round> {
     let mut sim = Sim::with_files(1, Config::default(), files);
     let mut got = Vec::new();
     for _ in 0..2 {
         finished(&mut sim, |rt| {
-            let db = open::open(&rt, FILE, &Log::new([APP]), &open::options(2)).unwrap();
-            let t = db.testing();
-            let users = t.own_mark(t.heap("app::users", "User").unwrap()).unwrap();
-            got.push((
-                select_answer(&db, text),
-                db.testing().probe().marks(),
-                users,
-            ));
+            // The select is to be the first to read what the cut lost.
+            let options = OpenOptions {
+                testing: Knobs::without_own_work(),
+                ..open::options(2)
+            };
+            let db = open::open(&rt, FILE, &Log::new([APP]), &options).unwrap();
+            let answer = select_answer(&db, text);
+            got.push((answer, db.testing().probe().marks()));
             db.close().unwrap();
         });
     }
@@ -305,7 +304,7 @@ fn selected_twice(files: Files, text: &'static str) -> Vec<Round> {
 
 fn assert_select_refused(files: Files, text: &'static str, what: &'static str) {
     let got = selected_twice(files, text);
-    for (round, (answer, marks, _)) in got.iter().enumerate() {
+    for (round, (answer, marks)) in got.iter().enumerate() {
         let what = format!("{what}, round {round}");
         assert_refused_rows(answer, "app::users.User", &what);
         assert_eq!(1, marks.len(), "{what}: {marks:?}");
@@ -439,14 +438,10 @@ fn a_cut_that_loses_a_later_bitmap_group_refuses_the_select() {
     );
     let files = changed(&sim.files(), |f| DATA.truncate(f, span - 100));
     let got = selected_twice(files, SELECT);
-    for (round, (answer, marks, users)) in got.iter().enumerate() {
+    for (round, (answer, marks)) in got.iter().enumerate() {
         let what = format!("lost group, round {round}");
         assert_refused_rows(answer, "the database", &what);
-        assert_eq!(
-            BTreeSet::from([Quarantine::Database, *users]),
-            *marks,
-            "{what}"
-        );
+        assert_eq!(BTreeSet::from([Quarantine::Database]), *marks, "{what}");
     }
 }
 

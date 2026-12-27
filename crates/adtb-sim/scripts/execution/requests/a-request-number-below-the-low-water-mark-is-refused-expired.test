@@ -1,7 +1,8 @@
 # Once a committed request's reply is past the `RequestWindow`, its number and every lower one
 # without a record are below the client's low-water mark: a resend of them is refused
 # `RequestExpired` and does not run, while a request above the mark runs and its reply is kept.
-# `sys::request_marks` shows the client's mark and the replies kept.
+# `sys::request_marks` shows the client's mark and the replies kept, none once the window has passed
+# for each though the client sends nothing more.
 # That holds though the role has no right to the call or the text no longer checks, while text that
 # only reads ignores its number and a number above the mark is answered by the check.
 seed 3
@@ -66,3 +67,10 @@ query
   count(c for c in clients)
 ----
 3
+
+advance 2h
+
+query
+  from m in sys::request_marks select { low: m.low, recorded: m.recorded }
+----
+{ low: 8, recorded: 0 }

@@ -80,6 +80,7 @@ impl<R: Runtime> Handle<R> {
             engine.background.start(handle.own());
         }
         engine.reaper.start(handle.own());
+        engine.windows.serve(handle.own());
         if let Some(a) = &engine.archiver
             && engine.options.starts(Role::Archive)
         {
@@ -366,7 +367,10 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Returns the engine held open as [`Enters::step`] does.
-    fn stepped(&self, entrance: &mut Entrance<R>) -> Result<Option<Entered<'_, R>>, Error> {
+    pub(super) fn stepped(
+        &self,
+        entrance: &mut Entrance<R>,
+    ) -> Result<Option<Entered<'_, R>>, Error> {
         if !entrance.passes(&self.door) || self.door.holds_steps() {
             return Ok(None);
         }

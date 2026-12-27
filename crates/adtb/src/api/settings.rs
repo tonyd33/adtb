@@ -122,10 +122,11 @@ impl Settings {
     }
 
     /// Keep in `db` at most the rows of `sys::conflicts` and the ad hoc rows of
-    /// `sys::query_stats` these settings state.
+    /// `sys::query_stats`, and the replies of requests for as long, as these settings state.
     pub(super) fn keep_rows<R: Runtime>(&self, db: &write::Database<R>) {
         db.keep_conflicts(self.conflicts);
         db.keep_query_shapes(self.shapes);
+        db.keep_requests(self.requests);
     }
 
     /// Returns how long each statement of a call that states no limit may run.

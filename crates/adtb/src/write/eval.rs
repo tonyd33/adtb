@@ -1027,7 +1027,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 continue;
             }
             let listing = self.store.pages(ctor.heap)?;
-            let morsel = self.db.options.morsel_rows;
+            let morsel = self.options.morsel_rows;
             self.store
                 .scan(ctor.heap, listing, morsel, &self.grant, &self.spill, |b| {
                     for i in 0..b.len() {

@@ -435,9 +435,10 @@ impl State {
 }
 
 /// Returns whether `e` is the refusal of a request sent once the transaction had passed its limit
-/// and before a Rollback sent earlier had ended it.
+/// and before a Rollback sent earlier had ended it, or before the database stopped under one.
 fn refused_before(from: &State, e: &Error) -> bool {
-    from.life == Life::RolledBack && from.limit.is_some() && from.expired() == *e
+    let ended = matches!(from.life, Life::RolledBack | Life::Stopped);
+    ended && from.limit.is_some() && from.expired() == *e
 }
 
 /// Returns whether `e` is a failure `stop` makes of a request, at any point of it.

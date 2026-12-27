@@ -863,22 +863,35 @@ default:
 
 - for each request that committed, its End, its result rows and the
   type each result was sent with;
-- a low-water mark below which it keeps no records.
+- a low-water mark, one above the highest number whose record it has
+  removed.
+
+A record is past the window once its request committed longer ago than
+the setting, by the server's wall clock and the setting as it is now.
+The server removes such records in the background, whether or not the
+client sends again: it begins a pass over all records every 24th part of
+the window, but no more often than once a second and no less often than
+once a day, and one at once as the database opens. Within a pass it
+removes a client's records from the lowest number up, those numbered 2^63
+and above first, leaving one within the window where it is, also below
+the mark.
 
 A request carrying a number is handled in this order:
 
-1. If the number has a record, the request is not executed again: if
-   the record was made for the same call and arguments, the server
-   answers with the recorded rows and End; otherwise with Error
-   `RequestReused`. Each record holds the hash of its request's call
-   and arguments for this check.
+1. If the number has a record within the window, the request is not
+   executed again: if the record was made for the same call and
+   arguments, the server answers with the recorded rows and End;
+   otherwise with Error `RequestReused`. Each record holds the hash of
+   its request's call and arguments for this check.
 2. Otherwise, if a request with the same number is still running, a
    resend for a different call or arguments is answered with Error
    `RequestReused`; a resend for the same call and arguments waits for
    it and returns its outcome: its rows and End if it commits, or its
    error if it fails, without running again.
-3. Otherwise, if the number is strictly below the low-water mark, the
-   request is answered with Error `RequestExpired` and not executed.
+3. Otherwise, if the record of the number is past the window, or the
+   number is strictly below the low-water mark, the request is answered
+   with Error `RequestExpired` and not executed. A record of a higher
+   number past the window but not yet removed does not count.
 4. Otherwise the request runs.
 
 A record matches a call of the same client id, number, role, call and
@@ -1346,7 +1359,7 @@ The reasons this part produces:
 | `Retry` | `ReplayConflict` | A replica read was cancelled after log replay waited `ReplicaVacuumWait` to remove a row version its snapshot sees | Retry, or read on the primary |
 | `Rejected` | `RequestReused` | A request number was reused for a different call or arguments (§6.5) | Fix the client's numbering |
 | `Rejected` | `RequestCommitted` | A request sent again committed and does not run again, and its reply is not returned (§6.5); carries the position of the commit and why | Go on as after a commit; read what the reply would have said |
-| `Rejected` | `RequestExpired` | A request number with no record is strictly below the deduplication low-water mark (§6.5) | Check the outcome by a read |
+| `Rejected` | `RequestExpired` | The record of a request number is past the deduplication window, or a number with no record is strictly below the low-water mark (§6.5) | Check the outcome by a read |
 | `Rejected` | `UnknownDatabase` | Hello names a database the process does not serve | Fix the address |
 | `Rejected` | `AuthFailed` | Authentication failed (§3.3) | None |
 | `Rejected` | `UnsupportedProtocol` | No common protocol version (§13); carries the server's range | Upgrade one side |

@@ -90,7 +90,8 @@ roles! {
     ServedVacuum = "served vacuum", daemon: false, latches: true, changes: true, work: Asked;
     /// The reaper of transactions past their limits.
     Reaper = "transaction reaper", daemon: true, latches: true, changes: true, work: Asked;
-    /// The closer of each window of query statistics, writing it to the file.
+    /// The closer of each window of query statistics, writing it to the file, and the purge of the
+    /// expired records of requests.
     Windows = "query windows", daemon: true, latches: true, changes: true, work: Timed;
     /// The ledger's sealer, sealing each block of descriptors.
     Ledger = "ledger", daemon: true, latches: true, changes: true, work: Timed;
@@ -396,7 +397,7 @@ impl<R: Runtime> Daemon<R> {
     }
 
     /// Returns this daemon started to wait `every()` and then run `step` with the time since it
-    /// last woke or started, until stopped. While `every()` is `None` it runs nothing and asks
+    /// last woke or started, until stopped, the first step at once when `every()` is zero. While `every()` is `None` it runs nothing and asks
     /// again a second later.
     pub fn ticking(
         self: Arc<Self>,
@@ -405,14 +406,18 @@ impl<R: Runtime> Daemon<R> {
     ) -> Arc<Daemon<R>> {
         self.start(move |run| {
             let mut last = run.now();
+            let mut waits = every() != Some(Duration::ZERO);
             loop {
-                run.timer(run.now() + every().unwrap_or(IDLE));
-                while run.done().is_none() {
+                if waits {
+                    run.timer(run.now() + every().unwrap_or(IDLE));
+                }
+                while waits && run.done().is_none() {
                     if run.stopped() {
                         return;
                     }
                     run.park();
                 }
+                waits = true;
                 if run.stopped() {
                     return;
                 }

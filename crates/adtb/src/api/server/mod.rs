@@ -15,12 +15,14 @@ mod grant;
 mod initialize;
 mod manage;
 mod peer;
+mod purge;
 mod register;
 mod requests;
 mod result;
 mod session;
 mod store;
 mod tables;
+pub(super) use purge::{Next, Purge};
 pub(super) use requests::RequestRow;
 #[cfg(test)]
 pub(super) use tables::{CredentialRow, PeerRow};

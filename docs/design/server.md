@@ -332,19 +332,53 @@ states. Postconditions the engine provides to the server:
 - Every attempt the server makes for one call carries the call's
   request id, and only the attempt that commits is recorded.
 - A client's low-water mark is one above the highest number of that
-  client whose record has been purged at the end of the retention
-  window.
+  client whose record the purge has removed, past `RequestWindow`.
 - The recorded ids and low-water marks are rows of `catalog::requests`,
   which no role but the schema owner reads; `sys::request_marks` derives
   each client's marks from them at each read.
 - One gate admits a request id: the server's call submit for a call
   and the commit of an interactive transaction both pass it before
   anything runs. It refuses a request id on a call that cannot carry
-  one, purges the client's records past `RequestWindow`, then answers
-  the order of the specification. A call of a running id it joins
-  holds no transaction and runs nothing; the attempt that commits
-  inserts its record in its own write transaction, the record's
-  position stamped at the commit as the audit `Commit` row's is.
+  one, then answers the order of the specification.
+- The gate reads the client's records by the key `(client, number)`, once
+  for a call: the call's own record, if any, and the first above its
+  number, which is the row without a reply when the number lies below the
+  mark. The answer of a record waits until its commit is durable.
+- Where a record that holds a reply may lie below its client's mark, the
+  engine knows the mark in memory: one entry a client purged in the last
+  period or with such a record, with no cap on their number. It holds none
+  at an open or after a switch, so until the first purge has ended a late
+  number reads each record above its own up to the mark, or to the last
+  where no mark lies above. A range that
+  holds entries of removed records no vacuum could free yet, as a snapshot
+  still sees them, is read with them.
+- No call purges. The thread that closes the windows of query statistics
+  does, which also deletes those past their retention. It begins a pass
+  over all clients as it starts, after an open and after a switch, and then
+  every 24th part of `RequestWindow`, but no more often than a second and
+  no more rarely than a day. So a record is read about 24 times before it
+  goes and stays past its window at most that long and a pass more. A
+  shortened window counts within a minute.
+- A pass reads and removes 64 records a transaction, a client's lowest
+  numbers first but those of 2^63 and above before all, as the key orders
+  them signed, and leaves one row without a reply at the highest number
+  removed. It holds the engine open for one transaction at a time, waits
+  while a switch or an offline rebuild holds back a step of a call, and
+  after 50 ms looks at what else its thread owes. After such a slice that
+  removed nothing it rests until a second after the slice began, so a pass
+  over records that all stay takes a twentieth of a core at most: 100000
+  records take about 20 s of 1000 clients, and two minutes of one each. It
+  writes nothing when nothing has expired.
+- A client whose records fail to be read or removed is left to the next
+  pass, and a row that does not decode, the first of its client, ends the
+  pass there: the clients after it keep their expired records. The first
+  purge since an open has ended only with a pass that read every record,
+  so until then late numbers read on as above. `verify` names a row that
+  does not decode.
+- A call of a running id it joins holds no transaction and runs
+  nothing; the attempt that commits inserts its record in its own write
+  transaction, the record's position stamped at the commit as the audit
+  `Commit` row's is.
 - An in-process caller states a request id through the server's task
   options; `CallOptions` carry none.
 

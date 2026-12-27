@@ -9,6 +9,7 @@ use std::time::Duration;
 use adtb_lang::ids::{engine_ctor, engine_rel, held_id};
 use adtb_lang::schema::Schema;
 use adtb_store::daemon::{Daemon, Role};
+use adtb_sys::gated::GatedWeak;
 use adtb_sys::lock::Lock;
 
 use crate::catalog::{KeptRow, Reading, Rot, engine_relation, saturated};
@@ -18,12 +19,16 @@ use crate::runtime::Runtime;
 use crate::write::{self, WindowLayout, WindowRow, WindowSource};
 
 use super::cause::{Corruption, Failure};
+use super::server::{Next, Purge};
 use super::settings::{Settings, StatsWindows};
 use super::verify::Verifier;
-use super::{Error, OpenError, OpenOptions, corrupt, micros};
+use super::{Engine, Error, OpenError, OpenOptions, corrupt, micros};
 
 /// How long the thread waits before it looks again while no window is open.
 const IDLE: Duration = Duration::from_secs(1);
+
+/// The longest the thread waits before it looks at the settings again.
+const LOOKS: Duration = Duration::from_secs(60);
 
 /// Returns the group of the kept rows of the window from `start`.
 fn group(start: i64) -> String {
@@ -126,6 +131,11 @@ pub(super) struct Windows<R: Runtime> {
     layout: WindowLayout,
     state: Lock<State>,
     ticker: Lock<Option<Arc<Daemon<R>>>>,
+    /// Whether the thread runs.
+    starts: bool,
+    /// The engine whose records of requests the thread purges, and when it does next.
+    engine: Lock<GatedWeak<Engine<R>>>,
+    purges: Lock<Next>,
 }
 
 impl<R: Runtime> std::fmt::Debug for Windows<R> {
@@ -147,8 +157,7 @@ impl<R: Runtime> WindowSource for Source<R> {
 
 impl<R: Runtime> Windows<R> {
     /// Returns the windows of a database that opened holding `held`, under `settings`, the first
-    /// window open from now and starting after every window held, its reads watched and its
-    /// thread started when `options` say so.
+    /// window open from now and starting after every window held, and its reads watched.
     ///
     /// Fail with `Corrupt` when the file's schema does not declare `sys::QueryWindow` as the engine names
     /// it.
@@ -178,15 +187,37 @@ impl<R: Runtime> Windows<R> {
             layout,
             state: Lock::ranked(ranks::WINDOWS, state),
             ticker: Lock::ranked(ranks::SLOT, None),
+            starts: options.starts(Role::Windows),
+            engine: Lock::new(GatedWeak::new()),
+            purges: Lock::new(Next::At(verifier.rt.now())),
         });
         (verifier.db).watch_windows(Arc::new(Source(Arc::downgrade(&windows))));
-        if options.starts(Role::Windows) {
-            windows.start();
-        }
         Ok(windows)
     }
 
-    /// Start the thread that closes each window as it ends, unless it runs.
+    /// Start the thread, when the options of the open say so, purging the records of requests of
+    /// `engine`, the one these windows are of, at once.
+    pub(super) fn serve(self: &Arc<Self>, engine: GatedWeak<Engine<R>>) {
+        *self.engine.lock(&self.verifier.rt) = engine;
+        if self.starts {
+            self.start();
+        }
+    }
+
+    /// Go on with `purge` when it is due.
+    fn purge(&self, purge: &mut Purge<R>) {
+        let rt = &self.verifier.rt;
+        if !self.until_purge().is_zero() {
+            return;
+        }
+        let engine = self.engine.lock(rt).clone();
+        let stopped = || (self.ticker.lock(rt).as_ref()).is_some_and(|t| t.stopped());
+        let next = purge.run(rt, &engine, &stopped);
+        *self.purges.lock(rt) = next;
+    }
+
+    /// Start the thread that closes each window as it ends and purges the records of requests,
+    /// unless it runs.
     fn start(self: &Arc<Self>) {
         let rt = self.verifier.rt.clone();
         let every = self.clone();
@@ -195,7 +226,12 @@ impl<R: Runtime> Windows<R> {
         if ticker.is_none() {
             let standstill = self.verifier.db.txns().standstill();
             let daemon = Daemon::changing(rt.clone(), Role::Windows, standstill);
-            *ticker = Some(daemon.ticking(move || Some(every.until_due()), move |_| step.tick()));
+            let mut purge = Purge::new();
+            let every = move || Some(every.until_due().min(every.until_purge()).min(LOOKS));
+            *ticker = Some(daemon.ticking(every, move |_| {
+                step.tick();
+                step.purge(&mut purge);
+            }));
         }
     }
 
@@ -229,6 +265,17 @@ impl<R: Runtime> Windows<R> {
         st.open = st.opening(now);
         // A failed write stays owed and the next tick writes it.
         drop(self.keep(&mut st, now, false));
+    }
+
+    /// Returns how long until the purge goes on, by the `RequestWindow` setting as it is now.
+    fn until_purge(&self) -> Duration {
+        let Verifier { rt, db, .. } = &*self.verifier;
+        let next = *self.purges.lock(rt);
+        let at = match next {
+            Next::At(at) => at,
+            Next::Period(began) => began + db.requests_period(),
+        };
+        at.saturating_since(rt.now())
     }
 
     /// Returns how long until the open window ends.

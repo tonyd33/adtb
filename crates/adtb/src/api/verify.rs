@@ -1149,25 +1149,25 @@ impl<R: Runtime> Engine<R> {
     /// decode by the types it holds, one for a row that does not decode, and the damage of a page
     /// that stops the read.
     fn damaged_replies(&self, tx: &write::Txn) -> Result<Vec<Found>, write::Error> {
+        const BATCH: usize = 64;
         let schema = self.schema();
         let codec = Codec::<RequestRow>::new(schema);
-        let rows = match self.db.relation_rows(tx, codec.relation(), None) {
-            Ok(rows) => rows,
-            Err(e) => {
-                let Some(write::Met::Page(page)) = e.met() else {
-                    return Err(e);
-                };
-                let found = Found::of_page(page).map_err(write::Error::Unread)?;
-                return Ok(vec![found]);
-            }
-        };
-        let damage = rows
-            .iter()
-            .filter_map(|row| match codec.decode_val(schema, row) {
+        let mut found = Vec::new();
+        let read = (self.db).each_row_of(tx, codec.relation(), BATCH, |row| {
+            let damage = match codec.decode_val(schema, &row) {
                 Ok(row) => row.damage(),
                 Err(rot) => Some(rot.to_string()),
-            });
-        Ok(damage.map(Found::structure).collect())
+            };
+            found.extend(damage.map(Found::structure));
+            Ok::<_, write::Error>(())
+        });
+        if let Err(e) = read {
+            let Some(write::Met::Page(page)) = e.met() else {
+                return Err(e);
+            };
+            found.push(Found::of_page(page).map_err(write::Error::Unread)?);
+        }
+        Ok(found)
     }
 
     /// Returns a finding for each row of a `catalog::` relation the log decides, as `tx` reads

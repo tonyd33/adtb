@@ -18,6 +18,7 @@ mod stated;
 mod taken;
 mod world;
 
+use adtb::testing::Pid;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -787,8 +788,9 @@ impl Window<'_> {
 }
 
 /// Returns, for each holder of the rows `s` has still to ask and has picked fewer than `most`
-/// write-outs for, the first write-out of `plan` a fault of `fault` hits on a page of that
-/// holder, with the holder and the page's kind. A page unreadable once leaves the consumers' open a
+/// write-outs for, a write-out of `plan` a fault of `fault` hits on a page of that holder, with the
+/// holder and the page's kind: the first of the next of its pages at each pick, as only some pages
+/// may ask the row. A page unreadable once leaves the consumers' open a
 /// record only when it is one of `scraps`, so while that row is due a relation's page is one.
 fn steer(fault: Fault, plan: &case::Plan, s: &Searched, most: usize) -> Vec<(Held, Kind, usize)> {
     let rows = rows_due(fault, s);
@@ -799,7 +801,7 @@ fn steer(fault: Fault, plan: &case::Plan, s: &Searched, most: usize) -> Vec<(Hel
         .map(|r| r.1)
         .filter(|h| s.steer_tries.get(h).copied().unwrap_or(0) < most)
         .collect();
-    let mut out: BTreeMap<Held, (Kind, usize)> = BTreeMap::new();
+    let mut out: BTreeMap<Held, Vec<(Pid, Kind, usize)>> = BTreeMap::new();
     for (at, w) in plan.writes.iter().enumerate() {
         let Some(kind) = plan.kind(at).filter(|k| s.kinds.contains(k)) else {
             continue;
@@ -810,10 +812,19 @@ fn steer(fault: Fault, plan: &case::Plan, s: &Searched, most: usize) -> Vec<(Hel
         }
         let injection = fault.injection();
         if due.contains(&held) && plan.fault(at, injection) == fault && plan.takes(at, injection) {
-            out.entry(held).or_insert((kind, at));
+            let pages = out.entry(held).or_default();
+            if pages.iter().all(|(pid, ..)| *pid != w.pid) {
+                pages.push((w.pid, kind, at));
+            }
         }
     }
-    out.into_iter().map(|(h, (k, at))| (h, k, at)).collect()
+    (out.into_iter())
+        .map(|(held, pages)| {
+            let tries = s.steer_tries.get(&held).copied().unwrap_or(0);
+            let (_, kind, at) = pages[tries % pages.len()];
+            (held, kind, at)
+        })
+        .collect()
 }
 
 /// Returns the cases of `fault` the tier asks, with a vacuum beside each write when

@@ -576,6 +576,7 @@ pub(crate) struct Database<R: Runtime> {
     windows: OnceLock<Arc<dyn WindowSource>>,
     findings: OnceLock<Arc<dyn FindingSource>>,
     conflicts: conflicts::Conflicts,
+    requests: request_marks::Window,
     stats: stats::Stats,
     /// What commits changed since a running compaction last took it.
     kept: compacting::Kept,
@@ -713,6 +714,7 @@ impl<R: Runtime> Database<R> {
             windows: OnceLock::new(),
             findings: OnceLock::new(),
             conflicts: conflicts::Conflicts::default(),
+            requests: request_marks::Window::default(),
             stats: stats::Stats::default(),
             rt,
         })

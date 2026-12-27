@@ -548,12 +548,15 @@ fn statistics_give_way_to_a_migration_and_come_under_repeated_ones() {
         let slow = "set setting VacuumBudget = { io: 0.0002, cpu: 1.0 }";
         call(&db, slow).expect("a setting");
         let gathering = || {
-            // A vacuum gathers last, once its scans, indexes and pages are done.
+            // A vacuum gathers last, once the scans, indexes and pages of each constructor are done.
+            let running = "from v in sys::vacuums where v.phase != \"done\" select v.phase";
             let done = "from v in sys::vacuums, r in catalog::relations \
                         where key r == v.relation and v.phase == \"done\" select r.name";
             let by = rt.now() + ms(60_000);
             loop {
-                if let Some(of) = query(&db, done).pop() {
+                if query(&db, running).is_empty()
+                    && let Some(of) = query(&db, done).pop()
+                {
                     return of;
                 }
                 assert!(rt.now() < by, "a vacuum gathers");

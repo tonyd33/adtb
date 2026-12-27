@@ -1,15 +1,16 @@
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 
 use adtb_lang::textual::key_names;
 use adtb_lang::types::RelId;
 
-use crate::exec::{Val, to_key};
+use crate::exec::{self, Val, to_key};
 use crate::heap::Refused;
 use crate::key::Tid;
 use crate::runtime::Runtime;
 
 use super::eval::Stmt;
-use super::{Broken, Error, Rot};
+use super::{Broken, Database, Error, Rot, Txn};
 
 /// A row of a key, with its constructor and the TID of its version.
 #[derive(Clone, Debug)]
@@ -123,5 +124,83 @@ impl<R: Runtime> Stmt<'_, R> {
                 })
                 .collect(),
         ))
+    }
+}
+
+impl<R: Runtime> Database<R> {
+    /// Pass the rows of `rel` that `tx` reads whose key begins with `prefix` and holds next a value
+    /// from `from` to `to`, each with whether it is included, to `each` in the order of the key,
+    /// until it breaks. A row is read only once `each` has gone on past the one before it.
+    ///
+    /// Precondition: the key has a field after `prefix`, whose type is ordered.
+    pub(crate) fn key_range(
+        &self,
+        tx: &Txn,
+        rel: RelId,
+        prefix: &[Val],
+        from: Option<(Val, bool)>,
+        to: Option<(Val, bool)>,
+        each: &mut dyn FnMut(Val) -> Result<ControlFlow<()>, Error>,
+    ) -> Result<(), Error> {
+        let grant = super::grant::unbounded();
+        let s = Stmt::reader(self, tx, grant.clone());
+        let r = s.rel(rel);
+        let types = s.store.key_types(r.key_index)?;
+        let mut first = grant.held::<Vec<crate::key::Value>>();
+        for (t, v) in types.iter().zip(prefix) {
+            first.push(to_key(t, v)?)?;
+        }
+        let end = |end: Option<(Val, bool)>| {
+            let key =
+                |(v, included)| Ok::<_, exec::Error>((to_key(&types[prefix.len()], &v)?, included));
+            end.map(key).transpose()
+        };
+        let (from, to) = (end(from)?, end(to)?);
+        let bounds = exec::ProbeBounds {
+            grant: &grant,
+            check: &|| Ok(()),
+        };
+        let mut ended: Option<Result<(), Error>> = None;
+        let mut read = None;
+        let mut next = |n: exec::Named| -> Result<ControlFlow<()>, Error> {
+            let c = n.ctor;
+            let Some((at, stored)) = s.store.fetch(r.ctors[c as usize].heap, &n)? else {
+                return Ok(ControlFlow::Continue(()));
+            };
+            if read.replace((c, at)) == Some((c, at)) {
+                return Ok(ControlFlow::Continue(()));
+            }
+            each(s.row(rel, c, &stored)?)
+        };
+        let ranged = s.store.range_each(
+            r.key_index,
+            &first,
+            from,
+            to,
+            &r.routes(r.all_ctors()),
+            bounds,
+            &mut |n| {
+                ended = match next(n) {
+                    Ok(ControlFlow::Continue(())) => return Ok(()),
+                    Ok(ControlFlow::Break(())) => Some(Ok(())),
+                    Err(e) => Some(Err(e)),
+                };
+                Err(exec::Error::Cancelled)
+            },
+        );
+        tx.noted(ended.unwrap_or_else(|| ranged.map_err(Error::from)))
+    }
+
+    /// Pass each row of `rel` that `tx` reads to `each`, holding at most `batch` of them at once.
+    pub(crate) fn each_row_of<E: From<exec::Error>>(
+        &self,
+        tx: &Txn,
+        rel: RelId,
+        batch: usize,
+        mut each: impl FnMut(Val) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut s = Stmt::reader(self, tx, super::grant::unbounded());
+        s.options.morsel_rows = batch;
+        tx.noted(s.each_row(rel, None, |_, row| each(row)))
     }
 }

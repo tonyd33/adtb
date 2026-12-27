@@ -472,8 +472,8 @@ reads is ignored. A request id is needed
 only for idempotent retry. It is a client id together with a request
 number; the numbers a client sends with one client id must increase.
 So a request whose number equals a recorded one is a resend and gets
-the recorded reply, and one whose number is below the client's
-low-water mark is refused with `RequestExpired` (§9.2). A request id is carried by the call that commits, never by the begin
+the recorded reply, and one whose record is past the retention window, or
+whose number is below the client's low-water mark, is refused with `RequestExpired` (§9.2). A request id is carried by the call that commits, never by the begin
 or the other calls of an interactive transaction.
 
 ### 9.2 Deduplication
@@ -485,7 +485,8 @@ ended with an error, a constraint violation or a serialization failure
 included, did not commit, and a resend of it runs again. A call with a
 request id is handled in this order:
 
-1. if a call with that request id has committed, the call does not run
+1. if a call with that request id has committed within the retention
+   window, the call does not run
    again: when it is the same call with the same arguments, it returns
    the committed call's reply with its rows, as they were first sent
    whatever migration applied since and whatever became of the text or
@@ -497,10 +498,12 @@ request id is handled in this order:
    refused with `Rejected { reason: RequestReused }` when that call is
    another call or has other arguments, and otherwise it waits for it
    and returns its outcome;
-3. otherwise, if its number is strictly below the client's low-water
-   mark, it does not run and fails with `RequestExpired`; the
-   low-water mark is one above the highest number of that client whose
-   committed reply is no longer returned, past the retention window;
+3. otherwise, if it committed longer ago than the retention window, or
+   its number is strictly below the client's low-water mark, it does not
+   run and fails with `RequestExpired`; the low-water mark is one above
+   the highest number of that client whose record the engine has removed,
+   past the retention window
+   ([wire.md](wire.md#65-idempotent-writes));
 4. otherwise it runs, as a first attempt or as a new attempt after one
    that ended without committing. A resent commit of an interactive
    transaction that never committed and no longer exists fails with

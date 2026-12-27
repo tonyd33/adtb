@@ -2,10 +2,11 @@
 //! the record of each that committed, a row of `catalog::requests` its own transaction inserts.
 
 use std::collections::BTreeMap;
+use std::ops::{ControlFlow, RangeInclusive};
 use std::sync::Arc;
 use std::task::Waker;
 
-use adtb_lang::ids::{engine_ctor as k, engine_rel};
+use adtb_lang::ids::engine_ctor as k;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 use adtb_sys::lock::Lock;
@@ -13,10 +14,7 @@ use adtb_wire::wire::{self, Limits, Reader, ResultType, Value, Writer};
 
 use crate::api::entered::{Enters, Handle};
 use crate::catalog::StoredPosition;
-use crate::catalog::{
-    Codec, Ctor, Decode, Field, Fields, Relation, Rot, ctor_fields, engine_relation, field,
-    relation,
-};
+use crate::catalog::{Codec, Ctor, Decode, Field, Fields, Relation, ctor_fields, field, relation};
 use crate::exec::{Grant, Val};
 use crate::key::hex_digits;
 use crate::runtime::Runtime;
@@ -28,16 +26,17 @@ use super::super::wire::{from_wire, outdated_zone, result_type, structure};
 use super::super::{Entered, Error, Position, RejectReason, TxnId, Unreturned};
 use super::call::Work;
 use super::ending::Reply;
+use super::purge::Marks;
 use super::result::Completion;
 use super::session::RoleSession;
-use super::store::{self, Changes};
+use super::store::Changes;
 use super::tables::{CallOrigin, RoleId};
 
 /// The id a client gives a request it may resend: its client id and the request's number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RequestId {
-    client: [u8; 16],
-    number: u64,
+    pub(super) client: [u8; 16],
+    pub(super) number: u64,
 }
 
 impl RequestId {
@@ -59,17 +58,17 @@ impl RequestId {
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[derive(Clone)]
 pub(crate) struct RequestRow {
-    client: [u8; 16],
-    number: u64,
+    pub(super) client: [u8; 16],
+    pub(super) number: u64,
     /// The hash of the role, the call and its arguments.
-    call: [u8; 32],
-    position: Position,
-    attempts: u32,
+    pub(super) call: [u8; 32],
+    pub(super) position: Position,
+    pub(super) attempts: u32,
     /// The instant of the commit, in microseconds.
-    committed: i64,
+    pub(super) committed: i64,
     /// The type and the rows of each result, as [`reply`] writes them; `None` once the reply is
     /// purged.
-    reply: Option<Vec<u8>>,
+    pub(super) reply: Option<Vec<u8>>,
 }
 
 const REQUEST: Fields = ctor_fields(
@@ -116,7 +115,7 @@ impl Decode for RequestRow {
 }
 
 impl RequestRow {
-    fn value(&self, codec: &Codec<RequestRow>) -> Val {
+    pub(super) fn value(&self, codec: &Codec<RequestRow>) -> Val {
         let bytes = |b: &[u8]| Val::Bytes(Arc::from(b));
         let position = Val::ctor(
             0,
@@ -182,6 +181,12 @@ impl RequestRow {
                 Ok(rows(now.schema, ty, formed).wired(w).delivered(ordered))
             })
             .collect()
+    }
+
+    /// Returns whether the reply of the request is no longer returned, as that of one that committed
+    /// before `since` is not.
+    pub(super) fn expired(&self, since: i64) -> bool {
+        self.reply.is_none() || self.committed < since
     }
 
     /// Returns what of the row a reply that does not decode by the types it holds damages, `None`
@@ -293,28 +298,9 @@ fn call_hash(role: RoleId, origin: &CallOrigin, args: &[u8; 32]) -> [u8; 32] {
     *h.finalize().as_bytes()
 }
 
-/// What `catalog::requests` holds of a client.
-struct Held {
-    /// Its rows with a reply.
-    replied: Vec<RequestRow>,
-    /// Its low-water mark: one above the highest number whose reply is purged.
-    low: u64,
-}
-
-impl Held {
-    fn of(rows: impl IntoIterator<Item = RequestRow>) -> Held {
-        let (replied, marks): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.reply.is_some());
-        let low = marks.iter().map(|r| r.number.saturating_add(1)).max();
-        Held {
-            replied,
-            low: low.unwrap_or(0),
-        }
-    }
-}
-
 /// The request a call is sent under.
 pub(super) struct Sent<R: Runtime> {
-    id: RequestId,
+    came: Came<R>,
     /// The hash of its arguments, or why they are none of the call.
     pub(super) args: Result<[u8; 32], Error>,
     /// The hash its record and its running call hold, once its arguments have one.
@@ -323,6 +309,9 @@ pub(super) struct Sent<R: Runtime> {
     pub(super) expired: bool,
     /// The request of the same number, role, call and arguments that committed or runs.
     pub(super) resent: Option<Resent<R>>,
+    /// Whether a request of the same number committed that is another role's, call's or of other
+    /// arguments.
+    reused: bool,
 }
 
 /// How the call of a request ended.
@@ -350,17 +339,80 @@ impl<R: Runtime> Running<R> {
     }
 }
 
-/// The calls running under a request id, by id.
+/// What is known of a request id outside its record while a call of it runs or passes the gate.
+struct Known<R: Runtime> {
+    running: Option<Arc<Running<R>>>,
+    /// The calls that came to the gate and are not admitted yet.
+    coming: usize,
+    /// The record of the call of the id that committed since the first of them came, which the
+    /// read each made may have missed.
+    committed: Option<Arc<RequestRow>>,
+}
+
+type KnownIds<R> = Arc<Lock<BTreeMap<RequestId, Known<R>>>>;
+
+/// The calls running under a request id, by id, and the marks the purge leaves.
 pub(in crate::api) struct Requests<R: Runtime> {
-    rt: R,
-    running: Arc<Lock<BTreeMap<RequestId, Arc<Running<R>>>>>,
+    pub(super) rt: R,
+    known: KnownIds<R>,
+    pub(super) marks: Lock<Marks>,
 }
 
 impl<R: Runtime> Requests<R> {
     pub(in crate::api) fn new(rt: R) -> Requests<R> {
         Requests {
             rt,
-            running: Arc::new(Lock::new(BTreeMap::new())),
+            known: Arc::new(Lock::new(BTreeMap::new())),
+            marks: Lock::default(),
+        }
+    }
+
+    /// Returns whether a call of `client` numbered below `mark` runs or is between the gate and its
+    /// admission.
+    pub(super) fn under_way(&self, client: [u8; 16], mark: u64) -> bool {
+        let below = |number| RequestId { client, number };
+        let known = self.known.lock(&self.rt);
+        known.range(below(0)..below(mark)).next().is_some()
+    }
+
+    /// Returns the mark of a call of `id` come to the gate, with the call running under `id`.
+    fn come(&self, id: RequestId) -> (Came<R>, Option<Arc<Running<R>>>) {
+        let mut known = self.known.lock(&self.rt);
+        let of = known.entry(id).or_insert(Known {
+            running: None,
+            coming: 0,
+            committed: None,
+        });
+        of.coming += 1;
+        let running = of.running.clone();
+        drop(known);
+        let came = Came {
+            id,
+            rt: self.rt.clone(),
+            known: self.known.clone(),
+        };
+        (came, running)
+    }
+}
+
+/// A call between the gate and its admission: what commits under its id meanwhile stays known.
+struct Came<R: Runtime> {
+    id: RequestId,
+    rt: R,
+    known: KnownIds<R>,
+}
+
+impl<R: Runtime> Drop for Came<R> {
+    fn drop(&mut self) {
+        let mut known = self.known.lock(&self.rt);
+        if let Some(of) = known.get_mut(&self.id) {
+            of.coming -= 1;
+            if of.coming == 0 {
+                of.committed = None;
+                if of.running.is_none() {
+                    known.remove(&self.id);
+                }
+            }
         }
     }
 }
@@ -399,7 +451,7 @@ impl<R: Runtime> Resent<R> {
 pub(super) struct Runs<R: Runtime> {
     id: RequestId,
     running: Arc<Running<R>>,
-    map: Arc<Lock<BTreeMap<RequestId, Arc<Running<R>>>>>,
+    known: KnownIds<R>,
     /// The row the call's transaction inserted, its position stamped as it commits.
     recorded: Option<RequestRow>,
 }
@@ -459,6 +511,10 @@ impl<R: Runtime> Runs<R> {
     }
 
     fn end(&self, outcome: Ended) {
+        let committed = match &outcome {
+            Ended::Committed(row) => Some(row.clone()),
+            Ended::Failed(_) => None,
+        };
         let wakers = {
             let mut ended = self.running.ended.lock(&self.running.rt);
             if ended.0.is_some() {
@@ -467,14 +523,15 @@ impl<R: Runtime> Runs<R> {
             ended.0 = Some(outcome);
             std::mem::take(&mut ended.1)
         };
-        let mut map = self.map.lock(&self.running.rt);
-        if map
-            .get(&self.id)
-            .is_some_and(|r| Arc::ptr_eq(r, &self.running))
-        {
-            map.remove(&self.id);
+        let mut known = self.known.lock(&self.running.rt);
+        if let Some(of) = known.get_mut(&self.id) {
+            of.running = None;
+            of.committed = committed.filter(|_| of.coming > 0);
+            if of.coming == 0 {
+                known.remove(&self.id);
+            }
         }
-        drop(map);
+        drop(known);
         for w in wakers {
             w.wake();
         }
@@ -492,146 +549,135 @@ impl<R: Runtime> Drop for Runs<R> {
     }
 }
 
-impl<R: Runtime> Entered<'_, R> {
-    /// Returns the request `id` that committed or runs when its call hashes to `hash`, and whether
-    /// `id` has expired. Purge first the replies of the client's requests committed longer ago than
-    /// the `RequestWindow` setting, which raises its low-water mark one above the highest purged.
-    fn resent(
-        &self,
-        id: RequestId,
-        hash: Option<[u8; 32]>,
-    ) -> Result<(Option<Resent<R>>, bool), Error> {
-        let requests = &self.activity.requests;
-        if let Some(r) = requests.running.lock(&requests.rt).get(&id) {
-            let same = hash == Some(r.hash);
-            return Ok((same.then(|| Resent::Joins(r.clone())), false));
-        }
-        let Held { replied, low } = self.purge_requests(id.client)?;
-        Ok(match replied.into_iter().find(|r| r.number == id.number) {
-            Some(row) => {
-                let same = hash == Some(row.call);
-                (same.then(|| Resent::Replays(Arc::new(row))), false)
-            }
-            None => (None, id.number < low),
-        })
-    }
+/// What the records of a client say of a number no running call has.
+enum Record {
+    /// The request of the number committed.
+    Of(RequestRow),
+    /// The number's own record is past the window, or it lies below the client's low-water mark.
+    Expired,
+    None,
+}
 
-    /// Admit request `id` of a call whose role, call and arguments hash to `hash`, as the first
-    /// rule that applies says:
+impl<R: Runtime> Entered<'_, R> {
+    /// Admit the request of `sent`, whose role, call and arguments hash to `hash`, which its gate
+    /// found not to be resent, as the first rule that applies says:
     ///
     /// 1. a request that committed is not run again: it replays the recorded reply when `hash`
     ///    is the recorded one, and is refused `RequestReused` otherwise;
     /// 2. a request still running is joined when `hash` is its own, and is refused
     ///    `RequestReused` otherwise;
-    /// 3. a request numbered below the client's low-water mark is refused `RequestExpired`;
+    /// 3. a request whose own record is past the `RequestWindow` setting, or that is numbered below
+    ///    the client's low-water mark, which the purge of such records leaves, is refused
+    ///    `RequestExpired`;
     /// 4. any other request runs.
-    fn admit_request(&self, id: RequestId, hash: [u8; 32]) -> Result<Admission<R>, Error> {
-        let requests = &self.activity.requests;
-        let running = {
-            let mut map = requests.running.lock(&requests.rt);
-            if let Some(r) = map.get(&id) {
-                return match r.hash == hash {
-                    true => Ok(Admission::Resent(Resent::Joins(r.clone()))),
-                    false => Err(Error::rejected(RejectReason::RequestReused)),
-                };
-            }
-            let r = Arc::new(Running {
-                rt: requests.rt.clone(),
-                hash,
-                ended: Lock::new((None, Vec::new())),
-            });
-            map.insert(id, r.clone());
-            r
-        };
-        let runs = Runs {
-            id,
-            running,
-            map: requests.running.clone(),
-            recorded: None,
-        };
-        let held = Held::of(
-            self.requests_of(id.client)
-                .inspect_err(|err| runs.failed(err))?,
-        );
-        let refused = match (held.replied.into_iter()).find(|r| r.number == id.number) {
-            Some(row) if row.call == hash => {
-                let row = Arc::new(row);
-                runs.end(Ended::Committed(row.clone()));
-                return Ok(Admission::Resent(Resent::Replays(row)));
-            }
-            Some(_) => RejectReason::RequestReused,
-            None if id.number < held.low => RejectReason::RequestExpired,
-            None => return Ok(Admission::Runs(runs)),
-        };
-        let refused = Error::rejected(refused);
-        runs.failed(&refused);
-        Err(refused)
-    }
-
-    /// Returns the rows of `catalog::requests` of `client`.
-    fn requests_of(&self, client: [u8; 16]) -> Result<Vec<RequestRow>, Error> {
-        Ok(self
-            .request_rows()?
-            .into_iter()
-            .filter(|(r, _)| r.client == client)
-            .map(|(r, _)| r)
-            .collect())
-    }
-
-    /// Returns each row of `catalog::requests` with its value, read in a transaction of its own.
-    fn request_rows(&self) -> Result<Vec<(RequestRow, Val)>, Error> {
-        let codec = Codec::<RequestRow>::new(self.schema());
-        store::run(self, false, &mut |e, tx, id, _| {
-            let rows = (e.db.relation_rows(tx, codec.relation(), None))
-                .map_err(|error| e.write_error(id, error))?;
-            rows.into_iter()
-                .map(|v| {
-                    let row = codec
-                        .decode_val(e.schema(), &v)
-                        .map_err(|r: Rot| e.write_error(id, write::Rot::Catalog(r).into()))?;
-                    Ok((row, v))
-                })
-                .collect()
-        })
-    }
-
-    /// Purge the replies of `client` committed longer ago than the `RequestWindow` setting,
-    /// leaving one row without a reply at the highest number purged in place of every other
-    /// such row. Returns what is left.
-    fn purge_requests(&self, client: [u8; 16]) -> Result<Held, Error> {
-        let window = self.settings.lock(&self.rt).requests;
-        let window = i64::try_from(window.as_micros()).unwrap_or(i64::MAX);
-        let before = self.clock().saturating_sub(window);
-        let held: Vec<(RequestRow, Val)> = (self.request_rows()?.into_iter())
-            .filter(|(r, _)| r.client == client)
-            .collect();
-        let purged: Vec<&(RequestRow, Val)> = (held.iter())
-            .filter(|(r, _)| r.reply.is_none() || r.committed < before)
-            .collect();
-        let left = Held::of(held.iter().map(|(r, _)| RequestRow {
-            reply: r.reply.clone().filter(|_| r.committed >= before),
-            ..r.clone()
-        }));
-        if purged.iter().all(|(r, _)| r.reply.is_none()) {
-            return Ok(left);
+    fn admit_request(sent: &Sent<R>, hash: [u8; 32]) -> Result<Admission<R>, Error> {
+        let Came { id, rt, known: ids } = &sent.came;
+        let mut known = ids.lock(rt);
+        let of = known
+            .get_mut(id)
+            .expect("an id is known while a call of it is between the gate and its admission");
+        let reused = || Err(Error::rejected(RejectReason::RequestReused));
+        if sent.reused {
+            return reused();
         }
-        let Some((top, _)) = purged.iter().copied().max_by_key(|(r, _)| r.number) else {
-            return Ok(left);
+        if let Some(row) = &of.committed {
+            return match row.call == hash {
+                true => Ok(Admission::Resent(Resent::Replays(row.clone()))),
+                false => reused(),
+            };
+        }
+        if let Some(r) = &of.running {
+            return match r.hash == hash {
+                true => Ok(Admission::Resent(Resent::Joins(r.clone()))),
+                false => reused(),
+            };
+        }
+        if sent.expired {
+            return Err(Error::rejected(RejectReason::RequestExpired));
+        }
+        let running = Arc::new(Running {
+            rt: rt.clone(),
+            hash,
+            ended: Lock::new((None, Vec::new())),
+        });
+        of.running = Some(running.clone());
+        Ok(Admission::Runs(Runs {
+            id: *id,
+            running,
+            known: ids.clone(),
+            recorded: None,
+        }))
+    }
+
+    /// Returns what the records of the client of `id` say of its number, one that committed only
+    /// once its commit is durable.
+    ///
+    /// The first record from that number up is its own, or tells whether it lies below the mark: it
+    /// is the row without a reply, or [`Marks`] knows of one above. Until the first purge since the
+    /// open has ended, read on to that row.
+    fn record_of(&self, id: RequestId) -> Result<Record, Error> {
+        let since = self.db.requests_since();
+        let requests = &self.activity.requests;
+        // Rows removed below the mark stay in the key until a vacuum, so do not read past them.
+        let below = (requests.marks.lock(&requests.rt)).tells(id);
+        let mut found = None;
+        // The key orders numbers past `i64::MAX` first, as negative ones.
+        let above = id.number.cast_signed();
+        let ranges = if below {
+            [Some(above..=above), None]
+        } else if above < 0 {
+            [Some(above..=-1), None]
+        } else {
+            [Some(above..=i64::MAX), Some(i64::MIN..=-1)]
         };
-        let mark = RequestRow {
-            reply: None,
-            ..top.clone()
-        };
-        let codec = Codec::<RequestRow>::new(self.schema());
-        let rel = engine_relation(self.schema(), engine_rel::REQUESTS);
-        store::run(self, true, &mut |_, _, _, changes| {
-            for (_, v) in &purged {
-                changes.delete(rel, v.clone());
+        for range in ranges.into_iter().flatten() {
+            if found.is_none() {
+                self.each_request(id.client, range, &mut |row, _| {
+                    found = if row.number == id.number {
+                        Some(match row.expired(since) {
+                            true => Record::Expired,
+                            false => Record::Of(row),
+                        })
+                    } else if row.reply.is_none() {
+                        Some(Record::Expired)
+                    } else {
+                        let below = requests.marks.lock(&requests.rt).above(id);
+                        below.map(|below| match below {
+                            true => Record::Expired,
+                            false => Record::None,
+                        })
+                    };
+                    match found {
+                        Some(_) => ControlFlow::Break(()),
+                        None => ControlFlow::Continue(()),
+                    }
+                })?;
             }
-            changes.insert(rel, mark.value(&codec));
-            Ok(())
-        })?;
-        Ok(left)
+        }
+        if let Some(Record::Of(row)) = &found {
+            self.db.wait_durable(row.position.stored());
+        }
+        Ok(found.unwrap_or(if below { Record::Expired } else { Record::None }))
+    }
+
+    /// Pass each row of `catalog::requests` of `client` whose number the key holds in `numbers`,
+    /// with its value, to `each` in the order of the key until it breaks, as they are now.
+    pub(super) fn each_request(
+        &self,
+        client: [u8; 16],
+        numbers: RangeInclusive<i64>,
+        each: &mut dyn FnMut(RequestRow, Val) -> ControlFlow<()>,
+    ) -> Result<(), Error> {
+        let codec = Codec::<RequestRow>::new(self.schema());
+        let client = [Val::Bytes(Arc::from(&client[..]))];
+        let end = |n: &i64| Some((Val::Int(*n), true));
+        let (from, to) = (end(numbers.start()), end(numbers.end()));
+        self.untracked(|tx| {
+            (self.db).key_range(tx, codec.relation(), &client, from, to, &mut |v| {
+                let row = (codec.decode_val(self.schema(), &v)).map_err(write::Rot::Catalog)?;
+                Ok(each(row, v))
+            })
+        })
     }
 }
 
@@ -652,14 +698,28 @@ impl<R: Runtime> RoleSession<R> {
         let e = e.call()?;
         let args = args(e.schema());
         let hash = (args.as_ref().ok()).map(|args| call_hash(self.id, origin, args));
-        let (resent, expired) = e.resent(id, hash)?;
-        Ok(Some(Sent {
-            id,
+        let (came, running) = e.activity.requests.come(id);
+        let mut sent = Sent {
+            came,
             args,
             hash,
-            expired,
-            resent,
-        }))
+            expired: false,
+            resent: None,
+            reused: false,
+        };
+        if let Some(r) = running {
+            sent.resent = (hash == Some(r.hash)).then(|| Resent::Joins(r));
+            return Ok(Some(sent));
+        }
+        match e.record_of(id)? {
+            Record::Of(row) if hash == Some(row.call) => {
+                sent.resent = Some(Resent::Replays(Arc::new(row)));
+            }
+            Record::Of(_) => sent.reused = true,
+            Record::Expired => sent.expired = true,
+            Record::None => {}
+        }
+        Ok(Some(sent))
     }
 }
 
@@ -702,11 +762,13 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     fn admit_new(&self, sent: Sent<R>) -> Result<Admission<R>, Error> {
-        sent.args?;
+        if let Err(refused) = &sent.args {
+            return Err(refused.clone());
+        }
         let hash = sent
             .hash
             .expect("arguments that have a hash give the request one");
-        self.admit_request(sent.id, hash)
+        Self::admit_request(&sent, hash)
     }
 
     /// Admit the Commit of an interactive transaction `sent` under a request number.
