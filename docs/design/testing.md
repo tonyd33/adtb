@@ -15,7 +15,10 @@ A test outside `adtb` names of `adtb` its public API, `adtb::testing` and
 `adtb` is private; `batch` and `key` are public as the row values the
 load and call surfaces take. The compiler refuses a path into a layer
 from another crate. A test of the pager or of a structure reaches it
-through the crate that owns it, `adtb-store` or `adtb-heap`. A test that
+through the crate that owns it, `adtb-store` or `adtb-heap`: those of
+trees, heaps, vacuum, structural verification and log recycling that call
+only what those crates show sit in the `storage` binary of `adtb-sim`,
+and one that needs a private item is a unit test of its crate. A test that
 needs the catalog, the write path or another private item of `adtb` is a
 unit test of `adtb`, beside the layer it tests; every other test of a
 whole database is outside `adtb`, most of them in a test binary of
@@ -44,7 +47,9 @@ A test that holds a pager or a set of transactions asks them by their public ite
 `Transactions::{next, running, commit_log}` and `CommitLog::{status, root, directory_pages,
 status_pages, bound, reserves}`. It asks `Probe` only what those do not answer. An open database
 gives no pager, so `Testing::probe` also answers which objects are marked, which pages are
-refused and how far the log reaches. `Transactions::commit_log` holds the commit log shared until
+refused and how far the log reaches. A test that no other thread marks beside asks which objects
+are marked by `adtb_simkit::verify::marked_names`, which reads `sys::verify_findings` as a user does.
+`Transactions::commit_log` holds the commit log shared until
 its guard drops, and the lock order refuses most other observations meanwhile: copy what is asked
 and drop it first.
 

@@ -28,7 +28,8 @@ tests of `damage_log.rs` read both tables from it.
   private item of `adtb` in
   `crates/adtb/src/tests/storage/`, `crates/adtb/src/api/tests/`,
   `crates/adtb/src/api/compact/tests/` and `crates/adtb/src/write/tests/`; those of a pager alone
-  in `crates/adtb-store/src/storage/tests/`.
+  in `crates/adtb-store/src/storage/tests/`, but those of log recycling that verify what a file holds,
+  in `crates/adtb-sim/tests/storage/log_recycling.rs`.
 
 Tests: `cargo nextest run -p adtb-store -E 'test(/^storage::/)'`;
 `cargo nextest run -p adtb-sim --test storage --test maintenance --test export`;
