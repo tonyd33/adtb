@@ -1,5 +1,6 @@
 use super::*;
 use crate::ast::{BinOp, Clause, Comprehension, Expr, ExprKind, Pattern, PatternKind, Payload};
+use crate::limit::{self, Pass};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowOrigin {
@@ -76,6 +77,8 @@ impl Checker<'_> {
     ) -> R<Vec<RowOrigin>> {
         let mut origins = vec![RowOrigin::Empty; binds.len()];
         loop {
+            limit::charge(Pass::Check, outer.len() + binds.len())
+                .map_err(|s| s.at(binds.first().map_or(Span::default(), |(n, _)| n.span)))?;
             let mut env = outer.clone();
             for ((name, _), origin) in binds.iter().zip(&origins) {
                 env.insert(name.text.clone(), *origin);
@@ -93,6 +96,7 @@ impl Checker<'_> {
     }
 
     fn result_origin(&mut self, e: &Expr, env: &BTreeMap<String, RowOrigin>) -> R<RowOrigin> {
+        limit::charge(Pass::Check, 1 + env.len()).map_err(|s| s.at(e.span))?;
         match &e.kind {
             ExprKind::Name(q) => {
                 if q.module.is_none()

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Bodies, CaseArm, dead, declared, parameters};
 use crate::kernel::{Agg, Kind, Terms, Tm, Transition, Var};
+use crate::limit::{self, Pass};
 use crate::schema::{Schema, has_param};
 use crate::types::{FnId, RelId, Ty, TypeId};
 
@@ -178,8 +179,35 @@ pub(super) struct Flows<'t> {
     at: bool,
     binders: BTreeMap<Var, Binder>,
     under_at: BTreeSet<Tm>,
-    memo: BTreeMap<Tm, Flow>,
+    /// The flow of each term, with the open fixpoints it was found by.
+    memo: BTreeMap<Tm, (Flow, Open)>,
     fix: BTreeMap<Var, Flow>,
+    /// The variables of each fixpoint whose flows are being found, outermost first.
+    open: Vec<Vec<Var>>,
+    /// The open fixpoints read since the flow being found began.
+    read: Open,
+}
+
+/// A set of open fixpoints, a bit for each by its depth, the last for every deeper one too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Open(u128);
+
+impl Open {
+    fn at(depth: usize) -> Open {
+        Open(1 << depth.min(127))
+    }
+
+    fn holds(self, other: Open) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    fn with(self, other: Open) -> Open {
+        Open(self.0 | other.0)
+    }
+
+    fn without(self, other: Open) -> Open {
+        Open(self.0 & !other.0)
+    }
 }
 
 impl<'t> Flows<'t> {
@@ -206,6 +234,8 @@ impl<'t> Flows<'t> {
             under_at: BTreeSet::new(),
             memo: BTreeMap::new(),
             fix: BTreeMap::new(),
+            open: Vec::new(),
+            read: Open::default(),
         };
         flows.bind(roots);
         flows
@@ -330,18 +360,21 @@ impl<'t> Flows<'t> {
             chain.push(end);
             end = *e;
         }
-        let mut out = match self.memo.get(&end) {
-            Some(f) => f.clone(),
+        let (mut out, by) = match self.memo.get(&end) {
+            Some(found) => found.clone(),
             None => {
+                let outer = std::mem::take(&mut self.read);
                 let raw = self.raw(bodies, end);
                 let f = typed(bodies.schema, self.terms.ty(end), raw);
-                self.memo.insert(end, f.clone());
-                f
+                let by = std::mem::replace(&mut self.read, outer);
+                self.memo.insert(end, (f.clone(), by));
+                (f, by)
             }
         };
+        self.read = self.read.with(by);
         for &x in chain.iter().rev() {
             out = typed(bodies.schema, self.terms.ty(x), out);
-            self.memo.insert(x, out.clone());
+            self.memo.insert(x, (out.clone(), by));
         }
         out
     }
@@ -360,6 +393,9 @@ impl<'t> Flows<'t> {
 
     fn var(&mut self, bodies: &mut Bodies, v: Var) -> Flow {
         if let Some(f) = self.params.get(&v).or_else(|| self.fix.get(&v)) {
+            if let Some(depth) = self.open.iter().rposition(|vars| vars.contains(&v)) {
+                self.read = self.read.with(Open::at(depth));
+            }
             return f.clone();
         }
         match self.binders.get(&v).cloned() {
@@ -387,8 +423,12 @@ impl<'t> Flows<'t> {
         }
     }
 
-    /// Returns what the value of `t` holds, before its type limits it.
+    /// Returns what the value of `t` holds, before its type limits it: rows of any relation where
+    /// the spend of the text runs out, which the read set meets at its next charge.
     fn raw(&mut self, bodies: &mut Bodies, t: Tm) -> Flow {
+        if limit::charge(Pass::Reads, self.terms.ty(t).nodes()).is_err() {
+            return Flow::unknown();
+        }
         let terms = self.terms;
         let schema = bodies.schema;
         match terms.kind(t) {
@@ -492,19 +532,37 @@ impl<'t> Flows<'t> {
                 for &(v, _) in binds {
                     self.fix.insert(v, Flow::default());
                 }
+                let here = Open::at(self.open.len());
+                self.open.push(binds.iter().map(|&(v, _)| v).collect());
                 loop {
+                    if limit::charge(Pass::Reads, binds.len() + self.memo.len()).is_err() {
+                        self.open.pop();
+                        return Flow::unknown();
+                    }
+                    // A flow only grows, over the finitely many origins of the schema.
                     let next: Vec<(Var, Flow)> = binds
                         .iter()
-                        .map(|&(v, e)| (v, self.flow(bodies, e)))
+                        .map(|&(v, e)| {
+                            let mut grown = self.fix[&v].clone();
+                            grown.join(self.flow(bodies, e));
+                            (v, grown)
+                        })
                         .collect();
                     let changed = next.iter().any(|(v, f)| self.fix.get(v) != Some(f));
                     self.fix.extend(next);
                     if !changed {
                         break;
                     }
-                    self.memo.clear();
+                    self.memo.retain(|_, (_, by)| !by.holds(here));
                 }
-                self.flow(bodies, *body)
+                let out = self.flow(bodies, *body);
+                self.open.pop();
+                // What was found by this fixpoint now rests on what the fixpoint itself read.
+                self.read = self.read.without(here);
+                for (_, by) in self.memo.values_mut().filter(|(_, by)| by.holds(here)) {
+                    *by = by.without(here).with(self.read);
+                }
+                out
             }
             Kind::Call { func, args, .. } => {
                 let args = args.iter().map(|&a| self.flow(bodies, a)).collect();
