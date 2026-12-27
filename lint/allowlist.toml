@@ -344,10 +344,9 @@
 "crates/adtb-lang/src/schema/mod.rs" = 2
 "crates/adtb-shell/src/main.rs" = 1
 "crates/adtb-shell/src/serve.rs" = 4
-"crates/adtb-store/src/btree/index.rs" = 1
 "crates/adtb-store/src/btree/mod.rs" = 1
-"crates/adtb-store/src/btree/tree.rs" = 4
-"crates/adtb-store/src/btree/verify.rs" = 5
+"crates/adtb-store/src/btree/tree.rs" = 2
+"crates/adtb-store/src/btree/verify.rs" = 4
 "crates/adtb-store/src/faults/armed.rs" = 10
 "crates/adtb-store/src/faults/mod.rs" = 5
 "crates/adtb-store/src/lib.rs" = 2
@@ -356,7 +355,7 @@
 "crates/adtb-store/src/mvcc/ssi.rs" = 4
 "crates/adtb-store/src/mvcc/txn.rs" = 2
 "crates/adtb-store/src/mvcc/vacuuming.rs" = 1
-"crates/adtb-store/src/mvcc/wait.rs" = 8
+"crates/adtb-store/src/mvcc/wait.rs" = 6
 "crates/adtb-store/src/ranks.rs" = 2
 "crates/adtb-store/src/steps.rs" = 8
 "crates/adtb-store/src/storage/alloc.rs" = 1

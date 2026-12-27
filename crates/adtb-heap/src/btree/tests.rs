@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
-use crate::key::{CtorId, Entry, Tid, Value};
+use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::runtime::{Entropy, OpKind, Runtime, Threads};
 use crate::verify::Inventory;
 use adtb_sim::{Config, Match, Recording, Sim, SimRuntime};
@@ -116,6 +116,18 @@ fn scan(
     .expect("scan")
 }
 
+/// Returns whether `tree` holds `entry`.
+fn holds(pager: &Pager<SimRuntime>, tree: &BTree, entry: &[u8]) -> bool {
+    let (lo, hi) = (Bound::Included(entry), Bound::Included(entry));
+    !tree.range(lo, hi).collect(pager).expect("scan").is_empty()
+}
+
+/// Finish every split of `tree` whose page lacks its downlink, holding nothing. Returns how many.
+fn repair(pager: &Pager<SimRuntime>, tree: &BTree) -> Result<usize, Error> {
+    let finished = tree.repair_with(pager, || (), || true)?;
+    Ok(finished.expect("nothing stops the pass"))
+}
+
 /// Delete the entries of `doomed` from `tree`, in one pass. Returns each entry the pass met and
 /// deleted, in the order it met them, and how many leaves it visited.
 fn remove(
@@ -185,7 +197,7 @@ fn model_run(seed: u64, ops: usize, expected_height: u16) {
                         assert_eq!(met, present, "op {op}");
                         for e in std::mem::take(&mut doomed) {
                             model.remove(&e);
-                            assert_eq!(tree.contains(pager, &e), Ok(false), "{e:x?}");
+                            assert!(!holds(pager, &tree, &e), "{e:x?}");
                         }
                         visited += leaves;
                     }
@@ -218,7 +230,7 @@ fn model_run(seed: u64, ops: usize, expected_height: u16) {
                 }
                 _ => {
                     let e = gen_stemmed(rt, max);
-                    assert_eq!(tree.contains(pager, &e), Ok(model.contains(&e)));
+                    assert_eq!(holds(pager, &tree, &e), model.contains(&e));
                 }
             }
             window_reads += reads.get() - before;
@@ -336,10 +348,9 @@ fn entries_order_by_key_then_constructor_then_tid() {
                     .filter(|e| e.0 == key && e.1 == ctor)
                     .map(to_entry)
                     .collect();
-                assert_eq!(
-                    index.probe_ctor(pager, &[Value::I64(key)], ctor),
-                    Ok(of_ctor)
-                );
+                let mut held = index.probe(pager, &[Value::I64(key)]).unwrap();
+                held.retain(|e| e.ctor == ctor);
+                assert_eq!(held, of_ctor);
             }
         }
         let between: Vec<Entry> = model
@@ -476,7 +487,7 @@ fn incomplete_at(recording: &Recording, at: usize, root: Pid, seed: u64) -> usiz
     let mut n = 0;
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &crash_options()).expect("reopen");
-        n = BTree::open(root, OWNER).repair(&pager).expect("repair");
+        n = repair(&pager, &BTree::open(root, OWNER)).expect("repair");
     });
     n
 }
@@ -537,9 +548,9 @@ fn restarted(rt: SimRuntime, world: &Mutex<World>, reached: &mut Reached) -> Reo
         }
     };
     let mut problems = Vec::new();
-    reached.repaired += tree.repair(&pager).expect("repair");
+    reached.repaired += repair(&pager, &tree).expect("repair");
     reached.height = reached.height.max(tree.height(&pager).expect("height"));
-    let again = tree.repair(&pager);
+    let again = repair(&pager, &tree);
     if again != Ok(0) {
         problems.push(format!("a second repair answers {again:?}"));
     }
@@ -676,7 +687,7 @@ fn recover_and(
             "flush boundary {at}"
         );
         found = body(&tree, &pager);
-        assert_eq!(tree.repair(&pager), Ok(0), "flush boundary {at}");
+        assert_eq!(repair(&pager, &tree), Ok(0), "flush boundary {at}");
         assert_eq!(
             tree.verify(&pager).as_ref(),
             Ok(&all),
@@ -699,7 +710,7 @@ fn insert_all(tree: &BTree, pager: &Pager<SimRuntime>) {
 }
 
 fn repair_and_insert(tree: &BTree, pager: &Pager<SimRuntime>) -> usize {
-    let n = tree.repair(pager).expect("repair");
+    let n = repair(pager, tree).expect("repair");
     insert_all(tree, pager);
     n
 }
@@ -940,21 +951,38 @@ fn a_fill_of_a_tree_holding_an_entry_or_a_link_is_refused_and_writes_nothing() {
     });
 }
 
-/// Returns key `k` padded to 150 bytes, so that a few hundred fill several leaves.
-fn padded(k: &str) -> Vec<u8> {
-    let mut e = k.as_bytes().to_vec();
-    e.resize(150, b'.');
-    e
+/// The constructor the index of [`index_holding`] holds entries of, and one it does not.
+const HELD: CtorId = CtorId::from_raw(1);
+const STRAY: CtorId = CtorId::from_raw(2);
+
+/// Returns the entry of constructor `ctor` of key `k`, padded to 150 bytes so that a few hundred
+/// fill several leaves.
+fn padded(k: &str, ctor: CtorId) -> Entry {
+    Entry {
+        key: vec![Value::Text(format!("{k:.<150}"))],
+        ctor,
+        tid: tid(1, 1),
+    }
 }
 
-/// Returns a tree of several leaves holding `stray`.
-fn tree_holding(pager: &Pager<SimRuntime>, stray: &[u8]) -> BTree {
-    let tree = BTree::create(pager, OWNER).unwrap();
+/// Returns an index of several leaves whose tree also holds `stray`.
+fn index_holding(pager: &Pager<SimRuntime>, stray: &Entry) -> Index {
+    let schema = KeySchema::new(vec![(KeyType::Scalar(Scalar::Text), Dir::Asc)]);
+    let index = Index::create(pager, OWNER, schema, BTreeSet::from([HELD])).unwrap();
     for i in 0..300 {
-        assert!(tree.insert(pager, &padded(&format!("k{i:04}"))).unwrap());
+        let entry = padded(&format!("k{i:04}"), HELD);
+        assert!(index.insert(pager, &entry).unwrap());
     }
-    assert!(tree.insert(pager, stray).unwrap());
-    tree
+    let stray = index.schema().encode_entry(stray).unwrap();
+    assert!(index.tree().insert(pager, &stray).unwrap());
+    index
+}
+
+/// Returns the leaf of `index` holding `entry`.
+fn leaf_of(pager: &Pager<SimRuntime>, index: &Index, entry: &Entry) -> Pid {
+    let entry = index.schema().encode_entry(entry).unwrap();
+    let leaf = index.tree().leaf_holding(pager, &entry).unwrap();
+    leaf.expect("a leaf holds it")
 }
 
 #[test]
@@ -962,16 +990,17 @@ fn a_stray_refusal_follows_a_split_that_moves_its_entry_right() {
     let mut sim = Sim::new(141, Config::default());
     finished(&mut sim, |rt| {
         let pager = Arc::new(Pager::create(rt, &options(FRAMES)).unwrap());
-        let stray = padded("k0150x");
-        let tree = tree_holding(&pager, &stray);
-        let first = tree.descend_tested(&pager, tree.root(), &stray, 0).unwrap();
+        let stray = padded("k0150x", STRAY);
+        let index = Arc::new(index_holding(&pager, &stray));
+        let first = leaf_of(&pager, &index, &stray);
         let moved = Arc::new(Mutex::new(None));
-        let (by, at, to) = (pager.clone(), stray.clone(), moved.clone());
+        let (by, of, at, to) = (pager.clone(), index.clone(), stray.clone(), moved.clone());
         let at_leaf = |s| s == Step::Judging(Judging::Leaf);
         pager.steps().set_once(at_leaf, move |_| {
             for j in 0..200 {
-                tree.insert(&by, &padded(&format!("k0150a{j:04}"))).unwrap();
-                let now = tree.descend_tested(&by, tree.root(), &at, 0).unwrap();
+                let below = padded(&format!("k0150a{j:04}"), HELD);
+                of.insert(&by, &below).unwrap();
+                let now = leaf_of(&by, &of, &at);
                 if now != first {
                     *to.lock().unwrap() = Some(now);
                     return;
@@ -979,7 +1008,7 @@ fn a_stray_refusal_follows_a_split_that_moves_its_entry_right() {
             }
             panic!("200 inserts below the stray split no leaf past it");
         });
-        let got = tree.refuse_holding_tested(&pager, &stray);
+        let got = index.refuse_stray(&pager, &stray);
         let now = moved.lock().unwrap().expect("the hook split the leaf");
         let damage = crate::storage::Damage::Shape(crate::storage::Shape::Stray);
         assert_eq!(
@@ -993,12 +1022,13 @@ fn a_stray_refusal_follows_a_split_that_moves_its_entry_right() {
 #[test]
 fn a_stray_refusal_of_an_entry_its_leaf_lacks_is_malformed_and_refuses_nothing() {
     with_pager(142, |_, pager| {
-        let tree = tree_holding(pager, &padded("k0150x"));
-        let absent = padded("k0150y");
-        let leaf = tree.descend_tested(pager, tree.root(), &absent, 0).unwrap();
+        let held = padded("k0150x", STRAY);
+        let index = index_holding(pager, &held);
+        let leaf = leaf_of(pager, &index, &held);
+        let absent = padded("k0150y", STRAY);
         assert_eq!(
             Error::Rot(Rot::Malformed(leaf)),
-            tree.refuse_holding_tested(pager, &absent)
+            index.refuse_stray(pager, &absent)
         );
         assert_eq!(BTreeMap::new(), pager.damaged());
     });

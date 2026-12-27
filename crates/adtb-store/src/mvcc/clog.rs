@@ -824,12 +824,6 @@ impl CommitLog {
         pager.abort(x.get(), &[pid], |p| set_status(p[0], i, Status::Aborted))
     }
 
-    /// Abort `x` as [`CommitLog::abort`] does, in a commit log no transactions hold.
-    #[cfg(test)]
-    pub fn abort_tested<R: Runtime>(&mut self, pager: &Pager<R>, x: Xid) -> Result<Lsn, PageError> {
-        self.abort(pager, x)
-    }
-
     /// Returns the status page holding `x` and its index there. Refuses the page, from then on,
     /// when it is not that status page or does not read `x` in progress.
     ///
@@ -846,17 +840,6 @@ impl CommitLog {
             Status::Committed | Status::Aborted => Err(Shape::Frame),
         })?;
         Ok((self.page(n), i))
-    }
-
-    /// Truncate below `bound` as [`CommitLog::truncate`] does, in a commit log no transactions
-    /// hold.
-    #[cfg(test)]
-    pub fn truncate_tested<R: Runtime>(
-        &mut self,
-        pager: &Pager<R>,
-        bound: Xid,
-    ) -> Result<(), PageError> {
-        self.truncate(pager, bound)
     }
 
     /// Drop the status of every id below `bound`, which then counts as committed, and free the

@@ -191,18 +191,6 @@ impl<R: Runtime> Waits<R> {
         Gated { waits: self, gate }
     }
 
-    /// Start `x` as [`Transactions`](super::Transactions) starts a transaction it begins.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn started_tested(&self, x: Xid) {
-        self.started(x);
-    }
-
-    /// End `x` as [`Transactions`](super::Transactions) ends a transaction it begins.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn ended_tested(&self, x: Xid) {
-        self.ended(x);
-    }
-
     /// Wake every waker registered on `x`, outside the state lock.
     pub(super) fn ended(&self, x: Xid) {
         let watchers = {

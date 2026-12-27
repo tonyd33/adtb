@@ -214,7 +214,7 @@ fn commit_log_pages_fill_and_page() {
             for k in 0..3 {
                 let x = Xid::from_raw(from.get() + (k * 7919 + from.get() % 13) % per);
                 if k == 2 {
-                    clog.abort_tested(pager, x).expect("abort");
+                    clog.abort(pager, x).expect("abort");
                     resolved.insert(x, Status::Aborted);
                 } else {
                     clog.commit(pager, x).expect("commit");
@@ -1193,12 +1193,12 @@ fn a_status_page_reverted_to_an_older_page_at_its_pid_is_refused() {
         clog.reserve(&pager, Xid::from_raw(per), Xid::FIRST)
             .unwrap();
         for x in 1..per {
-            clog.abort_tested(&pager, Xid::from_raw(x)).unwrap();
+            clog.abort(&pager, Xid::from_raw(x)).unwrap();
         }
         clog.reserve(&pager, Xid::from_raw(2 * per), Xid::from_raw(per))
             .unwrap();
         let old = clog.status_pages()[&0];
-        clog.truncate_tested(&pager, Xid::from_raw(per)).unwrap();
+        clog.truncate(&pager, Xid::from_raw(per)).unwrap();
         first = Some((clog.root(), old, per));
         pager.close();
     });

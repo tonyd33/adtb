@@ -465,14 +465,6 @@ impl BTree {
         Ok(pid)
     }
 
-    /// Finish every split whose page lacks its downlink, as [`BTree::repair_with`] does with
-    /// nothing held and no stop.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn repair<R: Runtime>(&self, pager: &Pager<R>) -> Result<usize, Error> {
-        let finished = self.repair_with(pager, || (), || true)?;
-        Ok(finished.unwrap_or_default())
-    }
-
     /// Finish every split whose page lacks its downlink, holding what `hold` returns around the
     /// finish of each. Returns the number this pass finished, which leaves out any another
     /// thread finished first, or `None` once `go` fails, checked before each page.

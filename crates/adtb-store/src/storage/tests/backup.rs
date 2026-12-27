@@ -413,7 +413,7 @@ fn a_refused_page_with_sound_bytes_restores_as_copied_unless_stale() {
         let mut sim = Sim::with_files(51, Config::default(), files.clone());
         let got = process::run(&mut sim, |rt| {
             let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
-            pager.damage_tested(used, damage);
+            pager.damage(used, damage);
             let manifest = backup_with(&pager, TARGET, &mut |_, _| true).unwrap();
             assert_eq!(listed, manifest.damaged, "{damage:?}");
             pager.close();

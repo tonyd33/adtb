@@ -312,25 +312,6 @@ fn split_point(items: &[Item], at: usize, rightmost: bool) -> usize {
     s.clamp(1, items.len() - 1)
 }
 
-#[cfg(any(test, feature = "testing"))]
-impl BTree {
-    /// Returns the page reached as [`BTree::descend`] reaches it.
-    pub fn descend_tested<R: Runtime>(
-        &self,
-        pager: &Pager<R>,
-        from: Pid,
-        key: &[u8],
-        level: u16,
-    ) -> Result<Pid, Error> {
-        Ok(self.descend(pager, from, key, level)?.pid)
-    }
-
-    /// Refuse the leaf holding `entry` as [`Shape::Stray`] as [`BTree::refuse_holding`] does.
-    pub fn refuse_holding_tested<R: Runtime>(&self, pager: &Pager<R>, entry: &[u8]) -> Error {
-        self.refuse_holding(pager, entry, Shape::Stray)
-    }
-}
-
 impl BTree {
     /// Allocate an empty tree whose pages carry `owner`.
     pub fn create<R: Runtime>(pager: &Pager<R>, owner: u32) -> Result<BTree, PageError> {
@@ -696,11 +677,6 @@ impl BTree {
         f: impl Fn(&Node) -> Result<T, Malformed>,
     ) -> Result<T, Error> {
         Ok(self.descend_to(pager, self.root, Seek::at(key, 0), f)?.1)
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    pub fn contains<R: Runtime>(&self, pager: &Pager<R>, entry: &[u8]) -> Result<bool, Error> {
-        self.at_leaf(pager, entry, |n| leaf::contains(n, entry))
     }
 
     /// Returns the leaf whose range holds `entry`, `None` when it does not hold `entry`.

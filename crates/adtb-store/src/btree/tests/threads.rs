@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::btree::node::{self, Item};
 use crate::btree::tree::node_of;
-use crate::btree::{BTree, Entries};
+use crate::btree::{BTree, Entries, Error};
 use crate::runtime::{Entropy, Threads};
 use crate::storage::{PageKind, Pager, Pid, Walk, kind};
 use adtb_sim::{Config, Recording, Sim, SimRuntime};
@@ -46,6 +46,18 @@ fn entry(id: u32) -> Vec<u8> {
 
 fn id_of(entry: &[u8]) -> u32 {
     u32::from_be_bytes(entry[..4].try_into().unwrap())
+}
+
+/// Returns whether `tree` holds `entry`.
+fn holds(pager: &Pager<SimRuntime>, tree: &BTree, entry: &[u8]) -> bool {
+    let (lo, hi) = (Bound::Included(entry), Bound::Included(entry));
+    !tree.range(lo, hi).collect(pager).expect("scan").is_empty()
+}
+
+/// Finish every split of `tree` whose page lacks its downlink, holding nothing. Returns how many.
+fn repair(pager: &Pager<SimRuntime>, tree: &BTree) -> Result<usize, Error> {
+    let finished = tree.repair_with(pager, || (), || true)?;
+    Ok(finished.expect("nothing stops the pass"))
 }
 
 /// How the entries of a run are built from key ids.
@@ -272,7 +284,7 @@ fn worker(rt: &SimRuntime, pager: &Pager<SimRuntime>, tree: BTree, history: &His
                 }
             }
             7 => {
-                let r = tree.contains(pager, &e).expect("contains");
+                let r = holds(pager, &tree, &e);
                 history.record(id, Kind::Contains, r, call, history.now());
             }
             _ => {
@@ -361,7 +373,7 @@ fn concurrent_run(
             rt.join(w);
         }
         let entries = tree.verify(&pager).expect("verify");
-        assert_eq!(tree.repair(&pager), Ok(0));
+        assert_eq!(repair(&pager, &tree), Ok(0));
         let call = h.now();
         let present: BTreeSet<u32> = entries.iter().map(|e| shape.decode(e)).collect();
         for id in 0..keys {
@@ -621,7 +633,7 @@ fn incomplete_at(recording: &Recording, at: usize, root: Pid, seed: u64) -> usiz
     let mut n = 0;
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options(24)).expect("reopen");
-        n = BTree::open(root, OWNER).repair(&pager).expect("repair");
+        n = repair(&pager, &BTree::open(root, OWNER)).expect("repair");
     });
     n
 }
@@ -730,8 +742,8 @@ fn restarted(rt: SimRuntime, world: &Mutex<World>, shape: Shape, repaired: &mut 
         }
     };
     let mut problems = Vec::new();
-    *repaired += usize::from(tree.repair(&pager).expect("repair") > 0);
-    let again = tree.repair(&pager);
+    *repaired += usize::from(repair(&pager, &tree).expect("repair") > 0);
+    let again = repair(&pager, &tree);
     if again != Ok(0) {
         problems.push(format!("a second repair answers {again:?}"));
     }
@@ -843,7 +855,7 @@ fn retain_beside_inserts(seed: u64, n: u32, inserters: u32) {
         }
         let expected: Vec<Vec<u8>> = (0..2 * n).filter(|&id| !dropped(id)).map(entry).collect();
         assert_eq!(tree.verify(&pager).as_ref(), Ok(&expected), "seed {seed}");
-        assert_eq!(tree.repair(&pager), Ok(0));
+        assert_eq!(repair(&pager, &tree), Ok(0));
         let (deleted, during) = *deleted.lock().unwrap();
         assert_eq!(deleted, (0..n).filter(|k| dropped(2 * k)).count());
         assert!(during > 0, "seed {seed}: no insert ran during the walk");
@@ -998,7 +1010,7 @@ fn an_insert_into_a_full_leaf_deletes_dead_entries_before_splitting() {
         assert!(!left.contains(&fixed(0, 0)));
         assert!(left.contains(&fixed(1, 0)));
         for k in 0..5 {
-            assert_eq!(tree.contains(pager, &fixed(2 * k + 1, 1)), Ok(true));
+            assert!(holds(pager, &tree, &fixed(2 * k + 1, 1)));
         }
     });
 }

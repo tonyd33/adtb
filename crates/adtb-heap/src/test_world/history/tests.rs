@@ -723,7 +723,10 @@ fn probe<R: Runtime>(
     into: &History,
     key: &[Value],
 ) -> Result<Option<Vec<Value>>, Error> {
-    for e in index.probe_ctor(pager, key, ctor)? {
+    for e in index.probe(pager, key)? {
+        if e.ctor != ctor {
+            continue;
+        }
         let walked = walk(pager, current.id(), sum, e.tid, |l, _| {
             sees(txns, pager, pinned, l.tid, &l.header, current.id())
         })?;

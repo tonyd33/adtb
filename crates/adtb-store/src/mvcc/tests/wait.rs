@@ -24,7 +24,7 @@ fn a_wait_is_refused_as_the_closure_of_the_drawn_waits_and_calls_says() {
             let waits = Waits::new(rt.clone());
             let ids: Vec<Xid> = (0..OF).map(|n| Xid::from_raw(100 + n as u64)).collect();
             for x in &ids {
-                waits.started_tested(*x);
+                waits.started(*x);
             }
             let mut edges: BTreeSet<(usize, usize)> = BTreeSet::new();
             let mut waiting = BTreeSet::new();

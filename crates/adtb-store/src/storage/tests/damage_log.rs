@@ -1064,7 +1064,7 @@ fn a_release_of_a_set_mark_takes_the_marks_page_and_fails_once_it_was_loaded_unc
         pager
             .evidence()
             .arm_for_test(Vec::new(), &[], Some(Lsn::from_raw(1)), None, false);
-        pager.load_marks_tested(page).unwrap();
+        pager.load_marks(page).unwrap();
         let unverified = MarkFailure::Unverified { page };
         assert_eq!(Err((marked, unverified)), pager.releasing(&both));
         pager.close();

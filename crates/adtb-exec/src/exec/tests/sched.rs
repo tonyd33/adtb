@@ -12,37 +12,72 @@ use adtb_testkit::scratch::Scratch;
 use super::super::{
     Admission, Entry, Priority, Refusal, Refused, Resumable, Scheduler, Step, Stopped, Task,
 };
-use crate::mvcc::{Waits, Watch, Xid};
+use crate::mvcc::{Begun, Transactions, Waits, Watch, Xid};
 use crate::runtime::{FatalIo, Instant, Runtime, ThreadId};
+use crate::storage::Pager;
 use crate::test_world::{entry, note, plain, sleep};
 use adtb_testkit::process::{once, switching};
 
 type Event = crate::test_world::Event<Infallible>;
 type Log<R> = crate::test_world::Log<R, Infallible>;
 
+/// The transactions of a new file.
+struct World<R: Runtime> {
+    pager: Pager<R>,
+    txns: Transactions<R>,
+}
+
+impl<R: Runtime> World<R> {
+    fn new(rt: &R) -> Arc<World<R>> {
+        let options = adtb_store::test_world::options(16);
+        let pager = Pager::create(rt.clone(), &options).expect("a new file");
+        let txns = Transactions::create(rt.clone(), &pager).expect("its commit log");
+        Arc::new(World { pager, txns })
+    }
+
+    fn waits(&self) -> &Waits<R> {
+        self.txns.waits()
+    }
+
+    /// Begin a transaction. Returns its id and what ends it.
+    fn begin(&self) -> (Xid, Ending) {
+        let begun = self.txns.begin(&self.pager).expect("a begin");
+        (begun.xid(), Arc::new(Mutex::new(Some(begun))))
+    }
+
+    /// End the transaction of `ending`.
+    fn end(&self, ending: &Ending) {
+        let begun = ending.lock().unwrap().take().expect("it runs");
+        self.txns.abort(&self.pager, begun).expect("an abort");
+    }
+}
+
+/// The guard of a transaction, until a call ends it.
+type Ending = Arc<Mutex<Option<Begun>>>;
+
 /// A call that waits for transaction `on` to end, and finishes. With `end_first`, it ends
 /// `on` itself during its first step, after registering.
 struct Gate<R: Runtime> {
     name: &'static str,
     on: Xid,
-    waits: Arc<Waits<R>>,
+    world: Arc<World<R>>,
     log: Arc<Log<R>>,
     registered: Option<Waker>,
-    end_first: bool,
+    end_first: Option<Ending>,
 }
 
 impl<R: Runtime> Resumable for Gate<R> {
     fn run(&mut self, waker: &Waker) -> Step {
         self.log.push(Event::Ran(self.name));
-        match self.waits.watch_as_reader(self.on, waker) {
+        match self.world.waits().watch_as_reader(self.on, waker) {
             Watch::Ended => {
                 self.log.push(Event::Done(self.name));
                 Step::Done
             }
             Watch::Pending => {
                 self.registered = Some(waker.clone());
-                if std::mem::take(&mut self.end_first) {
-                    self.waits.ended_tested(self.on);
+                if let Some(ending) = self.end_first.take() {
+                    self.world.end(&ending);
                 }
                 self.log.push(Event::Waiting(self.name));
                 Step::Wait
@@ -56,7 +91,7 @@ impl<R: Runtime> Resumable for Gate<R> {
 
     fn stop(self: Box<Self>, why: Stopped) {
         if let Some(w) = &self.registered {
-            self.waits.withdraw(None, self.on, w);
+            self.world.waits().withdraw(None, self.on, w);
         }
         self.log.push(Event::Stopped(self.name, why));
     }
@@ -65,31 +100,31 @@ impl<R: Runtime> Resumable for Gate<R> {
 fn gate<R: Runtime>(
     name: &'static str,
     on: Xid,
-    waits: &Arc<Waits<R>>,
+    world: &Arc<World<R>>,
     log: &Arc<Log<R>>,
 ) -> Box<Gate<R>> {
     Box::new(Gate {
         name,
         on,
-        waits: waits.clone(),
+        world: world.clone(),
         log: log.clone(),
         registered: None,
-        end_first: false,
+        end_first: None,
     })
 }
 
-/// A call that ends transaction `on`, as its commit does.
+/// A call that ends a transaction, as its commit does.
 struct End<R: Runtime> {
     name: &'static str,
-    on: Xid,
-    waits: Arc<Waits<R>>,
+    ending: Ending,
+    world: Arc<World<R>>,
     log: Arc<Log<R>>,
 }
 
 impl<R: Runtime> Resumable for End<R> {
     fn run(&mut self, _: &Waker) -> Step {
         self.log.push(Event::Ran(self.name));
-        self.waits.ended_tested(self.on);
+        self.world.end(&self.ending);
         self.log.push(Event::Done(self.name));
         Step::Done
     }
@@ -146,7 +181,6 @@ impl<R: Runtime> Hold<R> {
     }
 }
 
-const X: Xid = Xid::from_raw(7);
 const SEEDS: Range<u64> = 0..4;
 
 /// A held call counts against both bounds until its first wake lets it start, runs only then,
@@ -324,13 +358,13 @@ fn queued_calls_stop_on_cancel_and_deadline<R: Runtime>(rt: &R) {
 fn waiting_calls_stop_on_cancel_and_deadline<R: Runtime>(rt: &R) {
     let pool = Scheduler::start(rt.clone(), 1);
     let log = Log::new(rt);
-    let waits = Arc::new(Waits::new(rt.clone()));
-    waits.started_tested(X);
+    let world = World::new(rt);
+    let (x, ending) = world.begin();
     let soon = rt.now() + Duration::from_millis(10);
-    let g1 = pool.admit(plain(0), gate("g1", X, &waits, &log)).unwrap();
+    let g1 = pool.admit(plain(0), gate("g1", x, &world, &log)).unwrap();
     pool.admit(
         entry(Priority::Regular, 0, 0, Some(soon)),
-        gate("g2", X, &waits, &log),
+        gate("g2", x, &world, &log),
     )
     .unwrap();
     log.until(|es| {
@@ -341,7 +375,7 @@ fn waiting_calls_stop_on_cancel_and_deadline<R: Runtime>(rt: &R) {
     g1.cancel();
     log.until(|es| es.contains(&Event::Stopped("g1", Stopped::Cancelled)));
     log.until(|es| es.contains(&Event::Stopped("g2", Stopped::DeadlineExceeded)));
-    waits.ended_tested(X);
+    world.end(&ending);
     pool.admit(plain(1), note("after", &log)).unwrap();
     log.until(|es| es.contains(&Event::Done("after")));
     assert!(!log.has(&Event::Done("g1")));
@@ -364,9 +398,9 @@ impl<R: Runtime> Wake for Flag<R> {
 
 /// Race a registration with the end of the transaction it waits for, `rounds` times.
 fn a_registration_racing_the_end_is_woken<R: Runtime>(rt: &R, rounds: usize) {
+    let world = World::new(rt);
     for round in 0..rounds {
-        let waits = Arc::new(Waits::new(rt.clone()));
-        waits.started_tested(X);
+        let (x, ending) = world.begin();
         let flag = Arc::new(Flag {
             rt: rt.clone(),
             main: rt.current(),
@@ -374,10 +408,10 @@ fn a_registration_racing_the_end_is_woken<R: Runtime>(rt: &R, rounds: usize) {
         });
         let waker = Waker::from(flag.clone());
         let ender = {
-            let waits = waits.clone();
-            rt.spawn("ender", move || waits.ended_tested(X))
+            let world = world.clone();
+            rt.spawn("ender", move || world.end(&ending))
         };
-        if waits.watch_as_reader(X, &waker) == Watch::Pending {
+        if world.waits().watch_as_reader(x, &waker) == Watch::Pending {
             while !flag.set.load(Ordering::Acquire) {
                 rt.park();
             }
@@ -385,7 +419,7 @@ fn a_registration_racing_the_end_is_woken<R: Runtime>(rt: &R, rounds: usize) {
         rt.join(ender);
         assert_eq!(
             Watch::Ended,
-            waits.watch_as_reader(X, &waker),
+            world.waits().watch_as_reader(x, &waker),
             "round {round}"
         );
     }
@@ -395,23 +429,22 @@ fn a_registration_racing_the_end_is_woken<R: Runtime>(rt: &R, rounds: usize) {
 fn a_wake_during_a_step_runs_the_call_again<R: Runtime>(rt: &R, rounds: usize) {
     let pool = Scheduler::start(rt.clone(), 2);
     let log = Log::new(rt);
-    let waits = Arc::new(Waits::new(rt.clone()));
-    waits.started_tested(X);
-    let mut g = gate("self", X, &waits, &log);
-    g.end_first = true;
+    let world = World::new(rt);
+    let (x, ending) = world.begin();
+    let mut g = gate("self", x, &world, &log);
+    g.end_first = Some(ending);
     pool.admit(plain(0), g).unwrap();
     log.until(|es| es.contains(&Event::Done("self")));
     for round in 0..rounds {
-        let on = Xid::from_raw(100 + round as u64);
-        waits.started_tested(on);
-        pool.admit(plain(0), gate("gate", on, &waits, &log))
+        let (on, ending) = world.begin();
+        pool.admit(plain(0), gate("gate", on, &world, &log))
             .unwrap();
         pool.admit(
             plain(0),
             Box::new(End {
                 name: "end",
-                on,
-                waits: waits.clone(),
+                ending,
+                world: world.clone(),
                 log: log.clone(),
             }),
         )
@@ -431,11 +464,11 @@ fn a_queued_end_runs_while_every_call_waits<R: Runtime>(rt: &R) {
     let workers = 2;
     let pool = Scheduler::start(rt.clone(), workers);
     let log = Log::new(rt);
-    let waits = Arc::new(Waits::new(rt.clone()));
-    waits.started_tested(X);
+    let world = World::new(rt);
+    let (x, ending) = world.begin();
     let names = ["w0", "w1", "w2", "w3"];
     for (i, name) in names.into_iter().enumerate() {
-        pool.admit(plain(10 + i as u64), gate(name, X, &waits, &log))
+        pool.admit(plain(10 + i as u64), gate(name, x, &world, &log))
             .unwrap();
     }
     log.until(|es| {
@@ -447,8 +480,8 @@ fn a_queued_end_runs_while_every_call_waits<R: Runtime>(rt: &R) {
         entry(Priority::AdHoc, 20, 0, None),
         Box::new(End {
             name: "end",
-            on: X,
-            waits,
+            ending,
+            world,
             log: log.clone(),
         }),
     )
@@ -501,13 +534,13 @@ fn shutdown_stops_queued_and_waiting_calls<R: Runtime>(rt: &R) {
     assert!(!idle.help(), "a cancel after shutdown queues nothing");
 
     let pool = Scheduler::start(rt.clone(), 1);
-    let waits = Arc::new(Waits::new(rt.clone()));
-    waits.started_tested(X);
+    let world = World::new(rt);
+    let (x, ending) = world.begin();
     let late = rt.now() + Duration::from_secs(3600);
     let waiting = pool
         .admit(
             entry(Priority::Regular, 0, 0, Some(late)),
-            gate("waiting", X, &waits, &log),
+            gate("waiting", x, &world, &log),
         )
         .unwrap();
     log.until(|es| es.contains(&Event::Waiting("waiting")));
@@ -515,7 +548,7 @@ fn shutdown_stops_queued_and_waiting_calls<R: Runtime>(rt: &R) {
     assert!(log.has(&Event::Stopped("waiting", Stopped::ShutDown)));
     waiting.cancel();
     assert!(!pool.help(), "a cancel after shutdown queues nothing");
-    waits.ended_tested(X);
+    world.end(&ending);
     assert!(!log.has(&Event::Done("waiting")));
 }
 
@@ -542,18 +575,18 @@ fn waiting_calls_leave_the_admission_bound<R: Runtime>(rt: &R) {
         },
     );
     let log = Log::new(rt);
-    let waits = Arc::new(Waits::new(rt.clone()));
-    waits.started_tested(X);
+    let world = World::new(rt);
+    let (x, ending) = world.begin();
     let names = ["w0", "w1", "w2", "w3", "w4", "w5"];
     for (i, name) in names.into_iter().enumerate() {
-        admit_retrying(&pool, plain(i as u64), || gate(name, X, &waits, &log));
+        admit_retrying(&pool, plain(i as u64), || gate(name, x, &world, &log));
     }
     log.until(|es| names.iter().all(|n| es.contains(&Event::Waiting(n))));
     admit_retrying(&pool, entry(Priority::AdHoc, 9, 0, None), || {
         Box::new(End {
             name: "end",
-            on: X,
-            waits: waits.clone(),
+            ending: ending.clone(),
+            world: world.clone(),
             log: log.clone(),
         })
     });
@@ -646,9 +679,9 @@ fn waiting_calls_leave_the_admission_bound_sim() {
 fn a_cancel_racing_shutdown_stops_once<R: Runtime>(rt: &R) {
     let pool = Scheduler::start(rt.clone(), 1);
     let log = Log::new(rt);
-    let waits = Arc::new(Waits::new(rt.clone()));
-    waits.started_tested(X);
-    let call = pool.admit(plain(0), gate("g", X, &waits, &log)).unwrap();
+    let world = World::new(rt);
+    let (x, _ending) = world.begin();
+    let call = pool.admit(plain(0), gate("g", x, &world, &log)).unwrap();
     log.until(|es| es.contains(&Event::Waiting("g")));
     let canceller = {
         let rt2 = rt.clone();
@@ -672,9 +705,9 @@ fn a_cancel_racing_shutdown_stops_once_sim() {
 fn a_dropped_scheduler_stops_its_calls<R: Runtime>(rt: &R) {
     let pool = Scheduler::start(rt.clone(), 1);
     let log = Log::new(rt);
-    let waits = Arc::new(Waits::new(rt.clone()));
-    waits.started_tested(X);
-    pool.admit(plain(0), gate("g", X, &waits, &log)).unwrap();
+    let world = World::new(rt);
+    let (x, _ending) = world.begin();
+    pool.admit(plain(0), gate("g", x, &world, &log)).unwrap();
     log.until(|es| es.contains(&Event::Waiting("g")));
     drop(pool);
     assert!(log.has(&Event::Stopped("g", Stopped::ShutDown)));

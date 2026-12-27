@@ -220,18 +220,6 @@ impl Index {
         self.scan_prefix(pager, &prefix)
     }
 
-    /// Returns the entries of `key` and constructor `ctor`, in TID order.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn probe_ctor<R: Runtime>(
-        &self,
-        pager: &Pager<R>,
-        key: &[Value],
-        ctor: CtorId,
-    ) -> Result<Vec<Entry>, Error> {
-        let prefix = self.schema.encode_prefix(key, ctor).map_err(Error::Key)?;
-        self.scan_prefix(pager, &prefix)
-    }
-
     /// Returns the entries whose keys lie between `lo` and `hi`, in order.
     pub fn range<R: Runtime>(
         &self,
