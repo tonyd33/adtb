@@ -82,12 +82,6 @@ impl<R: Runtime> RoleAuthority<R> {
             let t = Tables::new(e.schema(), id, None);
             let rules = t.peer_rules(e, tx, listener)?;
             let rule = rules.into_iter().find(|p| presented.matched_by(&p.pattern));
-            #[cfg(any(test, feature = "testing"))]
-            if let (None, Presented::User(user)) = (&rule, presented)
-                && e.options.testing.peers_named()
-            {
-                return Ok(Some(user.to_owned()));
-            }
             Ok(rule.map(|p| p.role))
         })
     }

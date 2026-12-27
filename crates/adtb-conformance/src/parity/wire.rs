@@ -8,15 +8,21 @@ use std::time::Duration;
 
 use adtb::runtime::{Addr, Creds, Runtime};
 use adtb::{
-    AdHocTransaction, Completion as Done, Database, DynRows, Error, Layout, Registered, TextResults,
+    AdHocTransaction, Completion as Done, Database, DynRows, Error, Layout, Registered,
+    RejectReason, RoleAuthority, TextResults,
 };
 use adtb_client::{Client, Error as ClientError, Options, Reply};
 use adtb_server::{Config, Endpoint, Server, Settings, Wire};
 use adtb_sim::SimRuntime;
+use adtb_wire::cert::Presented;
 use adtb_wire::wire::{self, Bind, End, Type, Writer};
 use serde_json::{Value as Json, json};
 
 use super::{Completion, Item, Outcome, Pos};
+
+/// The name of the server's listener, apart from those the cases map peers on, whose ordinals the
+/// mappings of the run so leave as they are.
+const LISTENER: &str = "parity";
 
 /// How long a shutdown sends the replies of calls still running.
 const DRAIN: Duration = Duration::from_millis(50);
@@ -43,9 +49,9 @@ impl Conn {
 pub(crate) struct WireLeg {
     server: Option<Server<SimRuntime>>,
     addr: Option<Addr>,
+    authority: Option<RoleAuthority<SimRuntime>>,
     conns: BTreeMap<Conn, Client<SimRuntime>>,
-    /// The OS user id each role connects as, as an OS user named as the role, which the testing
-    /// knob `peers_named` maps to it.
+    /// The OS user id each role connects as, as an OS user named as the role.
     users: BTreeMap<String, u32>,
     /// Each operation the client made, in order, as a trace states it, an operation whose
     /// outcome the run observes marked `observed`.
@@ -84,11 +90,16 @@ impl WireLeg {
             Box::new(Wire::new(config.clone()))
         });
         let at = Endpoint::Unix(PathBuf::from("/run/adtb/parity.sock"));
+        let settings = Settings {
+            name: LISTENER.into(),
+            ..Settings::default()
+        };
         let addr = server
-            .listen(at, Settings::default())
+            .listen(at, settings)
             .map_err(|e| format!("the server does not listen: {e:?}"))?;
         self.server = Some(server);
         self.addr = Some(addr);
+        self.authority = Some(db.role_authority());
         Ok(())
     }
 
@@ -101,6 +112,7 @@ impl WireLeg {
             server.shutdown(DRAIN);
         }
         self.addr = None;
+        self.authority = None;
     }
 
     /// Returns whether connection `conn` is open.
@@ -121,6 +133,7 @@ impl WireLeg {
             std::mem::forget(server);
         }
         self.addr = None;
+        self.authority = None;
     }
 
     /// Close connection `conn`, if open.
@@ -156,6 +169,29 @@ impl WireLeg {
         self.sent.push(op);
     }
 
+    /// Write the peer mapping of the OS user `role` to the role of that name, unless a rule
+    /// matches the user or the role does not exist, whose connection the server then refuses.
+    /// Returns why it is not written.
+    fn mapped(&self, role: &str) -> Result<(), String> {
+        let Some(authority) = &self.authority else {
+            return Err("no server listens".into());
+        };
+        let written = match authority.peer_role(LISTENER, Presented::User(role)) {
+            Ok(None) => authority.map_peer(role, LISTENER, role),
+            ruled => ruled.map(drop),
+        };
+        match written {
+            Err(Error::Rejected {
+                reason: RejectReason::Invalid { .. },
+            })
+            | Ok(()) => Ok(()),
+            Err(e) => Err(format!(
+                "the peer mapping of `{role}` is not written: {}",
+                crate::refusal_text(&e)
+            )),
+        }
+    }
+
     fn connect(
         &mut self,
         rt: &SimRuntime,
@@ -173,6 +209,7 @@ impl WireLeg {
             pid: 1,
         });
         rt.set_user(uid, role);
+        self.mapped(role).map_err(Outcome::Unrun)?;
         let mut opts = Options::peer(role, bind);
         opts.database = "app".into();
         opts.client_id = super::CLIENT;

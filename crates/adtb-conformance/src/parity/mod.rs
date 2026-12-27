@@ -9,8 +9,9 @@
 //! refusal by its reason; with the completion and the attempts where the in-process API states
 //! them. A completion is a read at a snapshot or a commit, at the rank of its position among the
 //! commit positions the run's operations reported, and so is a position a refusal names: the
-//! wire run's server commits the audit rows of its logins and calls, which the run in process
-//! does not, so these positions compare by order and not by value. Rows are compared by value.
+//! wire run commits its peer mappings and its server the audit rows of its logins and calls, which
+//! the run in process does not, so these positions compare by order and not by value. Rows are
+//! compared by value.
 //!
 //! The in-process run is the case's own run on the engine, which notes the outcome of each
 //! operation of a step with a wire form as it makes it; the wire run makes the case again with
@@ -25,8 +26,8 @@
 //! Limits:
 //! - Both runs encode rows with `api::wire::to_wire`, so a defect of the value encoder makes the
 //!   same bytes on both sides and the parity cannot see it.
-//! - The wire run maps every peer to the role its OS user names, so it never sends a peer its
-//!   peer mapping refuses.
+//! - The wire run writes a peer mapping of each role that exists before it first connects as it, so
+//!   the only peer it sends that no rule matches is one of a role that does not exist.
 
 #[cfg(feature = "scripts")]
 mod canon;

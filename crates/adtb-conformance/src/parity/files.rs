@@ -147,7 +147,6 @@ fn opened<'s>(
     let options = OpenOptions {
         file_roots: vec![".".into()],
         export_roots: vec![".".into()],
-        testing: options.testing.clone().with_peers_named(),
         ..options
     };
     let db = Database::open_in(rt.clone(), FILE, &log, &options)

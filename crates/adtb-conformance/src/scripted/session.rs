@@ -1458,7 +1458,7 @@ fn run_steps(
 
 /// Returns `options` as the wire run opens with them when `wire`: every path under the file root
 /// in the file and export roots, so a session over the wire reads and writes what the in-process
-/// API does, and each peer mapped to the role its OS user names, with no peer mapping written.
+/// API does.
 fn wired(options: OpenOptions, wire: bool) -> OpenOptions {
     if !wire {
         return options;
@@ -1466,7 +1466,6 @@ fn wired(options: OpenOptions, wire: bool) -> OpenOptions {
     OpenOptions {
         file_roots: vec![".".into()],
         export_roots: vec![".".into()],
-        testing: options.testing.with_peers_named(),
         ..options
     }
 }

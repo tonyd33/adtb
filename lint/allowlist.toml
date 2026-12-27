@@ -389,7 +389,6 @@
 "crates/adtb/src/api/registered/plans.rs" = 1
 "crates/adtb/src/api/server/adhoc.rs" = 1
 "crates/adtb/src/api/server/mod.rs" = 1
-"crates/adtb/src/api/server/peer.rs" = 1
 "crates/adtb/src/api/testing.rs" = 6
 "crates/adtb/src/api/text.rs" = 1
 "crates/adtb/src/api/txn.rs" = 2
@@ -416,7 +415,7 @@
 "crates/adtb/src/test_world/quarantine.rs" = 14
 "crates/adtb/src/testing/control.rs" = 27
 "crates/adtb/src/testing/layout.rs" = 4
-"crates/adtb/src/testing/mod.rs" = 121
+"crates/adtb/src/testing/mod.rs" = 120
 "crates/adtb/src/testing/object.rs" = 33
 "crates/adtb/src/testing/plant.rs" = 7
 "crates/adtb/src/write/broken.rs" = 2
