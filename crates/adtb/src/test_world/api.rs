@@ -47,11 +47,6 @@ pub fn results(db: &Database<SimRuntime>, text: &str) -> Vec<DynRows> {
         .items
 }
 
-/// Returns the rows of the last result of `text` run in `db`, printed in order.
-pub fn last(db: &Database<SimRuntime>, text: &str) -> Vec<String> {
-    printed(results(db, text).pop().expect("the text has a result"))
-}
-
 /// Returns the error `text` run in `db` fails with.
 pub fn failure(db: &Database<SimRuntime>, text: &str) -> Error {
     match db.query_text(text, &[], &CallOptions::default()) {

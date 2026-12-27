@@ -1,9 +1,10 @@
 //! A checkpoint that must move the damage list while the bitmap page of the group it allocates from
 //! cannot be read.
 
+use adtb_store::storage as page;
 use std::collections::BTreeMap;
 
-use adtb::testing::{Damage, PageError, PageKind, Pid, Plant, Unread, page};
+use adtb::testing::{Damage, PageError, PageKind, Pid, Plant, Unread};
 use adtb::{CallOptions, TxnCallOptions, TxnOptions};
 use adtb_sim::{Config, Sim};
 use adtb_testkit::process;

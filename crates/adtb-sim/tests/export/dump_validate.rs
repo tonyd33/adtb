@@ -1,6 +1,7 @@
 //! A restore writes the dumped rows unchecked, builds every index and checks every constraint
 //! once: a dump that violates one is refused with the violation and leaves nothing at the target.
 
+use adtb_store::storage::{read_dump, write_dump};
 use adtb_testkit::process;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -85,7 +86,7 @@ fn dumped() -> Files {
 fn edited(added: &[(&str, &str)]) -> Files {
     let mut sim = Sim::with_files(2, Config::default(), dumped());
     process::run(&mut sim, |rt| {
-        let (manifest, mut entries) = dump::read_dump(&rt, DUMP, None).unwrap();
+        let (manifest, mut entries) = read_dump(&rt, DUMP, None).unwrap();
         for (part, row) in added {
             let named = part.strip_suffix(".arrows").unwrap();
             let text_part = format!("{named}.txt");
@@ -101,7 +102,7 @@ fn edited(added: &[(&str, &str)]) -> Files {
             entries.insert(text_part, text.into_bytes());
         }
         let entries: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
-        dump::write_dump(
+        write_dump(
             &rt,
             None,
             EDITED,
@@ -309,11 +310,11 @@ fn a_stream_of_another_row_shape_in_a_part_is_refused_as_damage() {
     let files = edited(&[]);
     let mut sim = Sim::with_files(6, Config::default(), files);
     let moved = process::run(&mut sim, |rt| {
-        let (manifest, mut entries) = dump::read_dump(&rt, EDITED, None).unwrap();
+        let (manifest, mut entries) = read_dump(&rt, EDITED, None).unwrap();
         let circles = entries[CIRCLES].clone();
         entries.insert(SQUARES.to_owned(), circles);
         let entries: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
-        dump::write_dump(
+        write_dump(
             &rt,
             None,
             "m",
@@ -394,14 +395,14 @@ fn a_restore_resumes_a_generator_past_every_restored_key() {
         .relation_id(RelId(u32::try_from(users.unwrap()).unwrap()))
         .unwrap();
     let dee = process::run(&mut sim, |rt| {
-        let (manifest, mut entries) = dump::read_dump(&rt, DUMP, None).unwrap();
+        let (manifest, mut entries) = read_dump(&rt, DUMP, None).unwrap();
         let text = std::str::from_utf8(&entries["generators"]).unwrap();
         let at = format!("generator {id} 3\n");
         assert!(text.contains(&at), "{text}");
         let text = text.replace(&at, &format!("generator {id} 1\n"));
         entries.insert("generators".to_owned(), text.into_bytes());
         let entries: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
-        dump::write_dump(
+        write_dump(
             &rt,
             None,
             EDITED,

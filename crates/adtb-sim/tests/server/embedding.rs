@@ -3,6 +3,7 @@
 
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_store::storage::read_dump;
 use adtb_testkit::common::sleep;
 use adtb_testkit::process::{once, run};
 use adtb_testkit::profile::every_case;
@@ -14,7 +15,6 @@ use std::time::Duration;
 use adtb::batch::{Datum, Type};
 use adtb::key::{Scalar, Value as Stored};
 use adtb::runtime::{Clock, HostSize, HostUnread, Instant, ThreadId, Threads};
-use adtb::testing::dump;
 use adtb::{
     CallOptions, Called, CancelToken, Completion, Database, Error, Field, InTxn, LoadOptions, Log,
     Observation, OpenError, OpenOptions, Position, Registration, RejectReason, Task, TaskOptions,
@@ -233,7 +233,7 @@ const READS: [(&str, bool, Reads); 6] = [
     ("a dump", false, |rt, db, _| {
         db.query_text("dump to \"d\"", &[], &CallOptions::default())
             .expect("it dumps");
-        let (manifest, entries) = dump::read_dump(rt, "d", None).expect("the dump reads");
+        let (manifest, entries) = read_dump(rt, "d", None).expect("the dump reads");
         let at = Position {
             epoch: manifest.snapshot.epoch,
             lsn: manifest.snapshot.lsn.get(),

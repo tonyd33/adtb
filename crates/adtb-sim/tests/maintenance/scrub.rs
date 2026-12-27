@@ -1,9 +1,8 @@
 //! The background scrub: one thread per engine that reads every page of the file over each
 //! `ScrubInterval`, without a call touching them.
 
-use adtb::testing::{
-    Knobs, Object, PageKind, Pid, Plant, Quarantine, Site, page::FIRST_EDITABLE, page::HEADER_LEN,
-};
+use adtb::testing::{Knobs, Object, PageKind, Pid, Plant, Quarantine, Site};
+use adtb_store::storage::{FIRST_EDITABLE, HEADER_LEN};
 use adtb_testkit::process;
 use adtb_testkit::process::finished;
 use adtb_testkit::scratch::Scratch;
@@ -1193,7 +1192,7 @@ fn rot_on_a_free_page_is_no_finding() {
         flush(&db);
         rot(&rt, page);
         nap(&rt, Duration::from_secs(1300));
-        assert_eq!(Vec::<String>::new(), db.testing().held_findings());
+        assert_eq!(Vec::<String>::new(), found(&db));
         assert_eq!(BTreeSet::new(), t.probe().marks());
     });
 }
@@ -1226,11 +1225,7 @@ fn rot_on_a_free_page_then_reused_is_no_finding_and_no_mark() {
             set_interval(&db, "Some { value: 0s }");
             set_io(&db, "1.0");
             nap(&rt, Duration::from_secs(1));
-            assert_eq!(
-                Vec::<String>::new(),
-                db.testing().held_findings(),
-                "seed {seed}"
-            );
+            assert_eq!(Vec::<String>::new(), found(&db), "seed {seed}");
             assert_eq!(BTreeSet::new(), t.probe().marks(), "seed {seed}");
             assert_eq!(
                 next,
@@ -1256,8 +1251,7 @@ fn a_budget_too_small_to_compute_waits_and_rechecks() {
                 api::sorted(api::result(&db, USERS)).len(),
                 "{io}: the engine runs"
             );
-            let held = db.testing().held_findings();
-            assert_eq!(Vec::<String>::new(), held, "{io}: {:?}", found(&db));
+            assert_eq!(Vec::<String>::new(), found(&db), "{io}");
             set_io(&db, "1.0");
             nap(&rt, Duration::from_secs(120));
             assert_eq!(
@@ -1305,10 +1299,7 @@ fn a_panic_in_the_workers_read_ends_the_run_with_no_call_after_it() {
         })
     }));
     let payload = run.expect_err("the panic ends the run");
-    assert_eq!(
-        Some("boom".to_owned()),
-        adtb::testing::panic_text(&*payload)
-    );
+    assert_eq!(Some("boom".to_owned()), adtb_store::panic_text(&*payload));
     assert!(!after.load(Ordering::Relaxed), "a call ran past the panic");
 }
 
@@ -1338,7 +1329,7 @@ fn a_panic_between_a_mark_and_its_finding_ends_the_run_and_the_next_open_names_t
     let payload = run.expect_err("the panic ends the run");
     assert_eq!(
         Some("halfway".to_owned()),
-        adtb::testing::panic_text(&*payload)
+        adtb_store::panic_text(&*payload)
     );
     assert!(!after.load(Ordering::Relaxed), "a call ran past the panic");
     finished(&mut sim, |rt| {

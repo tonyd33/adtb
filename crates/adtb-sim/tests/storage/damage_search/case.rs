@@ -1,7 +1,8 @@
 //! The faults a case injects, the write-outs it injects them at, and the run of one case: the
 //! sequence with its fault, then every consumer.
 
-use adtb::testing::{Pid, Quarantine, page};
+use adtb::testing::{Pid, Quarantine};
+use adtb_store::storage as page;
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb::runtime::{IoError, OpKind};

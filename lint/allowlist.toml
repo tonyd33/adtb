@@ -404,14 +404,14 @@
 "crates/adtb/src/delta/broken.rs" = 1
 "crates/adtb/src/lib.rs" = 2
 "crates/adtb/src/sequence.rs" = 1
-"crates/adtb/src/test_world/api.rs" = 14
+"crates/adtb/src/test_world/api.rs" = 13
 "crates/adtb/src/test_world/grants.rs" = 6
 "crates/adtb/src/test_world/mod.rs" = 3
 "crates/adtb/src/test_world/open.rs" = 4
 "crates/adtb/src/test_world/quarantine.rs" = 14
 "crates/adtb/src/testing/control.rs" = 21
 "crates/adtb/src/testing/layout.rs" = 3
-"crates/adtb/src/testing/mod.rs" = 115
+"crates/adtb/src/testing/mod.rs" = 95
 "crates/adtb/src/testing/object.rs" = 26
 "crates/adtb/src/testing/plant.rs" = 6
 "crates/adtb/src/write/broken.rs" = 2

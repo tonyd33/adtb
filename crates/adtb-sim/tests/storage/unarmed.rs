@@ -1,11 +1,12 @@
 use adtb::runtime::{IoError, OpKind};
-use adtb::testing::{Knobs, PageKind, Pid, page};
+use adtb::testing::{Knobs, PageKind, Pid};
 use adtb::{
     CallOptions, Error, FatalReason, Log, OpenError, OpenOptions, Pins, Registration, TaskOptions,
     TxnOptions,
 };
 use adtb_sim::{Action, Config, Match, Outcome, Plan, Sim, SimRuntime, Submitted};
 use adtb_simkit::{api, open};
+use adtb_store::storage as page;
 use adtb_testkit::damage::DataFile;
 use adtb_testkit::search::Files;
 use adtb_testkit::{crash, process};

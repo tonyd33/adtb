@@ -125,8 +125,11 @@ fn edited(files: &Files, key: &str, line: &str) -> Files {
     let body = &text[..text.rfind("checksum ").unwrap()];
     let old = body.lines().find(|l| l.starts_with(key)).unwrap();
     let body = body.replacen(old, line, 1);
-    let mut sealed =
-        format!("{body}checksum {}\n", adtb::testing::manifest_hash(&body)).into_bytes();
+    let mut sealed = format!(
+        "{body}checksum {}\n",
+        adtb_store::storage::manifest_hash(&body)
+    )
+    .into_bytes();
     sealed.resize(bytes.len(), 0);
     let mut out = files.clone();
     out.insert("e/manifest".to_owned(), sealed);

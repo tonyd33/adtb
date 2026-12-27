@@ -4,11 +4,11 @@ use adtb_simkit::open;
 use adtb_testkit::scratch::Scratch;
 use std::path::{Path, PathBuf};
 
-use adtb::testing::page::HEADER_LEN;
 use adtb::{
     CallOptions, CreateOptions, Database, Log, OpenError, OpenOptions, TxnCallOptions, TxnOptions,
 };
 use adtb_lang::textual::print;
+use adtb_store::storage::HEADER_LEN;
 use adtb_store::test_world::fds_under;
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::damage::{DataFile, Files};
@@ -419,7 +419,7 @@ fn stamp_layout(file: &mut [u8], at: usize, copy: u64, layout: u32) {
     let region = &mut file[at..at + REGION];
     region[12..16].copy_from_slice(&layout.to_le_bytes());
     region[8..12].fill(0);
-    let sum = adtb::testing::page::Crc32c::new()
+    let sum = adtb_store::storage::Crc32c::new()
         .update(&copy.to_le_bytes())
         .update(region)
         .finish();

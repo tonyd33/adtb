@@ -2,6 +2,8 @@
 //! quarantined index.
 
 use crate::catalog_root::changing;
+use adtb_store::panic_text;
+use adtb_store::storage::HEADER_LEN;
 use adtb_testkit::refused_as;
 use adtb_testkit::scratch::Scratch;
 use adtb_testkit::{common, process};
@@ -13,7 +15,7 @@ use std::time::Duration;
 
 use adtb::key::{Entry, Value};
 use adtb::runtime::{Clock, FatalIo, IoError, OpKind, Threads};
-use adtb::testing::{Damage, Pid, Plant, Quarantine, Reindex, page::HEADER_LEN, panic_text};
+use adtb::testing::{Damage, Pid, Plant, Quarantine, Reindex};
 use adtb::{CallOptions, Database, Error, FatalReason, Log, OpenOptions};
 use adtb_sim::{Action, Config, Match, Outcome, Plan, Sim, SimRuntime};
 use adtb_simkit::api;

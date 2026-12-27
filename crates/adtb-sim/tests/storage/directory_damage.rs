@@ -3,7 +3,8 @@
 //! read that meets no such page answers exactly, other relations read exactly,
 //! and the file reopens.
 
-use adtb::testing::{PageKind, Pid, Plant, Quarantine, page, page::FIRST_EDITABLE};
+use adtb::testing::{PageKind, Pid, Plant, Quarantine};
+use adtb_store::storage::{self as page, FIRST_EDITABLE};
 use adtb_testkit::process::finished;
 use std::collections::{BTreeMap, BTreeSet};
 

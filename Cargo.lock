@@ -170,6 +170,7 @@ dependencies = [
  "adtb-heap-cap",
  "adtb-lang",
  "adtb-server",
+ "adtb-store",
  "adtb-sys",
  "adtb-testkit",
  "adtb-wire",

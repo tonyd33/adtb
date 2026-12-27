@@ -2,10 +2,11 @@
 //! freed and image records of its retained log, the entries of its damage list and the marks of
 //! its marks page, each of those two pages as recovery redoes it from the log.
 
+use adtb_store::storage as page;
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb::runtime::OpKind;
-use adtb::testing::{LogRecord, PageKind, Pid, Quarantine, page};
+use adtb::testing::{LogRecord, PageKind, Pid, Quarantine};
 use adtb_sim::{Planned, Submitted};
 use adtb_testkit::search::Files;
 

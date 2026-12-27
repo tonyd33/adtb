@@ -4,6 +4,8 @@
 )]
 
 use crate::catalog_root::changing;
+use adtb_store::panic_text;
+use adtb_store::storage::HEADER_LEN;
 use adtb_testkit::process;
 use adtb_testkit::refused_as;
 use adtb_testkit::scratch::Scratch;
@@ -15,9 +17,7 @@ use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, SystemTime};
 
 use adtb::runtime::{Clock, Runtime, Threads};
-use adtb::testing::{
-    Damage, Knobs, PageKind, Plant, Quarantine, Reindex, page::HEADER_LEN, panic_text,
-};
+use adtb::testing::{Damage, Knobs, PageKind, Plant, Quarantine, Reindex};
 use adtb::{
     CallOptions, CancelToken, Database, Log, OpenOptions, TxnCallOptions, TxnOptions, Value,
 };

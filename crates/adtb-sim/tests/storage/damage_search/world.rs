@@ -1,8 +1,9 @@
 //! The database a case runs on, the operations a sequence is made of, and the run of a sequence
 //! across the processes its reopens, crashes and migration divide it into.
 
-use adtb::testing::{Damage, Failed, Knobs, Object, PageKind, Pid, Plant, Quarantine, Xid, page};
+use adtb::testing::{Damage, Failed, Knobs, Object, PageKind, Pid, Plant, Quarantine, Xid};
 use adtb_simkit::open;
+use adtb_store::storage as page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicU8, Ordering};

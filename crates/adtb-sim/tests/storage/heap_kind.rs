@@ -1,7 +1,8 @@
 //! A page of a heap's directory relabelled to another kind, or holding a page of another owner,
 //! is refused by every write that meets it as a read refuses it, and is left unchanged.
 
-use adtb::testing::{PageKind, Pid, page, page::FIRST_EDITABLE};
+use adtb::testing::{PageKind, Pid};
+use adtb_store::storage::{self as page, FIRST_EDITABLE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

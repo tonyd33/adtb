@@ -3,7 +3,8 @@
 //! with the damage reported and marked as the mapping of damage to marks says, or with a storage
 //! failure the contract allows; anything else is a violation.
 
-use adtb::testing::{Pid, Quarantine, page};
+use adtb::testing::{Pid, Quarantine};
+use adtb_store::storage as page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 

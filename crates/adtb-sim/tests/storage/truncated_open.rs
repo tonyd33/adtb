@@ -1,5 +1,6 @@
 //! Opening a file cut short: open returns on every length, and what the lost pages held is refused.
 
+use adtb_store::storage::HEADER_LEN;
 use adtb_testkit::scratch::Scratch;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use std::time::Duration;
 
 use adtb::key::Tid;
 use adtb::runtime::{Clock, Threads};
-use adtb::testing::{Failed, Pid, Plant, Quarantine, page::HEADER_LEN};
+use adtb::testing::{Failed, Pid, Plant, Quarantine};
 use adtb::{CallOptions, CreateOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_simkit::api;

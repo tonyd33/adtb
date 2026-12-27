@@ -3,7 +3,9 @@
 //! it leaves readable.
 
 use adtb::key::Value;
-use adtb::testing::{Knobs, Lsn, Plant, page, panic_text};
+use adtb::testing::{Knobs, Lsn, Plant};
+use adtb_store::panic_text;
+use adtb_store::storage as page;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

@@ -2,12 +2,13 @@
 //! engine gives it, which every reader reaching it must refuse naming the page and mark its
 //! index, never panic or loop on.
 
+use adtb_store::storage as page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use adtb::CallOptions;
 use adtb::key::Value;
-use adtb::testing::{Damage, Pid, Quarantine, Shape, page};
+use adtb::testing::{Damage, Pid, Quarantine, Shape};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process;
 use adtb_testkit::search::Files;

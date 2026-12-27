@@ -29,15 +29,12 @@ use crate::write;
 pub use crate::catalog::chained as chained_hash;
 pub use crate::heap::{Edit, Error as HeapError, Flags, Header, Laid, Slot};
 pub use crate::mvcc::{Gate, Limits, Snapshot, Status, Xid};
-pub use crate::plan::{
-    Check as PlanCheck, Checked as PlansChecked, Rewrites, checked as plans_checked, with_rewrites,
-};
+pub use crate::plan::{Check as PlanCheck, Rewrites, checked as plans_checked, with_rewrites};
 pub use crate::steps::{Change, Checkpoint, Map, Reindex, Retire, Step, StepFn, Vacuum};
 pub use crate::vacuum::Charged;
-pub use adtb_store::panic_text;
 pub use adtb_store::storage::{
-    Damage, Finding, LogFinding, LogProblem, Lsn, PageError, PageKind, Pid,
-    Position as LogPosition, Quarantine, Record as LogRecord, Shape, Unread, manifest_hash,
+    Damage, LogFinding, LogProblem, Lsn, PageError, PageKind, Pid, Quarantine, Record as LogRecord,
+    Shape, Unread,
 };
 pub use adtb_store::storage::{Holder, Phase};
 
@@ -47,20 +44,9 @@ pub use control::{PageHold, VacuumHold};
 pub use object::Object;
 pub use plant::{Plant, Planted, Site};
 
-/// Read and seal the header every page of the file begins with.
-pub mod page {
-    pub use adtb_store::storage::{Crc32c, FIRST_EDITABLE, HEADER_LEN, kind, lsn, owner, seal};
-}
-
-/// Read, write and encode the entries of a dump.
+/// Encode and decode the rows of a dump.
 pub mod dump {
     pub use crate::api::testing::{BATCH_LIMIT, file_schema, read_rows, write_rows};
-    pub use adtb_store::storage::{read_dump, write_dump};
-}
-
-/// Name the files a create leaves beside the database it makes until it finishes.
-pub mod create {
-    pub use adtb_store::storage::{aside, creating, marker, marker_bytes};
 }
 
 /// The settings of an open only tests give. Each but the damage the open's migrations meet changes

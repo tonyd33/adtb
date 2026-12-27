@@ -2,10 +2,11 @@
 //! refused: each page a dump reads, put back as a device that lost its last write leaves it,
 //! under each read whose failure leaves an open unarmed.
 
+use adtb_store::storage as page;
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb::runtime::OpKind;
-use adtb::testing::{Knobs, Object, PageKind, Pid, page};
+use adtb::testing::{Knobs, Object, PageKind, Pid};
 use adtb::{CallOptions, Error, FatalReason, Log, OpenOptions};
 use adtb_sim::{Config, Match, Outcome, Plan, Sim, SimRuntime, Submitted};
 use adtb_simkit::{api, open};

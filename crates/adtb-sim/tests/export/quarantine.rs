@@ -269,7 +269,7 @@ fn a_second_finder_of_one_object_returns_with_the_mark_durable() {
                         let t = db.testing();
                         t.plant(Plant::Mark(Quarantine::Heap(1000))).unwrap();
                         let marks_page = t.root(Object::Marks).unwrap();
-                        let at = adtb::testing::page::lsn(&t.probe().page(marks_page).unwrap());
+                        let at = adtb_store::storage::lsn(&t.probe().page(marks_page).unwrap());
                         assert!(t.probe().durable() > at, "seed {s} marker {i}");
                     })
                 })
@@ -834,7 +834,7 @@ fn a_mark_lsn_follows_every_commit_kept_before_it_and_refuses_every_commit_after
             rt.join(marker);
             let t = db.testing();
             let marks_page = t.root(Object::Marks).unwrap();
-            let marked = adtb::testing::page::lsn(&t.probe().page(marks_page).unwrap());
+            let marked = adtb_store::storage::lsn(&t.probe().page(marks_page).unwrap());
             let kept = kept.lock().unwrap();
             for &at in kept.iter() {
                 assert!(

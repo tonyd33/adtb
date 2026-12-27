@@ -2,7 +2,8 @@
 //! migration run after acknowledged commits, and rot each page of the closed file. Every expected
 //! row comes from a table written here.
 
-use adtb::testing::{Knobs, PageKind, Pid, Plant, Quarantine, page, page::HEADER_LEN};
+use adtb::testing::{Knobs, PageKind, Pid, Plant, Quarantine};
+use adtb_store::storage::{self as page, HEADER_LEN};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};

@@ -51,7 +51,7 @@ and drop it first.
 | Entry | Observations |
 | --- | --- |
 | `Testing` | `commit_log_damage`, `charged` (the vacuum pacer's steps), `rebuild_waits`, `vacuum_yields`, `tracked` (the transactions the serializer tracks), `snapshot` (the snapshot a transaction reads, `None` once it has ended), `store` (§2.1), `plan_catalog` (the planner's description of every relation the database runs, as its write path plans with it), `reindex_threads`, `scrub` (the saved cursor), `held_findings`, `retired` (the pages of trees a swap replaced that no sweep has freed) |
-| `Probe` | `marks`, `marked`, `refusals`, `records`, `logged_commits`, `safe_snapshots` (each safe snapshot marker as `(LogPosition, Snapshot)`: the commit position it covers and its snapshot), `appended`, `durable`, `dirty`, `walks`, `page`, `mapped_to`, `refusal_met` |
+| `Probe` | `marks`, `marked`, `refusals`, `records`, `logged_commits`, `safe_snapshots` (each safe snapshot marker as `(Position, Snapshot)`: the commit position it covers and its snapshot), `appended`, `durable`, `dirty`, `walks`, `page`, `mapped_to`, `refusal_met` |
 
 Controls, all on `Testing`:
 
@@ -64,22 +64,19 @@ Controls, all on `Testing`:
 | Holds and hooks | `hold_vacuum`, `hold_page`, `on_reindex_phase` |
 | Checks | `verify_holding`, `verify_pages`, `check_indexes`, `probe_heaps`, `refuse_named`, `backup` |
 
-The module also names the vocabulary its answers carry and the layouts
-a test of the file reads, re-exported from the layers:
+The module also names the vocabulary its answers carry and how a dump
+encodes rows, re-exported from the layers:
 
 ```text
-Damage, LogFinding, Lsn, PageError, PageKind, Pid, LogPosition, Quarantine
+Damage, LogFinding, Lsn, PageError, PageKind, Pid, Quarantine
 Holder                                         // the structure a damaged page maps by, storage.md §8
-manifest_hash(&text) -> String                 // the hash a manifest's checksum line holds
 Flags, Limits, Snapshot, Xid, Charged
 Rewrites, with_rewrites                        // the planner's rewrite hook
-panic_text(&payload) -> Option<String>         // the text of a panic payload
-page::{HEADER_LEN, FIRST_EDITABLE, Crc32c, kind, lsn, owner, seal}
-                                               // the page header, storage.md §2.1
-create::{creating, marker, marker_bytes, aside} // the names a create leaves
-dump::{read_dump, write_dump, file_schema, read_rows, write_rows, BATCH_LIMIT}
-                                               // a dump's entries and their encoding
+dump::{file_schema, read_rows, write_rows, BATCH_LIMIT} // the encoding of a dump's rows
 ```
+
+A test that reads the bytes of a page, a dump, a manifest or a create's directory imports
+`adtb_store::storage`, whose functions these are.
 
 `OpenOptions::testing` carries `Knobs`, the settings only a test gives
 an open: `Knobs::without_background_vacuum()` starts no background
@@ -388,7 +385,7 @@ load::{open(rt, decls), open_with(rt, decls, &OpenOptions),
        rows_with_noise(&db, &schema, &rows) -> AdHocTransaction,
        committed_noise(&db, &schema, &rows), running_noise(&db, &schema, &rows),
        files(decls, &schema, &rows, &OpenOptions)}
-api::{printed, sorted, result, query, results, last, failure, is_invalid,
+api::{printed, sorted, result, query, results, failure, is_invalid,
       in_txn_results, in_txn, task, task_rows, task_bound, damaged_dump_part}
 ```
 

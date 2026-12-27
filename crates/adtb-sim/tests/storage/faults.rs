@@ -634,7 +634,7 @@ fn ordinary_panics_are_not_accepted_as_fatal_io_crashes() {
                 None
             }
         };
-        assert_eq!(text, adtb::testing::panic_text(&*payload), "{case:?}");
+        assert_eq!(text, adtb_store::panic_text(&*payload), "{case:?}");
         ran += 1;
     }
     assert_eq!(3, ran);

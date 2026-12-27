@@ -1,11 +1,12 @@
 //! In-shape damage of the commit log: a page whose checksum holds over contents no write of the
 //! engine gives it, which an open, or a write after it, must refuse and mark, never panic on.
 
+use adtb_store::storage as page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use adtb::CallOptions;
-use adtb::testing::{Damage, Pid, Quarantine, Shape, page};
+use adtb::testing::{Damage, Pid, Quarantine, Shape};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process;
 use adtb_testkit::search::Files;

@@ -58,7 +58,7 @@ fn a_panic_under_a_page_latch_crashes_the_run_before_another_thread_takes_the_la
     let payload = run.expect_err("the panic ends the run");
     assert_eq!(
         Some("an engine invariant".to_owned()),
-        adtb::testing::panic_text(&*payload)
+        adtb_store::panic_text(&*payload)
     );
     assert!(
         !taken.load(Ordering::SeqCst),
@@ -71,7 +71,7 @@ fn the_engines_hook_runs_the_hook_it_replaced_and_ends_only_a_panic_on_an_engine
     let reports = Arc::new(Mutex::new(Vec::new()));
     let r = reports.clone();
     panic::set_hook(Box::new(move |info| {
-        let text = adtb::testing::panic_text(info.payload()).unwrap_or_default();
+        let text = adtb_store::panic_text(info.payload()).unwrap_or_default();
         r.lock().unwrap().push(text);
     }));
     let mut sim = Sim::new(3, Config::default());
@@ -80,7 +80,7 @@ fn the_engines_hook_runs_the_hook_it_replaced_and_ends_only_a_panic_on_an_engine
         let caught = catch_unwind(|| panic!("the embedder's own"));
         assert_eq!(
             Some("the embedder's own".to_owned()),
-            caught.err().and_then(|p| adtb::testing::panic_text(&*p))
+            caught.err().and_then(|p| adtb_store::panic_text(&*p))
         );
         db.query_text("from u in users select u.id", &[], &CallOptions::default())
             .expect("the engine answers after the embedder's panic");
@@ -99,7 +99,7 @@ fn the_engines_hook_runs_the_hook_it_replaced_and_ends_only_a_panic_on_an_engine
     let payload = run.expect_err("the engine thread's panic ends the run");
     assert_eq!(
         Some("an engine thread's".to_owned()),
-        adtb::testing::panic_text(&*payload)
+        adtb_store::panic_text(&*payload)
     );
     assert_eq!(
         vec![
@@ -144,7 +144,7 @@ fn a_panic_in_an_engine_call_on_the_callers_thread_ends_the_run_though_the_calle
     let payload = run.expect_err("the panic ends the run");
     assert_eq!(
         Some("an engine invariant".to_owned()),
-        adtb::testing::panic_text(&*payload)
+        adtb_store::panic_text(&*payload)
     );
     assert!(
         !after.load(Ordering::SeqCst),
@@ -403,7 +403,7 @@ fn a_panic_other_than_a_fatal_io_failure_ending_a_runtime_thread_ends_the_run() 
     let payload = run.expect_err("the panic ends the run");
     assert_eq!(
         Some("an engine invariant".to_owned()),
-        adtb::testing::panic_text(&*payload)
+        adtb_store::panic_text(&*payload)
     );
     assert!(
         !after.load(Ordering::SeqCst),

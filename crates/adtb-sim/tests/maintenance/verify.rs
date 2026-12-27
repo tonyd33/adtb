@@ -1,10 +1,11 @@
+use adtb_store::panic_text;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use adtb::key::{CtorId, Entry, Tid, Value};
 use adtb::runtime::Threads;
 use adtb::testing::{
-    Damage, Failed, Flags, HeapError, Knobs, Object, PageError, Pid, Plant, Quarantine, panic_text,
+    Damage, Failed, Flags, HeapError, Knobs, Object, PageError, Pid, Plant, Quarantine,
 };
 use adtb::{CallOptions, Capability, Database, Fault, Log, RejectReason};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
@@ -164,7 +165,7 @@ fn a_page_past_the_log_end_is_an_unlogged_finding_of_its_relation() {
     let mut files = sim.files();
     let bytes = DATA.page_mut(&mut files, page);
     bytes[..8].copy_from_slice(&(1u64 << 40).to_le_bytes());
-    adtb::testing::page::seal(page, bytes);
+    adtb_store::storage::seal(page, bytes);
     let mut sim = Sim::with_files(45, Config::default(), files);
     process::run(&mut sim, |rt| {
         let db = app_db(rt);

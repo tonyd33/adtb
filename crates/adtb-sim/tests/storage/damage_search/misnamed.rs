@@ -3,10 +3,11 @@
 //! `Quarantined`, refuses only the page holding the name, marks only its heap, and other relations
 //! read exactly.
 
+use adtb_store::storage::FIRST_EDITABLE;
 use std::collections::BTreeSet;
 
 use adtb::Database;
-use adtb::testing::{Pid, Plant, page::FIRST_EDITABLE};
+use adtb::testing::{Pid, Plant};
 use adtb_sim::SimRuntime;
 use adtb_testkit::profile::assert_reached;
 
