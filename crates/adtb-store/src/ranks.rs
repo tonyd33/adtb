@@ -56,6 +56,8 @@ ranks! {
         COPY_CLOSING, CopyClosing, "the new file's close lock";
         /// The open gate of such an engine.
         COPY_OPEN, CopyOpen, "the new file's open gate";
+        /// How one handle of a session comes to the engine, held as a step of it tries to enter.
+        ENTRANCE, Entrance, "a session's entrance lock";
         /// Held across a seal of the ledger, a commit.
         SEALING, Sealing, "the ledger's seal lock";
         /// Whether the ledger's findings stand, held as they are written.

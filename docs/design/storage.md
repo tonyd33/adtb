@@ -1683,7 +1683,9 @@ polls every 5 ms until its moment, for at most 8 seconds:
   ended, and a later look, of the same switch or another, finds no moment
   before it has. So a call waits for at most one look of each switch that
   waits as it comes, 8 seconds, and the switch itself. A place at the door
-  not looked from for a second no longer keeps a look from its moment.
+  not looked from for a second no longer keeps a look from its moment. Each
+  clone of a session has a place of its own, which the threads that step one
+  clone share, so one that steps a clone made anew for each try has none.
 
 A switch that has had its moment may still run a host function, as it builds
 an index or checks a constraint, while no call runs that a look could name.

@@ -32,14 +32,10 @@ mod tests;
 mod transaction;
 mod unchecked;
 
-use std::sync::Arc;
-
-use adtb_sys::lock::Lock;
-
 use crate::api::entered::{Enters, RETRY, WeakHandle};
 use std::collections::BTreeSet;
 
-use super::door::Entrance;
+use super::door::{Entrance, OwnEntrance};
 use super::text::Prepared;
 use adtb_lang::ast::{AdhocItem, OperatorKind, Revoke};
 pub use adtb_lang::evolve::Capability;
@@ -101,7 +97,7 @@ impl<R: Runtime> RoleAuthority<R> {
                 engine: self.engine.clone(),
                 id: role.id,
                 name: role.name,
-                entrance: Arc::new(Lock::new(Entrance::beginning())),
+                entrance: OwnEntrance::beginning(),
             })
         })
     }

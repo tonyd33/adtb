@@ -3,7 +3,6 @@ use std::time::{Duration, SystemTime};
 
 use crate::api::entered::{Enters, RETRY, WeakHandle};
 use adtb_lang::types::{Base, Fields, RelId, Ty};
-use adtb_sys::lock::Lock;
 use adtb_wire::wire::{self, Type};
 
 use adtb_lang::ids::engine_ctor as k;
@@ -17,7 +16,7 @@ use crate::write::{self, Broken, Recorded, Txn};
 use adtb_store::storage::Position;
 
 use super::super::bundle::BundleWriter;
-use super::super::door::Entrance;
+use super::super::door::OwnEntrance;
 use super::super::error_value::Sums;
 use super::super::stop::Stops;
 use super::super::wire::{change_set, from_wire, migration_change_set};
@@ -34,7 +33,7 @@ pub struct RoleSession<R: Runtime = adtb_sys::os::OsRuntime> {
     pub(super) id: RoleId,
     pub(super) name: String,
     /// How its requests come to the engine from a connection, the place of the first that waits.
-    pub(super) entrance: Arc<Lock<Entrance<R>>>,
+    pub(super) entrance: OwnEntrance<R>,
 }
 
 impl<R: Runtime> RoleSession<R> {
@@ -52,9 +51,10 @@ impl<R: Runtime> RoleSession<R> {
     /// transaction of the session, unless a migration or a compaction waits for its moment too.
     /// Else return `Ok(Err(after))`, how soon to try again, having run nothing.
     ///
-    /// The first request of the session that waits so is let in before a migration or a compaction
-    /// asked for after it. That holds only for a caller that tries again within a second each time:
-    /// one that tries less often may wait through later ones too.
+    /// The first request that waits so on this handle is let in before a migration or a compaction
+    /// asked for after it, which each clone holds for itself. That holds only for a caller that
+    /// tries again within a second each time, on the same handle: one that tries less often, or on
+    /// a clone made for each try, may wait through later ones too.
     ///
     /// Fail with what ends a request that waits: `Terminated` once the session is terminated, and
     /// `DeadlineExceeded` once `deadline` has passed.
@@ -64,11 +64,7 @@ impl<R: Runtime> RoleSession<R> {
         f: impl FnOnce() -> T,
     ) -> Result<Result<T, Duration>, Error> {
         let e = self.engine.upgrade().ok_or_else(Error::closed)?;
-        let first = Entrance::beginning();
-        let mut entrance = std::mem::replace(&mut *self.entrance.lock(&e.enter().rt), first);
-        let entered = e.step(&mut entrance);
-        let left = std::mem::replace(&mut *self.entrance.lock(&e.enter().rt), entrance);
-        drop(left);
+        let entered = (self.entrance).come(&e.enter().rt, |entrance| e.step(entrance));
         if let Ok(None) = entered {
             self.live.open()?;
             let stops = Stops {

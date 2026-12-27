@@ -649,9 +649,7 @@ mod tests {
                     engine: crate::api::entered::WeakHandle::new(),
                     id: RoleId(1),
                     name: "w".to_owned(),
-                    entrance: Arc::new(adtb_sys::lock::Lock::new(
-                        super::super::super::door::Entrance::beginning(),
-                    )),
+                    entrance: super::super::super::door::OwnEntrance::beginning(),
                 },
                 items: Vec::new(),
                 params: Vec::new(),

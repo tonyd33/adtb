@@ -1,6 +1,7 @@
 //! Contract: a call a host function of one database makes on another is at the other's door what it
 //! is outside every call: it waits, ends as whatever stops it says, and keeps no switch from its
-//! moment. Two databases whose functions call each other end while both switch.
+//! moment. Two databases whose functions call each other end while both switch. What waits at a door
+//! has a place of its own there.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -526,8 +527,56 @@ fn ends_at_its_deadline(rt: &SimRuntime, db: &Database<SimRuntime>, apply: &str)
     rt.plan(Plan::new());
 }
 
+/// A step of each clone of a session that waits goes in before a migration asked for after it
+/// came, as one of a session of its own does, however many step at once.
+fn clones_wait_for_themselves(rt: &SimRuntime, db: &Database<SimRuntime>, files: &Files) {
+    let by = owner(db);
+    let [asked, ended, waited, past]: [Arc<AtomicUsize>; 4] = Default::default();
+    let over = Arc::new(AtomicBool::new(false));
+    let clones: Vec<ThreadId> = (0..8)
+        .map(|_| {
+            let (rt2, by, over) = (rt.clone(), by.clone(), over.clone());
+            let (asked, ended) = (asked.clone(), ended.clone());
+            let (waited, past) = (waited.clone(), past.clone());
+            rt.spawn("a clone", move || {
+                let mut came = None;
+                while !over.load(Ordering::SeqCst) {
+                    let step = by.step(None, || ended.load(Ordering::SeqCst));
+                    match step.expect("the session is open") {
+                        Ok(ended) => {
+                            if let Some(came) = came.take() {
+                                waited.fetch_add(1, Ordering::SeqCst);
+                                past.fetch_max(ended.saturating_sub(came), Ordering::SeqCst);
+                            }
+                            sleep(&rt2, ms(1));
+                        }
+                        Err(after) => {
+                            came.get_or_insert(asked.load(Ordering::SeqCst));
+                            sleep(&rt2, after);
+                        }
+                    }
+                }
+            })
+        })
+        .collect();
+    for n in 1..=4 {
+        let apply = files.nth(n + 1);
+        asked.store(n, Ordering::SeqCst);
+        call(db, &apply).expect("it applies");
+        ended.store(n, Ordering::SeqCst);
+    }
+    over.store(true, Ordering::SeqCst);
+    clones.into_iter().for_each(|t| rt.join(t));
+    let past = past.load(Ordering::SeqCst);
+    assert_eq!(
+        0, past,
+        "migrations asked for after a step that waited through them"
+    );
+    assert_reached("steps that waited", waited.load(Ordering::SeqCst), 12);
+}
+
 #[test]
-fn a_migration_ends_at_its_deadline_while_a_compaction_switches() {
+fn what_waits_for_a_switch_ends_at_its_deadline_and_keeps_its_own_place() {
     let files = Files::new("places");
     let config = Config {
         switch_rate: 0.1,
@@ -536,6 +585,7 @@ fn a_migration_ends_at_its_deadline_while_a_compaction_switches() {
     run(&mut Sim::new(6306, config), |rt| {
         let db = opened(&rt, FILE, &Log::new([APP]), &options(2));
         ends_at_its_deadline(&rt, &db, &files.apply());
+        clones_wait_for_themselves(&rt, &db, &files);
         db.close().expect("the database closes");
     });
 }

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use adtb_sys::lock::{Lock, LockGuard};
 
+use crate::ranks;
 use crate::runtime::{Instant, Runtime};
 
 /// The door of a database, which every engine its switches open in turn shares.
@@ -56,6 +57,10 @@ pub(super) struct Entrance<R: Runtime> {
     begins: bool,
     place: Option<Place<R>>,
 }
+
+/// The entrance of one handle, shared by the threads that look from it. A clone has one of its own.
+#[derive(Debug)]
+pub(super) struct OwnEntrance<R: Runtime>(Lock<Entrance<R>>);
 
 /// A closing of the door, which opens it as it drops.
 #[derive(Debug)]
@@ -162,6 +167,26 @@ impl<R: Runtime> Entrance<R> {
     /// Let go of its place, once it is in.
     pub(super) fn entered(&mut self) {
         self.place = None;
+    }
+}
+
+impl<R: Runtime> OwnEntrance<R> {
+    /// Returns the entrance of what begins a transaction.
+    pub(super) fn beginning() -> OwnEntrance<R> {
+        OwnEntrance(Lock::ranked(ranks::ENTRANCE, Entrance::beginning()))
+    }
+
+    /// Come to the door by `comes`, one thread at a time.
+    ///
+    /// Precondition: `comes` waits for nothing.
+    pub(super) fn come<T>(&self, rt: &R, comes: impl FnOnce(&mut Entrance<R>) -> T) -> T {
+        comes(&mut self.0.lock(rt))
+    }
+}
+
+impl<R: Runtime> Clone for OwnEntrance<R> {
+    fn clone(&self) -> Self {
+        OwnEntrance::beginning()
     }
 }
 
