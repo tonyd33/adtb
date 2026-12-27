@@ -5,6 +5,7 @@ use adtb::{
     CallOptions, Called, Capability, Database, DynRows, Error, InTxn, TaskOptions, TxnCallOptions,
     TxnOptions, Value,
 };
+use adtb_exec::exec::LARGEST_CALL;
 use adtb_lang::types::{Base, Ty};
 use adtb_sim::SimRuntime;
 use adtb_simkit::api::{printed, result};
@@ -54,8 +55,11 @@ const SECRET: &str = "out/secret.csv";
 
 const READ: &str = "from r in read_csv(p, Named) select r.name";
 
+/// The largest call the databases of the test admit.
+const LARGEST: usize = 1 << 20;
+
 const PAST_BOUND: &str =
-    "Err(Rejected { reason: StatementLimit { limit: Memory { bytes: 67108864 } } })";
+    "Err(Rejected { reason: StatementLimit { limit: Memory { bytes: 1048576 } } })";
 
 fn denied(detail: &str) -> String {
     format!("Err(Rejected {{ reason: Denied {{ detail: \"{detail}\" }} }})")
@@ -94,7 +98,7 @@ fn path(cause: Cause) -> String {
     match cause {
         Cause::Ungranted | Cause::Revoked => "root/in.csv".to_owned(),
         Cause::Outside => SECRET.to_owned(),
-        Cause::PastByteBound => "x".repeat(64 << 20),
+        Cause::PastByteBound => "x".repeat(LARGEST),
     }
 }
 
@@ -204,6 +208,7 @@ fn added(before: &[String], after: &[String]) -> Vec<String> {
 /// no `Call` row.
 #[test]
 fn each_entry_answers_each_refusal_with_its_rows() {
+    let _largest = LARGEST_CALL.hold(LARGEST);
     let base = tree("entry-paths");
     let mut reached = 0;
     let mut seed = 40;
