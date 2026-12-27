@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::schema::{CtorDef, FieldDef, Schema, TypeDefKind};
 use crate::types::*;
 
@@ -83,10 +85,11 @@ pub(crate) fn sum_selected<'c>(ctors: &'c Ctors, sel: &Option<CtorSet>) -> Vec<&
 
 /// Returns the selection of `ctors` that names `names`, `None` when it names every constructor.
 pub(crate) fn sum_sel(ctors: &Ctors, names: &[&str]) -> Option<CtorSet> {
+    let names: BTreeSet<&str> = names.iter().copied().collect();
     let mut set: CtorSet = ctors
         .iter()
         .enumerate()
-        .filter(|(_, (c, _))| names.contains(&c.as_str()))
+        .filter(|(_, (c, _))| names.contains(c.as_str()))
         .map(|(i, _)| i as u32)
         .collect();
     set.sort_unstable();
@@ -148,7 +151,7 @@ pub fn subtype(schema: &Schema, a: &Ty, b: &Ty) -> bool {
         (Ty::Tag(x), Ty::Tag(y)) => equiv(schema, x, y),
         (Ty::Sum { ctors: x, sel: s1 }, Ty::Sum { ctors: y, sel: s2 }) => {
             (one_class(x, y) || same_ctors(schema, x, y)) && {
-                let want = sum_selected(y, s2);
+                let want: BTreeSet<&str> = sum_selected(y, s2).into_iter().collect();
                 sum_selected(x, s1).iter().all(|c| want.contains(c))
             }
         }

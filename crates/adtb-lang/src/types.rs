@@ -693,6 +693,12 @@ impl Ctors {
         self.class
     }
 
+    /// Returns the fields of the constructor `name`.
+    pub(crate) fn named(&self, name: &str) -> Option<&Fields> {
+        let at = (self.ctors).binary_search_by(|(c, _)| c.as_str().cmp(name));
+        at.ok().map(|at| &self.ctors[at].1)
+    }
+
     /// Returns the constructors in the order written, each with its position in name order.
     pub fn written(&self) -> impl Iterator<Item = (usize, &(String, Fields))> {
         (self.order().into_iter()).map(|at| (at, &self.ctors[at]))
@@ -869,6 +875,18 @@ impl Ty {
             _ => {}
         }
         nodes + self.children().into_iter().map(Ty::nodes).sum::<usize>()
+    }
+
+    /// Call `f` on the class of each sum still being inferred the type holds.
+    pub(crate) fn each_class(&self, f: &mut impl FnMut(SumClass)) {
+        if let Ty::Sum { ctors, .. } = self
+            && let Some(c) = ctors.class()
+        {
+            f(c);
+        }
+        for t in self.children() {
+            t.each_class(f);
+        }
     }
 
     /// Returns the types the type holds directly, in the order it writes them.

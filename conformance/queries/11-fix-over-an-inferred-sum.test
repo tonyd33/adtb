@@ -1,0 +1,28 @@
+# A fixpoint infers the sum of its elements from every operand: each constructor a step adds, through its own binder or another, joins the sum the binder ranges over.
+schema
+  module test
+query rowsort
+  fix r = [Zed] union (from x in r select if x == Zed then Alpha else x) in r
+----
+Alpha
+Zed
+query rowsort
+  fix r = [C0] union (from x in r select if x == C0 then C1 else if x == C1 then C2 else if x == C2 then C3 else x) in r
+----
+C0
+C1
+C2
+C3
+query rowsort
+  fix r = [Zed] union (from y in s select if y == Beta then Gamma else y),
+      s = [Beta] union (from x in r select if x == Zed then Alpha else x)
+  in r
+----
+Alpha
+Gamma
+Zed
+query rowsort
+  fix r = [{ a: Zed, b: Alpha }] union (from x in r select { a: x.b, b: x.a }) in r
+----
+{ a: Alpha, b: Zed }
+{ a: Zed, b: Alpha }

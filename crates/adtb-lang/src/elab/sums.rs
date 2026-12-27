@@ -1,15 +1,22 @@
 use super::*;
-use crate::kernel::{CaseArm, Extent};
+use crate::kernel::{CaseArm, Extent, Typed};
+use crate::limit::{self, Pass};
 use crate::schema::{sum_sel, sum_selected};
 use crate::types::{Ctors, Fields, SumClass};
 
 /// The anonymous sums of the statement being checked: one class per constructor occurrence,
 /// united by each join the statement makes.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct Sums {
     /// Each class's parent, a class its own root.
     parents: Vec<SumClass>,
     classes: Vec<Class>,
+    /// Each class a join under way changed, with the parent and the class it had before.
+    before: Vec<(SumClass, SumClass, Class)>,
+    /// By class, what a union of it into another changes: each term and variable of the statement
+    /// before `scanned` whose type holds a sum of it.
+    holders: Vec<Vec<Typed>>,
+    scanned: Extent,
     /// The first term and variable of the statement.
     start: Extent,
 }
@@ -21,10 +28,17 @@ struct Class {
     fixed: bool,
 }
 
+/// The times a union of two classes copies what they hold.
+const UNITE_COPIES: usize = 8;
+
 impl Sums {
     /// Begin a statement whose first term and variable are `tm` and `var`.
     pub(super) fn begin(&mut self, tm: usize, var: usize) {
         self.start = Extent {
+            terms: tm,
+            vars: var,
+        };
+        self.scanned = Extent {
             terms: tm,
             vars: var,
         };
@@ -36,6 +50,27 @@ impl Sums {
 
     fn find(&self, c: SumClass) -> SumClass {
         class_root(&self.parents, c)
+    }
+
+    /// Record what `c` is before a join changes it.
+    fn keep(&mut self, c: SumClass) {
+        let (parent, class) = (self.parents[c.index()], self.classes[c.index()].clone());
+        self.before.push((c, parent, class));
+    }
+
+    /// Returns the classes the join under way united with another, that each had been a root.
+    fn united(&self) -> Vec<SumClass> {
+        let gone =
+            |(c, parent, _): &&(SumClass, SumClass, Class)| self.parents[c.index()] != *parent;
+        self.before.iter().filter(gone).map(|b| b.0).collect()
+    }
+
+    /// Give each class the join under way changed what it had before.
+    fn restore(&mut self) {
+        while let Some((c, parent, class)) = self.before.pop() {
+            self.parents[c.index()] = parent;
+            self.classes[c.index()] = class;
+        }
     }
 
     fn class(&self, c: SumClass) -> &Class {
@@ -60,6 +95,7 @@ impl Checker<'_> {
         let c = SumClass::new(self.sums.classes.len() as u32);
         let ctors = Ctors::open([(name.to_string(), fields)], Some(c)).written_at(span.start);
         self.sums.parents.push(c);
+        self.sums.holders.push(Vec::new());
         self.sums.classes.push(Class {
             ctors: ctors.clone(),
             fixed: false,
@@ -67,7 +103,8 @@ impl Checker<'_> {
         Ty::Sum { ctors, sel: None }
     }
 
-    /// Returns `ty` with each sum still being inferred at the constructors its class holds now.
+    /// Returns `ty` with each sum still being inferred at the constructors its class holds now, or
+    /// as it is where the spend of the text runs out.
     pub(super) fn current(&self, ty: &Ty) -> Ty {
         if !mentions_open(ty) {
             return ty.clone();
@@ -75,6 +112,12 @@ impl Checker<'_> {
         map_sums(ty, &mut |ctors, sel| {
             let into = match ctors.class() {
                 Some(c) => {
+                    if !self.pays_for(c) {
+                        return Ty::Sum {
+                            ctors: ctors.clone(),
+                            sel: sel.clone(),
+                        };
+                    }
                     let r = self.sums.find(c);
                     (self.sums.class(r).ctors.map(|t| self.current(t))).of_class(Some(r))
                 }
@@ -84,12 +127,27 @@ impl Checker<'_> {
         })
     }
 
+    /// Charge writing out the constructors of class `c`, whose fields may hold sums themselves, so
+    /// that a type is written out only as far as the text pays for. Returns whether it pays; the
+    /// checker meets the refusal at its next charge.
+    fn pays_for(&self, c: SumClass) -> bool {
+        let ctors = &self.sums.class(c).ctors;
+        let fields: usize = ctors.iter().map(|(_, fs)| fs.len()).sum();
+        limit::charge(Pass::Check, 1 + ctors.len() + fields).is_ok()
+    }
+
     /// Returns `ty` with each sum still being inferred at the constructors its class holds, as a
-    /// sum no longer inferred.
+    /// sum no longer inferred, or as it is where the spend of the text runs out.
     pub(super) fn closed(&self, ty: &Ty) -> Ty {
         map_sums(ty, &mut |ctors, sel| {
             let all = match ctors.class() {
-                Some(c) => &self.sums.class(c).ctors,
+                Some(c) if self.pays_for(c) => &self.sums.class(c).ctors,
+                Some(_) => {
+                    return Ty::Sum {
+                        ctors: ctors.clone(),
+                        sel: sel.clone(),
+                    };
+                }
                 None => ctors,
             };
             view(ctors, sel, all.map(|t| self.closed(t)).of_class(None))
@@ -106,19 +164,52 @@ impl Checker<'_> {
         if !mentions_open(a) && !mentions_open(b) {
             return Ok(join(self.schema, a, b));
         }
-        let before = self.sums.clone();
+        self.find_holders().map_err(|s| s.at(span))?;
         let joined = self.joined(a, b, span);
-        if matches!(joined, Ok(Some(_))) && self.sums.parents != before.parents {
-            let Extent {
-                terms: tm,
-                vars: var,
-            } = self.sums.start;
-            let parents = &self.sums.parents;
-            self.terms.map_types(tm, var, |t| root_classes(t, parents));
-        } else {
-            self.sums = before;
+        let gone = match joined {
+            Ok(Some(_)) => self.sums.united(),
+            _ => Vec::new(),
+        };
+        if gone.is_empty() {
+            self.sums.restore();
+        }
+        self.sums.before.clear();
+        for q in gone {
+            let held = std::mem::take(&mut self.sums.holders[q.index()]);
+            for &at in &held {
+                let nodes: usize = self.terms.types_of(at).map(Ty::nodes).sum();
+                limit::charge(Pass::Check, nodes).map_err(|s| s.at(span))?;
+                let parents = &self.sums.parents;
+                self.terms.map_types_of(at, |t| root_classes(t, parents));
+            }
+            let root = self.sums.find(q);
+            self.sums.holders[root.index()].extend(held);
         }
         joined
+    }
+
+    /// Record in the holders of its class each term and variable added since the last call.
+    fn find_holders(&mut self) -> Result<(), limit::Spent> {
+        let Extent { terms, vars } = self.sums.scanned;
+        self.sums.scanned = Extent {
+            terms: self.terms.len(),
+            vars: self.terms.var_count(),
+        };
+        let terms = (terms..self.terms.len()).map(|t| Typed::Term(Tm(t as u32)));
+        let vars = (vars..self.terms.var_count()).map(|x| Typed::Var(Var(x as u32)));
+        for at in terms.chain(vars) {
+            let mut classes = BTreeSet::new();
+            for ty in self.terms.types_of(at) {
+                limit::charge(Pass::Check, ty.nodes())?;
+                ty.each_class(&mut |c| {
+                    classes.insert(self.sums.find(c).index());
+                });
+            }
+            for c in classes {
+                self.sums.holders[c].push(at);
+            }
+        }
+        Ok(())
     }
 
     fn joined(&mut self, a: &Ty, b: &Ty, span: Span) -> R<Option<Ty>> {
@@ -252,6 +343,18 @@ impl Checker<'_> {
             self.sums.class(q).ctors.clone(),
         );
         let fixed = self.sums.class(p).fixed || self.sums.class(q).fixed;
+        let nodes = |ctors: &Ctors| {
+            let fields =
+                |(_, fs): &(String, Fields)| fs.iter().map(|(_, t)| t.nodes()).sum::<usize>();
+            ctors.len() + ctors.iter().map(fields).sum::<usize>()
+        };
+        limit::charge(Pass::Check, UNITE_COPIES * (nodes(&mine) + nodes(&theirs)))
+            .map_err(|s| s.at(span))?;
+        // The class more terms hold stays, so that fewer types change.
+        let held = |c: SumClass| self.sums.holders[c.index()].len();
+        let (p, q) = if held(q) > held(p) { (q, p) } else { (p, q) };
+        self.sums.keep(p);
+        self.sums.keep(q);
         self.sums.parents[q.index()] = p;
         let first = mine.first_written(&theirs);
         if fixed && (first.len() != mine.len() || first.len() != theirs.len()) {
@@ -259,8 +362,7 @@ impl Checker<'_> {
         }
         let mut united: Vec<Fields> = Vec::new();
         for (c, fs) in &first {
-            let of = |s: &Ctors| s.iter().find(|(d, _)| d == c).map(|(_, fs)| fs.clone());
-            let (Some(xs), Some(ys)) = (of(&mine), of(&theirs)) else {
+            let (Some(xs), Some(ys)) = (mine.named(c), theirs.named(c)) else {
                 united.push(fs.clone());
                 continue;
             };
@@ -268,7 +370,7 @@ impl Checker<'_> {
                 return Ok(None);
             }
             let mut merged = Vec::new();
-            for ((n, x), (m, y)) in xs.iter().zip(&ys) {
+            for ((n, x), (m, y)) in xs.iter().zip(ys) {
                 if n != m {
                     return Ok(None);
                 }
@@ -318,29 +420,31 @@ impl Checker<'_> {
             return None;
         }
         let to = to.first_written(&class.ctors).of_class(Some(p));
+        self.sums.keep(p);
         self.sums.classes[p.index()].ctors = to;
         self.sums.classes[p.index()].fixed = true;
         Some(p)
     }
 
-    /// Returns whether a value of `ty` can hold a value of class `p`.
+    /// Returns whether a value of `ty` can hold a value of class `p`, looking into each class once.
     fn reaches(&self, ty: &Ty, p: SumClass) -> bool {
-        let mut found = false;
-        map_sums(ty, &mut |ctors, _| {
-            found |= ctors.class().is_some_and(|c| self.sums.find(c) == p)
-                || ctors
-                    .iter()
-                    .any(|(_, fs)| fs.iter().any(|(_, t)| self.reaches(t, p)))
-                || ctors.class().is_some_and(|c| {
-                    self.sums
-                        .class(c)
-                        .ctors
-                        .iter()
-                        .any(|(_, fs)| fs.iter().any(|(_, t)| self.reaches(t, p)))
-                });
-            Ty::Unit
-        });
-        found
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![ty];
+        while let Some(t) = todo.pop() {
+            if let Ty::Sum { ctors, .. } = t
+                && let Some(c) = ctors.class().map(|c| self.sums.find(c))
+            {
+                if c == p {
+                    return true;
+                }
+                if seen.insert(c.index()) {
+                    let held = self.sums.class(c).ctors.iter();
+                    todo.extend(held.flat_map(|(_, fs)| fs.iter().map(|(_, t)| t)));
+                }
+            }
+            todo.extend(t.children());
+        }
+        false
     }
 
     /// Give every term and variable of the statement its type with each sum still being inferred
@@ -427,5 +531,6 @@ impl Checker<'_> {
         self.terms.retype(tm, var, kinds, vars);
         self.sums.classes.clear();
         self.sums.parents.clear();
+        self.sums.holders.clear();
     }
 }

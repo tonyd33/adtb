@@ -2,6 +2,7 @@ use super::expr::{empty_union, wants_expected};
 use super::*;
 use crate::ast::{BinOp, Expr, ExprKind};
 use crate::kernel::{Agg, Kind, StatedVersion, Tm};
+use crate::limit::{self, Pass};
 
 /// A clause of a comprehension, elaborated: a generator, a binding or a filter.
 enum Frame {
@@ -783,16 +784,22 @@ impl Checker<'_> {
         let origins = self.fix_origins(binds, &BTreeMap::new())?;
         let names: Vec<String> = binds.iter().map(|(n, _)| n.text.clone()).collect();
         let mut tys: Vec<Option<Ty>> = vec![None; binds.len()];
+        let mut widened = vec![0; binds.len()];
+        let mut operands: Vec<Vec<Operand<'_>>> = (binds.iter())
+            .map(|(_, e)| Operand::all(e, &names))
+            .collect();
         let mut from_select = false;
         loop {
             let mut changed = false;
-            for (i, (_, e)) in binds.iter().enumerate() {
-                let mut operands = Vec::new();
-                union_operands(e, &mut operands);
-                for op in operands {
-                    if empty_union(op) {
+            for (i, operands) in operands.iter_mut().enumerate() {
+                for Operand { op, reads, read } in operands {
+                    let op = *op;
+                    let now: Vec<usize> = reads.iter().map(|&j| widened[j]).collect();
+                    if read.as_ref() == Some(&now) {
                         continue;
                     }
+                    let scope = names.len() + reads.len();
+                    limit::charge(Pass::Check, scope).map_err(|s| s.at(op.span))?;
                     let unknown: Vec<&str> = names
                         .iter()
                         .zip(&tys)
@@ -803,10 +810,12 @@ impl Checker<'_> {
                     if reads_unknown && !from_select {
                         continue;
                     }
+                    *read = Some(now);
                     self.scope.push();
-                    for ((n, t), origin) in names.iter().zip(&tys).zip(&origins) {
-                        if let Some(t) = t {
-                            self.bind_origin(n, Ty::Set(Box::new(t.clone())), *origin);
+                    for &j in &*reads {
+                        if let Some(t) = &tys[j] {
+                            let t = Ty::Set(Box::new(t.clone()));
+                            self.bind_origin(&names[j], t, origins[j]);
                         }
                     }
                     let el = if reads_unknown {
@@ -838,10 +847,14 @@ impl Checker<'_> {
                             )
                         })?,
                     };
-                    if tys[i]
-                        .as_ref()
-                        .is_none_or(|t| !subtype(self.schema, &next, t))
-                    {
+                    if tys[i].as_ref().is_none_or(|t| !self.subtype(&next, t)) {
+                        widened[i] += 1;
+                        if widened[i] > 1 + self.widenings(&next) {
+                            return Err(Diag::internal(
+                                op.span,
+                                format!("{} was widened once too often", self.show(&next)),
+                            ));
+                        }
                         tys[i] = Some(next);
                         changed = true;
                     }
@@ -900,6 +913,22 @@ impl Checker<'_> {
         let tm = self.b().fix(bound, b.tm, ty);
         let o = self.out(tm);
         Ok(self.with_row_origin(o, self.row_origin(&b)))
+    }
+
+    /// Returns the most times a join can widen a type into `ty`: once for each constructor of each
+    /// sum and each selection it holds, and once for each other type in it.
+    fn widenings(&self, ty: &Ty) -> usize {
+        let here = match ty {
+            Ty::Data { def, .. } => self.schema.ty(*def).ctors().len(),
+            Ty::Key {
+                rel: RelRef::Declared(rel),
+                ..
+            } => (self.schema.ty(self.schema.relation(*rel).elem_def).ctors()).len(),
+            Ty::Sum { ctors, .. } => ctors.len(),
+            _ => 0,
+        };
+        let within = ty.children().into_iter().map(|t| self.widenings(t));
+        within.fold(1 + here, usize::saturating_add)
     }
 
     /// Returns the type of the `select` of comprehension `op` when it reads none of `unknown`, its
@@ -1133,6 +1162,46 @@ impl Checker<'_> {
         };
         Ok(Out::of(self.b().agg(op, var, source, body), ty))
     }
+}
+
+/// An operand of the `union` of a `fix` binder.
+struct Operand<'e> {
+    op: &'e Expr,
+    /// The binders of the `fix` it names.
+    reads: Vec<usize>,
+    /// How often each of them was widened when its type was last inferred.
+    read: Option<Vec<usize>>,
+}
+
+impl<'e> Operand<'e> {
+    /// Returns the operands of `e` but the empty sets, among binders `names`.
+    fn all(e: &'e Expr, names: &[String]) -> Vec<Operand<'e>> {
+        let mut operands = Vec::new();
+        union_operands(e, &mut operands);
+        operands.retain(|op| !empty_union(op));
+        let of = |op| Operand {
+            op,
+            reads: named_in(op, names),
+            read: None,
+        };
+        operands.into_iter().map(of).collect()
+    }
+}
+
+/// Returns the position of each of `names` that `e` names unqualified, as a value or a call's
+/// callee.
+fn named_in(e: &Expr, names: &[String]) -> Vec<usize> {
+    let mut found = vec![false; names.len()];
+    crate::visit::each_expr(e, &mut |x| {
+        if let ExprKind::Name(q) | ExprKind::Call { callee: q, .. } = &x.kind
+            && q.module.is_none()
+        {
+            for (found, n) in found.iter_mut().zip(names) {
+                *found |= *n == q.name.text;
+            }
+        }
+    });
+    (0..names.len()).filter(|&j| found[j]).collect()
 }
 
 /// Flatten `a union b union ...` into its operands.

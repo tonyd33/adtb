@@ -263,6 +263,13 @@ pub struct IndexFieldAt<O> {
     pub field: usize,
 }
 
+/// What an arena holds a type for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Typed {
+    Term(Tm),
+    Var(Var),
+}
+
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum Kind {
     Var(Var),
@@ -670,21 +677,33 @@ impl Terms {
         self.add(kind, ty)
     }
 
-    /// Change by `f` the type of each term from `tm` on, each type argument it applies, and the
-    /// type of each variable from `var` on.
-    pub(crate) fn map_types(&mut self, tm: usize, var: usize, f: impl Fn(&mut Ty)) {
-        let Extent {
-            terms: tm,
-            vars: var,
-        } = self.own(tm, var);
-        for node in &mut self.nodes[tm..] {
-            f(&mut node.ty);
-            if let Kind::Call { type_args, .. } = &mut node.kind {
-                type_args.iter_mut().for_each(&f);
+    /// Returns the type of `at`, then each type argument it applies when it is a call.
+    pub(crate) fn types_of(&self, at: Typed) -> impl Iterator<Item = &Ty> {
+        let (ty, args): (&Ty, &[Ty]) = match at {
+            Typed::Var(x) => (&self.var_info(x).ty, &[]),
+            Typed::Term(t) => match self.kind(t) {
+                Kind::Call { type_args, .. } => (self.ty(t), type_args),
+                _ => (self.ty(t), &[]),
+            },
+        };
+        std::iter::once(ty).chain(args)
+    }
+
+    /// Change by `f` each type [`Terms::types_of`] gives of `at`, which this arena added.
+    pub(crate) fn map_types_of(&mut self, at: Typed, f: impl Fn(&mut Ty)) {
+        match at {
+            Typed::Var(x) => {
+                let at = self.own_var(x.0 as usize);
+                f(&mut self.vars[at].ty);
             }
-        }
-        for info in &mut self.vars[var..] {
-            f(&mut info.ty);
+            Typed::Term(t) => {
+                let at = self.own(t.0 as usize, self.offset.vars).terms;
+                let node = &mut self.nodes[at];
+                f(&mut node.ty);
+                if let Kind::Call { type_args, .. } = &mut node.kind {
+                    type_args.iter_mut().for_each(&f);
+                }
+            }
         }
     }
 
