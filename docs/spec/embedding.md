@@ -956,11 +956,13 @@ its own database, as it does
 - in a metrics callback (§13), which a close waits for.
 
 A call made there on another database is refused with `Invalid` once it
-has waited in all for a bounded time, whatever for: another call, a
-transaction, a job, a callback, a lock, memory or a switch. The time it
-works is not counted. The refusal names the work that runs the body or
-callback, and what the call waited for. A `close` refused so has stopped
-nothing: the database stays open, and its calls and transactions go on.
+has waited for a bounded time, whatever for: another call, a transaction, a
+job, a callback, a lock, memory or a switch. The time it works is not
+counted. A call made in several steps, as a submitted one is checked, run
+and audited, may wait for that time in each. The refusal names the work that
+runs the body or callback, and what the call waited for. A `close` refused
+so has stopped nothing: the database stays open, and its calls and
+transactions go on.
 Calls begun on that database while such a close waits may wait too, each
 until its own deadline or cancel, for at most as long as the close does.
 A job the call starts is no part of it.

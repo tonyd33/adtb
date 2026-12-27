@@ -33,7 +33,8 @@ pub struct TaskOptions {
     pub call: CallOptions,
     pub format: Format,
     /// The id of a request the client may resend, deduplicated as it states. A call of ad hoc
-    /// text that only reads ignores it.
+    /// text that only reads ignores the number, but like any numbered call first reads what is
+    /// recorded of it, and fails when that cannot be read.
     pub request: Option<RequestId>,
 }
 

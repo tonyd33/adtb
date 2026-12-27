@@ -1691,11 +1691,13 @@ A switch that has had its moment may still run a host function, as it builds
 an index or checks a constraint, while no call runs that a look could name.
 A call such a function makes on another database, on the thread it was called
 on, and one a metrics callback makes on a database other than its own, end
-with a refusal, `Invalid`, once they have waited there for 8 seconds in all.
+with a refusal, `Invalid`, once they have waited there for 8 seconds.
 What stops a call holds that count, made as the call begins and shared by
 its statements and reruns, and every wait for what another call, a
 transaction, a job or the program's code holds looks at what stops it, by one
-function that takes it. So two switches whose functions call each other's
+function that takes it. A call that enters the engine more than once, as a
+submitted one does to pass its gates and to write its audit row, counts anew
+at each entry. So two switches whose functions call each other's
 database end, and so do two callbacks that migrate each other's. A pause a
 vacuum makes for its budget is no such wait, but one at a budget of 0 is.
 
