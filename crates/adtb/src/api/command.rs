@@ -542,7 +542,7 @@ impl<R: Runtime> Engine<R> {
         let unserved = || write::Broken::Unserved(format!("{name}::{query}"));
         let checked = checked.ok_or_else(unserved)?;
         let at = checked.declared_at(query).ok_or_else(unserved)?;
-        let runs = self.runs_of(&checked, at, false)?;
+        let runs = self.runs_of(&checked, at, None)?;
         let call = checked.call_of(at, &values, p.caller().clone(), runs);
         Ok(call.ok_or_else(unserved)?)
     }
@@ -820,7 +820,7 @@ impl<R: Runtime> Engine<R> {
             .statements(write::Leave::system(), tx, given, local, bounds.clone())
             .map_err(|f| f.error)?;
         // The value may call a host function, which may write a bundle.
-        let writer = self.bundle_writer(HoldWait::of(&bounds).stop(self.rt.now()).wait, grant)?;
+        let writer = self.bundle_writer(&HoldWait::of(&bounds).stop(self.rt.now()), grant)?;
         let record = got
             .pop()
             .map(|o| o.result)

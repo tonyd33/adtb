@@ -291,7 +291,12 @@ impl<R: Runtime> Entered<'_, R> {
             match self.resumable(txn, admitted, progress, local, bounds.clone(), finish) {
                 Err(Halted::Blocked { rerun, .. }) => {
                     bounds.rerun = Some(rerun);
-                    self.db.pause_a_poll(own);
+                    let stop = write::Stop::of(&bounds, None, OnWait::Park(own));
+                    let paused = self.db.pause(&stop, "what another call holds");
+                    paused.map_err(|e| {
+                        let Refusal { error, ends } = self.met(id, e);
+                        Failure::new(error, ends, progress.commanded())
+                    })?;
                 }
                 Err(Halted::Failed(failure)) => return Err(failure),
                 Ok(rows) => return Ok(rows),

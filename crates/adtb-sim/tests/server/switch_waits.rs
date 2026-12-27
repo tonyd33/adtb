@@ -101,7 +101,7 @@ pub(super) fn answer(rt: &SimRuntime, task: Result<Task<SimRuntime>, Error>) -> 
 }
 
 /// Returns the transaction a Begin of `by` opens.
-fn begun(rt: &SimRuntime, by: &RoleSession<SimRuntime>) -> Result<TxnId, Error> {
+pub(super) fn begun(rt: &SimRuntime, by: &RoleSession<SimRuntime>) -> Result<TxnId, Error> {
     let task = by.begin(&TxnOptions::default())?;
     loop {
         match task.observe(Waker::noop()) {

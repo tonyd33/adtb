@@ -80,7 +80,10 @@ impl Changes {
             clock: e.clock(),
             caller: None,
         };
-        let bounds = Bounds::here(grant.cloned().unwrap_or_else(|| e.db.engine_grant()));
+        let bounds = Bounds {
+            waited: e.waited(),
+            ..Bounds::here(grant.cloned().unwrap_or_else(|| e.db.engine_grant()))
+        };
         e.db.statements(Leave::system(), tx, text, &mut Local::default(), bounds)
             .map(|_| ())
             .map_err(|failure| failure.error)

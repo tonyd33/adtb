@@ -506,17 +506,13 @@ impl<R: Runtime> Database<R> {
                 Err(holder) => holder,
             };
             self.rebuild_stopped()?;
-            let own = match stop.wait {
-                OnWait::Park(own) => own,
-                OnWait::Suspend(rerun) => {
-                    return Err(Error::Blocked {
-                        on: super::Awaited::Gate(Gate::VacuumHolder),
-                        rerun,
-                    });
-                }
-            };
-            stop.check(self.rt.now())?;
-            self.pause_for_rebuild(holder, own);
+            if let OnWait::Suspend(rerun) = stop.wait {
+                return Err(Error::Blocked {
+                    on: super::Awaited::Gate(Gate::VacuumHolder),
+                    rerun,
+                });
+            }
+            self.pause_for_rebuild(holder, stop, "the vacuum lock")?;
         }
     }
 
@@ -612,14 +608,19 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Count a wait for a rebuild, record the calling thread as waiting on a hold of `holder`,
-    /// and block it, `own`, until `GATE_POLL` has passed.
+    /// and wait as [`Database::pause`] does.
     ///
     /// Precondition: the caller holds what [`Database::waiting`] returned for the whole wait.
-    pub(super) fn pause_for_rebuild(&self, holder: ThreadId, own: OwnThread) {
+    pub(super) fn pause_for_rebuild(
+        &self,
+        holder: ThreadId,
+        stop: &Stop,
+        what: &str,
+    ) -> Result<(), Error> {
         self.rebuild_waits.fetch_add(1, Ordering::Relaxed);
         let me = self.rt.current();
         self.waiting.lock(&self.rt).insert(me, holder);
-        self.pause_a_poll(own);
+        self.pause(stop, what)
     }
 
     /// Returns whether a thread waits on a hold of `holder` or on a transaction begun on it.
@@ -637,15 +638,35 @@ impl<R: Runtime> Database<R> {
         }
     }
 
-    /// Block the calling thread, `own`, until `GATE_POLL` has passed. Raise the failure that
-    /// stopped the database meanwhile on a thread of the program's.
-    pub(crate) fn pause_a_poll(&self, own: OwnThread) {
-        self.nap(&mut self.rt.io(), GATE_POLL, own);
-        self.raise_stop();
+    /// Block a call that waits for `what`, which another call, a transaction, a job or the
+    /// program's code holds, until `GATE_POLL` has passed, for it to look again.
+    ///
+    /// Fail with what `stop` stops it by, with `Invalid` once it has waited for [`STAYS`] in all
+    /// within work that holds another database, and with `Cancelled` once the engine closes. Raise
+    /// the failure that stopped the database on a thread of the program's.
+    ///
+    /// [`STAYS`]: super::STAYS
+    pub(crate) fn pause(&self, stop: &Stop, what: &str) -> Result<(), Error> {
+        self.rebuild_stopped()?;
+        self.pause_past_close(stop, what)
     }
 
-    /// Block the calling thread, `own`, until `d` has passed, waiting on `io`.
-    pub(super) fn nap(&self, io: &mut R::Io, d: Duration, _own: OwnThread) {
+    /// Block a call as [`Database::pause`] does, but fail with nothing of a close, which the caller
+    /// looks for.
+    pub(crate) fn pause_past_close(&self, stop: &Stop, what: &str) -> Result<(), Error> {
+        let own = stop.wait.parks()?;
+        let from = self.rt.now();
+        stop.check(from)?;
+        self.ends_within_other(&stop.waited, what)?;
+        self.nap(GATE_POLL, own);
+        stop.waited.add(self.rt.now().saturating_since(from));
+        self.raise_stop();
+        Ok(())
+    }
+
+    /// Block the calling thread, `own`, until `d` has passed.
+    fn nap(&self, d: Duration, _own: OwnThread) {
+        let mut io = self.rt.io();
         io.submit(Op::Timer {
             at: self.rt.now() + d,
         });
@@ -811,8 +832,7 @@ impl<R: Runtime> Database<R> {
             _running: self.holding_writes(rel),
         };
         while self.held_open(&self.offline.lock(&self.rt), rel) {
-            self.rebuild_stopped()?;
-            self.pause_a_poll(OnWait::here().parks()?);
+            self.pause(&Stop::here(), "the engine's own rows to be written")?;
         }
         Ok(hold)
     }

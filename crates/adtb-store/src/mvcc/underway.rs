@@ -49,6 +49,9 @@ pub enum WorkHold {
     Transaction(Xid),
     /// Every write to the relation of this id.
     Writes(u32),
+    /// The thread of the metrics callback of the databases of this line, which a close and a switch
+    /// of theirs wait for.
+    Reports(u64),
 }
 
 /// A [`Work`] of the calling thread, until this drops.

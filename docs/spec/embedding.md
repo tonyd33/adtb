@@ -938,6 +938,35 @@ server a body's call holds its worker until it returns, so one that waits
 for a call only that worker could run, as every worker is held, may do the
 same.
 
+### 10.4 Calls on another database
+
+A call a body makes on another database waits there as one made outside
+the body does, and ends as that one does: when what it waits for ends, at
+its deadline, at its cancel, or as that database closes. What it waits
+for may wait for the body in turn when the work that runs the body holds
+its own database, as it does
+
+- in a body that `apply migrations` or the switch of a `compact` runs;
+- in a metrics callback (§13), which a close waits for.
+
+A call made there on another database is refused with `Invalid` once it
+has waited in all for a bounded time, whatever for: another call, a
+transaction, a job, a callback, a lock, memory or a switch. The time it
+works is not counted. The refusal names the work that runs the body or
+callback, and what the call waited for.
+
+Only a call made on the thread that runs the body or callback is bounded.
+The engine sees no wait of the program's own. So neither a body nor a
+callback may start another thread and wait for it when that thread calls
+the database that runs the body or callback, or calls a database that
+waits for it: such a wait may never end.
+
+A body that any other statement, command or job runs has no such bound,
+nor has a thread that holds a transaction of another database open. Two
+transactions of two databases, each waiting for a row the other's thread
+wrote, are a deadlock neither database sees. It ends at a deadline, a
+cancel or a transaction limit (§5.1).
+
 Rulings: interop/udf/host-fn
 
 ## 11. Parity with the server
@@ -1096,6 +1125,7 @@ call of its own that closes the database or applies migrations:
 
 The callback must not wait for a close, an `apply migrations` or a
 `compact` that another thread runs: each waits for the callback to
-return.
+return. A call it makes on another database waits there for a bounded
+time (§10.4).
 
 Rulings: ops/expose/callback

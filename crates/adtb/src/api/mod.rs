@@ -339,6 +339,7 @@ impl CallOptions {
             cancel: self.cancel.as_ref(),
             deadline: self.deadline,
             limit: self.limit,
+            ..Stops::default()
         }
     }
 }
@@ -717,11 +718,12 @@ impl<R: Runtime> Database<R> {
         let claim = apply::presented(&parsed)
             .then(|| self.claim_applying())
             .transpose()?;
+        let stops = &opts.stops();
         let paths = {
             // A switch waits for its own moment, and is refused rather than held for another.
             let e = &match &claim {
-                Some(_) => self.engine.within_until(&opts.stops())?,
-                None => self.engine.call_until(&opts.stops())?,
+                Some(_) => self.engine.within_until(stops)?,
+                None => self.engine.call_until(stops)?,
             };
             if let Ok(parsed) = &parsed
                 && let [item] = parsed.items()
@@ -756,7 +758,8 @@ impl<R: Runtime> Database<R> {
                     );
                     let wrote = p.writes;
                     let admitted = e.admit_program(p, &queued, Authority::Owner)?;
-                    return Ok(TextResults::of(e.call(&admitted, opts, || {})?, wrote));
+                    let done = e.call(&admitted, opts, stops, || {})?;
+                    return Ok(TextResults::of(done, wrote));
                 }
             }
         };
@@ -765,7 +768,7 @@ impl<R: Runtime> Database<R> {
             None => self.claim_applying()?,
         };
         Ok(TextResults {
-            items: self.apply_migrations(&paths, claim, &opts.stops())?,
+            items: self.apply_migrations(&paths, claim, stops)?,
             attempts: 1,
             commit: None,
             snapshot: None,

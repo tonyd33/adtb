@@ -163,12 +163,11 @@ impl<R: Runtime> Engine<R> {
         while serving.take() {
             let run = serving.taken.upgrade().map(|a| (a.rel, a.stop.clone()));
             if let Some((rel, stop)) = run {
-                let own = OwnThread::current();
                 let bounds = Bounds {
                     cancel: Some(stop),
-                    ..Bounds::parking(own)
+                    ..Bounds::parking(OwnThread::current())
                 };
-                let done = self.vacuum(rel, HoldWait::of(&bounds), Charge::Own(own));
+                let done = self.vacuum(rel, HoldWait::of(&bounds), Charge::Own);
                 if self.db.rebuild_stopped().is_err() {
                     return;
                 }
@@ -185,9 +184,10 @@ impl<R: Runtime> Engine<R> {
         waiting: HoldWait<'_>,
         charge: Charge<'_>,
     ) -> Result<Vacuumed, write::Error> {
-        let done = self.db.vacuum(rel, waiting)?;
+        let stop = waiting.stop(self.rt.now());
+        let done = self.db.vacuum(rel, &stop)?;
         if done.gathered() {
-            self.replan(charge)?;
+            self.replan(charge, &stop)?;
         }
         Ok(done)
     }

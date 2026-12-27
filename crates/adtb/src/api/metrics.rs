@@ -64,6 +64,7 @@ impl<R: Runtime> Engine<R> {
             move || Some(interval),
             move |_| {
                 let m = db.metrics(&schema);
+                let _reporting = db.reporting();
                 let _outside = outside();
                 f(&m);
             },

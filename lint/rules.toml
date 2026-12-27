@@ -883,7 +883,12 @@ fix = "Take the leave from the caller, through `OnWait`, `HoldWait` or a paramet
 [rule.rows.raw_parks]
 kind = "ratchet"
 why = "A park or a spin that asks for no `OwnThread` can hold a scheduler's worker, and hides it from the types. So can a wait for a `ParkLock` or a `Changes`, which ask for none."
-fix = "Suspend the call, or wait through `Waits`, `Database::nap` or a function that takes an `OwnThread`; a wait for the device goes through the pager's `Driver`. A spin on an atomic or a lock with no call into the runtime does not count. A new `ParkLock` is right only for a lock held across I/O that a worker may wait for, since its waiters hand on their completions before they park. A new `Changes` is right only where no scheduler's worker waits in `Changes::wait`, which blocks it and hands on none."
+fix = "Suspend the call, or wait through `Database::pause` with the `Stop` of the call, or through `Waits`; a wait for the device goes through the pager's `Driver`. A spin on an atomic or a lock with no call into the runtime does not count. A new `ParkLock` is right only for a lock held across I/O that a worker may wait for, since its waiters hand on their completions before they park. A new `Changes` is right only where no scheduler's worker waits in `Changes::wait`, which blocks it and hands on none."
+
+[rule.rows.own_stops]
+kind = "ratchet"
+why = "Stops made in place stop nothing: a wait given them ends at no deadline or cancel of the call, and counts anew the time a call may wait within work that holds another database."
+fix = "Take the `Stop`, `Bounds` or `HoldWait` the call's own `Stops` made, down from its entry point. Stops made in place are right only for work of the engine's own, a job or a daemon, or on a private database. Stops of the same content written as a struct literal, or a helper that makes them in the caller's place, do not count."
 
 [[rule]]
 query = "tuple-parameters.tql"

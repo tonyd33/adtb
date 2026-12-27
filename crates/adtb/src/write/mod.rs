@@ -110,6 +110,7 @@ pub(crate) use reindex::{
 pub(crate) use rot::Rot;
 pub use stats::{CtorMetrics, Metrics};
 pub(crate) use stream::{Produced, Production};
+pub(crate) use underway::{STAYS, Waited};
 pub(crate) use vacuums::{Due, Target};
 pub(crate) use verify::{FindingSource, Found, VerifyScope};
 pub(crate) use violation::{Violated, Violator};
@@ -538,6 +539,7 @@ pub(crate) struct Database<R: Runtime> {
     bindings: exec::Bindings,
     latches: BTreeMap<IndexId, IndexLatch>,
     rels: Rels,
+    line: underway::Line,
     /// Every structure of the file, each with the holder of its pages.
     structures: Structures,
     denials: Vec<check::Denial>,
@@ -682,6 +684,7 @@ impl<R: Runtime> Database<R> {
             bindings: setup.bindings,
             latches,
             rels,
+            line: underway::Line::new(),
             structures: setup.structures,
             denials,
             sequences: Lock::ranked(ranks::SEQUENCES, sequences),
@@ -833,12 +836,12 @@ impl<R: Runtime> Database<R> {
         self.outside_writer()?;
         let mut tx = self.begin_deferrable()?;
         let mut io = None;
-        let own = stop.wait.parks()?;
+        stop.wait.parks()?;
         loop {
             match self.defer(tx)? {
                 Deferral::Safe(t) => return Ok(t),
                 Deferral::Wait { tx: t, on } => {
-                    let pause = || self.stopped_or_nap(stop, vacuums::NAP, &mut io, own);
+                    let pause = || self.safe_or_nap(stop, &mut io);
                     if let Err(e) = self.session.waits().wait_as_reader(on, pause) {
                         self.end_read(t);
                         return Err(e);
@@ -1142,12 +1145,11 @@ impl<R: Runtime> Database<R> {
     /// [`Database::pacer`]. Returns the id of each constructor with what the vacuum did to its
     /// heap, and what it did in all.
     ///
-    /// Stop as [`Database::hold_vacuum`] says while another holds off vacuum, and as the same
-    /// `waiting`, timed from the call, says while the vacuum runs.
-    pub(crate) fn vacuum(&self, rel: RelId, waiting: HoldWait<'_>) -> Result<Vacuumed, Error> {
-        let stop = waiting.stop(self.rt.now());
-        let one = self.hold_vacuum_until(&stop)?;
-        one.vacuum(rel, &stop)
+    /// Stop as [`Database::hold_vacuum_until`] says while another holds off vacuum, and as the same
+    /// `stop` says while the vacuum runs.
+    pub(crate) fn vacuum(&self, rel: RelId, stop: &Stop) -> Result<Vacuumed, Error> {
+        let one = self.hold_vacuum_until(stop)?;
+        one.vacuum(rel, stop)
     }
 
     /// Vacuum `target` as the background worker, if no one holds the vacuum lock, stopping with

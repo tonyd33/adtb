@@ -23,4 +23,7 @@ fn o() { let log = ParkLock::ranked(LOG, 0); }
 struct Held { settled: Arc<Changes>, kept: CommitChanges }
 struct Listed(u64, Vec<lock::Changes>);
 fn p() { let held = Held { settled: Arc::new(Changes::default()), kept: CommitChanges::default() }; }
+fn r() { let stop = write::Stop::here(); let bounds = Bounds::parking(own); }
+fn s() { let waits = HoldWait::unbounded(own); let stop = Stop::unwaiting(); }
+use crate::write::Stop as Halts;
 fn q() { let held = Held { settled: Arc::default(), run: Box::new(|| Changes::default()) }; }

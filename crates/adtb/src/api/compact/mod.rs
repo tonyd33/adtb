@@ -4,7 +4,6 @@ mod online;
 #[cfg(test)]
 mod tests;
 
-pub(super) use online::STAYS;
 #[cfg(test)]
 pub(crate) use online::{CAUGHT_WHILE_WAITING, OUTPACED};
 

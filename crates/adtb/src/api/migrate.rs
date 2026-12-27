@@ -249,12 +249,19 @@ impl<R: Runtime> Engine<R> {
             return Ok(from..=through);
         }
         let mapping = self.db.mapping();
-        let quiet = (self.pause_reporters(&mapping, stops))
-            .and_then(|paused| Ok((paused, self.quiet(&mapping, stops)?)));
+        let stop = &stops.waiting(&self.rt);
+        let quiet = (self.pause_reporters(&mapping, stop))
+            .and_then(|paused| Ok((paused, self.quiet(&mapping, stop)?)));
         let (_paused, open) = quiet.map_err(|e| {
             let e = match e.cause() {
                 Ok(cause) => {
-                    return Error::invalid(format!("{cause}; `apply migrations` applied nothing"));
+                    let within = (self.db.within_other())
+                        .map_or_else(String::new, |(by, holds)| {
+                            format!(", within the {by} under way, which {holds}")
+                        });
+                    return Error::invalid(format!(
+                        "{cause}; `apply migrations` applied nothing{within}"
+                    ));
                 }
                 Err(e) => e,
             };

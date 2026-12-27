@@ -82,6 +82,8 @@ impl Pair {
             if go.swap(false, Ordering::SeqCst) {
                 let running = first.lock().unwrap().clone();
                 let (_, [first, _]) = running.expect("a body");
+                // After the call beside it began to wait, which so is refused first.
+                sleep(&on, ms(100));
                 timed(&on, &made, 0, || call(&first, INSERT));
             }
         });
@@ -339,14 +341,16 @@ fn beside_each_other(rt: &SimRuntime, pair: &Pair, applies: [String; 2]) {
         panic!("{made:?}");
     };
     let detail = "this call runs within the apply migrations under way, which holds another \
-                  database alone, and in the database it calls a switch let no call in for 8 seconds";
+                  database alone, and has waited 8 seconds in the database it calls for a \
+                  switch to end";
     assert_eq!(detail, refusal(refused.clone()));
     assert!((STAYS..STAYS + ms(100)).contains(took), "{took:?}");
 }
 
 /// The migration `outer` of the first database runs its function, which asks for the migration
 /// `inner` of the second as a metrics callback and a call of that wait for the first: the inner one
-/// is refused once the callback has run on for 8 seconds, and then all the others end.
+/// is refused once the transaction of that call has stayed open for 8 seconds, and then all the
+/// others end.
 fn beside_a_callback(rt: &SimRuntime, pair: &Pair, outer: String, inner: String) {
     let (on, made, once) = (rt.clone(), Made::default(), AtomicBool::new(true));
     let (armed, asked) = (pair.armed.clone(), made.clone());
@@ -377,10 +381,13 @@ fn beside_a_callback(rt: &SimRuntime, pair: &Pair, outer: String, inner: String)
     let [(0, refused, took)] = made.as_slice() else {
         panic!("{made:?}");
     };
-    let detail = "this call runs within the apply migrations under way, which holds another \
-                  database alone, and in the database it calls a metrics callback ran on for 8 \
-                  seconds";
-    assert_eq!(detail, refusal(refused.clone()));
+    let got = refusal(refused.clone());
+    let named = got.starts_with("transactions ")
+        && got.ends_with(
+            " stayed open; `apply migrations` applied nothing, within the apply migrations under \
+             way, which holds another database alone",
+        );
+    assert!(named, "{got}");
     assert!((STAYS..STAYS + ms(100)).contains(took), "{took:?}");
     sleep(rt, SOON);
     let inserted = std::mem::take(&mut *pair.inserted.lock().unwrap());
@@ -462,8 +469,8 @@ fn beside_a_compaction(rt: &SimRuntime, pair: &Pair, apply: String) {
     let got = refusal(refused.clone());
     let named = got.starts_with("this call runs within the compact")
         && got.ends_with(
-            " under way, which holds another database alone, and in the database it calls a \
-             switch let no call in for 8 seconds",
+            " under way, which holds another database alone, and has waited 8 seconds in the database \
+             it calls for a switch to end",
         );
     assert!(named, "{got}");
     assert!((STAYS..STAYS + ms(100)).contains(took), "{took:?}");

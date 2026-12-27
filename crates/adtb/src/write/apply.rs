@@ -181,23 +181,19 @@ impl<R: Runtime> Stmt<'_, R> {
     /// statement.
     fn wait(&self, xid: Xid, on: Xid, heap: u32) -> Result<(), Error> {
         self.db.outside_transaction(on)?;
-        let own = match self.stop.wait {
-            OnWait::Park(own) => own,
-            OnWait::Suspend(rerun) => {
-                return Err(Error::Blocked {
-                    on: Awaited::Writer { xid: on, heap },
-                    rerun,
-                });
-            }
-        };
+        if let OnWait::Suspend(rerun) = self.stop.wait {
+            return Err(Error::Blocked {
+                on: Awaited::Writer { xid: on, heap },
+                rerun,
+            });
+        }
         self.db
             .session
             .waits()
             .wait_pausing(xid, on, heap, || -> Result<(), Error> {
                 self.db.rebuild_stopped().map_err(|_| Error::Closed)?;
-                self.stopped()?;
-                self.db.pause_a_poll(own);
-                Ok(())
+                self.db
+                    .pause_past_close(&self.stop, "another transaction to end")
             })
     }
 
@@ -209,17 +205,14 @@ impl<R: Runtime> Stmt<'_, R> {
             rels.clone()
                 .try_for_each(|rel| self.db.outside_own_writes(rel))?;
             self.db.rebuild_stopped()?;
-            let own = match self.stop.wait {
-                OnWait::Park(own) => own,
-                OnWait::Suspend(rerun) => {
-                    return Err(Error::Blocked {
-                        on: Awaited::Gate(crate::mvcc::Gate::Offline),
-                        rerun,
-                    });
-                }
-            };
-            self.stopped()?;
-            self.db.pause_for_rebuild(holder, own);
+            if let OnWait::Suspend(rerun) = self.stop.wait {
+                return Err(Error::Blocked {
+                    on: Awaited::Gate(crate::mvcc::Gate::Offline),
+                    rerun,
+                });
+            }
+            let what = "a rebuild that holds writes";
+            self.db.pause_for_rebuild(holder, &self.stop, what)?;
         }
         Ok(())
     }

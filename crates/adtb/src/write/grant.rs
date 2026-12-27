@@ -4,7 +4,6 @@ use std::task::Waker;
 
 use crate::exec::{self, Budget, Caller, Declined, Entry, Priority, Quota, Requested, Turn};
 use crate::runtime::{Instant, Runtime};
-use adtb_sys::worker::OwnThread;
 
 use crate::mvcc::{Conflict, Gate, Waits, Watch, Xid};
 use crate::ranks;
@@ -96,8 +95,8 @@ impl<R: Runtime> Drop for PeakNoted<'_, R> {
 pub(crate) enum Charge<'a> {
     /// The grant of the call it runs for.
     Call(&'a Arc<exec::Grant>),
-    /// A grant from the budget, parking the thread that runs it for no call while it waits.
-    Own(OwnThread),
+    /// A grant from the budget.
+    Own,
 }
 
 /// Returns a grant of no limit.
@@ -119,13 +118,18 @@ impl<R: Runtime> Database<R> {
         outside(self.grant)
     }
 
-    /// Returns the grant `charge` names. Fail with `Cancelled` once the engine closes.
-    pub(crate) fn charge(&self, charge: Charge<'_>) -> Result<Arc<exec::Grant>, Error> {
+    /// Returns the grant `charge` names, waiting in the budget's queue as `stop` says. Fail with
+    /// `Cancelled` once the engine closes.
+    pub(crate) fn charge(
+        &self,
+        charge: Charge<'_>,
+        stop: &Stop,
+    ) -> Result<Arc<exec::Grant>, Error> {
         match charge {
             Charge::Call(grant) => Ok(grant.clone()),
-            Charge::Own(own) => {
+            Charge::Own => {
                 let began = self.rt.now();
-                self.admit_grant(Priority::AdHoc, began, None, &Stop::parking(own))
+                self.admit_grant(Priority::AdHoc, began, None, stop)
             }
         }
     }
@@ -240,7 +244,7 @@ impl<R: Runtime> Database<R> {
             waits.queued(x);
             Queued { waits, me: x }
         });
-        let own = stop.wait.parks()?;
+        stop.wait.parks()?;
         loop {
             if let Some(g) = ticket.poll(Waker::noop()) {
                 return Ok(g);
@@ -248,9 +252,7 @@ impl<R: Runtime> Database<R> {
             if let Some(x) = me {
                 waits.break_cycle(x);
             }
-            self.rebuild_stopped()?;
-            stop.check(self.rt.now())?;
-            self.pause_a_poll(own);
+            self.pause(stop, "query memory")?;
         }
     }
 

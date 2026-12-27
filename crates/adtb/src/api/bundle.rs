@@ -13,7 +13,6 @@ use adtb_lang::schema::Schema;
 use adtb_lang::span::Diag;
 use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::{Lock, LockGuard};
-use adtb_sys::worker::OwnThread;
 
 use crate::catalog::{
     self, Catalog, Codec, Ctor, Decode, Deployed, Fact, Field, Fields, Kind, Mark, Origin, Reading,
@@ -1177,24 +1176,27 @@ impl StoredLock {
         self.stored.lock(rt).clone()
     }
 
-    /// Returns the writer lock, holding the thread `own` while another has it. Raise the failure
-    /// that stopped the database meanwhile on a thread of the program's.
+    /// Returns the writer lock once no other has it, a thread of the engine's waiting past every
+    /// stop.
+    ///
+    /// Fail as [`write::Database::pause`] does, but with `Closed` once the engine closes.
     pub(super) fn write<R: Runtime>(
         &self,
         rt: &R,
         db: &write::Database<R>,
-        own: OwnThread,
-    ) -> LockGuard<'_, ()> {
+        stop: &write::Stop,
+    ) -> Result<LockGuard<'_, ()>, write::Error> {
         // A stop that joins an engine's thread needs the release to wake it.
         if adtb_sys::fatal::serves() {
-            return self.writer.lock(rt);
+            return Ok(self.writer.lock(rt));
         }
         crate::ranks::BUNDLE_WRITER.check();
         loop {
             if let Some(held) = self.writer.try_lock() {
-                return held;
+                return Ok(held);
             }
-            db.pause_a_poll(own);
+            db.rebuild_stopped().map_err(|_| write::Error::Closed)?;
+            db.pause_past_close(stop, "another call that writes deployment state")?;
         }
     }
 }
@@ -1204,16 +1206,16 @@ impl<R: Runtime> Engine<R> {
     /// writes under `_grant`.
     ///
     /// Fail with `Blocked` for a call that suspends, while another does or an offline rebuild
-    /// holds writes.
+    /// holds writes, else with what `stop` stops the wait by.
     pub(super) fn bundle_writer(
         &self,
-        wait: OnWait<write::Rerun>,
+        stop: &write::Stop,
         _grant: &Arc<exec::Grant>,
     ) -> Result<BundleWriter<'_, R>, write::Error> {
-        match wait {
-            OnWait::Park(own) => Ok(BundleWriter {
+        match stop.wait {
+            OnWait::Park(_) => Ok(BundleWriter {
                 engine: self,
-                _held: self.deployed.write(&self.rt, &self.db, own),
+                _held: self.deployed.write(&self.rt, &self.db, stop)?,
                 _rows: None,
             }),
             OnWait::Suspend(rerun) => (self.try_bundle_writer()).ok_or(write::Error::Blocked {
@@ -1238,7 +1240,11 @@ impl<R: Runtime> Entered<'_, R> {
     /// Returns [`Engine::bundle_writer`] for a call of the program's own, which writes under a
     /// grant outside the query memory budget.
     pub(super) fn own_writer(&self) -> Result<BundleWriter<'_, R>, Error> {
-        let writer = self.bundle_writer(OnWait::here(), &self.db.engine_grant());
+        let stop = write::Stop {
+            waited: self.waited(),
+            ..write::Stop::here()
+        };
+        let writer = self.bundle_writer(&stop, &self.db.engine_grant());
         writer.map_err(|e| self.write_error(super::TxnId::NONE, e))
     }
 
@@ -1329,7 +1335,7 @@ impl<R: Runtime> Entered<'_, R> {
         grant: &Arc<exec::Grant>,
         bounds: &Bounds,
     ) -> Result<Option<DynRows>, Halt<Refusal>> {
-        let writer = || self.bundle_writer(HoldWait::of(bounds).stop(self.rt.now()).wait, grant);
+        let writer = || self.bundle_writer(&HoldWait::of(bounds).stop(self.rt.now()), grant);
         let done = match c {
             Command::RetireBundle(b) => self.retire(&writer()?, &bundle_name(b), p, grant),
             Command::RegisterBundle(path) => {

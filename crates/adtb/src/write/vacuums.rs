@@ -115,7 +115,7 @@ impl<R: Runtime> Database<R> {
             .pacer
             .charge(&self.rt, *began)
             .map(|gap| self.rt.now() + gap);
-        let slept = self.sleep_until(stop, until, io, stop.wait.parks()?, wakes);
+        let slept = self.sleep_until(stop, until, io, wakes);
         *began = self.rt.now();
         slept
     }
@@ -125,7 +125,6 @@ impl<R: Runtime> Database<R> {
         stop: &Stop,
         until: Option<Instant>,
         io: &mut Option<R::Io>,
-        own: OwnThread,
         wakes: &dyn Fn() -> bool,
     ) -> Result<(), Error> {
         loop {
@@ -135,22 +134,28 @@ impl<R: Runtime> Database<R> {
                 self.rebuild_stopped()?;
                 return Ok(stop.check(self.rt.now())?);
             }
-            self.stopped_or_nap(stop, left, io, own)?;
+            let from = self.rt.now();
+            self.stopped_or_nap(stop, left, io, "a vacuum budget above 0")?;
+            if until.is_none() {
+                stop.waited.add(self.rt.now().saturating_since(from));
+            }
         }
     }
 
     /// Fail with what stops the call, and with `Cancelled` once the engine closes; else park the
-    /// thread `own` until it is unparked, or `most` or `NAP` has passed, waiting on `io`. Raise the
-    /// failure that stopped the database meanwhile on a thread of the program's.
-    pub(super) fn stopped_or_nap(
+    /// calling thread until it is unparked, or `most` or `NAP` has passed, waiting on `io` for
+    /// `what`. Raise the failure that stopped the database meanwhile on a thread of the program's.
+    fn stopped_or_nap(
         &self,
         stop: &Stop,
         most: Duration,
         io: &mut Option<R::Io>,
-        _own: OwnThread,
+        what: &str,
     ) -> Result<(), Error> {
+        let _: OwnThread = stop.wait.parks()?;
         self.rebuild_stopped()?;
         stop.check(self.rt.now())?;
+        self.ends_within_other(&stop.waited, what)?;
         let io = io.get_or_insert_with(|| self.rt.io());
         io.submit(Op::Timer {
             at: self.rt.now() + most.min(NAP),
@@ -158,6 +163,16 @@ impl<R: Runtime> Database<R> {
         self.rt.park();
         while io.poll().is_some() {}
         self.raise_stop();
+        Ok(())
+    }
+
+    /// Wait on `io` for a writer that keeps a snapshot from being safe, until the calling thread is
+    /// unparked or [`NAP`] has passed, or fail with what stops the call, and with `Cancelled` once
+    /// the engine closes.
+    pub(super) fn safe_or_nap(&self, stop: &Stop, io: &mut Option<R::Io>) -> Result<(), Error> {
+        let from = self.rt.now();
+        self.stopped_or_nap(stop, NAP, io, "a safe snapshot")?;
+        stop.waited.add(self.rt.now().saturating_since(from));
         Ok(())
     }
 

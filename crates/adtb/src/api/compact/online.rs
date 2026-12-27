@@ -5,7 +5,6 @@
 use std::collections::BTreeSet;
 use std::convert::identity;
 use std::sync::Arc;
-use std::time::Duration;
 
 use adtb_lang::check::Command;
 use adtb_lang::ids::{engine_ctor, engine_rel};
@@ -17,11 +16,10 @@ use crate::catalog::engine_relation;
 use crate::exec::Val;
 use crate::runtime::Runtime;
 use crate::write;
-use crate::write::{NetRows, OnWait, RunningCall};
+use crate::write::{NetRows, RunningCall, STAYS};
 use adtb_store::daemon::{Paused, Role};
 use adtb_store::storage::{self, Compaction};
 use adtb_sys::lock::WriteGuard;
-use adtb_sys::worker::OwnThread;
 
 use super::super::backup::refused;
 use super::super::door::{Closing, Entrance};
@@ -44,10 +42,6 @@ const PASSES: u32 = 8;
 
 /// Why a job stops when commits change rows faster than it copies them.
 pub(crate) const OUTPACED: &str = "writes outpaced the copy; the database stays the old file";
-
-/// The longest one transaction may stay open or one call run while a job or a migration waits for
-/// a moment with none, and the longest such a wait keeps the door shut at once.
-pub(in crate::api) const STAYS: Duration = Duration::from_secs(8);
 
 /// Why no moment came with no call running and no transaction open.
 pub(in crate::api) enum Unquiet {
@@ -510,7 +504,7 @@ impl<R: Runtime> Engine<R> {
         job: &Job<'_, R>,
         passes: u32,
     ) -> Result<Option<String>, Ended> {
-        let paused = self.pause_reporters(mapping, &Stops::default());
+        let paused = self.pause_reporters(mapping, &write::Stop::here());
         let quiet = (paused.map_err(Unquiet::of_compaction))
             .and_then(|paused| Ok((paused, self.quiet_for_switch(mapping, &q, job, passes)?)));
         let (_paused, open) = match quiet {
@@ -643,10 +637,10 @@ impl<R: Runtime> Engine<R> {
         job: &Job<'_, R>,
         mut passes: u32,
     ) -> Result<Alone<'_, R>, Error> {
-        let mut held = self.db.open_now(true);
+        let (mut held, stop) = (self.db.open_now(true), write::Stop::here());
         loop {
             job.phase("waiting for calls", 0.9);
-            let quiet = self.look(mapping, &mut held, &Stops::default());
+            let quiet = self.look(mapping, &mut held, &stop);
             let quiet = quiet.map_err(Unquiet::of_compaction)?;
             let settled = self.db.pending() <= SETTLED;
             match quiet {
@@ -662,16 +656,15 @@ impl<R: Runtime> Engine<R> {
     /// as many [looks](Engine::look) as it takes.
     ///
     /// Fail with `Stayed` once one transaction was open or one call ran at every look for
-    /// [`STAYS`], and with
-    /// `Failed` of what `stops` the wait or, once the engine closes, of a `Cancelled`.
+    /// [`STAYS`], and with `Failed` of what ends a [`write::Database::pause`] by `stop`.
     pub(in crate::api) fn quiet(
         &self,
         mapping: &write::Mapping<'_, R>,
-        stops: &Stops<'_>,
+        stop: &write::Stop,
     ) -> Result<Alone<'_, R>, Unquiet> {
         let mut held = self.db.open_now(true);
         loop {
-            let looked = self.look(mapping, &mut held, stops)?;
+            let looked = self.look(mapping, &mut held, stop)?;
             if let Some(alone) = looked {
                 return Ok(alone);
             }
@@ -687,12 +680,12 @@ impl<R: Runtime> Engine<R> {
         &self,
         mapping: &write::Mapping<'_, R>,
         held: &mut write::StayingOpen,
-        stops: &Stops<'_>,
+        stop: &write::Stop,
     ) -> Result<Option<Alone<'_, R>>, Unquiet> {
         let shut = self.door.shut();
         let until = self.rt.now() + STAYS;
         loop {
-            let own = self.goes_on(mapping, stops)?;
+            self.goes_on(mapping, stop)?;
             self.db.look_again(held);
             if self.is_own(held) {
                 self.db.press_gathers();
@@ -717,7 +710,7 @@ impl<R: Runtime> Engine<R> {
             if self.rt.now() >= until {
                 return Ok(None);
             }
-            self.db.pause_a_poll(own);
+            self.waits(mapping, stop, "calls and transactions to end")?;
         }
     }
 
@@ -751,27 +744,32 @@ impl<R: Runtime> Engine<R> {
         Err(Unquiet::Stayed(stayed.join(" and ")))
     }
 
-    /// Returns the leave to go on with a wait for a moment. Fail with `Failed` of what `stops` the
-    /// wait or, once the engine closes, of a `Cancelled`.
-    fn goes_on(
+    /// Fail with `Failed` of what `stop` stops a wait for a moment by or, once the engine closes,
+    /// of a `Cancelled`.
+    fn goes_on(&self, mapping: &write::Mapping<'_, R>, stop: &write::Stop) -> Result<(), Unquiet> {
+        let on = (self.db.rebuild_stopped()).and_then(|()| Ok(stop.check(self.rt.now())?));
+        on.map_err(|w| Unquiet::Failed(self.job_error(mapping, w)))
+    }
+
+    /// Wait for `what` as [`write::Database::pause`] does, failing with `Failed`.
+    fn waits(
         &self,
         mapping: &write::Mapping<'_, R>,
-        stops: &Stops<'_>,
-    ) -> Result<OwnThread, Unquiet> {
-        let own = (self.db.rebuild_stopped()).and_then(|()| Ok(OnWait::here().parks()?));
-        let own = own.map_err(|w| Unquiet::Failed(self.job_error(mapping, w)))?;
-        stops.check(&self.rt).map_err(Unquiet::Failed)?;
-        Ok(own)
+        stop: &write::Stop,
+        what: &str,
+    ) -> Result<(), Unquiet> {
+        let paused = self.db.pause(stop, what);
+        paused.map_err(|w| Unquiet::Failed(self.job_error(mapping, w)))
     }
 
     /// Wait until every transaction running when the job began has ended.
     ///
     /// Fail with `Cancelled` once the engine closes.
     fn wait_older(&self, mapping: &write::Mapping<'_, R>) -> Result<(), Error> {
+        let stop = write::Stop::here();
         while self.db.older_running() {
-            let own = (self.db.rebuild_stopped()).and_then(|()| Ok(OnWait::here().parks()?));
-            let own = own.map_err(|w| self.job_error(mapping, w))?;
-            self.db.pause_a_poll(own);
+            (self.db.pause(&stop, "older transactions to end"))
+                .map_err(|w| self.job_error(mapping, w))?;
         }
         Ok(())
     }
@@ -780,28 +778,19 @@ impl<R: Runtime> Engine<R> {
     /// the one the calling thread runs.
     ///
     /// Fail with `Stayed` once one transaction, which the callback may wait for, has stayed open
-    /// at every look for [`STAYS`] of that wait, and with `Failed` of what `stops` the wait, of a
-    /// `Cancelled` once the engine closes, or of a refusal once a callback has run on for
-    /// [`STAYS`] while the calling thread holds another database alone, which it may wait for.
+    /// at every look for [`STAYS`] of that wait, and with `Failed` of what ends a
+    /// [`write::Database::pause`] by `stop`.
     pub(in crate::api) fn pause_reporters(
         &self,
         mapping: &write::Mapping<'_, R>,
-        stops: &Stops<'_>,
+        stop: &write::Stop,
     ) -> Result<Vec<Paused<'_, R>>, Unquiet> {
-        let (mut held, from) = (None, self.rt.now());
+        let mut held = None;
         let mut wait = || {
-            let own = self.goes_on(mapping, stops)?;
-            if self.rt.now().saturating_since(from) >= STAYS {
-                let refused = self
-                    .db
-                    .outside_other_gate(STAYS, "a metrics callback ran on");
-                refused.map_err(|e| Unquiet::Failed(self.job_error(mapping, e)))?;
-            }
             let held = held.get_or_insert_with(|| self.db.open_now(false));
             self.db.look_again(held);
             self.stayed(held)?;
-            self.db.pause_a_poll(own);
-            Ok(())
+            self.waits(mapping, stop, "a metrics callback to return")
         };
         (self.reporters.iter())
             .map(|r| r.pause(&mut wait))
@@ -892,6 +881,7 @@ impl<R: Runtime> Engine<R> {
         let next = next.map(|mut next| {
             next.stand(Stands::Alone);
             next.door = self.door.clone();
+            next.db.succeeds(&self.db);
             next.generation = self.generation + 1;
             let runs_on = self.reporters.iter().filter(|r| r.in_step());
             next.reporters.extend(runs_on.cloned());

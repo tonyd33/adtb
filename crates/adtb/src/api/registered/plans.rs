@@ -11,10 +11,11 @@ use adtb_sys::worker::OwnThread;
 use crate::catalog::engine_relation;
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
-use crate::write::{self, Charge, EngineRow, Holding, OnWait, Runs};
+use crate::write::{self, Charge, EngineRow, Holding, Runs};
 
 use super::super::bundle::Header;
 use super::super::command::Old;
+use super::super::stop::Stops;
 use super::super::{Engine, OpenError, TxnId};
 use super::{Callable, Checked, Entry, prepared};
 use crate::plan::{Node, json_text};
@@ -348,10 +349,14 @@ impl<R: Runtime> Engine<R> {
 
     /// Replan each stored plan of a served bundle whose plan changed, as
     /// [`Engine::replanned`] does.
-    pub(in super::super) fn replan(&self, charge: Charge<'_>) -> Result<(), write::Error> {
+    pub(in super::super) fn replan(
+        &self,
+        charge: Charge<'_>,
+        stop: &write::Stop,
+    ) -> Result<(), write::Error> {
         let served: Vec<_> = self.registered.lock(&self.rt).clone();
         let served: Vec<&Checked> = served.iter().map(|c| &**c).collect();
-        self.replanned(&served, Owed::Changed, charge)
+        self.replanned(&served, Owed::Changed, charge, stop)
     }
 
     /// Record `release` in place of the engine's in each `Current` row of `catalog::plans`, as
@@ -388,14 +393,14 @@ impl<R: Runtime> Engine<R> {
     /// Fail with `RegistrationRefused` naming the registration whose planning failed.
     pub(in super::super) fn plan_served(&self) -> Result<(), OpenError> {
         let served: Vec<_> = self.registered.lock(&self.rt).clone();
-        let own = OwnThread::current();
+        let stop = write::Stop::parking(OwnThread::current());
         for c in &served {
             let refused = |reason| OpenError::RegistrationRefused {
                 bundle: c.name.clone(),
                 reason,
             };
             let e = self.enter().map_err(refused)?;
-            e.replanned(&[&**c], Owed::Shape, Charge::Own(own))
+            e.replanned(&[&**c], Owed::Shape, Charge::Own, &stop)
                 .map_err(|err| refused(e.write_error(TxnId::NONE, err)))?;
         }
         Ok(())
@@ -406,7 +411,7 @@ impl<R: Runtime> Engine<R> {
     /// as one step with the commit of its rows, as current at the place of the read or the
     /// commit in the order of replans. Plan again, up to the engine's retries, while the
     /// transaction fails with a serialization failure. Write the rows under the grant
-    /// `charge` names.
+    /// `charge` names, waiting for it and for another writer as `stop` says.
     ///
     /// Postconditions: when no row is owed, no transaction began, so no id was taken and nothing
     /// was logged.
@@ -415,6 +420,7 @@ impl<R: Runtime> Engine<R> {
         served: &[&Checked],
         owed: Owed,
         charge: Charge<'_>,
+        stop: &write::Stop,
     ) -> Result<(), write::Error> {
         if served.is_empty() {
             return Ok(());
@@ -422,7 +428,7 @@ impl<R: Runtime> Engine<R> {
         let retries = self.settings.lock(&self.rt).retries;
         let mut attempt = 0;
         loop {
-            match self.replanned_once(served, owed, charge) {
+            match self.replanned_once(served, owed, charge, stop) {
                 Err(
                     write::Error::Serialization { .. }
                     | write::Error::Exec(exec::Error::Serialization(_)),
@@ -443,6 +449,7 @@ impl<R: Runtime> Engine<R> {
         served: &[&Checked],
         owed: Owed,
         charge: Charge<'_>,
+        stop: &write::Stop,
     ) -> Result<(), write::Error> {
         let deployed = self.deployed.read(&self.rt);
         let call_id = |c: &Checked, name: &str| deployed.call_id(&c.name, name);
@@ -455,8 +462,8 @@ impl<R: Runtime> Engine<R> {
             looked.install(served, &self.db.calls_held(), at);
             return Ok(());
         }
-        let grant = self.db.charge(charge)?;
-        let _writer = self.bundle_writer(OnWait::here(), &grant)?;
+        let grant = self.db.charge(charge, stop)?;
+        let _writer = self.bundle_writer(stop, &grant)?;
         let (tx, since) = self.db.begin_ordered(|| self.db.begin())?;
         let (mut old, mut new_rows) = (BTreeSet::new(), BTreeSet::new());
         let planned = self.replan_in(&tx, served, owed, &call_id, &mut |_, insert, row| {
@@ -504,10 +511,10 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Returns what a call of callable `at` of `checked` runs: the programs of its `Current`
-    /// plan, its refusal when it has no plan. When `replan` and the indexes quarantined now are
-    /// not those it was planned without, replan every served registration under [`Owed::Shape`]
-    /// first; a replan that fails leaves the programs held, whose probes of a quarantined index
-    /// the store answers from the heaps.
+    /// plan, its refusal when it has no plan. When `replan` gives the stops of a call that may
+    /// replan and the indexes quarantined now are not those it was planned without, replan every
+    /// served registration under [`Owed::Shape`] first; a replan that fails leaves the programs
+    /// held, whose probes of a quarantined index the store answers from the heaps.
     ///
     /// Fail as the database refuses every call when it does, and when nothing is held for it, as
     /// the store refuses a transaction, else with `Broken::Unheld`.
@@ -515,7 +522,7 @@ impl<R: Runtime> Engine<R> {
         &self,
         checked: &Checked,
         at: usize,
-        replan: bool,
+        replan: Option<&Stops<'_>>,
     ) -> Result<Runs, write::Error> {
         self.db.admit_database()?;
         let held = || checked.held.runs(&self.db.calls_held(), at);
@@ -524,13 +531,18 @@ impl<R: Runtime> Engine<R> {
             return Err(checked.unheld(at));
         };
         if let Runs::Held(h) = &runs
-            && replan
+            && let Some(stops) = replan
             && self.db.quarantine_moved(h.as_ref())
         {
             let served: Vec<_> = self.registered.lock(&self.rt).clone();
             let served: Vec<&Checked> = served.iter().map(|c| &**c).collect();
             if self
-                .replanned(&served, Owed::Shape, Charge::Call(&self.db.engine_grant()))
+                .replanned(
+                    &served,
+                    Owed::Shape,
+                    Charge::Call(&self.db.engine_grant()),
+                    &stops.waiting(&self.rt),
+                )
                 .is_ok()
             {
                 return held().ok_or_else(|| checked.unheld(at));

@@ -43,6 +43,7 @@ use super::server::CallOrigin;
 use super::server::{holds_monitor, monitored};
 use super::settings::Settings;
 use super::stated::{self, Hashes, PinSites, Placing};
+use super::stop::Stops;
 use super::text::{DynRows, Normal, Prepared, rows};
 use super::text::{New, messages, parse_new};
 use super::txn::{AdHocTransaction, Committed, Evaluated, TxnCallOptions};
@@ -1140,16 +1141,19 @@ impl<R: Runtime> Registered<R> {
     /// limit. The call passes admission as [`Database::query_text`] does.
     pub fn call(&self, ordinal: u32, args: &[Val], opts: &CallOptions) -> Result<Called, Error> {
         let e = self.engine()?;
-        let e = &e.call_until(&opts.stops())?;
+        let stops = &opts.stops();
+        let e = &e.call_until(stops)?;
         let AdmittedCall {
             entry,
             prepared: p,
             renews: due,
-        } = self.admitted(e, ordinal, args, None, || e.principal(opts.assert.as_ref()))?;
+        } = self.admitted(e, ordinal, args, None, stops, || {
+            e.principal(opts.assert.as_ref())
+        })?;
         let queued = self.queued(Caller::Process, args, opts.priority, opts.deadline);
         let admitted = e.admit_program(p, &queued, Authority::Owner)?;
         let done = e
-            .call(&admitted, opts, || {
+            .call(&admitted, opts, stops, || {
                 if due {
                     e.renew(&self.checked.name);
                 }
@@ -1214,13 +1218,14 @@ impl<R: Runtime> Registered<R> {
     /// `in_txn` is `None`, else in a transaction that is read-only when it holds `true`. Returns
     /// its callable, the call running what its callable holds, and whether it renews the
     /// bundle's lease. A call in a transaction of its own may replan first, as
-    /// [`Engine::runs_of`] does.
+    /// [`Engine::runs_of`] does, until `stops` stops it.
     fn admitted(
         &self,
         e: &Entered<'_, R>,
         ordinal: u32,
         args: &[Val],
         in_txn: Option<bool>,
+        stops: &Stops<'_>,
         caller: impl FnOnce() -> Result<Val, Error>,
     ) -> Result<AdmittedCall<'_>, Error> {
         let checked = self.checked();
@@ -1243,7 +1248,7 @@ impl<R: Runtime> Registered<R> {
         let (p, _) = prepared(runs_from, run, args, caller);
         let query = e.deployed.read(&e.rt).call_id(&checked.name, &entry.name);
         let at = ordinal as usize - 1;
-        let runs = (e.runs_of(runs_from, at, in_txn.is_none()))
+        let runs = (e.runs_of(runs_from, at, in_txn.is_none().then_some(stops)))
             .map_err(|err| e.write_error(TxnId::NONE, err))?;
         let (terms, body) = match &run.served {
             Some(s) => (&s.terms, s.body),
@@ -1283,9 +1288,14 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
             entry,
             prepared: p,
             renews: due,
-        } = reg.admitted(e, ordinal, args, Some(self.read_only), || {
-            Ok(self.caller.clone())
-        })?;
+        } = reg.admitted(
+            e,
+            ordinal,
+            args,
+            Some(self.read_only),
+            &Stops::default(),
+            || Ok(self.caller.clone()),
+        )?;
         let admitted = e.admit_program(
             p,
             &reg.queued(Caller::Process, args, opts.priority, opts.deadline),
@@ -1424,7 +1434,7 @@ impl<R: Runtime> Registered<R> {
             prepared,
             renews: due,
             ..
-        } = self.admitted(e, ordinal, args, in_txn, || Ok(caller))?;
+        } = self.admitted(e, ordinal, args, in_txn, &Stops::default(), || Ok(caller))?;
         let bound = Bound {
             due,
             entry: ordinal as usize - 1,

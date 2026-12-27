@@ -201,6 +201,22 @@
 "crates/adtb/src/catalog/readers.rs" = 1
 "crates/adtb/src/catalog/steps.rs" = 2
 
+[own_stops]
+"crates/adtb/src/api/bundle.rs" = 1
+"crates/adtb/src/api/command.rs" = 1
+"crates/adtb/src/api/compact/online.rs" = 3
+"crates/adtb/src/api/dump.rs" = 2
+"crates/adtb/src/api/maintenance.rs" = 1
+"crates/adtb/src/api/registered/plans.rs" = 1
+"crates/adtb/src/api/server/store.rs" = 1
+"crates/adtb/src/api/stop.rs" = 1
+"crates/adtb/src/api/vacuuming.rs" = 1
+"crates/adtb/src/api/verify.rs" = 1
+"crates/adtb/src/write/bounds.rs" = 1
+"crates/adtb/src/write/mod.rs" = 4
+"crates/adtb/src/write/reindex.rs" = 4
+"crates/adtb/src/write/restore.rs" = 3
+
 [own_threads]
 "crates/adtb/src/api/dump.rs" = 1
 "crates/adtb/src/api/entered.rs" = 1

@@ -6,11 +6,13 @@
 -- path ending in one, a wait that no leave guards, each path ending in `ParkLock::new`,
 -- `ParkLock::ranked`, `ParkLock::default` or `Changes::default`, a lock or a condition whose waiters ask for none, each
 -- field of a struct or variant whose type names `Changes`, whatever makes its value, and
--- a rename of either type. A `Changes::default` that a struct literal gives a field, itself or
+-- a rename of either type. own_stops: each path ending in `Stop::here`, `Stop::parking`, `Bounds::here`,
+-- `Bounds::parking` or `HoldWait::unbounded`, which make stops that stop nothing, and a rename of one of
+-- those types. A `Changes::default` that a struct literal gives a field, itself or
 -- through calls, is that field's and counts there. A file that declares a struct `Changes`, or whose `use` of one names no
 -- `lock`, means another type by the bare name, and counts only a `Changes` whose path names `lock`.
 -- Not seen: a call through a function of another name that wraps one, a path written in a macro's
--- arguments, a `ParkLock` made by the derived default of the struct that holds it, a `Changes` made
+-- arguments, stops made by a struct literal, a `ParkLock` made by the derived default of the struct that holds it, a `Changes` made
 -- by a `Default::default` that is no field's, and one given a field whose type is a parameter, an
 -- alias or in a file this query does not read.
 
@@ -73,15 +75,20 @@ waiters = do {
   return p;
 };
 
+own_stops = paths r"(^|::)(Stop::(here|parking)|Bounds::(here|parking)|HoldWait::unbounded)$"
+  `alt` imports r"\b(Stop|Bounds|HoldWait)\s+as\s";
+
 main = do {
   k <- collect kinds | arr length;
   h <- collect (paths r"(^|::)HeldWait::\w+$" `alt` imports r"HeldWait(::\s*[{*]|\s+as\s)") | arr length;
   o <- collect (paths r"(^|::)OwnThread::current$" `alt` imports r"OwnThread\s+as\s") | arr length;
   r <- collect (methods `alt` paths r"::(park|yield_now|yield_waiting)$" `alt` waiters) | arr length;
+  s <- collect own_stops | arr length;
   return (
     ("held_wait_kinds", k),
     ("held_waits", h),
     ("own_threads", o),
-    ("raw_parks", r)
+    ("raw_parks", r),
+    ("own_stops", s)
   );
 };

@@ -375,7 +375,10 @@ impl<R: Runtime> Background<R> {
         if (gathered || self.replan_owed.load(Ordering::Acquire))
             && let Some(e) = &engine
         {
-            let failed = e.enter().replan(Charge::Own(OwnThread::current())).is_err();
+            let failed = (e
+                .enter()
+                .replan(Charge::Own, &write::Stop::parking(OwnThread::current())))
+            .is_err();
             self.replan_owed.store(failed, Ordering::Release);
         }
         Ok(done)

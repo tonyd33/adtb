@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::exec;
 use crate::runtime::Runtime;
-use crate::write::{Bounds, OnWait};
+use crate::write::{self, Bounds, OnWait, Waited};
 
 use super::Entered;
 use super::error::{Error, RejectReason};
@@ -80,12 +80,26 @@ impl CancelToken {
     }
 }
 
-/// What stops one call: its token, its deadline and its statement limit.
-#[derive(Clone, Copy, Debug, Default)]
+/// What stops one call: its token, its deadline and its statement limit, and how long it has
+/// waited, which bounds one made within work that holds another database.
+#[derive(Clone, Debug)]
 pub(super) struct Stops<'a> {
     pub(super) cancel: Option<&'a CancelToken>,
     pub(super) deadline: Option<SystemTime>,
     pub(super) limit: Option<Duration>,
+    pub(super) waited: Waited,
+}
+
+impl Default for Stops<'_> {
+    /// Returns the stops of a call the calling thread now makes, with no token, deadline or limit.
+    fn default() -> Self {
+        Stops {
+            cancel: None,
+            deadline: None,
+            limit: None,
+            waited: Waited::here(),
+        }
+    }
 }
 
 impl<'a> Stops<'a> {
@@ -111,34 +125,52 @@ impl<'a> Stops<'a> {
         wait: OnWait<()>,
     ) -> Bounds {
         let rt = &e.rt;
-        let deadline = self.deadline.map(|d| {
-            let left = d.duration_since(rt.wall()).unwrap_or(Duration::ZERO);
-            exec::Deadline {
-                at: rt.now() + left,
-                error: exec::Error::DeadlineExceeded,
-            }
-        });
         Bounds {
             fix_rounds,
             limit: self.limit.or_else(|| e.settings.lock(rt).statement()),
             cancel: self.cancel.map(|t| t.0.cancelled.clone()),
-            deadline,
+            deadline: self.deadline_on(rt),
             wait,
             command: None,
             kept: None,
             rerun: None,
             grant: None,
             confined: false,
+            waited: self.waited.clone(),
         }
     }
 
-    /// Returns the earlier deadline and the shorter limit of `self` and `other`, and the token
-    /// of `self`, else of `other`.
+    fn deadline_on<R: Runtime>(&self, rt: &R) -> Option<exec::Deadline> {
+        self.deadline.map(|d| {
+            let left = d.duration_since(rt.wall()).unwrap_or(Duration::ZERO);
+            exec::Deadline {
+                at: rt.now() + left,
+                error: exec::Error::DeadlineExceeded,
+            }
+        })
+    }
+
+    /// Returns what stops a wait of the call that is no statement's, on the calling thread.
+    pub(super) fn waiting<R: Runtime>(&self, rt: &R) -> write::Stop {
+        write::Stop {
+            cancel: self
+                .cancel
+                .map(|t| t.0.cancelled.clone())
+                .unwrap_or_default(),
+            deadline: self.deadline_on(rt),
+            waited: self.waited.clone(),
+            ..write::Stop::here()
+        }
+    }
+
+    /// Returns the earlier deadline and the shorter limit of `self` and `other`, the token of
+    /// `self`, else of `other`, and the wait of `self`.
     pub(super) fn within(self, other: Stops<'a>) -> Stops<'a> {
         Stops {
             cancel: self.cancel.or(other.cancel),
             deadline: least(self.deadline, other.deadline),
             limit: least(self.limit, other.limit),
+            waited: self.waited,
         }
     }
 }

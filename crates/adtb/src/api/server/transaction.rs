@@ -470,9 +470,8 @@ fn begin<R: Runtime>(
             e.db.admit_database()
                 .map_err(|err| e.write_error(id, err))?;
             let txn = Stops {
-                cancel: None,
                 deadline: b.opts.deadline,
-                limit: None,
+                ..Stops::default()
             };
             txn.check(&e.rt)?;
             e.reads_after(b.opts.after)?;

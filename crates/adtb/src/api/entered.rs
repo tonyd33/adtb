@@ -10,10 +10,9 @@ use adtb_sys::worker::OwnThread;
 
 use crate::catalog::{self, VersionHash};
 use crate::runtime::Runtime;
-use crate::write::{self, Bounds, Local, OnWait, Txn};
+use crate::write::{self, Bounds, Local, OnWait, Txn, Waited};
 
 use super::admitted::Admitted;
-use super::compact::STAYS;
 use super::door::Entrance;
 use super::server::CommitBy;
 use super::stated::Hashes;
@@ -37,6 +36,7 @@ pub(super) struct Entered<'e, R: Runtime> {
     _runs: Option<write::RunsCall<'e, R>>,
     _open: ReadGuard<'e, bool>,
     _running: write::Underway,
+    waited: Waited,
     /// Dropped last, so the mapping at the drop runs marked.
     inside: Option<Inside>,
 }
@@ -336,20 +336,19 @@ impl<R: Runtime> Engine<R> {
     /// closed database and one on the thread that holds the open gate alone. A call waits at the
     /// door, and while a switch runs, until `stops` stops it; on a worker, which enters by
     /// [`Enters::step`] first, it is refused instead. One made within work of this database never
-    /// waits at the door, on whatever thread of that work. One made within work that holds another
-    /// database alone is refused once it has waited for [`STAYS`].
+    /// waits at the door, on whatever thread of that work.
     fn held(&self, entrance: &mut Entrance<R>, stops: &Stops<'_>) -> Result<Entered<'_, R>, Error> {
         (self.db.outside_own_gate()).map_err(|e| self.refused_call(e))?;
-        let Some(own) = OwnThread::here() else {
+        if OwnThread::here().is_none() {
             return self.try_held().ok_or_else(Error::closed);
-        };
+        }
         let mut within = Entrance::within();
         let entrance = if self.db.within_own_work() {
             &mut within
         } else {
             entrance
         };
-        let mut came = None;
+        let mut stop = None;
         loop {
             if entrance.passes(&self.door)
                 && let Some(open) = self.open.try_read()
@@ -358,15 +357,11 @@ impl<R: Runtime> Engine<R> {
                     return Err(Error::closed());
                 }
                 entrance.entered();
-                return Ok(self.entered(open, None));
+                return Ok(self.entered(open, None, stops.waited.clone()));
             }
-            stops.check(&self.rt)?;
-            let now = self.rt.now();
-            if now.saturating_since(*came.get_or_insert(now)) >= STAYS {
-                let refused = self.db.outside_other_gate(STAYS, "a switch let no call in");
-                refused.map_err(|e| self.refused_call(e))?;
-            }
-            self.db.pause_a_poll(own);
+            let stop = stop.get_or_insert_with(|| stops.waiting(&self.rt));
+            let paused = self.db.pause_past_close(stop, "a switch to end");
+            paused.map_err(|e| self.refused_call(e))?;
         }
     }
 
@@ -383,7 +378,7 @@ impl<R: Runtime> Engine<R> {
         match self.open.try_read() {
             Some(open) if *open => {
                 entrance.entered();
-                Ok(Some(self.entered(open, Some(rows))))
+                Ok(Some(self.entered(open, Some(rows), Waited::here())))
             }
             Some(_) => Err(Error::closed()),
             None => Ok(None),
@@ -394,6 +389,7 @@ impl<R: Runtime> Engine<R> {
         &'e self,
         open: ReadGuard<'e, bool>,
         rows: Option<write::OwnRowsHold<'e, R>>,
+        waited: Waited,
     ) -> Entered<'e, R> {
         Entered {
             engine: self,
@@ -405,6 +401,7 @@ impl<R: Runtime> Engine<R> {
             _rows: rows,
             _open: open,
             _running: self.db.running_call(),
+            waited,
             inside: None,
         }
     }
@@ -424,7 +421,7 @@ impl<R: Runtime> Engine<R> {
     /// Returns the engine held open for one call, `None` when it is closed or closing.
     fn try_held(&self) -> Option<Entered<'_, R>> {
         let open = self.open.try_read()?;
-        (*open).then(|| self.entered(open, None))
+        (*open).then(|| self.entered(open, None, Waited::here()))
     }
 
     /// Abandon `tx`, the transaction `id` past a limit with `cause`, held open as a call is,
@@ -471,6 +468,11 @@ impl<R: Runtime> Engine<R> {
 }
 
 impl<R: Runtime> Entered<'_, R> {
+    /// Returns how long the call has waited, for a wait of it that no deadline or token stops.
+    pub(super) fn waited(&self) -> Waited {
+        self.waited.clone()
+    }
+
     /// Returns the call's mapping point.
     pub(super) fn mapping(&self) -> &write::Mapping<'_, R> {
         &self.mapping
@@ -587,10 +589,10 @@ impl<R: Runtime> Entered<'_, R> {
         }
     }
 
-    /// Run `admitted` as one transaction of its own under `opts`: read-only when it only reads, else
-    /// rerun on a serialization failure before any command ran, up to `opts.retry`, else its
-    /// `retry n`, else the file setting `RetryLimit`. Returns the rows of each item that yields a
-    /// result, with the commit position and the attempts made.
+    /// Run `admitted` as one transaction of its own under `opts` until `stops` stops it: read-only
+    /// when it only reads, else rerun on a serialization failure before any command ran, up to
+    /// `opts.retry`, else its `retry n`, else the file setting `RetryLimit`. Returns the rows of each
+    /// item that yields a result, with the commit position and the attempts made.
     ///
     /// A call whose token is cancelled, or whose deadline passes, before it commits fails with
     /// `Cancelled` or `DeadlineExceeded` and has no effect.
@@ -599,17 +601,17 @@ impl<R: Runtime> Entered<'_, R> {
         &self,
         admitted: &Admitted,
         opts: &CallOptions,
+        stops: &Stops<'_>,
         on_ready: impl FnOnce(),
     ) -> Result<Committed<Vec<DynRows>>, Error> {
         let p = admitted.prepared();
-        let stops = opts.stops();
         stops.check(&self.rt)?;
         self.reads_after(opts.after)?;
         let own = OwnThread::current();
         let bounds = stops.bounds(self, opts.fix_rounds, OnWait::Park(own));
         let bounds = self.granted(admitted, None, bounds)?;
         on_ready();
-        if let Some(rows) = self.verify_without_transaction(p, write::HoldWait::unbounded(own)) {
+        if let Some(rows) = self.verify_without_transaction(p, write::HoldWait::of(&bounds)) {
             let rows = rows.map_err(|e| self.write_error(TxnId::NONE, e));
             return rows.map(|rows| Committed {
                 value: vec![rows],

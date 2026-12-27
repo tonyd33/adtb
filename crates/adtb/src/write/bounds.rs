@@ -10,6 +10,7 @@ use crate::exec;
 use crate::runtime::Instant;
 
 use super::eval::Kept;
+use super::underway::Waited;
 use super::{Place, Rerun};
 
 /// What statements do where they must wait for another transaction, a lock holder or time.
@@ -74,6 +75,7 @@ pub(crate) struct Bounds {
     pub grant: Option<Arc<exec::Grant>>,
     /// Read files only within the file roots.
     pub confined: bool,
+    pub waited: Waited,
 }
 
 impl Bounds {
@@ -90,6 +92,7 @@ impl Bounds {
             rerun: None,
             grant: None,
             confined: false,
+            waited: Waited::here(),
         }
     }
 
@@ -118,6 +121,7 @@ impl Bounds {
             rerun: None,
             grant: Some(grant),
             confined: false,
+            waited: Waited::here(),
         }
     }
 }
@@ -156,16 +160,24 @@ pub(crate) struct Stop {
     pub wait: OnWait<Rerun>,
     /// Read files only within the file roots.
     pub confined: bool,
+    /// How long the call has waited, which bounds one made within work that holds another database.
+    pub waited: Waited,
 }
 
 impl Stop {
     /// Returns what stops nothing, parking the thread `own` at a wait.
     pub(crate) fn parking(own: OwnThread) -> Stop {
         Stop {
-            cancel: Arc::default(),
-            deadline: None,
             wait: OnWait::Park(own),
-            confined: false,
+            ..Stop::unwaiting()
+        }
+    }
+
+    /// Returns what stops nothing, for work that waits as [`OnWait::here`] says.
+    pub(crate) fn here() -> Stop {
+        Stop {
+            wait: OnWait::here(),
+            ..Stop::unwaiting()
         }
     }
 
@@ -176,6 +188,7 @@ impl Stop {
             deadline: None,
             wait: OnWait::UNMET,
             confined: false,
+            waited: Waited::here(),
         }
     }
 
@@ -214,6 +227,7 @@ impl Stop {
             deadline: Stop::earlier(bounds.limit, bounds.deadline.clone(), since),
             wait,
             confined: bounds.confined,
+            waited: bounds.waited.clone(),
         }
     }
 }

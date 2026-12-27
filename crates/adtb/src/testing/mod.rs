@@ -354,7 +354,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
         let rel =
             (db.rel_named(relation)).unwrap_or_else(|| panic!("no relation is named {relation}"));
         Ok(db
-            .vacuum(rel, write::HoldWait::unbounded(OwnThread::current()))?
+            .vacuum(rel, &write::Stop::parking(OwnThread::current()))?
             .report)
     }
 

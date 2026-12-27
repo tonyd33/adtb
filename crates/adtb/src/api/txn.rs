@@ -165,9 +165,8 @@ impl<R: Runtime> Database<R> {
             return Err(Error::invalid("only a read-only transaction is deferrable"));
         }
         let txn = Stops {
-            cancel: None,
             deadline: opts.deadline,
-            limit: None,
+            ..Stops::default()
         };
         let e = &self.engine.call_until(&txn)?;
         let id = e.txn_id();
@@ -369,11 +368,12 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
             cancel: opts.cancel.as_ref(),
             deadline: opts.deadline,
             limit: opts.limit,
+            ..Stops::default()
         };
         let stops = call.within(Stops {
-            cancel: None,
             deadline: self.deadline,
             limit: self.limit,
+            ..Stops::default()
         });
         stops.check(&e.rt).map_err(Failed::kept)?;
         let own = OwnThread::current();

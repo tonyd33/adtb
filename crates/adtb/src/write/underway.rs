@@ -1,5 +1,7 @@
 //! Refuse a call the program's code makes within work on a database that would wait for that work.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use adtb_lang::types::RelId;
@@ -20,7 +22,65 @@ fn own_hold(by: &str, held: &str) -> Error {
     })
 }
 
+/// The longest one transaction may stay open or one call run while a job or a migration waits for
+/// a moment with none, and the longest such a wait keeps the door shut at once. Also how long a call
+/// may wait in all when it is made within work that holds another database, which what it waits for
+/// may wait for in turn.
+pub(crate) const STAYS: Duration = Duration::from_secs(8);
+
+/// How long a call has waited for what others hold, for one the program's code makes within engine
+/// code, which alone may be within work that holds another database.
+#[derive(Clone, Debug)]
+pub(crate) struct Waited(Option<Arc<AtomicU64>>);
+
+impl Waited {
+    /// Returns the count of a call the calling thread now makes, which has waited for nothing.
+    pub(crate) fn here() -> Waited {
+        Waited((outside::depth() > 0).then(Arc::default))
+    }
+
+    /// Count `d` more. Its clones count it too.
+    pub(super) fn add(&self, d: Duration) {
+        if let Some(nanos) = &self.0 {
+            let d = u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
+            nanos.fetch_add(d, Ordering::Relaxed);
+        }
+    }
+
+    fn is_over(&self) -> bool {
+        let nanos = self.0.as_ref().map(|n| n.load(Ordering::Relaxed));
+        nanos.is_some_and(|n| Duration::from_nanos(n) >= STAYS)
+    }
+}
+
+/// The line of a database: every engine its switches open in turn shares it, and no other database
+/// of the process has it.
+#[derive(Debug)]
+pub(super) struct Line(AtomicU64);
+
+impl Line {
+    pub(super) fn new() -> Line {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Line(AtomicU64::new(NEXT.fetch_add(1, Ordering::Relaxed)))
+    }
+
+    fn get(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 impl<R: Runtime> Database<R> {
+    /// Take the line of `old`, whose engine this one's succeeds.
+    pub(crate) fn succeeds(&self, old: &Database<R>) {
+        self.line.0.store(old.line.get(), Ordering::Relaxed);
+    }
+
+    /// Count the calling thread as running the metrics callback of this database until the returned
+    /// mark drops.
+    pub(crate) fn reporting(&self) -> Underway {
+        self.enter(None, "metrics callback", WorkHold::Reports(self.line.get()))
+    }
+
     fn enter(&self, by: Option<&'static str>, or: &'static str, hold: WorkHold) -> Underway {
         let depth = outside::depth();
         let part_of = || self.innermost(|e| (e.depth == depth && e.names).then_some(e.by));
@@ -83,7 +143,8 @@ impl<R: Runtime> Database<R> {
 
     fn innermost<T>(&self, f: impl Fn(&Work) -> Option<T>) -> Option<T> {
         let own = std::ptr::from_ref(self).addr();
-        Work::innermost(|e| if e.db == own { f(e) } else { None })
+        let works = |e: &Work| e.db == own && !matches!(e.hold, WorkHold::Reports(_));
+        Work::innermost(|e| if works(e) { f(e) } else { None })
     }
 
     /// Refuse a call the program's code makes within work of the calling thread on this database,
@@ -104,16 +165,36 @@ impl<R: Runtime> Database<R> {
         self.innermost(|e| within(e).then_some(())).is_some()
     }
 
-    /// Refuse a call that has waited `waited` for this database, where `what` all the while, on a
-    /// thread that holds another alone, which what this one waits for may wait for in turn.
-    pub(crate) fn outside_other_gate(&self, waited: Duration, what: &str) -> Result<(), Error> {
-        let gate = |e: &Work| (e.hold == WorkHold::Gate).then_some(e.by);
-        Work::innermost(gate).map_or(Ok(()), |by| {
-            let waited = waited.as_secs();
+    /// Returns the work on another database the program's code that makes this call runs within, when
+    /// that holds its database alone or is its metrics callback, with what it holds.
+    pub(crate) fn within_other(&self) -> Option<(&'static str, &'static str)> {
+        let (own, line, depth) = (
+            std::ptr::from_ref(self).addr(),
+            self.line.get(),
+            outside::depth(),
+        );
+        Work::innermost(|e| match e.hold {
+            _ if e.depth >= depth => None,
+            WorkHold::Gate if e.db != own => Some((e.by, "holds another database alone")),
+            WorkHold::Reports(of) if of != line => {
+                Some((e.by, "a close of another database waits for"))
+            }
+            _ => None,
+        })
+    }
+
+    /// Refuse a call that `waited` for [`STAYS`] and waits on for `what`, within work that holds
+    /// another database, which what this one waits for may wait for in turn.
+    pub(super) fn ends_within_other(&self, waited: &Waited, what: &str) -> Result<(), Error> {
+        if !waited.is_over() {
+            return Ok(());
+        }
+        self.within_other().map_or(Ok(()), |(by, holds)| {
+            let stays = STAYS.as_secs();
             Err(Error::Rejected(Rejection::Invalid {
                 detail: format!(
-                    "this call runs within the {by} under way, which holds another database \
-                     alone, and in the database it calls {what} for {waited} seconds"
+                    "this call runs within the {by} under way, which {holds}, and has waited \
+                     {stays} seconds in the database it calls for {what}"
                 ),
             }))
         })

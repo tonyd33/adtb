@@ -24,6 +24,13 @@
   wait for: wait for it only by `Daemon::pause` or `Daemon::stop`, which never wait for the
   calling thread, and ask `Daemon::in_step` before a wait for a thread that stops it, as
   `Engine::closing_alone` does.
+- A wait for what another call, a transaction, a job or the program's code holds goes through
+  `write::Database::pause` or a kin of it, which takes a `Stop`: the call's deadline, its cancel
+  and the 8 seconds it may wait within work that holds another database. Make the stops of a call
+  once, as it begins, and pass them down to each wait; `Stop::here` and `Stop::parking` are for the
+  engine's own work and for a call that takes no options. Say in each wait what it waits for. The
+  ratchet row `raw_parks` counts each park that goes another way, and `own_stops` the stops made in
+  place.
 - A stop of a `Daemon` waits for its thread whichever stop came first, so keep a daemon where a
   later stop finds it: never take it out to stop it, and hand a callback's daemon that runs on
   through a switch to the successor.
