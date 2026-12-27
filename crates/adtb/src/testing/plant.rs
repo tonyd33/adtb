@@ -1,8 +1,8 @@
 use crate::catalog::{Catalog, Unbegun};
 use crate::key::{Entry, Tid, Value};
 use crate::runtime::Runtime;
-use crate::write::{self, Recorded};
-use adtb_store::storage::{Damage, PageError, PageKind, Pid, Quarantine};
+use crate::write::Recorded;
+use adtb_store::storage::{Damage, PageKind, Pid, Quarantine};
 
 use super::{Failed, Object, Testing};
 
@@ -66,9 +66,6 @@ pub enum Plant {
     Insert { heap: Object, rows: Vec<Vec<Value>> },
     /// Read the marks from `page` as an open does, replacing the marks held in memory.
     LoadMarks(Pid),
-    /// Fail as the write path fails on meeting `error`, setting the marks it sets. Answers
-    /// [`Planted::Refused`].
-    FailOn(PageError),
     /// Replace the hash the row of migration `version` of `catalog::migrations` holds by `hash`,
     /// or delete the row when `hash` is `None`, as one committed catalog transaction.
     Restamp {
@@ -89,7 +86,6 @@ pub enum Planted {
     Done,
     Page(Pid),
     Tids(Vec<Tid>),
-    Refused(write::Mapped),
 }
 
 impl Planted {
@@ -105,14 +101,6 @@ impl Planted {
     pub fn tids(self) -> Option<Vec<Tid>> {
         match self {
             Planted::Tids(t) => Some(t),
-            _ => None,
-        }
-    }
-
-    /// Returns the error a `FailOn` plant failed with.
-    pub fn refused(self) -> Option<write::Mapped> {
-        match self {
-            Planted::Refused(e) => Some(e),
             _ => None,
         }
     }
@@ -170,13 +158,6 @@ impl<R: Runtime> Testing<'_, R> {
             }
             Plant::Insert { heap, rows } => return self.insert(heap, &rows).map(Planted::Tids),
             Plant::LoadMarks(page) => pager.load_marks_tested(page)?,
-            Plant::FailOn(e) => {
-                let w = self.db.tested_db();
-                return Ok(Planted::Refused(
-                    w.mapping()
-                        .fail(write::Error::Exec(crate::exec::Error::Page(e))),
-                ));
-            }
             Plant::Restamp { version, hash } => {
                 return self.restamp(version, hash).map(|()| Planted::Done);
             }

@@ -639,7 +639,10 @@ fn a_scan_of_a_listing_skips_the_pages_vacuum_freed_since() {
         let listing = t.pages(heap).unwrap();
         api::results(&db, "delete u in users");
         api::results(&db, "vacuum users");
-        assert!(t.is_free(listing[0]).unwrap(), "vacuum freed the page");
+        assert!(
+            !t.allocated().unwrap().contains(&listing[0]),
+            "vacuum freed the page"
+        );
         assert_eq!(0, t.versions(heap, Some(&listing)).unwrap().len());
         assert_eq!(BTreeSet::new(), db.testing().probe().marks());
         db.close().unwrap();

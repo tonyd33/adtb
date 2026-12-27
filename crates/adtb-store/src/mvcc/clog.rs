@@ -549,12 +549,6 @@ impl CommitLog {
         self.root.reserved
     }
 
-    /// Returns the first id not reserved, as [`CommitLog::reserved`] does.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn reserved_tested(&self) -> Xid {
-        self.reserved()
-    }
-
     /// Returns whether `x` is reserved: a transaction id below the first id not reserved.
     pub fn reserves(&self, x: Xid) -> bool {
         Xid::FIRST <= x && x < self.root.reserved

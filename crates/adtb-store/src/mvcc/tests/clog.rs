@@ -5,7 +5,7 @@ use crate::mvcc::{
 };
 use crate::storage::{self, Damage, HEADER_LEN, Lsn, PageError, PageKind, Pager, Pid};
 use crate::test_world::{PAGE, finished, options};
-use crate::testing::{Probe, TxnProbe, writers};
+use crate::testing::writers;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::Rng;
 use adtb_testkit::common;
@@ -82,7 +82,7 @@ fn visibility_through_the_commit_log_matches_a_model() {
         let mut guards: BTreeMap<Xid, Begun> = BTreeMap::new();
         let mut checks = 0;
         let mut event = 0;
-        while TxnProbe::of(txns).next_xid().get() < 3 * txns.commit_log().ids_per_page() {
+        while txns.next().get() < 3 * txns.commit_log().ids_per_page() {
             event += 1;
             match rng.below(16) {
                 0..=3 => {
@@ -186,7 +186,7 @@ fn visibility_through_the_commit_log_matches_a_model() {
                         );
                     }
                 }
-                assert!(w <= TxnProbe::of(txns).next_xid());
+                assert!(w <= txns.next());
             }
         }
         assert!(
@@ -208,7 +208,7 @@ fn commit_log_pages_fill_and_page() {
         let per = clog.ids_per_page();
         let cap = (PAGE - 40) / 16;
         while clog.directory_pages().len() < 3 {
-            let from = clog.reserved_tested();
+            let from = clog.reserved();
             clog.reserve(pager, Xid::from_raw(from.get() + per), from)
                 .expect("reserve");
             for k in 0..3 {
@@ -235,7 +235,7 @@ fn commit_log_pages_fill_and_page() {
         for (&x, &s) in &resolved {
             assert_eq!(s, clog.status(pager, x).expect("status"), "{x:?}");
         }
-        clog.reserved_tested()
+        clog.reserved()
     });
     let bound = Xid::from_raw(per * (cap as u64 + 5) + 17);
     let freed = with_pager(&mut sim, root, |pager, txns| {
@@ -266,7 +266,7 @@ fn commit_log_pages_fill_and_page() {
     with_pager(&mut sim, root, |pager, txns| {
         let clog = txns.commit_log();
         assert_eq!(bound, clog.bound());
-        assert_eq!(reserved, clog.reserved_tested());
+        assert_eq!(reserved, clog.reserved());
         for (&x, &s) in &resolved {
             let want = if x < bound { Status::Committed } else { s };
             assert_eq!(want, clog.status(pager, x).expect("status"), "{x:?}");
@@ -296,7 +296,7 @@ fn a_damaged_status_page_no_unresolved_id_lies_on_quarantines_the_database() {
     let (root, status) = run(&mut sim, |rt| {
         let pager = Pager::create(rt.clone(), &options(FRAMES)).expect("create");
         let txns = Transactions::create(rt, &pager).expect("commit log");
-        while TxnProbe::of(&txns).next_xid().get() < 2 * txns.commit_log().ids_per_page() {
+        while txns.next().get() < 2 * txns.commit_log().ids_per_page() {
             let begun = txns.begin(&pager).expect("begin");
             txns.abort(&pager, begun).expect("abort");
         }
@@ -309,11 +309,8 @@ fn a_damaged_status_page_no_unresolved_id_lies_on_quarantines_the_database() {
     let mut sim = Sim::with_files(2, Config::default(), flipped(sim.files(), status));
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("open");
-        let txns = Transactions::open(rt, &pager, root).expect("the commit log opens");
-        assert_eq!(
-            Some(status),
-            TxnProbe::of(&txns).commit_log_damage().map(|e| e.pid)
-        );
+        Transactions::open(rt, &pager, root).expect("the commit log opens");
+        assert_eq!(Some(status), pager.whole_cause().map(|e| e.pid));
     });
 }
 
@@ -421,7 +418,7 @@ impl Histories<'_> {
             .live(heap)
             .map(|h| h.hold.snapshot().xmin())
             .chain(oldest)
-            .fold(TxnProbe::of(txns).next_xid(), Xid::min);
+            .fold(txns.next(), Xid::min);
         for (n, &v) in self.versions.iter().enumerate() {
             let (xmin, xmax) = v;
             let at = format!("event {event}: version ({xmin}, {xmax}) in heap {heap}");
@@ -598,7 +595,7 @@ fn a_dropped_hold_releases_its_heaps() {
             .take(Scope::Heaps(BTreeSet::from([1])))
             .expect("a snapshot");
         txns.commit(pager, begun).expect("commit").done();
-        let next = TxnProbe::of(txns).next_xid();
+        let next = txns.next();
         assert_eq!(x, txns.watermark(1));
         drop(hold);
         assert_eq!(next, txns.watermark(1));
@@ -617,7 +614,7 @@ fn a_reader_keeps_the_hold_it_was_built_from_until_it_drops() {
             .expect("a snapshot");
         let reader = txns.reader(pager, &hold, None);
         txns.commit(pager, begun).expect("commit").done();
-        let next = TxnProbe::of(txns).next_xid();
+        let next = txns.next();
         drop(hold);
         let kept = txns.watermark(1);
         drop(reader);
@@ -636,11 +633,11 @@ fn a_dropped_guard_aborts_its_id_and_holds_back_no_later_snapshot() {
         let hold = txns
             .take(Scope::Heaps(BTreeSet::from([1])))
             .expect("a snapshot");
-        let next = TxnProbe::of(txns).next_xid();
+        let next = txns.next();
         let got = (
             txns.running(),
             txns.watermark(1),
-            txns.recorded(pager, x),
+            txns.commit_log().status(pager, x),
             txns.unrecorded_aborts(),
         );
         assert_eq!((BTreeSet::new(), next, Ok(Status::Aborted), 0), got);
@@ -666,7 +663,7 @@ fn a_guard_dropped_when_its_abort_record_fails_takes_its_id_out_of_running() {
         pager.flush_pages(usize::MAX);
         let damage = pager.plant_damage(status, Damage::Checksum);
         drop(begun);
-        let next = TxnProbe::of(txns).next_xid();
+        let next = txns.next();
         let got = (
             txns.running(),
             txns.watermark(1),
@@ -699,11 +696,11 @@ fn a_guard_dropped_in_a_panic_bounds_the_next_reservation_and_its_id_recovers_as
         let got = (
             panicked,
             txns.running(),
-            txns.recorded(pager, x),
+            txns.commit_log().status(pager, x),
             txns.unrecorded_aborts(),
         );
-        let reserved = txns.commit_log().reserved_tested();
-        while TxnProbe::of(txns).next_xid() <= reserved {
+        let reserved = txns.commit_log().reserved();
+        while txns.next() <= reserved {
             let later = txns.begin(pager).expect("begin");
             txns.commit(pager, later).expect("commit").done();
         }
@@ -714,7 +711,9 @@ fn a_guard_dropped_in_a_panic_bounds_the_next_reservation_and_its_id_recovers_as
     });
     let unresolved = (true, BTreeSet::new(), Ok(Status::InProgress), 1);
     assert_eq!((unresolved, Ok(x)), before);
-    let after = with_pager(&mut sim, root, |pager, txns| txns.recorded(pager, x));
+    let after = with_pager(&mut sim, root, |pager, txns| {
+        txns.commit_log().status(pager, x)
+    });
     assert_eq!(Ok(Status::Aborted), after);
 }
 
@@ -786,7 +785,7 @@ impl ClogRead {
             txns.commit(pager, begun).expect("commit").done();
             x
         };
-        let swept = || TxnProbe::of(txns).next_xid();
+        let swept = || txns.next();
         match self {
             ClogRead::Reserve => {
                 arm();
@@ -805,7 +804,7 @@ impl ClogRead {
             ClogRead::Status => {
                 let x = commit();
                 arm();
-                (txns.status_tested(pager, x).map(drop)).map_err(Failed::Status)
+                (txns.status(pager, x).map(drop)).map_err(Failed::Status)
             }
             ClogRead::Scan => {
                 commit();
@@ -887,12 +886,11 @@ fn a_commit_log_read_the_device_fails_refuses_nothing_and_is_read_again() {
                 ClogRead::Status => Failed::Status(crate::mvcc::StatusError::Page(unread)),
                 _ => Failed::Txn(crate::mvcc::Error::Unread(unread)),
             };
-            let probe = Probe::of(&pager);
             let got = (
                 failed,
                 pager.whole_cause(),
-                probe.refusals(),
-                probe.records().pages().clone(),
+                pager.damaged(),
+                pager.recorded().pages,
             );
             let none = BTreeMap::new();
             assert_eq!((Err(want), None, none.clone(), none), got, "{kind:?}");
@@ -945,11 +943,11 @@ fn an_unresolved_id_aborts_and_releases_the_commit_log_within_two_truncation_pas
             }
             let recorded = || {
                 left.iter()
-                    .map(|&x| txns.recorded(&pager, x))
+                    .map(|&x| txns.commit_log().status(&pager, x))
                     .collect::<Vec<_>>()
             };
             let unresolved = recorded();
-            let next = TxnProbe::of(&txns).next_xid();
+            let next = txns.next();
             txns.truncate_swept(&pager, next).expect("the first pass");
             let aborted = recorded();
             txns.truncate_swept(&pager, next).expect("the second pass");
@@ -1062,7 +1060,7 @@ fn statuses_after_restart(seed: u64, files: &Files, root: Pid, ids: &[Xid]) -> [
             } else {
                 let txns = Transactions::open(rt, &pager, root).unwrap();
                 ids.iter()
-                    .map(|&x| txns.recorded(&pager, x).unwrap())
+                    .map(|&x| txns.commit_log().status(&pager, x).unwrap())
                     .collect()
             });
         });
@@ -1109,7 +1107,7 @@ fn lost_past_the_first_segment(commits: usize) -> (Files, Pid, Pid, Vec<(Xid, St
         let scratch = pager.allocate(1, PageKind::HeapSlotted, 7).unwrap();
         let begun = txns.begin(&pager).unwrap();
         txns.commit(&pager, begun).unwrap().done();
-        while Probe::of(&pager).appended().get() <= options.segment_size {
+        while pager.appended().get() <= options.segment_size {
             pager.update(&[scratch], |p| p[0][HEADER_LEN] ^= 1).unwrap();
             pager.flush_log();
         }
@@ -1173,7 +1171,7 @@ fn a_status_page_settles_from_the_log_it_keeps_and_is_unproven_past_a_missing_se
         let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).unwrap();
         assert_eq!(Some(damage), CommitLog::open(&pager, root).err());
         let txns = Transactions::open(rt, &pager, root).unwrap();
-        assert_eq!(Some(damage), TxnProbe::of(&txns).commit_log_damage());
+        assert_eq!(Some(damage), pager.whole_cause());
         let clog = txns.commit_log();
         let got: Vec<Status> = ids
             .iter()
@@ -1236,11 +1234,8 @@ fn a_status_page_reverted_to_an_older_page_at_its_pid_is_refused() {
         let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
         assert_eq!(Some(damage), CommitLog::open(&pager, root).err());
         let txns = Transactions::open(rt, &pager, root).unwrap();
-        assert_eq!(Some(damage), TxnProbe::of(&txns).commit_log_damage());
-        assert_eq!(
-            Some(&damage.damage),
-            Probe::of(&pager).records().pages().get(&old)
-        );
+        assert_eq!(Some(damage), pager.whole_cause());
+        assert_eq!(Some(&damage.damage), pager.recorded().pages.get(&old));
         let intact = Xid::from_raw(3 * per + 1);
         let status = txns.commit_log().status(&pager, intact);
         assert_eq!(Ok(Status::InProgress), status, "{intact:?} on page 3");

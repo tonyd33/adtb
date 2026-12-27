@@ -2,10 +2,10 @@
 //! reaches. Every answer is a value built at the call; no answer borrows from the engine.
 //! [`Plant`], [`Testing::scribble`] and [`Testing::leak`] change the engine's state beneath its
 //! public calls. Every observation but [`Probe::page`], the calls that read an object, such as
-//! [`Testing::layout`], and [`Probe::damage_in_log`], [`Probe::logged_commits`] and
+//! [`Testing::layout`], [`Probe::logged_commits`] and
 //! [`Probe::safe_snapshots`] leaves the engine as it found it, reading memory only.
 //! [`Probe::page`] and the calls that read an object read through the pager as any reader does.
-//! The other three read the retained log as `verify` does: they pin it, open its segments and
+//! The other two read the retained log as `verify` does: they pin it, open its segments and
 //! take the simulator's fault draws. [`Probe::safe_snapshots`] writes the log first.
 
 mod control;
@@ -42,9 +42,9 @@ pub use adtb_store::storage::{
 pub use adtb_store::storage::{Holder, Phase};
 
 pub const TEXT_BYTES: usize = crate::api::TEXT_BYTES;
-pub use adtb_store::testing::{Probe, Records, TxnProbe};
+pub use adtb_store::testing::{Probe, Records};
 pub use control::{PageHold, VacuumHold};
-pub use object::{CommitLogPages, Object};
+pub use object::Object;
 pub use plant::{Plant, Planted, Site};
 
 /// Read and seal the header every page of the file begins with.
@@ -297,19 +297,9 @@ impl<'a, R: Runtime> Testing<'a, R> {
         Probe::of(self.db.tested_pager())
     }
 
-    /// Returns the probe over the database's transactions.
-    pub fn txn_probe(self) -> TxnProbe<'a, R> {
-        TxnProbe::of(self.db.tested_db().txns())
-    }
-
     /// Returns the database's transactions.
     pub fn transactions(self) -> &'a crate::mvcc::Transactions<R> {
         self.db.tested_db().txns()
-    }
-
-    /// Returns the id the next transaction gets.
-    pub fn next_xid(self) -> Xid {
-        self.txn_probe().next_xid()
     }
 
     /// Returns how many times a bound set aside for the commit log's truncation was found still
@@ -325,7 +315,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
 
     /// Returns the damage that quarantined the database through its commit log, if any.
     pub fn commit_log_damage(self) -> Option<PageError> {
-        self.txn_probe().commit_log_damage()
+        self.db.tested_pager().whole_cause()
     }
 
     /// Returns the steps the vacuum pacer charged since its budget last changed.
@@ -429,11 +419,6 @@ impl<'a, R: Runtime> Testing<'a, R> {
         grants: adtb_lang::permission::EffectiveGrants,
     ) -> Result<Vec<adtb_lang::permission::Requirement>, crate::Error> {
         self.db.granted_lacking(text, grants)
-    }
-
-    /// Returns the transactions running: begun, and neither recorded ended nor kept unresolved.
-    pub fn running(self) -> BTreeSet<Xid> {
-        self.db.tested_db().txns().running()
     }
 
     /// Returns the transactions a waiter may wait on, started and not yet ended.

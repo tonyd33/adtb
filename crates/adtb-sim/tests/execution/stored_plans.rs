@@ -668,8 +668,9 @@ fn a_registered_call_meeting_an_unreadable_commit_log_page_fails_as_storage() {
         let db = open::opened(&rt, FILE, &Log::new([APP]), &options(false));
         api::results(&db, "insert users { name: \"u1\" }");
         let t = db.testing();
-        let log = t.commit_log();
-        let page = *log.status().values().next_back().expect("a status page");
+        let page = *(t.transactions().commit_log().status_pages().values())
+            .next_back()
+            .expect("a status page");
         let refuse = Plant::Refuse {
             page,
             damage: Damage::Unreadable,

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::open_damage::{NOT_KEPT, UNREAD, places};
 use adtb::key::Value;
 use adtb::runtime::Threads;
-use adtb::{CallOptions, Database, Error, FatalReason, Log, OpenOptions};
+use adtb::{CallOptions, Database, Error, FatalReason, Log, OpenOptions, TxnOptions};
 use adtb_heap::heap::{Slot, slots_of};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api;
@@ -61,6 +61,15 @@ fn insert_users(db: &Database<SimRuntime>, ids: std::ops::Range<i64>, name: &str
             db,
             &format!(r#"insert users {{ id: users.key({i}), name: "{name}", tag: 1 }}"#),
         );
+    }
+}
+
+/// Begin transactions and roll them back until id `last` is taken.
+fn take_ids(db: &Database<SimRuntime>, last: u64) {
+    let txns = db.testing().transactions();
+    while txns.next().get() <= last {
+        let begun = db.begin(&TxnOptions::default()).unwrap();
+        begun.rollback().unwrap();
     }
 }
 
@@ -279,9 +288,14 @@ fn commits_on_a_status_page_in_group_one() -> (Files, Pid) {
         fill_first_group(&db);
         let t = db.testing();
         let per_page = ((PAGE - HEADER_LEN) * 4) as u64;
-        while t.take_xid().unwrap().get() < per_page {}
+        take_ids(&db, per_page);
         insert_users(&db, 1..5, "a");
-        status = t.commit_log().status().get(&1).copied();
+        status = t
+            .transactions()
+            .commit_log()
+            .status_pages()
+            .get(&1)
+            .copied();
         db.close().unwrap();
     });
     let status = status.unwrap();
@@ -370,12 +384,19 @@ fn zeroed_index() -> (Files, Vec<Zeroed>) {
         rows.push(("index leaves", leaves, Row, insert, mark));
         let heap_mark = t.own_mark(heap).unwrap();
         rows.push(("vm root", vm.collect(), Open, &["vacuum users"], heap_mark));
-        let clog = t.commit_log();
+        let (clog_root, clog_directory, status) = {
+            let clog = t.transactions().commit_log();
+            (
+                clog.root(),
+                clog.directory_pages()[0],
+                clog.status_pages()[&0],
+            )
+        };
         for (role, page) in [
-            ("clog root", clog.root()),
-            ("clog directory", clog.directory()[0]),
+            ("clog root", clog_root),
+            ("clog directory", clog_directory),
             ("counters", t.root(Object::Sequences).unwrap()),
-            ("status", clog.status()[&0]),
+            ("status", status),
         ] {
             rows.push((role, vec![page], Open, OPEN_CALLS, Quarantine::Database));
         }
@@ -390,9 +411,12 @@ fn zeroed_resolved_status() -> (Files, Vec<Zeroed>) {
     one_group("a", |db| {
         let t = db.testing();
         let per_page = ((PAGE - HEADER_LEN) * 4) as u64;
-        while t.take_xid().unwrap().get() <= per_page {}
+        take_ids(db, per_page + 1);
         insert_users(db, 10..11, "a");
-        let (page, database) = (vec![t.commit_log().status()[&0]], Quarantine::Database);
+        let (page, database) = (
+            vec![t.transactions().commit_log().status_pages()[&0]],
+            Quarantine::Database,
+        );
         vec![("resolved status", page, Writes::Open, OPEN_CALLS, database)]
     })
 }

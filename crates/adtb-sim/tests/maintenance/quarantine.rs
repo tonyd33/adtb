@@ -1,7 +1,7 @@
 //! The marks of damaged structures: what sets each, what maps a damaged page to its holder, and what
 //! a restart and a release leave of them.
 
-use adtb::testing::{Object, Plant, Probe};
+use adtb::testing::{Object, Plant};
 use adtb_store::storage::{MapPoint, each_page};
 use adtb_testkit::process;
 use adtb_testkit::process::finished;
@@ -68,21 +68,21 @@ fn marks_survive_a_restart_until_released() {
             .unwrap();
         p.quarantine(Quarantine::Heap(7), &ordered_for_test())
             .unwrap();
-        assert!(Probe::of(p).marked(Quarantine::Heap(7)));
+        assert!(p.is_quarantined(Quarantine::Heap(7)));
         assert!(
-            !Probe::of(p).marked(Quarantine::Heap(3)),
+            !p.is_quarantined(Quarantine::Heap(3)),
             "heap and index ids are apart"
         );
     });
     with_pager(&mut sim, |p| {
         assert_eq!(
             BTreeSet::from([Quarantine::Heap(7), Quarantine::Index(3)]),
-            Probe::of(p).marks()
+            p.quarantined()
         );
         p.release(Quarantine::Heap(7)).unwrap();
     });
     with_pager(&mut sim, |p| {
-        assert_eq!(BTreeSet::from([Quarantine::Index(3)]), Probe::of(p).marks());
+        assert_eq!(BTreeSet::from([Quarantine::Index(3)]), p.quarantined());
         assert!(p.verify().findings.is_empty());
     });
 }
@@ -150,7 +150,7 @@ fn a_damaged_mark_page_quarantines_the_database() {
     DataFile::new(NAME, PAGE).flip(&mut files, page, 200 - HEADER_LEN);
     let mut sim = Sim::with_files(4, Config::default(), files);
     with_pager(&mut sim, |p| {
-        assert!(Probe::of(p).marked(Quarantine::Database));
+        assert!(p.is_quarantined(Quarantine::Database));
         assert_eq!(
             Err(MarkFailure::Page(PageError {
                 pid: page,

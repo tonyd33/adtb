@@ -27,8 +27,9 @@ const DB: DataFile = DataFile::new(harness::NAME, DB_PAGE);
 /// Returns the last status page of the commit log of `db`.
 fn last_status(db: &Database<SimRuntime>) -> Pid {
     *db.testing()
+        .transactions()
         .commit_log()
-        .status()
+        .status_pages()
         .values()
         .next_back()
         .unwrap()
@@ -52,9 +53,9 @@ fn statuses(db: &Database<SimRuntime>, ids: &[Xid]) -> Vec<Status> {
 fn insert(sim: &mut Sim, name: &str) -> (Pid, Vec<Xid>) {
     process::run(sim, |rt| {
         let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &open::options(2));
-        let first = db.testing().next_xid();
+        let first = db.testing().transactions().next();
         api::results(&db, &format!("insert users {{ name: \"{name}\" }}"));
-        let ids: Vec<Xid> = (first.get()..db.testing().next_xid().get())
+        let ids: Vec<Xid> = (first.get()..db.testing().transactions().next().get())
             .map(Xid::from_raw)
             .collect();
         let done = statuses(&db, &ids);
@@ -170,7 +171,10 @@ fn a_lost_write_verify_finds_on_a_settled_status_page_at_other_lsns_marks_the_da
             pid: page,
             damage: stale,
         };
-        assert_eq!(Ok(vec![finding]), t.check_page(page));
+        assert_eq!(Ok(vec![finding]), {
+            let pager = db.tested_pager();
+            pager.check_page(page, &pager.read_log(true))
+        });
         drop((vacuum, seals));
         let of_page = format!("\"page {} ", page.get());
         let rows: Vec<_> = findings(api::sorted(db.verify(None).unwrap()))

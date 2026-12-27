@@ -1312,8 +1312,9 @@ fn a_panic_after_the_swap_ends_the_run_and_the_next_open_frees_no_page_of_the_ne
         let t = db.testing();
         assert!(t.probe().marks().is_empty());
         let rebuilt = t.pages(t.index("app::ts", "index (v)").unwrap()).unwrap();
+        let allocated = t.allocated().unwrap();
         for p in rebuilt {
-            assert!(!t.is_free(p).unwrap(), "{p:?} was freed");
+            assert!(allocated.contains(&p), "{p:?} was freed");
         }
         db.close().unwrap();
     });
@@ -1349,10 +1350,10 @@ fn a_page_a_failed_sweep_freed_marks_the_database_once_reused_outside_every_walk
         });
         api::results(&db, "reindex ts index (v)");
         wait_jobs(&rt, &db);
-        assert_eq!(Ok(true), t.is_free(scrapped), "the sweep scraps the page");
-        assert_eq!(
-            Ok(false),
-            t.is_free(unreadable),
+        let allocated = t.allocated().unwrap();
+        assert!(!allocated.contains(&scrapped), "the sweep scraps the page");
+        assert!(
+            allocated.contains(&unreadable),
             "the sweep stops at the page"
         );
         let reused = (0..pages.len() + 64)
@@ -1505,7 +1506,7 @@ fn a_failed_force_at_the_swap_crashes_and_loses_no_row() {
 #[test]
 fn a_reindex_repairs_damage_under_a_crashed_change_the_open_could_not_free() {
     let mut sim = Sim::new(4, Config::default());
-    let damaged = process::run(&mut sim, |rt| {
+    let page = process::run(&mut sim, |rt| {
         let db = open::opened(&rt, HIST_FILE, &Log::new([HIST]), &open::options(2));
         for i in 1..=400 {
             api::results(&db, &format!("insert ts {{ id: ts.key({i}), v: {i} }}"));
@@ -1516,14 +1517,12 @@ fn a_reindex_repairs_damage_under_a_crashed_change_the_open_could_not_free() {
             .unwrap()
             .last()
             .unwrap();
-        let size = t.probe().page_size();
         t.plant(Plant::NamingSequences).unwrap();
         db.close().unwrap();
-        (page, size)
+        page
     });
-    let (page, size) = damaged;
     let mut files = sim.files();
-    DataFile::new(HIST_FILE, size).flip(&mut files, page, 300 - HEADER_LEN);
+    DataFile::new(HIST_FILE, 8192).flip(&mut files, page, 300 - HEADER_LEN);
     let mut sim = Sim::with_files(4, Config::default(), files);
     process::run(&mut sim, |rt| {
         let db = open::opened(&rt, HIST_FILE, &Log::new([HIST]), &open::options(2));
@@ -1726,9 +1725,9 @@ fn assert_rejected(reason: &str, r: Result<(), adtb::Error>, what: &str) {
     );
 }
 
-/// Returns the transaction ids taken so far, one of them by this call.
-fn xids_taken(db: &Database<SimRuntime>) -> u64 {
-    db.testing().take_xid().unwrap().get()
+/// Returns the id the next transaction takes, one past those taken so far.
+fn next_xid(db: &Database<SimRuntime>) -> u64 {
+    db.testing().transactions().next().get()
 }
 
 const CHANGE_THEN_VACUUM: &str = "set setting RetentionWindow = { length: 2h }\nvacuum ts";
@@ -1738,11 +1737,11 @@ fn a_set_setting_then_vacuum_waiting_on_the_lock_changes_the_row_once() {
     let extra = process::once(3, |rt| {
         let db = open::opened(&rt, HIST_FILE, &Log::new([HIST]), &open::options(2));
         let session = Arc::new(db.role_authority().session("owner").unwrap());
-        let before = xids_taken(&db);
+        let before = next_xid(&db);
         api::task(&rt, &session, CHANGE_THEN_VACUUM).unwrap();
-        let alone = xids_taken(&db) - before;
+        let alone = next_xid(&db) - before;
         let hold = db.testing().hold_vacuum();
-        let before = xids_taken(&db);
+        let before = next_xid(&db);
         let (c, s) = (rt.clone(), session);
         let t = rt.spawn("c", move || {
             api::task(&c, &s, CHANGE_THEN_VACUUM).unwrap();
@@ -1752,7 +1751,7 @@ fn a_set_setting_then_vacuum_waiting_on_the_lock_changes_the_row_once() {
         }
         drop(hold);
         rt.join(t);
-        let held = xids_taken(&db) - before;
+        let held = next_xid(&db) - before;
         db.close().unwrap();
         held - alone
     });
@@ -1771,9 +1770,9 @@ fn a_command_after_one_that_took_effect_never_reruns_it() {
                 api::results(&db, &format!("insert ts {{ id: ts.key({i}), v: {i} }}"));
             }
             let session = db.role_authority().session("owner").unwrap();
-            let before = xids_taken(&db);
+            let before = next_xid(&db);
             api::task(&rt, &session, TEXT).unwrap();
-            let taken = xids_taken(&db) - before;
+            let taken = next_xid(&db) - before;
             wait_jobs(&rt, &db);
             let waits = db.testing().rebuild_waits();
             db.close().unwrap();

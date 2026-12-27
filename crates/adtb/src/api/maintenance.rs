@@ -245,7 +245,7 @@ impl<R: Runtime> Background<R> {
     }
 
     /// Returns what the mend pass of this process did, once it has run.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub(super) fn mended(&self) -> Option<Mended> {
         self.control.lock(&self.rt).mended.clone()
     }

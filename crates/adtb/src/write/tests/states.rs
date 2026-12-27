@@ -8,7 +8,6 @@ use adtb_testkit::process::run;
 use crate::RejectReason;
 use crate::catalog::{Catalog, Error as CatalogError, Read, Reader};
 use crate::mvcc::{Status, StatusError, Transactions, Xid};
-use crate::testing::TxnProbe;
 use crate::verify::{self, Depth};
 use crate::{CallOptions, Database, Error, Log};
 use adtb_lang::schema::Schema;
@@ -345,10 +344,15 @@ fn with_unreadable_root(
     call: impl FnOnce(&mut Catalog) -> Result<(), CatalogError>,
 ) -> Unread {
     pager.plant_damage(catalog.root(), Damage::Unreadable);
-    let x = TxnProbe::of(txns).next_xid();
+    let x = txns.next();
     let got = call(catalog);
     let marked = pager.is_quarantined(Quarantine::Database);
-    (got, marked, txns.running(), txns.recorded(pager, x))
+    (
+        got,
+        marked,
+        txns.running(),
+        txns.commit_log().status(pager, x),
+    )
 }
 
 fn unreadable_root(catalog: &Catalog) -> Unread {

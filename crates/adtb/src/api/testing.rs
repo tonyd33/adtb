@@ -8,7 +8,7 @@ use crate::exec::{self, Val};
 use crate::runtime::{Runtime, ThreadId};
 use crate::testing::Site;
 use crate::write;
-use adtb_store::storage::{self, Pager, Pid};
+use adtb_store::storage::{Pager, Pid};
 
 use super::arrows;
 use super::{CreateOptions, Database, Engine};
@@ -93,6 +93,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns what the mend pass of this process did, `None` until it has run.
+    #[cfg(test)]
     pub(crate) fn mended(&self) -> Option<crate::verify::Mended> {
         self.tested().background.mended()
     }
@@ -127,10 +128,6 @@ impl<R: Runtime> Database<R> {
     #[cfg(test)]
     pub(crate) fn halt(&self) {
         self.tested().halt();
-    }
-
-    pub(crate) fn archive_state(&self) -> Option<storage::ArchiveStatus> {
-        self.tested().archiver.as_ref().map(|a| a.status())
     }
 }
 

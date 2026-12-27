@@ -66,7 +66,10 @@ fn a_drop_while_panicking_or_once_closed_releases_records_nothing_and_counts() {
         drop_panicking(r);
         assert_eq!(logged, db.pager().appended());
         assert_eq!(nothing(), holding(db));
-        assert_eq!(Ok(Status::InProgress), db.txns().recorded(db.pager(), x));
+        assert_eq!(
+            Ok(Status::InProgress),
+            db.txns().commit_log().status(db.pager(), x)
+        );
         assert_eq!(1, db.txns().unrecorded_aborts());
         assert_eq!(2, db.take_ends_by_drop());
         let w = db.begin().expect("a writer begins");
@@ -107,7 +110,10 @@ fn a_catalog_end_leaves_only_the_user_writer_beside_it_held() {
         (w.catalog())
             .deploy(db.pager(), db.txns(), &[rewrite])
             .expect("the catalog commits");
-        assert_eq!(Ok(Status::Committed), db.txns().recorded(db.pager(), x));
+        assert_eq!(
+            Ok(Status::Committed),
+            db.txns().commit_log().status(db.pager(), x)
+        );
         let ys = BTreeSet::from([y]);
         assert_eq!((1, 0, ys.clone(), ys), holding(db));
         db.abort(user).expect("the writer aborts");

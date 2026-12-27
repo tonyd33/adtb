@@ -1152,9 +1152,9 @@ fn counted(rt: &SimRuntime, workers: usize) -> Database<SimRuntime> {
     db
 }
 
-/// Returns the transaction ids taken so far, one of them by this call.
-fn xids_taken(db: &Database<SimRuntime>) -> u64 {
-    db.testing().take_xid().unwrap().get()
+/// Returns the id the next transaction takes, one past those taken so far.
+fn next_xid(db: &Database<SimRuntime>) -> u64 {
+    db.testing().transactions().next().get()
 }
 
 fn value(db: &Database<SimRuntime>) -> Vec<String> {
@@ -1171,14 +1171,14 @@ fn contended(
     once(3, |rt| {
         let db = counted(&rt, 2);
         let session = db.role_authority().session("owner").expect("session");
-        let before = xids_taken(&db);
+        let before = next_xid(&db);
         task(&rt, &session, text).expect("the text runs alone");
-        let alone = xids_taken(&db) - before;
+        let alone = next_xid(&db) - before;
         let mut holder = db.begin(&TxnOptions::default()).unwrap();
         holder
             .query_text(TOUCH, &[], &TxnCallOptions::default())
             .unwrap();
-        let before = xids_taken(&db);
+        let before = next_xid(&db);
         let t = session
             .submit_text(text, &[], TaskOptions::default())
             .expect("the text is admitted");
@@ -1195,7 +1195,7 @@ fn contended(
         );
         end(holder);
         let done = completion(&rt, &t);
-        let extra = xids_taken(&db) - before - alone;
+        let extra = next_xid(&db) - before - alone;
         let values = value(&db);
         db.close().unwrap();
         (extra, done, values)
@@ -1240,15 +1240,15 @@ fn a_write_waiting_before_a_command_frees_its_worker_and_the_command_runs_once()
         let session = db.role_authority().session("owner").expect("session");
         const READ: &str = "from i in items select i.value";
         let text = format!("{TOUCH}\n{SETTING}");
-        let before = xids_taken(&db);
+        let before = next_xid(&db);
         task(&rt, &session, &text).expect("the text runs alone");
         task(&rt, &session, READ).expect("the read runs");
-        let alone = xids_taken(&db) - before;
+        let alone = next_xid(&db) - before;
         let mut holder = db.begin(&TxnOptions::default()).unwrap();
         holder
             .query_text(TOUCH, &[], &TxnCallOptions::default())
             .unwrap();
-        let before = xids_taken(&db);
+        let before = next_xid(&db);
         let t = session
             .submit_text(&text, &[], TaskOptions::default())
             .expect("the text is admitted");
@@ -1279,7 +1279,7 @@ fn a_write_waiting_before_a_command_frees_its_worker_and_the_command_runs_once()
         assert!(read_done, "the only worker runs a read beside the wait");
         holder.rollback().unwrap();
         finish(&rt, &t).expect("the text runs once the holder ends");
-        assert_eq!(alone, xids_taken(&db) - before);
+        assert_eq!(alone, next_xid(&db) - before);
         assert_eq!(vec!["2"], value(&db));
         db.close().unwrap();
     });
@@ -1755,21 +1755,21 @@ fn on_bundles(text: &str, end: Option<fn(adtb::AdHocTransaction<'_, SimRuntime>)
             .expect("schema database opens");
         results(&db, "insert items { value: 0 }");
         let session = db.role_authority().session("owner").expect("session");
-        let before = xids_taken(&db);
+        let before = next_xid(&db);
         let (done, xids) = match end {
             None => {
                 let t = session
                     .submit_text(text, &[], TaskOptions::default())
                     .expect("the text is admitted");
                 let done = completion(&rt, &t);
-                (done, xids_taken(&db) - before)
+                (done, next_xid(&db) - before)
             }
             Some(end) => {
                 let mut holder = db.begin(&TxnOptions::default()).unwrap();
                 holder
                     .query_text(TOUCH, &[], &TxnCallOptions::default())
                     .unwrap();
-                let before = xids_taken(&db);
+                let before = next_xid(&db);
                 let t = session
                     .submit_text(text, &[], TaskOptions::default())
                     .expect("the text is admitted");
@@ -1786,7 +1786,7 @@ fn on_bundles(text: &str, end: Option<fn(adtb::AdHocTransaction<'_, SimRuntime>)
                 );
                 end(holder);
                 let done = completion(&rt, &t);
-                (done, xids_taken(&db) - before)
+                (done, next_xid(&db) - before)
             }
         };
         let values = value(&db);

@@ -60,8 +60,8 @@ fn mapping_a_damaged_heap_page_never_marks_an_index_that_is_changing() {
                         pid: page,
                         damage: Damage::Checksum,
                     };
-                    let planted = db.testing().plant(Plant::FailOn(met)).unwrap();
-                    let e = planted.refused().expect("a page error is refused");
+                    let met = crate::write::Error::Exec(crate::exec::Error::Page(met));
+                    let e = db.tested_db().mapping().fail(met);
                     assert_eq!(
                         &crate::write::Error::Quarantined {
                             objects: BTreeMap::from([(heap, None)]),

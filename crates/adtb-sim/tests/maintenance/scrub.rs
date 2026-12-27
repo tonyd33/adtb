@@ -1218,7 +1218,7 @@ fn rot_on_a_free_page_then_reused_is_no_finding_and_no_mark() {
             flush(&db);
             rot(&rt, page);
             let mut next = 0;
-            while t.is_free(page).expect("the bitmap") {
+            while !t.allocated().expect("the bitmap").contains(&page) {
                 insert(&db, next, next + 1);
                 next += 1;
                 assert!(next < 1000, "seed {seed}: no insert reused page {page:?}");

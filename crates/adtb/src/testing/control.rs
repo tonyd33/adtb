@@ -4,17 +4,15 @@ use std::sync::Arc;
 use crate::api::{DynRows, Error};
 use crate::exec;
 use crate::key::{Entry, Value};
-use crate::mvcc::Xid;
 use crate::runtime::Runtime;
 use crate::write::{self, Found, HoldWait, VerifyScope};
 use adtb_store::storage::{
-    ArchiveStatus, BackupError, BackupRun, Envelope, Finding, Manifest, PageError, PageExclusive,
-    Pid, Unread, Verification,
+    BackupError, BackupRun, Envelope, Manifest, PageError, PageExclusive, Pid, Verification,
 };
 use adtb_store::storage::{Holder, Phase};
 use adtb_sys::worker::OwnThread;
 
-use super::{Failed, Object, Probe, Testing};
+use super::{Failed, Object, Testing};
 
 /// The vacuum lock, held until dropped.
 #[derive(Debug)]
@@ -35,11 +33,6 @@ impl<'a, R: Runtime> Testing<'a, R> {
         let pager = self.db.tested_pager();
         pager.flush_log();
         pager.flush_pages(usize::MAX);
-    }
-
-    /// Returns whether the allocation bitmap calls `page` free.
-    pub fn is_free(self, page: Pid) -> Result<bool, PageError> {
-        Probe::of(self.db.tested_pager()).is_free(page)
     }
 
     /// Returns every page the allocation bitmap calls allocated.
@@ -79,12 +72,6 @@ impl<'a, R: Runtime> Testing<'a, R> {
             .collect()
     }
 
-    /// Returns what the mend pass of this process did, `None` until it has run: an open schedules
-    /// one when the log shows the last process did not close the file.
-    pub fn mended(self) -> Option<crate::verify::Mended> {
-        self.db.mended()
-    }
-
     /// Write the log.
     pub fn flush_log(self) {
         self.db.tested_pager().flush_log();
@@ -121,15 +108,6 @@ impl<'a, R: Runtime> Testing<'a, R> {
         })
     }
 
-    /// Begin a transaction and abort it, writing nothing. Returns the id it took.
-    pub fn take_xid(self) -> Result<Xid, Failed> {
-        let (pager, txns) = (self.db.tested_pager(), self.db.tested_db().txns());
-        let begun = txns.begin(pager).map_err(Failed::Txn)?;
-        let x = begun.xid();
-        txns.abort(pager, begun).map_err(Failed::Txn)?;
-        Ok(x)
-    }
-
     /// Call `hook` with each later step of the engine's work, on the thread that reaches it.
     pub fn on_step(self, hook: impl Fn(super::Step) + Send + Sync + 'static) {
         self.db.tested_db().set_step_hook(Arc::new(hook));
@@ -143,11 +121,6 @@ impl<'a, R: Runtime> Testing<'a, R> {
         hook: impl FnOnce(super::Step) + Send + 'static,
     ) {
         self.db.tested_pager().steps().set_once(at, hook);
-    }
-
-    /// Returns the log archive's status as its last pass left it, `None` with no archive set.
-    pub fn archive_status(self) -> Option<ArchiveStatus> {
-        self.db.archive_state()
     }
 
     /// Run `verify` over the whole database with the checks of the allocation bitmap, the heaps
@@ -181,20 +154,6 @@ impl<'a, R: Runtime> Testing<'a, R> {
             },
             &|p| self.db.tested_db().holders(p),
         )
-    }
-
-    /// Returns what a check of `page` against the retained log finds, as storage reports it, or
-    /// the page when the device failed to read it.
-    pub fn check_page(self, page: Pid) -> Result<Vec<Finding>, PageError> {
-        let pager = self.db.tested_pager();
-        pager.check_page(page, &pager.read_log(true))
-    }
-
-    /// Returns what the background scrub's check of `page` finds, while writers run, or the read
-    /// the device failed.
-    pub fn scrub_page(self, page: Pid) -> Result<Vec<Found>, Unread> {
-        let w = self.db.tested_db();
-        w.scrub_page(page, &w.scrub_log())
     }
 
     /// Run the check of the indexes of the relation index `index` belongs to, at a snapshot

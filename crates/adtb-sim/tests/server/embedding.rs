@@ -988,7 +988,7 @@ fn limit_race(rt: &SimRuntime, seed: u64, idle: bool, starts: Duration) {
         &mut holder,
         r#"update c in customers set { c with name: "bo" }"#,
     );
-    let holding = db.testing().running();
+    let holding = db.testing().transactions().running();
     ran(&db, seed, "set setting TransactionLimit = { limit: None }");
     let outcome = Arc::new(Mutex::new(None));
     let waiter = {
@@ -1027,7 +1027,7 @@ fn limit_race(rt: &SimRuntime, seed: u64, idle: bool, starts: Duration) {
          {at:?}"
     );
     assert!(
-        db.testing().running().is_disjoint(&holding),
+        db.testing().transactions().running().is_disjoint(&holding),
         "{case}: the holder's id ended untouched: {holding:?}"
     );
     assert_eq!(vec![r#""cy""#], names(&db), "{case}");
@@ -1102,7 +1102,7 @@ fn act_at_limit(
     } else {
         api::in_txn_results(&mut holder, &renamed);
     }
-    let holding = db.testing().running();
+    let holding = db.testing().transactions().running();
     let at = if early {
         began + (limit - offset)
     } else {
@@ -1138,7 +1138,7 @@ fn act_at_limit(
     }
     sleep(rt, ADMITTED);
     assert!(
-        db.testing().running().is_disjoint(&holding),
+        db.testing().transactions().running().is_disjoint(&holding),
         "{case}: the holder's id ended within the margin of its limit: {holding:?}"
     );
     let committed = act == AtLimit::Commit && ok;

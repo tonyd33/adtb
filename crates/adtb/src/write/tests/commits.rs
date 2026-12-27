@@ -709,7 +709,7 @@ fn check_gate_image(
             .expect("the record of the window");
         let uncommitted: Vec<Xid> = commits
             .iter()
-            .filter(|c| db.txns().recorded(db.pager(), c.xid) != Ok(Status::Committed))
+            .filter(|c| db.txns().commit_log().status(db.pager(), c.xid) != Ok(Status::Committed))
             .map(|c| c.xid)
             .collect();
         let commits: Vec<_> = commits.into_iter().map(|c| (c.xid, c.at, c.time)).collect();

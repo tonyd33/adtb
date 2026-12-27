@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::mvcc::{Snapshot, Transactions, Writers, Xid};
+use crate::mvcc::{Snapshot, Writers, Xid};
 use crate::runtime::Runtime;
 use crate::storage::Holder;
 use crate::storage::{
-    Bitmapped, Damage, LogFinding, LoggedCommit, Lsn, PageError, Pager, Pid, Position, Quarantine,
+    Damage, LogFinding, LoggedCommit, Lsn, PageError, Pager, Pid, Position, Quarantine,
 };
 
 /// The damage recorded and not cleared at one instant.
@@ -65,17 +65,6 @@ impl<'a, R: Runtime> Probe<'a, R> {
         self.pager.is_quarantined(object)
     }
 
-    /// Returns whether the allocation bitmap calls `pid` free.
-    ///
-    /// Fail if its bitmap page is damaged or was lost.
-    pub fn is_free(self, pid: Pid) -> Result<bool, PageError> {
-        match self.pager.bitmapped(pid) {
-            Bitmapped::Free => Ok(true),
-            Bitmapped::Allocated => Ok(false),
-            Bitmapped::Unknown(e) => Err(e),
-        }
-    }
-
     /// Returns the pages refused this open, each with what is wrong with it.
     pub fn refusals(self) -> BTreeMap<Pid, Damage> {
         self.pager.damaged()
@@ -90,12 +79,6 @@ impl<'a, R: Runtime> Probe<'a, R> {
             log: r.log,
             full: r.full,
         }
-    }
-
-    /// Returns each damage record in the retained log, in log order, none when its segments
-    /// cannot be listed or opened.
-    pub fn damage_in_log(self) -> Vec<(Pid, Damage)> {
-        self.pager.logged_damage()
     }
 
     /// Returns every commit record in the retained log with the stamps its batch logged before
@@ -131,11 +114,6 @@ impl<'a, R: Runtime> Probe<'a, R> {
         self.pager.durable()
     }
 
-    /// Returns the LSN of the checkpoint record the file header names.
-    pub fn checkpoint(self) -> Lsn {
-        self.pager.checkpoint_lsn()
-    }
-
     /// Returns each dirty page with the LSN of the change that first dirtied it.
     pub fn dirty(self) -> BTreeMap<Pid, Lsn> {
         self.pager.dirty_pages()
@@ -144,10 +122,6 @@ impl<'a, R: Runtime> Probe<'a, R> {
     /// Returns the bytes of `page` as a reader sees them, refusing it as any read does.
     pub fn page(self, page: Pid) -> Result<Vec<u8>, PageError> {
         Ok(self.pager.read(page)?.to_vec())
-    }
-
-    pub fn page_size(self) -> usize {
-        self.pager.page_size()
     }
 
     /// Returns whether a read or latch of `page` has met its refusal since the database opened.
@@ -160,36 +134,9 @@ impl<'a, R: Runtime> Probe<'a, R> {
         self.pager.mapped_to(page)
     }
 
-    /// Returns whether `at` lies on the history of this file, as a restore to it checks.
-    pub fn on_history(self, at: Position) -> bool {
-        self.pager.on_history(at)
-    }
-
     /// Returns how many damaged pages this open has walked the objects for.
     pub fn walks(self) -> u64 {
         self.pager.walked()
-    }
-}
-
-/// The observations of one set of transactions.
-#[derive(Debug)]
-pub struct TxnProbe<'a, R: Runtime> {
-    txns: &'a Transactions<R>,
-}
-
-impl<'a, R: Runtime> TxnProbe<'a, R> {
-    pub fn of(txns: &'a Transactions<R>) -> TxnProbe<'a, R> {
-        TxnProbe { txns }
-    }
-
-    /// Returns the id the next transaction gets.
-    pub fn next_xid(&self) -> Xid {
-        self.txns.next()
-    }
-
-    /// Returns the damage that quarantined the database through its commit log, if any.
-    pub fn commit_log_damage(&self) -> Option<PageError> {
-        self.txns.pager().whole_cause()
     }
 }
 

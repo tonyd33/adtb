@@ -78,7 +78,7 @@ fn write(
     state: &State,
     end: End,
 ) -> (State, Option<Position>, Option<Xid>) {
-    let before = db.testing().next_xid();
+    let before = db.testing().transactions().next();
     let mut tx = db.begin(&TxnOptions::default()).unwrap();
     let mut next = state.clone();
     let mut texts = Vec::new();
@@ -148,7 +148,7 @@ fn write(
         }
         End::Commit | End::Drop => drop(tx),
     }
-    let after = db.testing().next_xid();
+    let after = db.testing().transactions().next();
     let aborted: Vec<Xid> = (before.get()..after.get())
         .map(Xid::from_raw)
         .filter(|&x| db.testing().status(x) == Ok(Status::Aborted))
@@ -279,7 +279,7 @@ fn case(seed: u64) -> Reached {
             read(&api::query(&db, READ)),
             "seed {seed}: at the end"
         );
-        let bound = db.testing().commit_log().bound();
+        let bound = db.testing().transactions().commit_log().bound();
         reached.swept = aborted.iter().filter(|&&x| x < bound).count();
         reached.swept_beside_history = history_from.map_or(0, |from| {
             aborted[from..].iter().filter(|&&x| x < bound).count()

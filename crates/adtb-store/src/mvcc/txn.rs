@@ -362,11 +362,6 @@ impl<R: Runtime> Transactions<R> {
         }))
     }
 
-    #[cfg(any(test, feature = "testing"))]
-    pub fn pager(&self) -> &Pager<R> {
-        &self.pager
-    }
-
     /// Returns the commit log, held shared until the guard drops.
     pub fn commit_log(&self) -> ReadGuard<'_, CommitLog> {
         self.clog.read(&self.rt)
@@ -682,12 +677,6 @@ impl<R: Runtime> Transactions<R> {
         self.unrecorded.load(Ordering::Relaxed)
     }
 
-    /// Returns the commit log status of `x` as [`Transactions::status`] does.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn status_tested(&self, pager: &Pager<R>, x: Xid) -> Result<Status, StatusError> {
-        self.status(pager, x)
-    }
-
     /// Returns the commit log status of `x`.
     ///
     /// Fail with the first damage found once the database is quarantined, quarantining it when
@@ -744,12 +733,6 @@ impl<R: Runtime> Transactions<R> {
             Ok(Status::Committed | Status::Aborted) | Err(StatusError::Unreserved(_)) => Ok(None),
             Err(StatusError::Page(e)) => Err(e),
         }
-    }
-
-    /// Returns what the commit log records of `x`, whether or not the database is quarantined.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn recorded(&self, pager: &Pager<R>, x: Xid) -> Result<Status, StatusError> {
-        self.commit_log().status(pager, x)
     }
 
     /// Take a snapshot of the transactions now committed and hold back the heaps of `scope` for

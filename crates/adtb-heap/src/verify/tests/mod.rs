@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 
 use crate::mvcc::{Begun, Status, Transactions, Xid};
 use crate::test_world::recovery::verify_after_crash;
-use crate::testing::TxnProbe;
 use crate::verify::Inventory;
 use adtb_sim::{Config, Fate, Finding, Ledger, Recovered, Sim, SimRuntime};
 use adtb_store::storage::{Edit, HEADER_LEN, PageKind, Pager, Pid};
@@ -151,7 +150,7 @@ fn inspect(rt: SimRuntime, root: Pid, pages: &[Pid], assigned: &[Xid]) -> Report
     let txns = Transactions::open(rt, &pager, root).expect("open the commit log");
     let statuses: BTreeMap<Xid, Status> = assigned
         .iter()
-        .map(|&x| (x, txns.status_tested(&pager, x).expect("status")))
+        .map(|&x| (x, txns.commit_log().status(&pager, x).expect("status")))
         .collect();
     let v = pager.verify();
     let inventory = Inventory {
@@ -172,7 +171,7 @@ fn inspect(rt: SimRuntime, root: Pid, pages: &[Pid], assigned: &[Xid]) -> Report
             ));
         }
     }
-    let next = TxnProbe::of(&txns).next_xid();
+    let next = txns.next();
     if let Some(&last) = assigned.last()
         && next <= last
     {

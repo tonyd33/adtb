@@ -1,7 +1,7 @@
 //! The database a case runs on, the operations a sequence is made of, and the run of a sequence
 //! across the processes its reopens, crashes and migration divide it into.
 
-use adtb::testing::{Damage, Failed, Knobs, Object, PageKind, Pid, Plant, Quarantine, page};
+use adtb::testing::{Damage, Failed, Knobs, Object, PageKind, Pid, Plant, Quarantine, Xid, page};
 use adtb_simkit::open;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::resume_unwind;
@@ -470,6 +470,15 @@ fn marked_whole<R: Runtime>(db: &Database<R>) -> bool {
     db.testing().probe().marks().contains(&Quarantine::Database)
 }
 
+/// Returns the first id the commit log of `db` does not reserve, and its truncation bound.
+fn reserved_and_bound<R: Runtime>(db: &Database<R>) -> (u64, u64) {
+    let txns = db.testing().transactions();
+    let next = txns.next().get();
+    let log = txns.commit_log();
+    let reserved = (next..).find(|&x| !log.reserves(Xid::from_raw(x)));
+    (reserved.expect("a reservation ends"), log.bound().get())
+}
+
 /// Returns whether `rel` exists at schema `version`.
 pub(super) fn present(rel: Rel, version: u8) -> bool {
     rel != Rel::Tags || version == 1
@@ -532,10 +541,7 @@ fn holdings<R: Runtime>(db: &Database<R>, version: u8) -> Holdings {
             owner(Object::CommitTimes),
         );
     }
-    let log = t.commit_log();
-    let mut clog = vec![log.root()];
-    clog.extend(log.directory());
-    clog.extend(log.status().values());
+    let clog = t.transactions().commit_log().pages();
     place(clog, (Held::CommitLog, None), None, None);
     for (o, h) in [
         (Object::Catalog, Held::CatalogRoot),
@@ -622,7 +628,8 @@ fn ids<R: Runtime>(db: &Database<R>, version: u8, out: &mut Ids) {
             out.indexes.insert(t.owner(ix).unwrap(), rel);
         }
     }
-    out.status.extend(t.commit_log().status().values());
+    out.status
+        .extend(t.transactions().commit_log().status_pages().values());
 }
 
 /// What a run of a sequence observed: what it acknowledged, the write-outs it numbered and the
@@ -1014,8 +1021,7 @@ impl Runner<'_> {
             if self.observe {
                 self.held
                     .push(placed_beside(rt.files(), self.acked.version));
-                let log = db.testing().commit_log();
-                self.clog.push((log.reserved().get(), log.bound().get()));
+                self.clog.push(reserved_and_bound(&db));
                 ids(&db, self.acked.version, &mut self.ids);
             }
             if *op == Op::Crash {

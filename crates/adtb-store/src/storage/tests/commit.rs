@@ -13,7 +13,6 @@ use crate::runtime::{Clock, Entropy, Io, IoError, Op, OpKind, Runtime, Threads};
 use crate::storage::verify::LoggedMarker;
 use crate::storage::{Lsn, Options, PageKind, Pager, Position};
 use crate::test_world as harness;
-use crate::testing::Probe;
 
 fn options() -> Options {
     Options {
@@ -64,10 +63,7 @@ fn committers(
                     let lsn = pager.commit(xid, &[], |_| {}).unwrap();
                     let at = pager.wait_durable(lsn);
                     assert_eq!(lsn, at.lsn);
-                    assert!(
-                        Probe::of(&pager).durable() > lsn,
-                        "acknowledged before it was durable"
-                    );
+                    assert!(pager.durable() > lsn, "acknowledged before it was durable");
                     ledger.acknowledge(xid);
                     seen.lock().unwrap().events.push((xid, Some(at)));
                     if rt2.next_u64().is_multiple_of(3) {

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use adtb::CallOptions;
-use adtb::testing::{CommitLogPages, Damage, Pid, Quarantine, Shape, page};
+use adtb::testing::{Damage, Pid, Quarantine, Shape, page};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process;
 use adtb_testkit::search::Files;
@@ -83,24 +83,24 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
 
 /// Returns `files` with the page `reshape` edits of `pages` reshaped and sealed, and the page
 /// an open or write must refuse.
-fn reshaped(files: &Files, pages: &CommitLogPages, reshape: Reshape) -> (Files, Pid) {
-    let last = *pages.directory().last().expect("a last directory");
-    let first = pages.directory()[0];
+fn reshaped(files: &Files, pages: &LogPages, reshape: Reshape) -> (Files, Pid) {
+    let last = *pages.directory.last().expect("a last directory");
+    let first = pages.directory[0];
     let (pid, refused) = match reshape {
         Reshape::StatusBits | Reshape::StatusNumber | Reshape::EndedAhead => {
-            (pages.status()[&0], pages.status()[&0])
+            (pages.status[&0], pages.status[&0])
         }
-        Reshape::StatusKind => (pages.status()[&0], first),
+        Reshape::StatusKind => (pages.status[&0], first),
         Reshape::CountPastCapacity
         | Reshape::LostEntry
         | Reshape::LoopedChain
         | Reshape::EntryAgain
         | Reshape::EntryOutOfRange => (last, last),
-        Reshape::RootBounds => (pages.root(), pages.root()),
+        Reshape::RootBounds => (pages.root, pages.root),
     };
     let mut files = files.clone();
     let directory = DATA.page_mut(&mut files, first).to_vec();
-    let reserved = u64_at(DATA.page_mut(&mut files, pages.root()), ROOT_RESERVED);
+    let reserved = u64_at(DATA.page_mut(&mut files, pages.root), ROOT_RESERVED);
     let bytes = DATA.page_mut(&mut files, pid);
     let count = u64_at(bytes, DIRECTORY_COUNT);
     let entry = |i: u64| DIRECTORY_ENTRIES + i as usize * ENTRY;
@@ -159,14 +159,27 @@ struct Opened {
     panic: Option<String>,
 }
 
+/// The pages of the commit log: its root, its directories and each status page by its number.
+struct LogPages {
+    root: Pid,
+    directory: Vec<Pid>,
+    status: BTreeMap<u64, Pid>,
+}
+
 /// Returns the commit log pages of `files`, as an open of them reads them.
-fn commit_log(files: Files) -> CommitLogPages {
+fn commit_log(files: Files) -> LogPages {
     let mut sim = Sim::with_files(SEED, Config::default(), files);
     let mut pages = None;
     process::run(&mut sim, |rt| {
         let (open, _) = world::own_db(&rt, 0, &world::options(), false);
         let db = open.expect("the clean file opens");
-        pages = Some(db.testing().commit_log());
+        let log = db.testing().transactions().commit_log();
+        pages = Some(LogPages {
+            root: log.root(),
+            directory: log.directory_pages(),
+            status: log.status_pages().clone(),
+        });
+        drop(log);
         db.close().expect("the clean file closes");
     });
     pages.expect("the open ran")

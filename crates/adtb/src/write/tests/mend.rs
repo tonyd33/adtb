@@ -254,7 +254,7 @@ fn inserts_into_an_index_beside_the_pass_and_the_pass_both_finish() {
             let mut overlapped = 0;
             let mended = mend_pass_then(&rt, |db| {
                 for n in 0..8 {
-                    overlapped += usize::from(db.testing().mended().is_none());
+                    overlapped += usize::from(db.mended().is_none());
                     write(db, &tagged_rows(TAGGED + 4 * n, 4, 300));
                 }
             });
@@ -290,12 +290,12 @@ fn reach(found: &[Leftovers]) -> Leftovers {
 fn mended(rt: &SimRuntime, db: &Database<SimRuntime>) -> Option<Mended> {
     let mut io = rt.io();
     for _ in 0..50 {
-        if let Some(m) = db.testing().mended() {
+        if let Some(m) = db.mended() {
             return Some(m);
         }
         sleep_on(rt, &mut io, Duration::from_millis(100));
     }
-    db.testing().mended()
+    db.mended()
 }
 
 /// Open `files`, run `workload` with a thread writing the log as fast as it can, and close the

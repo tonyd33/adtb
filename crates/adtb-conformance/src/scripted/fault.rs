@@ -25,6 +25,9 @@ use super::role::{Sent, Typed};
 use super::session::{Differs, refused, settled};
 use super::{CtorName, Head, Step};
 
+/// The bytes of a page of every file the engine creates.
+const PAGE_SIZE: usize = 8192;
+
 /// The byte of a page a flip inverts, inside its body.
 const FLIPPED: usize = 300;
 
@@ -118,14 +121,20 @@ impl Page {
                 (t.index(relation, clause).ok_or("no such index")?, true)
             }
             Page::Catalog => (Object::Catalog, true),
-            Page::CommitLog => return Ok(t.commit_log().root()),
+            Page::CommitLog => return Ok(t.transactions().commit_log().root()),
             Page::CommitLogDirectory => {
-                let first = t.commit_log().directory().first().copied();
+                let first = t
+                    .transactions()
+                    .commit_log()
+                    .directory_pages()
+                    .first()
+                    .copied();
                 return first.ok_or_else(|| "the commit log has no directory page".into());
             }
             Page::CatalogRows => (Object::CatalogRows, false),
             Page::Status => {
-                let last = t.commit_log().status().values().next_back().copied();
+                let log = t.transactions().commit_log();
+                let last = log.status_pages().values().next_back().copied();
                 return last.ok_or_else(|| "the commit log has no status page".into());
             }
         };
@@ -518,8 +527,6 @@ fn point(at: Option<&str>) -> Option<RestorePoint> {
 struct Flip {
     step: Step,
     pid: Pid,
-    /// The page size.
-    size: usize,
 }
 
 /// A `lose` or `tear` step of this process.
@@ -610,7 +617,7 @@ impl State {
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
                 (self.opened.names.name_page(pid, page.to_string()))
                     .map_err(|e| Differs::at(step, e))?;
-                let offset = pid.get() * t.probe().page_size() as u64;
+                let offset = pid.get() * PAGE_SIZE as u64;
                 let reads = Match::kind(OpKind::Read).path(&self.opened.file);
                 (reads.covers(offset), IoError::Failed)
             }
@@ -742,8 +749,7 @@ impl State {
         fault: Fault,
         pid: Pid,
     ) -> Result<(), adtb::testing::Failed> {
-        let size = t.probe().page_size();
-        let offset = pid.get() * size as u64;
+        let offset = pid.get() * PAGE_SIZE as u64;
         let writes = || {
             Match::kind(OpKind::Write)
                 .path(&self.opened.file)
@@ -761,7 +767,6 @@ impl State {
             Fault::Flip => self.flips.push(Flip {
                 step: step.clone(),
                 pid,
-                size,
             }),
             Fault::Lose => {
                 let log = rt.logged(writes());
@@ -963,15 +968,15 @@ impl State {
         else {
             return Err("the open answers no file".into());
         };
-        for Flip { step, pid, size } in flips {
-            let offset = pid.get() * size as u64;
+        for Flip { step, pid } in flips {
+            let offset = pid.get() * PAGE_SIZE as u64;
             let reads = Match::kind(OpKind::Read)
                 .path(&self.opened.file)
                 .covers(offset);
             let read = Op::Read {
                 file,
                 offset,
-                buf: AlignedBuf::zeroed(size),
+                buf: AlignedBuf::zeroed(PAGE_SIZE),
             };
             let (_, buf) = done(read)?;
             let mut bytes = buf.ok_or("a read returns its buffer")?.to_vec();
@@ -1158,7 +1163,7 @@ fn transactions(t: Testing<'_, SimRuntime>) -> Vec<String> {
     let gates = [Gate::Offline.xid(), Gate::VacuumHolder.xid()];
     let waits = t.waits_running().into_iter().filter(|x| !gates.contains(x));
     vec![
-        format!("running {}", t.running().len()),
+        format!("running {}", t.transactions().running().len()),
         format!("waits {}", waits.count()),
         format!("serializer {}", t.tracked()),
         format!("readers {}", t.readers()),

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ops::Bound;
 use std::sync::Arc;
 
@@ -43,42 +43,6 @@ pub enum Object {
     Sequences,
     Marks,
     DamageList,
-}
-
-/// The pages of the commit log at one instant.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CommitLogPages {
-    root: Pid,
-    directory: Vec<Pid>,
-    status: BTreeMap<u64, Pid>,
-    reserved: Xid,
-    bound: Xid,
-}
-
-impl CommitLogPages {
-    pub fn root(&self) -> Pid {
-        self.root
-    }
-
-    pub fn directory(&self) -> &[Pid] {
-        &self.directory
-    }
-
-    /// Returns each status page by its number, the ids it holds starting at that number times
-    /// the ids per page.
-    pub fn status(&self) -> &BTreeMap<u64, Pid> {
-        &self.status
-    }
-
-    /// Returns the first id not reserved.
-    pub fn reserved(&self) -> Xid {
-        self.reserved
-    }
-
-    /// Returns the truncation bound: every id below it counts as committed.
-    pub fn bound(&self) -> Xid {
-        self.bound
-    }
 }
 
 impl<'a, R: Runtime> Testing<'a, R> {
@@ -237,7 +201,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
             Object::Index(_) | Object::HistoryIndex(_) | Object::CommitTimes => {
                 self.tree(object)?.root()
             }
-            Object::CommitLog => self.commit_log().root(),
+            Object::CommitLog => self.transactions().commit_log().root(),
             Object::Catalog => pager.catalog_root(),
             Object::Sequences => self.db.tested_db().sequences_root(),
             Object::Marks => pager.quarantine_page(),
@@ -299,22 +263,10 @@ impl<'a, R: Runtime> Testing<'a, R> {
         Ok(self.tree(object)?.reachable(self.db.tested_pager()))
     }
 
-    /// Returns the commit log's pages.
-    pub fn commit_log(self) -> CommitLogPages {
-        let clog = self.db.tested_db().txns().commit_log();
-        CommitLogPages {
-            root: clog.root(),
-            directory: clog.directory_pages(),
-            status: clog.status_pages().clone(),
-            reserved: clog.reserved_tested(),
-            bound: clog.bound(),
-        }
-    }
-
     /// Returns what the commit log holds of transaction `x`.
     pub fn status(self, x: Xid) -> Result<Status, StatusError> {
         let w = self.db.tested_db();
-        w.txns().recorded(self.db.tested_pager(), x)
+        w.txns().commit_log().status(self.db.tested_pager(), x)
     }
 
     /// Returns the constructors index `object` holds entries of.

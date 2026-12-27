@@ -111,7 +111,7 @@ fn holding(db: &adtb::Database<adtb_sim::SimRuntime>) -> Holding {
     let probe = db.testing();
     let gates = BTreeSet::from([Gate::Offline.xid(), Gate::VacuumHolder.xid()]);
     (
-        probe.running(),
+        probe.transactions().running(),
         probe.tracked(),
         probe.waits_running().difference(&gates).copied().collect(),
         probe.waited_on(),
@@ -123,7 +123,12 @@ fn reader(
     db: &adtb::Database<adtb_sim::SimRuntime>,
 ) -> (adtb::AdHocTransaction<'_, adtb_sim::SimRuntime>, Xid) {
     let mut reader = db.begin(&TxnOptions::default()).expect("the reader begins");
-    let x = *db.testing().running().last().expect("the reader runs");
+    let x = *db
+        .testing()
+        .transactions()
+        .running()
+        .last()
+        .expect("the reader runs");
     reader
         .query_text("counters", &[], &TxnCallOptions::default())
         .expect("the reader reads the counter");
@@ -438,7 +443,12 @@ fn a_write_after_a_call_unwound_past_its_write_counts_the_call_aborted() {
                 Ok(Step::WriteChecked),
                 stop.stopped(&rt, &mut || None::<()>)
             );
-            let x = *db.testing().running().first().expect("the call runs");
+            let x = *db
+                .testing()
+                .transactions()
+                .running()
+                .first()
+                .expect("the call runs");
             stop.unwind(&rt);
             rt.join(call);
             assert_eq!(Ok(Status::InProgress), db.testing().status(x));
@@ -478,7 +488,12 @@ fn a_vacuum_after_a_call_unwound_past_its_write_frees_its_version_and_passes_its
             Ok(Step::WriteChecked),
             stop.stopped(&rt, &mut || None::<()>)
         );
-        let x = *db.testing().running().first().expect("the call runs");
+        let x = *db
+            .testing()
+            .transactions()
+            .running()
+            .first()
+            .expect("the call runs");
         stop.unwind(&rt);
         rt.join(call);
         assert_eq!(Ok(Status::InProgress), db.testing().status(x));
@@ -488,7 +503,7 @@ fn a_vacuum_after_a_call_unwound_past_its_write_frees_its_version_and_passes_its
             .vacuum("elle::counters")
             .expect("the vacuum runs");
         assert_eq!(
-            (1, 1, db.testing().next_xid()),
+            (1, 1, db.testing().transactions().next()),
             (report.freed, report.cleared, report.clean_below)
         );
         assert_eq!(Vec::<String>::new(), e.verify());

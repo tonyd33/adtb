@@ -817,7 +817,8 @@ fn plant(seed: u64, db: &Database<OsRuntime>, rt: &OsRuntime, pages: &[Pid]) -> 
     });
     for &pid in pages {
         let damage = PageDamage::Unreadable;
-        let checked = db.testing().check_page(pid);
+        let pager = db.tested_pager();
+        let checked = pager.check_page(pid, &pager.read_log(true));
         assert_eq!(Err(PageError { pid, damage }), checked, "seed {seed}");
     }
     rt.set_faults(calm(seed));
@@ -894,11 +895,17 @@ type Mapped = (Pid, Result<bool, PageError>);
 fn lasting_pages(db: &Database<OsRuntime>, rt: &OsRuntime) -> Vec<(Lasting, Vec<Mapped>)> {
     let mut lasting = rt.lasting();
     lasting.retain(|l| l.path() == DATA);
+    let pager = db.tested_pager();
+    let allocated = pager.allocated();
+    let free = |p: Pid| match &allocated {
+        Ok(pages) => Ok(!pages.contains(&p) && pager.held_unwalked(p).is_none()),
+        Err(e) => Err(*e),
+    };
     let mapped = |l: Lasting| {
         let pages = (l.bytes().iter()).flat_map(|b| b.start / PAGE..b.end.div_ceil(PAGE));
         let pages: BTreeSet<_> = pages.map(Pid::from_raw).collect();
         let pages = pages.range(Pid::FIRST_DATA..);
-        let mapped = pages.map(|&p| (p, db.testing().is_free(p))).collect();
+        let mapped = pages.map(|&p| (p, free(p))).collect();
         (l, mapped)
     };
     lasting.into_iter().map(mapped).collect()
@@ -981,7 +988,8 @@ fn judge_pages(
                 "seed {seed}: {what}: verify misses {pid:?}, free {free:?} and holding {l:?} \
                  before and after it, held by {:?}; a second check of it says {:?}: {verified:?}",
                 db.testing().holders(pid, Phase::Running),
-                db.testing().check_page(pid)
+                db.tested_pager()
+                    .check_page(pid, &db.tested_pager().read_log(true))
             );
             let of = (left.cause(l.damage()), Kind::of(l.damage()));
             reached.of(of).found += 1;

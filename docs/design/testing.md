@@ -35,27 +35,34 @@ component world, a pager and structures a test builds without a catalog, is the 
 ```text
 Database::testing(&self) -> Testing<'_, R>     // an open database
 Testing::probe(self) -> Probe<'_, R>           // the database's pager
-Testing::txn_probe(self) -> TxnProbe<'_, R>    // the database's transactions
+Testing::transactions(self) -> &Transactions<R> // the database's transactions
 Probe::of(&Pager<R>) -> Probe<'_, R>           // a pager a test built
-TxnProbe::of(&Transactions<R>) -> TxnProbe<'_, R>
 ```
+
+A test that holds a pager or a set of transactions asks them by their public items:
+`Pager::{quarantined, is_quarantined, damaged, appended, durable, allocated, whole_cause}`,
+`Transactions::{next, running, commit_log}` and `CommitLog::{status, root, directory_pages,
+status_pages, bound, reserves}`. It asks `Probe` only what those do not answer. An open database
+gives no pager, so `Testing::probe` also answers which objects are marked, which pages are
+refused and how far the log reaches. `Transactions::commit_log` holds the commit log shared until
+its guard drops, and the lock order refuses most other observations meanwhile: copy what is asked
+and drop it first.
 
 | Entry | Observations |
 | --- | --- |
-| `Testing` | `next_xid`, `commit_log_damage`, `charged` (the vacuum pacer's steps), `rebuild_waits`, `vacuum_yields`, `tracked` (the transactions the serializer tracks), `snapshot` (the snapshot a transaction reads, `None` once it has ended), `store` (§2.1), `plan_catalog` (the planner's description of every relation the database runs, as its write path plans with it), `reindex_threads`, `scrub` (the saved cursor), `held_findings`, `retired` (the pages of trees a swap replaced that no sweep has freed) |
-| `Probe` | `marks`, `marked`, `refusals`, `records`, `damage_in_log`, `logged_commits`, `safe_snapshots` (each safe snapshot marker as `(LogPosition, Snapshot)`: the commit position it covers and its snapshot), `appended`, `durable`, `checkpoint`, `dirty`, `walks`, `page`, `page_size`, `mapped_to`, `on_history` |
-| `TxnProbe` | `next_xid`, `commit_log_damage` |
+| `Testing` | `commit_log_damage`, `charged` (the vacuum pacer's steps), `rebuild_waits`, `vacuum_yields`, `tracked` (the transactions the serializer tracks), `snapshot` (the snapshot a transaction reads, `None` once it has ended), `store` (§2.1), `plan_catalog` (the planner's description of every relation the database runs, as its write path plans with it), `reindex_threads`, `scrub` (the saved cursor), `held_findings`, `retired` (the pages of trees a swap replaced that no sweep has freed) |
+| `Probe` | `marks`, `marked`, `refusals`, `records`, `logged_commits`, `safe_snapshots` (each safe snapshot marker as `(LogPosition, Snapshot)`: the commit position it covers and its snapshot), `appended`, `durable`, `dirty`, `walks`, `page`, `mapped_to`, `refusal_met` |
 
 Controls, all on `Testing`:
 
 | Group | Calls |
 | --- | --- |
-| Addressing | `heap`, `history`, `large`, `index`, `history_index` (an `Object` by qualified name), `objects`, `holder`, `own_mark`, `owner`, `root`, `pages`, `owned`, `reachable`, `commit_log`, `ctors`, `key_schema` |
-| Reading an object | `entries`, `all_entries`, `versions`, `read`, `headers`, `status`, `layout`, `is_free`, `allocated` |
+| Addressing | `heap`, `history`, `large`, `index`, `history_index` (an `Object` by qualified name), `objects`, `holder`, `own_mark`, `owner`, `root`, `pages`, `owned`, `reachable`, `ctors`, `key_schema` |
+| Reading an object | `entries`, `all_entries`, `versions`, `read`, `headers`, `status`, `layout`, `allocated` |
 | Changing the engine | `plant(Plant)`, `scribble`, `leak` |
 | Durability | `flush`, `flush_log`, `flush_pages`, `checkpoint`, `recycle_log` |
-| Holds and hooks | `hold_vacuum`, `hold_page`, `on_reindex_phase`, `take_xid` |
-| Checks | `verify_holding`, `verify_pages`, `check_page`, `scrub_page`, `check_indexes`, `probe_heaps`, `refuse_named`, `backup`, `archive_status` |
+| Holds and hooks | `hold_vacuum`, `hold_page`, `on_reindex_phase` |
+| Checks | `verify_holding`, `verify_pages`, `check_indexes`, `probe_heaps`, `refuse_named`, `backup` |
 
 The module also names the vocabulary its answers carry and the layouts
 a test of the file reads, re-exported from the layers:
@@ -93,16 +100,16 @@ Postconditions:
   no type of this module holds one past the borrow of the database or
   the pager it was made from. The guards `VacuumHold` and `PageHold`
   hold their lock until dropped and expose nothing of it. `store` is
-  the one exception (§2.1).
-- The observations of `Testing`, `TxnProbe` and `Probe`, except
-  `Probe::page`, `damage_in_log`, `logged_commits` and `safe_snapshots`,
+  one exception (§2.1) and `transactions` the other.
+- The observations of `Testing` and `Probe`, except
+  `Probe::page`, `logged_commits` and `safe_snapshots`,
   read memory only and change neither the engine's state nor what a
   later call returns.
 - `Probe::page`, and every call that reads an object, reads through the
   pager as any reader does: a refused page answers its `PageError`, and
   a read that meets damage records it as any read records it. None of
   them sets a mark.
-- `damage_in_log`, `logged_commits` and `safe_snapshots` read the
+- `logged_commits` and `safe_snapshots` read the
   retained log as `verify` does: they pin the log while they read, list
   its directory and open its segments through the runtime, which
   records which segments are open and, under the simulator, takes fault
@@ -184,8 +191,8 @@ it, and say below which of them record damage or set marks.
   large-value store its heap's. An engine structure answers
   `Failed::Shared`.
 - `owner`, `root`, `pages`, `owned`, `reachable`, `ctors`, `key_schema`,
-  `commit_log`, `entries`, `all_entries`, `versions`, `read`, `headers`,
-  `status`, `layout`, `is_free` and `allocated` answer what the
+  `entries`, `all_entries`, `versions`, `read`, `headers`,
+  `status`, `layout` and `allocated` answer what the
   structure holds at the call, read through the pager.
 
 Not promised: the order of `owned`, or of the pages `reachable` lists;
@@ -217,9 +224,6 @@ which pages of a structure a later write reuses.
 - `LoadMarks(page)` reads the marks from `page` as an open does and
   replaces the marks held in memory; an unreadable page answers its
   `PageError` and leaves them.
-- `FailOn(error)` fails as the write path fails on meeting `error`,
-  mapping the damage and setting the marks that sets, and answers
-  `Planted::Refused`.
 
 Not promised: that a plant leaves the file in a state a real fault
 could reach beyond the one it names. A test reads what the engine does
@@ -238,8 +242,6 @@ the engine meets a `Panic` plant in when two could reach its site.
   `hold_page` holds the page's exclusive latch until its guard drops.
 - `on_reindex_phase` calls its hook with the name of each phase of every
   later rebuild as the phase starts, on the rebuild's thread.
-- `take_xid` begins a transaction and aborts it, writing nothing else;
-  it answers the id it took.
 
 Not promised: when a write-out the engine starts on its own lands
 relative to these calls; the set of phase names `on_reindex_phase`
@@ -252,12 +254,9 @@ reports.
   daemon that may change the file for those checks, and answers its rows. It records damage, sets marks and keeps findings as
   `verify` does. Precondition: no other call runs on the database
   meanwhile.
-- `verify_pages` checks every page and the retained log; `check_page`
-  checks one page against the retained log; `scrub_page` does what the
-  background scrub does for one page. Each refuses from now on a page
-  whose contents it finds lost, recording the damage, and sets no mark.
-  `check_page` and `scrub_page` fail with a read the device failed,
-  recording nothing of it.
+- `verify_pages` checks every page and the retained log. It refuses from
+  now on a page whose contents it finds lost, recording the damage, and
+  sets no mark.
 - `check_indexes` checks the indexes of the relation an index belongs
   to, at a snapshot taken before its callback runs, holding off vacuum
   across each index. `probe_heaps` probes a key index from its
@@ -273,8 +272,6 @@ reports.
 - `backup` copies the database to a target as a backup does, calling
   its visitor with each page as it is first read; it records damage it
   meets and sets no mark.
-- `archive_status` answers the log archive's status as its last pass
-  left it, `None` with no archive set. It reads memory only.
 
 Not promised: the findings' order, or their text beyond their kind and
 the page or object they name.
@@ -288,9 +285,9 @@ vocabulary types (`Pid`, `Lsn`, `Damage`, `Quarantine`, `PageError`,
 `Xid`, `LogFinding`, `Charged`, `Entry`, `Version`, `Status`,
 the planner's `Catalog` and the findings of the checks) and this module's own
 types (`Records`, `Object`, `Plant`, `Planted`, `Site`,
-`CommitLogPages`, `Failed`, `Knobs` and the guards `VacuumHold` and
+`Failed`, `Knobs` and the guards `VacuumHold` and
 `PageHold`), never a pager, a heap, an index or the write path, except
-through the store `store` answers.
+through the store `store` answers and the transactions `transactions` does.
 
 ## 5. Harness
 

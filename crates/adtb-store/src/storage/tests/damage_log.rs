@@ -3,7 +3,6 @@
 
 use super::super::damage_log::MapPoint;
 use super::super::quarantine::each_page;
-use crate::testing::Probe;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::mvcc::Transactions;
@@ -110,7 +109,7 @@ fn read_refused(pager: &Pager<SimRuntime>, pid: Pid) -> Damage {
 
 fn verify_refused(pager: &Pager<SimRuntime>, _: &SimRuntime, pid: Pid) -> Damage {
     let found = pager.verify().findings;
-    let damage = Probe::of(pager).refusals()[&pid];
+    let damage = pager.damaged()[&pid];
     assert!(found.contains(&Finding::Page { pid, damage }), "{found:?}");
     damage
 }
@@ -273,9 +272,9 @@ fn detected(site: &Site, rt: &SimRuntime, close: bool) -> (Option<Damage>, Optio
     let (pager, _) = Pager::open(rt.clone(), &options(site.atomic)).unwrap();
     let damage = match &site.detect {
         Some(detect) => detect(&pager, rt, site.pid),
-        None => Probe::of(&pager).refusals()[&site.pid],
+        None => pager.damaged()[&site.pid],
     };
-    let recorded = Probe::of(&pager).records().pages().get(&site.pid).copied();
+    let recorded = pager.recorded().pages.get(&site.pid).copied();
     if close {
         pager.close();
     }
@@ -312,7 +311,7 @@ fn each_detection_leaves_a_record_a_crash_and_a_close_keep_but_an_unreadable_pag
             let mut after = Sim::with_files(SEED, Config::default(), sim.files());
             harness::finished(&mut after, |rt| {
                 let (pager, _) = Pager::open(rt, &options(site.atomic)).unwrap();
-                let listed = Probe::of(&pager).records().pages().get(&site.pid).copied();
+                let listed = pager.recorded().pages.get(&site.pid).copied();
                 let found = pager.verify().findings;
                 let of_page =
                     |f: &&Finding| matches!(f, Finding::Page { pid, .. } if *pid == site.pid);
@@ -392,17 +391,14 @@ fn rot_under_a_page_the_pool_holds_is_recorded_until_a_change_writes_the_page_ou
             damage: Damage::Checksum,
         };
         assert_eq!(Ok(vec![rotted]), checked);
-        assert_eq!(
-            Some(&Damage::Checksum),
-            Probe::of(&pager).records().pages().get(&p)
-        );
+        assert_eq!(Some(&Damage::Checksum), pager.recorded().pages.get(&p));
         assert_eq!(
             2,
             pager.read(p).unwrap()[HEADER_LEN],
             "the pool's copy is served"
         );
         write_out(3);
-        assert_eq!(None, Probe::of(&pager).records().pages().get(&p));
+        assert_eq!(None, pager.recorded().pages.get(&p));
         assert_eq!(
             Ok(Vec::<Finding>::new()),
             pager.check_page(p, &pager.read_log(true))
@@ -445,7 +441,7 @@ fn a_record_forced_before_a_whole_file_mark_is_kept_by_every_later_open_and_afte
         let recheck = |sim: &mut Sim, when: &str, release: bool| {
             harness::finished(sim, |rt| {
                 let (pager, _) = Pager::open(rt, &options(false)).unwrap();
-                let listed = Probe::of(&pager).records().pages().get(&p).copied();
+                let listed = pager.recorded().pages.get(&p).copied();
                 assert_eq!(Some(Damage::Checksum), listed, "{what}: {when}");
                 let found = pager.verify().findings;
                 assert!(found.contains(&want), "{what}: {when}: {found:?}");
@@ -501,7 +497,7 @@ fn stale_past_the_end(page_size: u32, wide: usize, blocks: Option<usize>) -> Fil
         harness::finished(&mut sim, |rt| {
             let (pager, _) = Pager::open(rt, &o).unwrap();
             body(&pager);
-            end = Some(Probe::of(&pager).durable());
+            end = Some(pager.durable());
         });
         (sim.files(), end.unwrap())
     };
@@ -550,7 +546,7 @@ fn reported(pager: &Pager<SimRuntime>, pid: Pid) -> Reported {
         stale.collect(),
         found.contains(&Finding::Unlisted),
         of_page.copied().collect(),
-        Probe::of(pager).records().pages().get(&pid).copied(),
+        pager.recorded().pages.get(&pid).copied(),
     )
 }
 
@@ -697,7 +693,7 @@ fn with_commit_log<T>(
         let (pager, _) = Pager::open(rt.clone(), &harness::options(6)).unwrap();
         Transactions::open(rt, &pager, root).unwrap();
         let got = then(&pager);
-        out = Some((got, Probe::of(&pager).marks()));
+        out = Some((got, pager.quarantined()));
         pager.close();
     });
     let (got, marks) = out.unwrap();
@@ -707,13 +703,12 @@ fn with_commit_log<T>(
 #[test]
 fn a_settle_in_the_open_that_reads_the_page_stale_logs_no_stale_record() {
     let (files, root, status) = lost_status_page();
-    let (recorded, _, files) = with_commit_log(files, root, |p| {
-        Probe::of(p).records().pages().get(&status).copied()
-    });
+    let (recorded, _, files) =
+        with_commit_log(files, root, |p| p.recorded().pages.get(&status).copied());
     let Some(settled @ Damage::Settled { .. }) = recorded else {
         panic!("the open settles the status page: {recorded:?}");
     };
-    let (logged, marks, _) = with_commit_log(files, root, |p| Probe::of(p).damage_in_log());
+    let (logged, marks, _) = with_commit_log(files, root, Pager::logged_damage);
     assert_eq!(
         (vec![(status, settled)], BTreeSet::new()),
         (logged, marks),
@@ -784,16 +779,16 @@ fn a_record_superseded_during_its_walk_marks_nothing_and_what_replaced_it_maps_o
             let superseded = (
                 failed,
                 walks,
-                Probe::of(&pager).marks(),
+                pager.quarantined(),
                 pager.mapped_to(pid),
-                Probe::of(&pager).records().pages().get(&pid).copied(),
+                pager.recorded().pages.get(&pid).copied(),
             );
             let failed = pager.map_at(
                 &MapPoint::pass(),
                 |pids| each_page(pids, |_| Some(BTreeSet::from([heap(2)]))),
                 &ordered_for_test(),
             );
-            let replaced = (failed, Probe::of(&pager).marks(), pager.mapped_to(pid));
+            let replaced = (failed, pager.quarantined(), pager.mapped_to(pid));
             got.push((supersede, superseded, replaced));
             let none = BTreeMap::new();
             let empty = BTreeSet::new();
@@ -866,10 +861,10 @@ fn one_damaged_page_past_the_lists_capacity_records_the_whole_file() {
         let mut sim = Sim::with_files(SEED, Config::default(), files);
         harness::finished(&mut sim, |rt| {
             let (pager, _) = Pager::open(rt, &options(false)).unwrap();
-            let records = Probe::of(&pager).records();
+            let records = pager.recorded();
             assert_eq!(
                 (full, n.min(capacity)),
-                (records.full(), records.pages().len()),
+                (records.full, records.pages.len()),
                 "{n} pages"
             );
             let unlisted = pager.verify().findings.contains(&Finding::Unlisted);
@@ -881,7 +876,7 @@ fn one_damaged_page_past_the_lists_capacity_records_the_whole_file() {
             );
             let database = BTreeSet::from([Quarantine::Database]);
             let marks = if full { database } else { BTreeSet::new() };
-            assert_eq!(marks, Probe::of(&pager).marks(), "{n} pages");
+            assert_eq!(marks, pager.quarantined(), "{n} pages");
         });
     }
 }
@@ -901,17 +896,14 @@ fn mapped_whole(pager: &Pager<SimRuntime>) -> (BTreeSet<Quarantine>, usize) {
         &ordered_for_test(),
     );
     assert_eq!(BTreeMap::new(), failed);
-    (Probe::of(pager).marks(), walked)
+    (pager.quarantined(), walked)
 }
 
 #[test]
 fn a_settled_status_page_and_stale_log_blocks_past_the_end_map_to_no_mark() {
     let (files, root, status) = lost_status_page();
     let ((recorded, mapped), _, _) = with_commit_log(files, root, |p| {
-        (
-            Probe::of(p).records().pages().get(&status).copied(),
-            mapped_whole(p),
-        )
+        (p.recorded().pages.get(&status).copied(), mapped_whole(p))
     });
     assert!(
         matches!(recorded, Some(Damage::Settled { .. })),
@@ -922,11 +914,7 @@ fn a_settled_status_page_and_stale_log_blocks_past_the_end_map_to_no_mark() {
     let mut sim = Sim::with_files(SEED, Config::default(), files);
     harness::finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options(false)).unwrap();
-        assert_reached(
-            "stale blocks past the end",
-            Probe::of(&pager).records().log().len(),
-            1,
-        );
+        assert_reached("stale blocks past the end", pager.recorded().log.len(), 1);
         assert_eq!((BTreeSet::new(), 0), mapped_whole(&pager), "stale blocks");
     });
 }
@@ -943,27 +931,19 @@ fn a_file_marked_whole_writes_no_record_and_keeps_its_records_in_memory() {
         pager
             .quarantine(Quarantine::Database, &ordered_for_test())
             .unwrap();
-        let end = Probe::of(&pager).appended();
+        let end = pager.appended();
         pager.damage(p, Damage::Checksum);
-        assert_eq!(
-            end,
-            Probe::of(&pager).appended(),
-            "the record is not logged"
-        );
+        assert_eq!(end, pager.appended(), "the record is not logged");
         assert_eq!(
             Some(&Damage::Checksum),
-            Probe::of(&pager).records().pages().get(&p),
+            pager.recorded().pages.get(&p),
             "the record is in memory"
         );
         pager.close();
     });
     harness::finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options(false)).unwrap();
-        assert_eq!(
-            None,
-            Probe::of(&pager).records().pages().get(&p),
-            "the next open"
-        );
+        assert_eq!(None, pager.recorded().pages.get(&p), "the next open");
         pager.close();
     });
     assert_eq!(
@@ -1014,7 +994,7 @@ fn an_image_or_a_free_of_a_damaged_page_removes_its_record_unless_the_free_copy_
                     if origin == "this session" {
                         pager.damage(p, Damage::Checksum);
                     }
-                    let before = Probe::of(pager).records().pages().get(&p).copied();
+                    let before = pager.recorded().pages.get(&p).copied();
                     match removal {
                         Removal::Image => put(pager, p, 9),
                         Removal::Free => {
@@ -1027,7 +1007,7 @@ fn an_image_or_a_free_of_a_damaged_page_removes_its_record_unless_the_free_copy_
                         }
                     }
                     pager.flush_log();
-                    let after = Probe::of(pager).records().pages().get(&p).copied();
+                    let after = pager.recorded().pages.get(&p).copied();
                     let mapped = pager.mapped_to(p);
                     in_session = Some((before, after, mapped, mapped_whole(pager)));
                 };
@@ -1040,7 +1020,7 @@ fn an_image_or_a_free_of_a_damaged_page_removes_its_record_unless_the_free_copy_
                 let mut reopened = None;
                 harness::finished(&mut sim, |rt| {
                     let (pager, _) = Pager::open(rt, &options(false)).unwrap();
-                    let listed = Probe::of(&pager).records().pages().get(&p).copied();
+                    let listed = pager.recorded().pages.get(&p).copied();
                     let found = pager.verify().findings;
                     let of_p = |f: &&Finding| matches!(f, Finding::Page { pid, .. } if *pid == p);
                     let found: Vec<Finding> = found.iter().filter(of_p).copied().collect();

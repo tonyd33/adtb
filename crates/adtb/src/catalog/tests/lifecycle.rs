@@ -498,7 +498,9 @@ fn recovered_commits(seed: u64, files: BTreeMap<String, Vec<u8>>) -> (Side, u64,
             } else {
                 Side::Committed
             };
-            (side, clog.reserved_tested())
+            let mut ids = (Xid::FIRST.get()..).map(Xid::from_raw);
+            let reserved = ids.find(|x| *x >= clog.bound() && !clog.reserves(*x));
+            (side, reserved.expect("a reservation ends"))
         };
         let (catalog, txns, _) = Catalog::open(rt, &pager).expect("the catalog opens");
         check_whole(&pager, &catalog, &txns);

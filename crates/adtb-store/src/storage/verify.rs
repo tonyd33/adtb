@@ -266,7 +266,7 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns each damage record in the retained log, in log order, none when its segments cannot
     /// be listed or opened.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub(crate) fn logged_damage(&self) -> Vec<(Pid, Damage)> {
         let mut damage = Vec::new();
         let Ok((_pin, mut img)) = self.load_log() else {

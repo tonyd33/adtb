@@ -939,17 +939,14 @@ fn a_real_file_restores_a_damaged_index_and_keeps_it_across_a_reopen() {
             ),
         );
     }
-    let (page, page_size) = {
+    let page = {
         let t = db.testing();
         let index = t.index("app::identities", USER_INDEX).unwrap();
-        (
-            *t.pages(index).unwrap().last().unwrap(),
-            t.probe().page_size(),
-        )
+        *t.pages(index).unwrap().last().unwrap()
     };
     db.close().unwrap();
     let mut files = Files::from([("file".to_owned(), std::fs::read(&path).unwrap())]);
-    DataFile::new("file", page_size).flip(&mut files, page, 300 - HEADER_LEN);
+    DataFile::new("file", API_PAGE).flip(&mut files, page, 300 - HEADER_LEN);
     std::fs::write(&path, &files["file"]).unwrap();
     let db = Database::open(&path, &log, &real_options()).unwrap();
     let probe = "from g in identities.Google where g.user == users.key(5) select g.gid";

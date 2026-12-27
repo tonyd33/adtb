@@ -49,8 +49,9 @@ fn quarantined<T: std::fmt::Debug>(got: Result<T, Error>) -> String {
 
 fn status_page<R: adtb::runtime::Runtime>(db: &Database<R>) -> Pid {
     *db.testing()
+        .transactions()
         .commit_log()
-        .status()
+        .status_pages()
         .values()
         .next_back()
         .unwrap()
@@ -72,7 +73,7 @@ fn catalog_root<R: adtb::runtime::Runtime>(db: &Database<R>) -> Pid {
 }
 
 fn clog_root<R: adtb::runtime::Runtime>(db: &Database<R>) -> Pid {
-    db.testing().commit_log().root()
+    db.testing().transactions().commit_log().root()
 }
 
 /// Returns the files of a seeded, closed database and the page `pick` picks.

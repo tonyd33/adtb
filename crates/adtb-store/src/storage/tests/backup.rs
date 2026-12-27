@@ -13,10 +13,10 @@ use adtb_testkit::search::Files;
 
 use crate::runtime::{Done, IoError, Op, OpKind, Runtime};
 use crate::storage::{
-    self, BackupError, Damage, HEADER_LEN, Lsn, Manifest, Options, PageError, PageKind, Pager, Pid,
+    self, BackupError, Bitmapped, Damage, HEADER_LEN, Lsn, Manifest, Options, PageError, PageKind,
+    Pager, Pid,
 };
 use crate::test_world::backup_with;
-use crate::testing::Probe;
 
 const FILE: &str = "backup.adt";
 const TARGET: &str = "bk";
@@ -229,7 +229,7 @@ fn a_corrupt_free_page_is_not_listed() {
     let mut sim = Sim::with_files(48, Config::default(), files);
     process::run(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options).unwrap();
-        assert!(Probe::of(&pager).is_free(free).unwrap());
+        assert_eq!(Bitmapped::Free, pager.bitmapped(free));
         let manifest = backup_with(&pager, TARGET, &mut |_, _| true).unwrap();
         assert!(!manifest.damaged.contains(&free));
         pager.close();

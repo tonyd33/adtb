@@ -9,7 +9,6 @@ use crate::key::{CtorId, Tid, Value};
 use crate::mvcc::{Fate, Writers, Xid};
 use crate::runtime::{Entropy, Threads};
 use crate::storage::{PageError, PageKind, Pager, Pid};
-use crate::testing::Probe;
 use crate::verify::{Finding, Inventory, Problem, Sum, verify_store};
 use adtb_sim::{Config, Fate as LedgerFate, Ledger, Sim, SimRuntime};
 use adtb_sys::runtime::Faults;
@@ -802,8 +801,8 @@ fn readers_with_a_stale_page_list_meet_a_freed_page_another_allocation_reserved_
         let dead = heap.dead_slots(&db.pager, victim, judge).unwrap();
         heap.prune(&db.pager, victim, judge, &dead, false).unwrap();
         assert_eq!(
-            Ok(true),
-            Probe::of(&db.pager).is_free(victim),
+            Ok(false),
+            db.pager.allocated().map(|a| a.contains(&victim)),
             "the prune freed the page"
         );
         heap.scan(&db.pager, drop).unwrap();

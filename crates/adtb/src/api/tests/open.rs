@@ -6,7 +6,6 @@ use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::scratch::Scratch;
 
 use crate::catalog::Catalog;
-use crate::testing::Probe;
 use adtb_store::storage::{Damage, Opening, Options, Pager, Quarantine};
 
 use super::super::{
@@ -50,7 +49,7 @@ fn an_unreadable_catalog_root_leaves_a_damaged_page_unmapped() {
     mark_failed_open_damage(rt, &pager, &opening);
     assert_eq!(
         (None, BTreeSet::new()),
-        (pager.mapped_to(damaged), Probe::of(&pager).marks())
+        (pager.mapped_to(damaged), pager.quarantined())
     );
     pager.close();
 }

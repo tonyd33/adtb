@@ -7,7 +7,7 @@ use adtb_testkit::process;
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb::key::{Entry, Tid, Value};
-use adtb::{Database, Error, FatalReason, Log};
+use adtb::{Database, Error, FatalReason, Log, TxnOptions};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
@@ -29,8 +29,9 @@ const DB: DataFile = DataFile::new(adtb_store::test_world::NAME, DB_PAGE);
 /// Returns the last status page of the commit log of `db`.
 fn last_status(db: &Database<SimRuntime>) -> Pid {
     *db.testing()
+        .transactions()
         .commit_log()
-        .status()
+        .status_pages()
         .values()
         .next_back()
         .unwrap()
@@ -86,9 +87,9 @@ fn insert(sim: &mut Sim, name: &str) -> (Pid, Vec<Xid>) {
             &Log::new([APP]),
             &open::options(2),
         );
-        let first = db.testing().next_xid();
+        let first = db.testing().transactions().next();
         api::results(&db, &format!("insert users {{ name: \"{name}\" }}"));
-        let ids: Vec<Xid> = (first.get()..db.testing().next_xid().get())
+        let ids: Vec<Xid> = (first.get()..db.testing().transactions().next().get())
             .map(Xid::from_raw)
             .collect();
         let done = statuses(&db, &ids);
@@ -436,17 +437,18 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
 /// `app::users` is, and the mark its damage takes.
 fn kinds(db: &Database<SimRuntime>) -> BTreeMap<Pid, (&'static str, Quarantine)> {
     let t = db.testing();
-    let clog = t.commit_log();
     let mut kinds = BTreeMap::new();
+    let clog = t.transactions().commit_log();
     kinds.insert(clog.root(), ("root", Quarantine::Database));
-    let counters = t.root(Object::Sequences).unwrap();
-    kinds.insert(counters, ("counters", Quarantine::Database));
-    for &p in clog.status().values() {
+    for &p in clog.status_pages().values() {
         kinds.insert(p, ("status", Quarantine::Database));
     }
-    for &p in clog.directory() {
+    for p in clog.directory_pages() {
         kinds.insert(p, ("directory", Quarantine::Database));
     }
+    drop(clog);
+    let counters = t.root(Object::Sequences).unwrap();
+    kinds.insert(counters, ("counters", Quarantine::Database));
     for p in t.owned(Object::CatalogRows).unwrap() {
         kinds.insert(p, ("roots", Quarantine::Database));
     }
@@ -770,16 +772,21 @@ fn resolved_then_lost(resolve: Resolve, recycled: bool, archived: bool) -> Lost 
         let t = db.testing();
         let ids = match resolve {
             Resolve::Commit => {
-                let first = t.next_xid();
+                let first = t.transactions().next();
                 api::results(&db, r#"insert users { name: "bo" }"#);
-                let ids: Vec<Xid> = (first.get()..t.next_xid().get())
+                let ids: Vec<Xid> = (first.get()..t.transactions().next().get())
                     .map(Xid::from_raw)
                     .collect();
                 let done = statuses(&db, &ids).into_iter().zip(ids);
                 done.filter_map(|(s, x)| (s == Status::Committed).then_some(x))
                     .collect()
             }
-            Resolve::Abort => vec![t.take_xid().unwrap()],
+            Resolve::Abort => {
+                let x = t.transactions().next();
+                let begun = db.begin(&TxnOptions::default()).unwrap();
+                begun.rollback().unwrap();
+                vec![x]
+            }
         };
         let resolved = t.probe().appended();
         let segment = 64 << 10;

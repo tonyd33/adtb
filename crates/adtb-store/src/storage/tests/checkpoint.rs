@@ -19,7 +19,6 @@ use crate::storage::{
     self, BackupRun, Crc32c, Damage, Envelope, HEADER_LEN, Lsn, Options, PageKind, Pager, Pid,
 };
 use crate::test_world as harness;
-use crate::testing::Probe;
 
 const PAGER: DataFile = DataFile::new(harness::NAME, harness::PAGE);
 
@@ -111,7 +110,7 @@ fn load(
     bytes: u64,
     base: u64,
 ) -> Load {
-    let start = Probe::of(pager).appended().get();
+    let start = pager.appended().get();
     let mut out = Load::default();
     let mut n = 0;
     let acked = |out: &mut Load, pid, value| {
@@ -121,10 +120,10 @@ fn load(
             time: rt.now(),
             pid,
             value,
-            appended: Probe::of(pager).appended(),
+            appended: pager.appended(),
         });
     };
-    while Probe::of(pager).appended().get() < start + bytes {
+    while pager.appended().get() < start + bytes {
         n += 1;
         acked(
             &mut out,
@@ -136,9 +135,9 @@ fn load(
         }
         out.times.push(rt.now());
         out.samples.push((
-            Probe::of(pager).appended(),
-            Probe::of(pager).checkpoint(),
-            Probe::of(pager).dirty(),
+            pager.appended(),
+            pager.checkpoint_lsn(),
+            pager.dirty_pages(),
         ));
     }
     out
@@ -288,7 +287,7 @@ fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
             run.acked.splice(0..0, warm.acked);
             run.samples.splice(0..0, warm.samples);
             run.times.splice(0..0, warm.times);
-            *ledger.lock().unwrap() = (run, Probe::of(&pager).appended(), base);
+            *ledger.lock().unwrap() = (run, pager.appended(), base);
             before_first_acks
         }),
         &mut |events, image| {
@@ -382,12 +381,12 @@ fn crash_in_a_cycle_loses_nothing(atomic: bool) {
         1,
         Box::new(|rt| {
             let (pager, _) = Pager::open(rt.clone(), &options(atomic)).unwrap();
-            let before = Probe::of(&pager).checkpoint();
+            let before = pager.checkpoint_lsn();
             let load = load(rt, &pager, &pages, EVERY, 0);
             *wrote.lock().unwrap() = acked_by(&load.acked, usize::MAX);
             rt.arm(Match::kinds([]));
             common::sleep(rt, Duration::from_secs(1));
-            let after = Probe::of(&pager).checkpoint();
+            let after = pager.checkpoint_lsn();
             assert!(after > before, "atomic {atomic}: the checkpointer ran");
             let sampled = load.samples.iter().map(|(_, c, _)| *c);
             let mut checkpoints: Vec<Lsn> = [before].into_iter().chain(sampled).collect();
@@ -456,9 +455,9 @@ fn a_backup_taken_while_the_checkpointer_runs_restores_and_verifies_clean() {
         let mut during = None;
         let mut visit = |pid: Pid, _: &mut [u8]| {
             if pid == pages[0] && during.is_none() {
-                let before = Probe::of(&pager).checkpoint();
+                let before = pager.checkpoint_lsn();
                 let load = load(&rt, &pager, &pages[1..], 3 * EVERY, 0);
-                during = Some((before, Probe::of(&pager).checkpoint(), load));
+                during = Some((before, pager.checkpoint_lsn(), load));
             }
             true
         };

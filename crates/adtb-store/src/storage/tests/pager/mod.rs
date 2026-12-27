@@ -1,4 +1,3 @@
-use crate::testing::Probe;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
@@ -1398,8 +1397,8 @@ fn a_page_whose_only_records_are_in_the_lost_log_tail_is_an_unlogged_write() {
     setup(&mut sim, &Client::new(), PLAIN);
     let (cut, pid) = with_pager(&mut sim, |p| {
         p.flush_log();
-        let cut = Probe::of(p).durable();
-        while Probe::of(p).appended().get() < cut.get() + 16 * PAGE as u64 {
+        let cut = p.durable();
+        while p.appended().get() < cut.get() + 16 * PAGE as u64 {
             p.reserve_xids(1);
         }
         let pid = p.allocate(1, PageKind::HeapSlotted, 7).unwrap();
@@ -1449,12 +1448,12 @@ fn a_page_whose_only_records_are_in_the_lost_log_tail_is_an_unlogged_write() {
         let mut sim = Sim::with_files(1, Config::default(), files.clone());
         let (_, read) = recovered_with(&mut sim, |p| {
             let mut appends = 0;
-            while append_past && Probe::of(p).appended() <= highest {
+            while append_past && p.appended() <= highest {
                 p.reserve_xids(1);
                 appends += 1;
                 assert!(appends < 100_000, "the log passes LSN {highest:?}");
             }
-            let next = Probe::of(p).appended();
+            let next = p.appended();
             let read = |&(pid, found): &(Pid, Lsn)| (pid, found, p.read(pid).map(|_| ()));
             let read: Vec<_> = past.iter().map(read).collect();
             assert!(

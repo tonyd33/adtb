@@ -2,7 +2,6 @@
 
 use super::super::damage_log::MapPoint;
 use super::super::quarantine::each_page;
-use crate::testing::Probe;
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -223,7 +222,7 @@ fn race(seed: u64, files: &Files, pages: Pages, racer: Racer) -> Raced {
         let (changed_at, after_walk, in_window) = changed.lock().unwrap().take().unwrap();
         let marked_at = marks_page();
         out = Some(Raced {
-            marks: Probe::of(&pager).marks(),
+            marks: pager.quarantined(),
             marked: marked_at > unmarked_at,
             marked_at,
             changed_at,

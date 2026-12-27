@@ -1,7 +1,6 @@
 //! Recycling the log within one open: once the open's readers of the log have run, each cycle of
 //! the checkpointer that finds a whole segment below the floor recycles.
 
-use crate::testing::Probe;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -85,10 +84,10 @@ fn value_of<R: Runtime>(pager: &Pager<R>, pid: Pid) -> u64 {
 /// Write the pages of `pages` in turn, each forced, until the log has grown by `bytes`. Returns
 /// the last value written to each.
 fn load<R: Runtime>(pager: &Pager<R>, pages: &[Pid], bytes: u64) -> BTreeMap<Pid, u64> {
-    let start = Probe::of(pager).appended().get();
+    let start = pager.appended().get();
     let mut written = BTreeMap::new();
     for n in 0.. {
-        if Probe::of(pager).appended().get() >= start + bytes {
+        if pager.appended().get() >= start + bytes {
             break;
         }
         let pid = pages[n % pages.len()];
@@ -100,8 +99,8 @@ fn load<R: Runtime>(pager: &Pager<R>, pages: &[Pid], bytes: u64) -> BTreeMap<Pid
 
 /// Write as [`load`] does, letting the checkpointer run a cycle after each half threshold of log.
 fn paced(pager: &Pager<SimRuntime>, rt: &SimRuntime, pages: &[Pid], bytes: u64) {
-    let start = Probe::of(pager).appended().get();
-    while Probe::of(pager).appended().get() < start + bytes {
+    let start = pager.appended().get();
+    while pager.appended().get() < start + bytes {
         load(pager, pages, EVERY / 2);
         settle(rt);
     }
@@ -145,12 +144,12 @@ fn long_session_keeps_its_log_bounded(atomic: bool) {
     let (mut sim, pages) = created(64, atomic);
     let (wrote, retained, named, start, last) = session(&mut sim, atomic, |pager, rt| {
         storage::recycle_at_open(pager, None);
-        let start = Probe::of(pager).appended().get();
-        let mut named: Vec<u64> = vec![Probe::of(pager).checkpoint().get()];
+        let start = pager.appended().get();
+        let mut named: Vec<u64> = vec![pager.checkpoint_lsn().get()];
         let mut retained = 0;
         let mut wrote = BTreeMap::new();
         let mut n = 0u64;
-        while Probe::of(pager).appended().get() < start + 40 * EVERY {
+        while pager.appended().get() < start + 40 * EVERY {
             let pid = pages[n as usize % pages.len()];
             n += 1;
             put(pager, pid, n);
@@ -158,7 +157,7 @@ fn long_session_keeps_its_log_bounded(atomic: bool) {
             if !n.is_multiple_of(8) {
                 continue;
             }
-            let checkpoint = Probe::of(pager).checkpoint().get();
+            let checkpoint = pager.checkpoint_lsn().get();
             if named.last() != Some(&checkpoint) {
                 named.push(checkpoint);
             }
@@ -169,9 +168,9 @@ fn long_session_keeps_its_log_bounded(atomic: bool) {
                     "atomic {atomic}: first segment {first:#x}, checkpoints {named:x?}"
                 );
             }
-            retained = retained.max(Probe::of(pager).appended().get() - first);
+            retained = retained.max(pager.appended().get() - first);
         }
-        named.push(Probe::of(pager).appended().get());
+        named.push(pager.appended().get());
         (wrote, retained, named, start, listed(rt, atomic)[0])
     });
     assert!(
@@ -212,15 +211,15 @@ fn the_checkpointer_recycles_nothing_until_the_opens_readers_of_the_log_have_run
     let (mut sim, pages) = created(16, false);
     let (held, after, start) = session(&mut sim, false, |pager, rt| {
         let at_open = listed(rt, false);
-        let first = Probe::of(pager).checkpoint();
+        let first = pager.checkpoint_lsn();
         paced(pager, rt, &pages, 6 * EVERY);
         assert!(
-            Probe::of(pager).checkpoint().get() >= first.get() + 4 * EVERY,
+            pager.checkpoint_lsn().get() >= first.get() + 4 * EVERY,
             "the checkpointer ran"
         );
         let held = listed(rt, false)[0] == at_open[0];
         storage::recycle_at_open(pager, None);
-        let start = Probe::of(pager).appended().get();
+        let start = pager.appended().get();
         paced(pager, rt, &pages, 6 * EVERY);
         (held, listed(rt, false)[0], start)
     });
@@ -246,7 +245,7 @@ fn an_archive_behind_keeps_every_segment_it_has_not_archived_within_a_session() 
         storage::recycle_at_open(pager, None);
         paced(pager, rt, &pages, 6 * EVERY);
         let stalled = listed(rt, false)[0];
-        let end = Probe::of(pager).appended().get();
+        let end = pager.appended().get();
         through.store(segment_of(end), Ordering::SeqCst);
         paced(pager, rt, &pages, 6 * EVERY);
         (stalled, listed(rt, false)[0], (stalled, segment_of(end)))
@@ -266,10 +265,10 @@ fn a_recycle_a_pin_stopped_runs_once_the_pin_drops() {
         let (pin, logged) = pager.pinned_checkpoint();
         paced(pager, rt, &pages, 6 * EVERY);
         let held = listed(rt, false)[0];
-        let end = Probe::of(pager).appended().get();
+        let end = pager.appended().get();
         drop(pin);
         settle(rt);
-        let after = (listed(rt, false)[0], Probe::of(pager).appended().get());
+        let after = (listed(rt, false)[0], pager.appended().get());
         (logged.at.get(), held, end, after)
     });
     let (first, appended) = after;
@@ -327,7 +326,7 @@ fn refused_while_changed_frees_the_floor(atomic: bool) {
         paced(pager, rt, &pages[1..], 8 * EVERY);
         (
             logged,
-            Probe::of(pager).dirty().contains_key(&pid),
+            pager.dirty_pages().contains_key(&pid),
             listed(rt, false)[0],
         )
     });
@@ -369,9 +368,9 @@ fn a_database_quarantined_whole_recycles_nothing_within_the_session() {
         pager
             .quarantine(Quarantine::Database, &ordered_for_test())
             .unwrap();
-        let first = Probe::of(pager).checkpoint();
+        let first = pager.checkpoint_lsn();
         paced(pager, rt, &pages, 6 * EVERY);
-        let cycled = Probe::of(pager).checkpoint().get() >= first.get() + 4 * EVERY;
+        let cycled = pager.checkpoint_lsn().get() >= first.get() + 4 * EVERY;
         (before, listed(rt, false), cycled)
     });
     assert!(cycled, "the checkpointer ran");
@@ -411,9 +410,9 @@ fn crash_through_recycles_in_session(atomic: bool) {
             let removes = rt.logged(Match::kind(OpKind::Remove).prefixed(&dir));
             rt.arm(Match::kinds([]));
             let mut log = Vec::new();
-            let start = Probe::of(&pager).appended().get();
+            let start = pager.appended().get();
             for n in 0.. {
-                if Probe::of(&pager).appended().get() >= start + 9 * EVERY {
+                if pager.appended().get() >= start + 9 * EVERY {
                     break;
                 }
                 let pid = pages[n % pages.len()];
@@ -507,7 +506,7 @@ fn a_list_page_the_device_cannot_read_moves_and_the_log_is_recycled_past_its_rec
         storage::recycle_at_open(pager, None);
         let old = pager.damage_list_page();
         pager.damage(old, Damage::Unreadable);
-        let at = Probe::of(pager).appended().get();
+        let at = pager.appended().get();
         pager.damage(damaged, Damage::Checksum);
         assert_eq!(Some(old), pager.to_fold(), "the record is to fold");
         pager.checkpoint();
@@ -519,7 +518,7 @@ fn a_list_page_the_device_cannot_read_moves_and_the_log_is_recycled_past_its_rec
             "the checkpoint frees the list page it replaced"
         );
         paced(pager, rt, loaded, 6 * EVERY);
-        let kept = (listed(rt, false)[0], Probe::of(pager).appended().get());
+        let kept = (listed(rt, false)[0], pager.appended().get());
         (old, new, at, kept)
     });
     assert_ne!(old, new, "the checkpoint moves the list");
@@ -541,7 +540,7 @@ fn a_list_page_the_device_cannot_read_moves_and_the_log_is_recycled_past_its_rec
         out = Some((
             pager.damage_list_page(),
             pager.unarmed(),
-            Probe::of(&pager).records().pages().get(&damaged).copied(),
+            pager.recorded().pages.get(&damaged).copied(),
         ));
         pager.close();
     });
@@ -577,16 +576,16 @@ fn a_free_the_list_cannot_fold_clears_its_page_for_every_later_open() {
         };
         assert_eq!(
             (BTreeSet::new(), Some(Unarmed::Page(unread))),
-            (Probe::of(&pager).marks(), pager.unarmed()),
+            (pager.quarantined(), pager.unarmed()),
             "the open cannot read the list: it marks nothing and is unarmed by the list"
         );
-        let replayed = Probe::of(&pager).records().pages().get(&freed).copied();
+        let replayed = pager.recorded().pages.get(&freed).copied();
         assert_eq!(None, replayed, "the open replays the free");
         pager.checkpoint();
         pager.close();
     });
     let recorded = session(&mut sim, false, |pager, _| {
-        Probe::of(pager).records().pages().get(&freed).copied()
+        pager.recorded().pages.get(&freed).copied()
     });
     assert_eq!(None, recorded, "the open after");
 }
@@ -634,7 +633,7 @@ fn verify_and_scrub_pass_a_page_whose_record_this_open_was_recycled_within_it() 
     let (written, first, verified, scrubbed, damaged) = session(&mut sim, false, |pager, rt| {
         storage::recycle_at_open(pager, None);
         put(pager, pages[0], 1);
-        let written = Probe::of(pager).appended().get();
+        let written = pager.appended().get();
         paced(pager, rt, &pages[1..], 8 * EVERY);
         let first = listed(rt, false)[0];
         let verified = pager.verify().findings;
@@ -725,7 +724,7 @@ fn a_crash_at_any_step_of_a_list_move_keeps_the_record_and_leaks_at_most_one_lis
             let (old, new) = *moved.lock().unwrap();
             let mut sim = Sim::with_files(6, Config::default(), image);
             let (named, record, allocated) = session(&mut sim, false, |pager, _| {
-                let record = Probe::of(pager).records().pages().get(&damaged).copied();
+                let record = pager.recorded().pages.get(&damaged).copied();
                 (pager.damage_list_page(), record, pager.allocated().unwrap())
             });
             let leaked: BTreeSet<Pid> = allocated
@@ -799,8 +798,8 @@ fn verifies_beside_writes(
                 let (pager, rt2, half, writing) =
                     (pager.clone(), rt.clone(), half.to_vec(), writing.clone());
                 rt.spawn("writer", move || {
-                    let start = Probe::of(&pager).appended().get();
-                    while Probe::of(&pager).appended().get() < start + thresholds * EVERY {
+                    let start = pager.appended().get();
+                    while pager.appended().get() < start + thresholds * EVERY {
                         load(&pager, &half, EVERY / 4);
                         common::sleep(&rt2, Duration::from_millis(1));
                     }
@@ -817,9 +816,9 @@ fn verifies_beside_writes(
             most: 0,
         };
         while writing.load(Ordering::Relaxed) > 0 {
-            let before = Probe::of(&pager).checkpoint();
+            let before = pager.checkpoint_lsn();
             v.found.extend(pager.verify_live().findings);
-            v.overlapped += usize::from(Probe::of(&pager).checkpoint() > before);
+            v.overlapped += usize::from(pager.checkpoint_lsn() > before);
             v.runs += 1;
             v.most = v.most.max(listed(&rt, false).len());
             if let Some(pause) = pause {

@@ -310,13 +310,16 @@ fn planted(db: &Database<SimRuntime>, search: Search) -> Vec<Pid> {
     pages
 }
 
+/// Returns the pages of `pages` the allocation bitmap of `db` calls free.
+fn free_of(db: &Database<SimRuntime>, pages: &[Pid]) -> Vec<Pid> {
+    let allocated = db.testing().allocated().expect("the bitmap reads");
+    let free = pages.iter().filter(|p| !allocated.contains(p));
+    free.copied().collect()
+}
+
 /// Run `alloc`, and return the pages of `old` free before it.
 fn allocate(db: &Database<SimRuntime>, alloc: Alloc, old: &[Pid]) -> Vec<Pid> {
-    let free = old
-        .iter()
-        .copied()
-        .filter(|p| db.testing().is_free(*p).expect("the bitmap reads"))
-        .collect();
+    let free = free_of(db, old);
     let text: String = match alloc {
         Alloc::Elems => (ALLOCATED..ALLOCATED + ALLOCATIONS)
             .map(|k| format!("insert elems {{ k: {k}, pos: 1, e: {k} }}\n"))
@@ -373,9 +376,8 @@ fn run(seed: u64, (search, racer, first): (Search, Racer, First), (i, j): (usize
         let freed = Step::Retire(Retire::Freed);
         let [rebuild_reached, racer_reached] = match first {
             First::Rebuild => {
-                let free = |p: &&Pid| db.testing().is_free(**p).expect("the bitmap reads");
                 let probe = || {
-                    freed_at_stop = Some(old.iter().filter(free).count());
+                    freed_at_stop = Some(free_of(db, &old).len());
                     if let Some(alloc) = alloc
                         && RETIRE.get(i - 1) == Some(&freed)
                     {
@@ -402,7 +404,7 @@ fn run(seed: u64, (search, racer, first): (Search, Racer, First), (i, j): (usize
         let reused = was_free.map(|was: Vec<Pid>| {
             let t = db.testing();
             let leaf = *old.last().expect("a leaf");
-            let taken = was.contains(&leaf) && !t.is_free(leaf).expect("the bitmap reads");
+            let taken = was.contains(&leaf) && free_of(db, &[leaf]).is_empty();
             let index = t.index(RELATION, INDEX).expect("the index");
             (taken, t.pages(index).expect("its pages").contains(&leaf))
         });

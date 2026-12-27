@@ -71,10 +71,10 @@ fn put(pager: &Pager<SimRuntime>, pid: Pid, value: u64) {
 /// Write the pages of `pages` in turn until the log has grown by `bytes`. Returns the last value
 /// written to each.
 fn fill(pager: &Pager<SimRuntime>, pages: &[Pid], bytes: u64) -> BTreeMap<Pid, u64> {
-    let start = Probe::of(pager).appended().get();
+    let start = pager.appended().get();
     let mut written = BTreeMap::new();
     for n in 0.. {
-        if Probe::of(pager).appended().get() >= start + bytes {
+        if pager.appended().get() >= start + bytes {
             break;
         }
         let pid = pages[n % pages.len()];
@@ -122,10 +122,10 @@ fn a_recycle_keeps_the_log_from_the_checkpoint_the_last_session_closed_with() {
     let mut want = Vec::new();
     for session_no in 0..8 {
         let (start, end) = session(&mut sim, |pager, _| {
-            let start = Probe::of(pager).appended().get();
+            let start = pager.appended().get();
             pager.recycle_log();
             fill(pager, &pages, 3 * SEGMENT);
-            (start, Probe::of(pager).appended().get())
+            (start, pager.appended().get())
         });
         let held: Vec<u64> = (start / SEGMENT..=end / SEGMENT)
             .map(|s| s * SEGMENT)
@@ -218,18 +218,18 @@ fn recycles_while_a_backup_runs_remove_nothing_and_it_restores_every_value() {
 fn recycled_across_a_boundary(pages: &[Pid], sim: &mut Sim) -> (Files, Files) {
     session(sim, |pager, _| {
         for n in 0.. {
-            if SEGMENT - Probe::of(pager).appended().get() % SEGMENT <= 1024 {
+            if SEGMENT - pager.appended().get() % SEGMENT <= 1024 {
                 break;
             }
             put(pager, pages[1 + n % 8], n as u64 + 1);
         }
-        let at = Probe::of(pager).appended().get();
+        let at = pager.appended().get();
         pager
             .update(&[pages[1]], |p| p[0][HEADER_LEN..].fill(9))
             .unwrap();
         pager.update(&[pages[0]], |p| p[0][HEADER_LEN] = 8).unwrap();
         pager.flush_log();
-        let end = Probe::of(pager).appended().get() - 1;
+        let end = pager.appended().get() - 1;
         assert_ne!(at / SEGMENT, end / SEGMENT, "the batch spans a boundary");
     });
     let written = sim.files();
@@ -265,7 +265,7 @@ fn mapped_once(
         |pids| each_page(pids, holders),
         &ordered_for_test(),
     );
-    (failed, Probe::of(pager).marks())
+    (failed, pager.quarantined())
 }
 
 /// Returns the failure of a database mark set in an open that read the marks page of `pager`
@@ -287,7 +287,7 @@ fn a_damaged_map_page_met_in_session_is_recorded_unmarked_and_maps_to_the_databa
         let damage = Damage::Checksum;
         pager.damage_tested(leaf, damage);
         assert_eq!(Err(PageError { pid: leaf, damage }), pager.map_pages());
-        assert_eq!(BTreeSet::new(), Probe::of(pager).marks(), "the walk");
+        assert_eq!(BTreeSet::new(), pager.quarantined(), "the walk");
         assert_eq!(Some(&damage), Probe::of(pager).records().pages().get(&leaf));
         for phase in [Phase::Opening, Phase::Running] {
             let held = pager.holders_of(leaf, phase, |_| {});
@@ -510,7 +510,7 @@ fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list
     let database = BTreeSet::from([Quarantine::Database]);
     let (mut sim, pages) = created(8);
     session(&mut sim, |pager, _| fill(pager, &pages, 3 * SEGMENT));
-    let marks = |pager: &Pager<SimRuntime>| Probe::of(pager).marks();
+    let marks = |pager: &Pager<SimRuntime>| pager.quarantined();
     let (held, _, after) = across_a_gap(&sim.files(), None, marks, marks);
     assert_eq!(
         (database.clone(), BTreeSet::new()),
@@ -532,7 +532,7 @@ fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list
         engine_module: false,
     };
     let mark = |pager: &Pager<SimRuntime>| {
-        let loaded = Probe::of(pager).marks();
+        let loaded = pager.quarantined();
         pager.damage_tested(pages[0], Damage::Checksum);
         let failed = pager.map_at(
             &MapPoint::pass(),
@@ -540,7 +540,7 @@ fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list
             &ordered_for_test(),
         );
         let mapped = (pager.mapped_to(pages[0]), pager.marked_to(pages[0]));
-        (loaded, failed, mapped, Probe::of(pager).marks())
+        (loaded, failed, mapped, pager.quarantined())
     };
     let (held, after, again) = across_a_gap(&sim.files(), Some((&before, marks_page)), mark, marks);
     let failed = BTreeMap::from([(
@@ -583,11 +583,11 @@ fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list
     );
     let fold = |pager: &Pager<SimRuntime>| {
         pager.checkpoint();
-        Probe::of(pager).marks()
+        pager.quarantined()
     };
     let recorded = |pager: &Pager<SimRuntime>| {
         let recorded = Probe::of(pager).records().pages().get(&pages[0]).copied();
-        (Probe::of(pager).marks(), recorded)
+        (pager.quarantined(), recorded)
     };
     let (held, after, again) = across_a_gap(&files, Some((&before, list)), fold, recorded);
     assert_eq!(
@@ -607,7 +607,7 @@ fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list
     });
     let swap =
         |pager: &Pager<SimRuntime>| pager.replace_contents(to, from, Some(Quarantine::Index(3)));
-    let read = |pager: &Pager<SimRuntime>| (value_of(pager, to), Probe::of(pager).marks());
+    let read = |pager: &Pager<SimRuntime>| (value_of(pager, to), pager.quarantined());
     let (held, after, again) = across_a_gap(&sim.files(), None, swap, read);
     let unchecked = PageError {
         pid: to,
@@ -769,7 +769,7 @@ fn a_change_dropped_unwritten_with_its_page_is_replayed_until_the_page_is_durabl
         finished(&mut crashed, |rt| {
             let (pager, opening) = Pager::open(rt, &options()).unwrap();
             let recovery = opening.recovery().cloned().expect("the open recovered");
-            let read = (!Probe::of(&pager).is_free(pid).unwrap()).then(|| {
+            let read = pager.allocated().unwrap().contains(&pid).then(|| {
                 pager
                     .read(pid)
                     .map(|p| u64::from_le_bytes(p[HEADER_LEN..HEADER_LEN + 8].try_into().unwrap()))

@@ -11,8 +11,7 @@ use adtb_testkit::profile::{assert_reached, sweep};
 use crate::storage::{
     self, Crc32c, Damage, HEADER_LEN, Lsn, Options, PageError, PageKind, Pager, Pid, Shape,
 };
-use crate::storage::{Holder, Phase};
-use crate::testing::Probe;
+use crate::storage::{Bitmapped, Holder, Phase};
 
 const FILE: &str = "lost_bitmap.adt";
 const SMALL_PAGE: usize = 4096;
@@ -211,8 +210,8 @@ fn an_open_stores_the_group_count_so_a_lost_group_is_refused_and_never_reused() 
         let mut sim = Sim::with_files(1, Config::default(), files.clone());
         finished(&mut sim, |rt| {
             let pager = pager_of(rt);
-            assert_eq!(BTreeMap::new(), Probe::of(&pager).refusals());
-            assert_eq!(Ok(false), Probe::of(&pager).is_free(named));
+            assert_eq!(BTreeMap::new(), pager.damaged());
+            assert_eq!(Bitmapped::Allocated, pager.bitmapped(named));
             pager.close();
         });
         let opened = sim.files();
@@ -262,7 +261,7 @@ fn a_crash_in_recovery_then_a_cut_never_reuses_a_named_page() {
             let mut sim = Sim::with_files(1, Config::default(), small_cut(&image, SMALL_SPAN));
             finished(&mut sim, |rt| {
                 let pager = pager_of(rt);
-                assert_ne!(Ok(true), Probe::of(&pager).is_free(named), "{what}");
+                assert_ne!(Bitmapped::Free, pager.bitmapped(named), "{what}");
                 if let Ok(pid) = pager.allocate(1, PageKind::Catalog, 1) {
                     assert_ne!(named, pid, "{what}");
                 }
@@ -308,7 +307,7 @@ fn no_crash_while_crossing_a_group_refuses_a_healthy_file() {
                 let mut sim = Sim::with_files(seed, Config::default(), image);
                 finished(&mut sim, |rt| {
                     let pager = pager_of(rt);
-                    assert_eq!(BTreeMap::new(), Probe::of(&pager).refusals(), "{what}");
+                    assert_eq!(BTreeMap::new(), pager.damaged(), "{what}");
                     let before = pager
                         .allocated()
                         .unwrap_or_else(|e| panic!("{what}: {e:?}"));
@@ -320,7 +319,7 @@ fn no_crash_while_crossing_a_group_refuses_a_healthy_file() {
                     after.push(pid);
                     after.sort_unstable();
                     assert_eq!(Ok(after), pager.allocated(), "{what}");
-                    assert_eq!(BTreeSet::new(), Probe::of(&pager).marks(), "{what}");
+                    assert_eq!(BTreeSet::new(), pager.quarantined(), "{what}");
                     pager.close();
                 });
             }

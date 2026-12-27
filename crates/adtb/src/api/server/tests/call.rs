@@ -145,7 +145,12 @@ fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
         let mut call = Box::new(call);
         let waits = call.run(Waker::noop());
         assert_eq!(Step::Wait, waits, "the call waits on the other");
-        let pages = db.testing().commit_log().status().clone();
+        let pages = db
+            .testing()
+            .transactions()
+            .commit_log()
+            .status_pages()
+            .clone();
         let page = *pages.values().next_back().expect("a status page");
         let plant = || {
             let refused = Plant::Refuse {
@@ -253,7 +258,12 @@ fn stopped_while_committing() -> (Left, Error) {
             None,
             None,
         );
-        let pages = db.testing().commit_log().status().clone();
+        let pages = db
+            .testing()
+            .transactions()
+            .commit_log()
+            .status_pages()
+            .clone();
         let page = *pages.values().next_back().expect("a status page");
         let (requested, pager) = (shared.clone(), db.tested_pager().clone());
         db.testing().on_step(move |step| {

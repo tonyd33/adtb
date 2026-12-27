@@ -47,35 +47,14 @@ pub enum By {
 
 /// A failure of the write path that [`Mapping::fail`] has mapped.
 #[derive(Debug)]
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
-pub struct Mapped(Error);
+pub(crate) struct Mapped(Error);
 
 impl Mapped {
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
-    pub fn error(&self) -> &Error {
+    pub(crate) fn error(&self) -> &Error {
         &self.0
     }
 
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
-    pub fn into_error(self) -> Error {
+    pub(crate) fn into_error(self) -> Error {
         self.0
     }
 

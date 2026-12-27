@@ -1,5 +1,3 @@
-use crate::testing::Probe;
-
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,7 +55,7 @@ fn written() -> Written {
             .update(&[pid], |p| p[0][HEADER_LEN] = WRITTEN)
             .unwrap();
         let pad = pager.allocate(1, PageKind::HeapSlotted, 7).unwrap();
-        while Probe::of(&pager).appended().get() < 2 * SEGMENT + SEGMENT / 2 {
+        while pager.appended().get() < 2 * SEGMENT + SEGMENT / 2 {
             pager
                 .update(&[pad], |p| {
                     p[0][HEADER_LEN..].iter_mut().for_each(|b| *b ^= 1);
@@ -184,8 +182,8 @@ fn switching(seed: u64, files: &Files) -> Sim {
 
 /// Returns the number of `pid`'s damage records in the retained log.
 fn records_of(pager: &Pager<SimRuntime>, pid: Pid) -> usize {
-    Probe::of(pager)
-        .damage_in_log()
+    pager
+        .logged_damage()
         .iter()
         .filter(|(p, _)| *p == pid)
         .count()
@@ -216,7 +214,7 @@ fn race(
         let (pager, _) = Pager::open(rt.clone(), &options()).unwrap();
         assert_eq!(
             whole,
-            Probe::of(&pager).marked(Quarantine::Database),
+            pager.is_quarantined(Quarantine::Database),
             "seed {seed}"
         );
         before(&pager);
@@ -231,7 +229,7 @@ fn race(
         rt.join(t);
         out = Some(Raced {
             seen: std::mem::take(&mut *seen.lock().unwrap()),
-            damaged: Probe::of(&pager).refusals().get(&pid).copied(),
+            damaged: pager.damaged().get(&pid).copied(),
             records: records_of(&pager, pid),
         });
     });
@@ -251,8 +249,8 @@ fn a_shape_refusal_of_a_page_changed_before_its_exclusive_latch_refuses_and_reco
             .update(&[pid], |p| p[0][HEADER_LEN] = CHANGED)
             .unwrap();
         assert_eq!(None, pager.refuse_if(pid, |p| unset(p)));
-        assert_eq!(BTreeMap::new(), Probe::of(&pager).refusals());
-        assert_eq!(&BTreeMap::new(), Probe::of(&pager).records().pages());
+        assert_eq!(BTreeMap::new(), pager.damaged());
+        assert_eq!(BTreeMap::new(), pager.recorded().pages);
         assert_eq!(CHANGED, pager.read(pid).unwrap()[HEADER_LEN]);
         let changed = |p: &[u8]| (p[HEADER_LEN] == CHANGED).then_some(Shape::Frame);
         let damage = Damage::Shape(Shape::Frame);
@@ -260,10 +258,7 @@ fn a_shape_refusal_of_a_page_changed_before_its_exclusive_latch_refuses_and_reco
             Some(PageError { pid, damage }),
             pager.refuse_if(pid, |p| changed(p))
         );
-        assert_eq!(
-            BTreeMap::from([(pid, damage)]),
-            Probe::of(&pager).refusals()
-        );
+        assert_eq!(BTreeMap::from([(pid, damage)]), pager.damaged());
         pager.close();
     });
 }
@@ -394,7 +389,7 @@ fn verify_of_a_file_quarantined_whole_refuses_the_page_that_lost_its_write() {
     let mut sim = Sim::with_files(1, Config::default(), gap);
     finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options()).unwrap();
-        assert!(Probe::of(&pager).marked(Quarantine::Database));
+        assert!(pager.is_quarantined(Quarantine::Database));
         let found = pager.verify().findings;
         let page = Finding::Page {
             pid: w.pid,

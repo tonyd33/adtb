@@ -11,7 +11,6 @@ use crate::storage::{
     self, ArchiveStatus, Archiver, BackupError, Lsn, Options, PageKind, Pager, Pid, Position,
 };
 use crate::test_world::{backup_with, rooted, segments};
-use crate::testing::Probe;
 
 const FILE: &str = "archived.adt";
 const COPY: &str = "copy.adt";
@@ -39,7 +38,7 @@ fn fill<R: Runtime>(pager: &Pager<R>, segments: u64) {
 }
 
 fn fill_page<R: Runtime>(pager: &Pager<R>, pid: Pid, segments: u64) {
-    while Probe::of(pager).durable().get() < segments * SEGMENT {
+    while pager.durable().get() < segments * SEGMENT {
         (pager.update(&[pid], |v| v[0][100] = v[0][100].wrapping_add(1))).unwrap();
         pager.flush_log();
     }

@@ -1610,7 +1610,9 @@ fn a_mark_before_commit_refuses_both_commits_on_a_real_file() {
 
 fn damage_commit_log<R: Runtime>(db: &Database<R>) {
     let t = db.testing();
-    let page = *t.commit_log().status().values().next_back().unwrap();
+    let page = *(t.transactions().commit_log().status_pages().values())
+        .next_back()
+        .unwrap();
     let damage = adtb::testing::Damage::Checksum;
     t.plant(Plant::Refuse { page, damage }).unwrap();
 }

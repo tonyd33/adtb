@@ -38,7 +38,12 @@ pub(super) fn scribble(
     let text = body.trim();
     let bad = || format!("`{text}` is no edit");
     let words: Vec<&str> = text.split(' ').collect();
-    let unreserved = t.unreserved();
+    let unreserved = {
+        let next = t.transactions().next().get();
+        let log = t.transactions().commit_log();
+        let mut ids = (next..).map(Xid::from_raw);
+        ids.find(|x| !log.reserves(*x)).expect("a reservation ends")
+    };
     let edit = match words[..] {
         ["entry", at, "again", "at", "slot", slot] => {
             let at: usize = at.parse().map_err(|_| bad())?;

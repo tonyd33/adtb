@@ -119,25 +119,25 @@ fn a_log_batch_lost_or_written_elsewhere_refuses_the_reopen_at_its_gap() {
                 p.flush_log();
             };
             for &pid in pages.iter().cycle().take(40) {
-                earlier.push(Probe::of(&p).durable());
+                earlier.push(p.durable());
                 change(pid);
             }
             p.flush_pages(usize::MAX);
-            starts.push(Probe::of(&p).durable());
+            starts.push(p.durable());
             p.checkpoint();
             for &pid in &pages[..6] {
-                starts.push(Probe::of(&p).durable());
+                starts.push(p.durable());
                 change(pid);
             }
             p.flush_pages(usize::MAX);
-            starts.push(Probe::of(&p).durable());
+            starts.push(p.durable());
             rt.set_faults(Faults {
                 lost_write_p: f64::from(u8::from(lost)),
                 misdirect_p: f64::from(u8::from(!lost)),
                 ..quiet
             });
             change(pages[0]);
-            after = Probe::of(&p).durable();
+            after = p.durable();
             rt.set_faults(quiet);
             if lost {
                 change(pages[1]);
@@ -331,14 +331,14 @@ fn an_unforced_log_batch_written_elsewhere_refuses_the_reopen_at_its_gap() {
         let outcome = sim.run(|rt| {
             let (p, _) = Pager::open(rt.clone(), &options(PLAIN)).unwrap();
             for &pid in &pages[..6] {
-                starts.push(Probe::of(&p).durable());
+                starts.push(p.durable());
                 p.update(&[pid], |v| v[0][HEADER_LEN] ^= 1).unwrap();
                 p.flush_log();
             }
             p.flush_pages(usize::MAX);
-            starts.push(Probe::of(&p).durable());
+            starts.push(p.durable());
             p.checkpoint();
-            cut = Probe::of(&p).durable();
+            cut = p.durable();
             rt.set_faults(Faults {
                 misdirect_p: 1.0,
                 lose_unsynced: false,

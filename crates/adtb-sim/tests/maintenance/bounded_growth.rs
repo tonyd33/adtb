@@ -97,9 +97,9 @@ fn round(db: &Database<SimRuntime>, r: i64) -> Xid {
         r % 10
     );
     api::results(db, &retag);
-    let own = db.testing().next_xid();
+    let own = db.testing().transactions().next();
     let mut tx = db.begin(&TxnOptions::default()).unwrap();
-    let begun = db.testing().next_xid();
+    let begun = db.testing().transactions().next();
     assert_eq!(
         own.get() + 1,
         begun.get(),
@@ -130,6 +130,7 @@ struct Measured {
 fn measured(rt: &SimRuntime, db: &Database<SimRuntime>) -> Measured {
     let files = rt.files();
     let t = db.testing();
+    let txns = t.transactions();
     let structures = [
         t.heap(ITEMS, "A"),
         t.heap(ITEMS, "B"),
@@ -144,7 +145,7 @@ fn measured(rt: &SimRuntime, db: &Database<SimRuntime>) -> Measured {
             pages.expect("a structure's pages").len() as u64
         }),
         segments: segments(rt).len() as u64,
-        unswept: t.next_xid().get() - t.commit_log().bound().get(),
+        unswept: txns.next().get() - txns.commit_log().bound().get(),
     }
 }
 
@@ -183,25 +184,31 @@ fn run() -> Run {
         let mut most = (0, 0);
         let mut aborted = None;
         for r in 1..=2 * ROUNDS {
-            let (log, ids) = (db.testing().probe().durable(), db.testing().next_xid());
+            let (log, ids) = (
+                db.testing().probe().durable(),
+                db.testing().transactions().next(),
+            );
             let x = round(&db, r);
             if r == ROUNDS {
                 aborted = Some(x);
             }
             most.0 = most.0.max(db.testing().probe().durable().get() - log.get());
-            most.1 = most.1.max(db.testing().next_xid().get() - ids.get());
+            most.1 = most
+                .1
+                .max(db.testing().transactions().next().get() - ids.get());
             common::sleep(&rt, Duration::from_millis(200));
             if r % ROUNDS == 0 {
                 at.push(measured(&rt, &db));
             }
         }
         let keys = api::query(&db, "from i in items select value(key i)");
+        let bound = db.testing().transactions().commit_log().bound();
         Run {
             filled,
             at: [at[0], at[1]],
             round: most,
             aborted: aborted.expect("round ROUNDS ran"),
-            bound: db.testing().commit_log().bound(),
+            bound,
             rows_vacuumed: db.testing().rows_vacuumed(),
             first_segment: segments(&rt).into_iter().min().unwrap_or(0),
             keys: keys

@@ -1,7 +1,6 @@
 //! A page freed and allocated again is a new incarnation: nothing the log or the damage records
 //! hold of the incarnation before judges it.
 
-use crate::testing::Probe;
 use std::collections::BTreeSet;
 
 use crate::mvcc::{CommitLog, Transactions, Xid};
@@ -37,9 +36,9 @@ fn options(atomic: bool) -> Options {
 /// Recycle the log, then change `filler` until the log has grown by three segments.
 fn recycle_and_fill(pager: &Pager<SimRuntime>, filler: Pid) {
     pager.recycle_log();
-    let start = Probe::of(pager).appended().get();
+    let start = pager.appended().get();
     for n in (0..=u8::MAX).cycle() {
-        if Probe::of(pager).appended().get() >= start + 3 * SEGMENT {
+        if pager.appended().get() >= start + 3 * SEGMENT {
             return;
         }
         pager.update(&[filler], |v| v[0][HEADER_LEN] = n).unwrap();
@@ -114,19 +113,11 @@ fn intact(pager: &Pager<SimRuntime>, pid: Pid, ops: &Ops, when: &str) {
         pager.check_page(pid, &log),
         "{when}: scrub"
     );
-    assert_eq!(
-        None,
-        Probe::of(pager).records().pages().get(&pid),
-        "{when}: recorded"
-    );
-    assert_eq!(
-        None,
-        Probe::of(pager).refusals().get(&pid),
-        "{when}: refused"
-    );
+    assert_eq!(None, pager.recorded().pages.get(&pid), "{when}: recorded");
+    assert_eq!(None, pager.damaged().get(&pid), "{when}: refused");
     assert_eq!(
         BTreeSet::<Quarantine>::new(),
-        Probe::of(pager).marks(),
+        pager.quarantined(),
         "{when}: marks"
     );
 }
@@ -261,10 +252,9 @@ fn run(case: Case) {
                 }
                 Evidence::ReadWhileFree => {
                     assert_eq!(Ok(1), pager.read(p).map(|g| g[HEADER_LEN]), "{case:?}");
-                    let probe = Probe::of(&pager);
                     let judged = (
-                        probe.refusals().remove(&p),
-                        probe.records().pages().get(&p).copied(),
+                        pager.damaged().remove(&p),
+                        pager.recorded().pages.get(&p).copied(),
                     );
                     assert_eq!((None, None), judged, "{case:?}");
                 }
@@ -273,7 +263,7 @@ fn run(case: Case) {
                     let _ = pager.damage(p, Damage::Checksum);
                     assert_eq!(
                         Some(&Damage::Checksum),
-                        Probe::of(&pager).records().pages().get(&p),
+                        pager.recorded().pages.get(&p),
                         "{case:?}: the damage is recorded"
                     );
                 }
@@ -340,11 +330,10 @@ fn damage_of_a_page_whose_free_a_crash_left_to_replay_is_held_unrecorded() {
         let applied = opening.recovery().map(|r| r.applied);
         assert!(applied > Some(0), "the open replays the free: {applied:?}");
         let _ = pager.damage(p, Damage::Checksum);
-        let probe = Probe::of(&pager);
         let held = (
-            probe.refusals().remove(&p),
-            probe.records().pages().get(&p).copied(),
-            probe.damage_in_log(),
+            pager.damaged().remove(&p),
+            pager.recorded().pages.get(&p).copied(),
+            pager.logged_damage(),
         );
         let checksum = Some(Damage::Checksum);
         assert_eq!((checksum, checksum, Vec::new()), held, "held, not logged");
@@ -352,10 +341,9 @@ fn damage_of_a_page_whose_free_a_crash_left_to_replay_is_held_unrecorded() {
     });
     harness::finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt, &options).unwrap();
-        let probe = Probe::of(&pager);
         let after = (
-            probe.refusals().remove(&p),
-            probe.records().pages().get(&p).copied(),
+            pager.damaged().remove(&p),
+            pager.recorded().pages.get(&p).copied(),
         );
         assert_eq!((None, None), after, "after a close, nothing folded");
     });
@@ -395,7 +383,7 @@ fn a_status_page_settled_freed_and_reused_is_reported_by_nothing() {
     harness::finished(&mut sim, |rt| {
         let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
         let txns = Transactions::open(rt, &pager, root).unwrap();
-        let settled = Probe::of(&pager).records().pages().get(&status).copied();
+        let settled = pager.recorded().pages.get(&status).copied();
         assert!(
             matches!(settled, Some(Damage::Settled { .. })),
             "the open settles the status page: {settled:?}"
@@ -429,7 +417,7 @@ fn a_status_page_settled_freed_and_reused_is_reported_by_nothing() {
             .filter(of_status)
             .collect();
         assert_eq!(Vec::<Finding>::new(), found, "after a reopen");
-        assert_eq!(BTreeSet::<Quarantine>::new(), Probe::of(&pager).marks());
+        assert_eq!(BTreeSet::<Quarantine>::new(), pager.quarantined());
     });
 }
 

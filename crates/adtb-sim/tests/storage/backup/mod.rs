@@ -780,9 +780,10 @@ fn history_truncates_at_capacity() {
     process::run(&mut sim, |rt| {
         restore(&rt).unwrap();
         let db = open::open(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
-        let t = db.testing();
+        db.close().unwrap();
+        let (pager, _) = Pager::open(rt, &Options::new(COPY)).unwrap();
         let on = |epoch, lsn| {
-            t.probe().on_history(storage::Position {
+            pager.on_history(storage::Position {
                 epoch,
                 lsn: Lsn::from_raw(lsn),
             })
@@ -792,7 +793,7 @@ fn history_truncates_at_capacity() {
         assert!(on(1, 2000), "a forgotten epoch up to the oldest end");
         assert!(!on(1, 2001), "a forgotten epoch past the oldest end");
         assert!(!on(500, 1), "an epoch the history never held");
-        db.close().unwrap();
+        pager.close();
     });
 }
 
