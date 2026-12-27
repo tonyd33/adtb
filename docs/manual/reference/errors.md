@@ -8,7 +8,7 @@ inside it tells you why.
 | --- | --- | --- |
 | `Retry` | Nothing was applied, and the same request may succeed if you run it again. | Run it again, usually at once. |
 | `Rejected` | Nothing was applied, and the same request fails again until something changes: the text, the data, the schema or the program. | Fix the cause, or report it to whoever can. |
-| `Fatal` | The database cannot serve the request. | Stop and have an operator look. |
+| `Fatal` | The database cannot serve the request. A commit that met a [`Storage`](#storage) failure may have been applied. | Stop and have an operator look. |
 
 Opening a database can also fail before any call runs, with an open
 error of its own; those are at the [end of this page](#open-errors).
@@ -609,6 +609,13 @@ A read or write of the database's files failed, or the device is
 full. The message carries the operating system's detail. Free space or
 fix the device, then open the database again; it recovers everything
 committed.
+
+A commit, or a call that writes outside an interactive transaction, may
+have been applied although it failed this way: the failure can come after
+its log record reached the disk. Do not simply run it again. A request
+sent to a server with a request number is sent again unchanged, and its
+reply says whether it committed; without a number, read the data once the
+database is open again. No other error leaves this in doubt.
 
 It also reports a damaged page when the engine cannot tell what holds the
 page, because an index it would have to walk cannot be followed. The

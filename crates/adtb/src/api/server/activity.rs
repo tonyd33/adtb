@@ -10,7 +10,8 @@ use adtb_lang::ids::{CatCtorId, CatRelId, engine_ctor as k, engine_field as f, e
 use adtb_lang::schema::Schema;
 use adtb_sys::lock::Lock;
 
-use crate::api::server::task::{LiveCall, Observed};
+use crate::api::server::ending::Observed;
+use crate::api::server::task::LiveCall;
 use crate::catalog::{OWNER_ROLE, saturated};
 use crate::exec::{Caller, Priority, Val};
 use crate::mvcc::Gate;
@@ -19,8 +20,9 @@ use crate::steps::{Step, Steps};
 use crate::write::{self, EngineRow, engine_value};
 
 use super::super::{Error, RejectReason};
+use super::ending::{Request, Shared};
 use super::requests::Requests;
-use super::task::{Request, Running, Shared, Stopper};
+use super::task::{Running, Stopper};
 use super::transaction::Registry;
 use super::waits::{Sampled, Waits};
 

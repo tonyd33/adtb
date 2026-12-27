@@ -24,7 +24,9 @@ use super::super::error_value::unwired;
 use super::super::text::{DynRows, Prepared, rows};
 use super::super::wire::{Unencoded, Unwired, from_wire, result_type};
 use super::super::{Entered, Error, Position, RejectReason, TxnId};
-use super::call::{RoleCall, Work};
+use super::call::Work;
+use super::ending::{CallRow, Reply};
+use super::result::Completion;
 use super::store::{self, Changes};
 use super::tables::CallOrigin;
 use super::task::TaskOptions;
@@ -179,8 +181,12 @@ impl RequestRow {
     }
 
     /// Returns how the committed request completed.
-    pub(super) fn completion(&self) -> (Position, u32) {
-        (self.position, self.attempts)
+    pub(super) fn completion(&self) -> Completion {
+        Completion::Committed {
+            position: self.position,
+            attempts: self.attempts,
+            incomplete: false,
+        }
     }
 }
 
@@ -351,15 +357,19 @@ impl<R: Runtime> Runs<R> {
         Ok(())
     }
 
-    /// End the request as committed at `at`.
-    pub(super) fn committed(&mut self, at: Position) {
-        if let Some(mut row) = self.recorded.take() {
-            row.position = at;
-            self.end(Ended::Committed(Arc::new(row)));
+    /// End the request as `reply` says.
+    pub(super) fn ended(mut self, reply: &Reply) {
+        match (reply.get(), self.recorded.take()) {
+            (Ok(Completion::Committed { position, .. }), Some(mut row)) => {
+                row.position = *position;
+                self.end(Ended::Committed(Arc::new(row)));
+            }
+            (Err(err), _) => self.failed(err),
+            (Ok(_), _) => unreachable!("a numbered request that ends has committed"),
         }
     }
 
-    /// End the request as failed with `err`, unless it committed.
+    /// End a request its submit refuses with `err`, unless it has ended.
     pub(super) fn failed(&self, err: &Error) {
         self.end(Ended::Failed(err.clone()));
     }
@@ -389,7 +399,12 @@ impl<R: Runtime> Runs<R> {
 
 impl<R: Runtime> Drop for Runs<R> {
     fn drop(&mut self) {
-        self.end(Ended::Failed(Error::rejected(RejectReason::Cancelled)));
+        let ended = &self.running.ended;
+        assert!(
+            std::thread::panicking() || ended.lock(&self.running.rt).0.is_some(),
+            "a request that runs under a number ends it"
+        );
+        self.failed(&Error::closed());
     }
 }
 
@@ -435,7 +450,7 @@ impl<R: Runtime> Entered<'_, R> {
             map: requests.running.clone(),
             recorded: None,
         };
-        let held = self.requests_of(id.client)?;
+        let held = (self.requests_of(id.client)).inspect_err(|err| runs.failed(err))?;
         let low = (held.iter().filter(|r| r.reply.is_none()))
             .map(|r| r.number.saturating_add(1))
             .max()
@@ -521,29 +536,24 @@ impl<R: Runtime> Entered<'_, R> {
 }
 
 impl<R: Runtime> Entered<'_, R> {
-    /// Admit the request id `opts` carry for the call of `p` doing `work`, made as `call`, at the
-    /// one gate every call carrying one passes. Returns `None` for a call carrying none, and for
-    /// ad hoc text that only reads, which ignores it.
+    /// Admit the request id `opts` carry for the call of `p` doing `work`, whose audit row is
+    /// `row`, at the one gate every call carrying one passes. Returns `None` for a call carrying
+    /// none, and for ad hoc text that only reads, which ignores it.
     ///
     /// Refuse a request id on text holding a command or a statement of roles or peer mappings
     /// with `Invalid` naming the first such statement, whether the text writes or only reads.
-    /// Fail with `Malformed` for one on a call of an interactive transaction `txn` claims, on a
-    /// registered call that only reads and on a call of no role; otherwise as
-    /// [`Entered::admit_request`] does.
-    pub(super) fn admit_call<T>(
+    /// Fail with `Malformed` for one on a registered call that only reads; otherwise
+    /// as [`Entered::admit_request`] does.
+    pub(super) fn admit_call(
         &self,
         p: &Prepared,
         work: &Work,
-        call: Option<&RoleCall<R>>,
+        row: &CallRow,
         opts: &TaskOptions,
-        txn: &Option<T>,
     ) -> Result<Option<Admission<R>>, Error> {
         let Some(id) = opts.request else {
             return Ok(None);
         };
-        if txn.is_some() {
-            return Err(numbered_in_txn());
-        }
         let malformed = |what: &str| Err(Error::malformed(format!("a request number on {what}")));
         let statement = match work {
             Work::Manage(issued) => Some(issued.statement.word()),
@@ -558,10 +568,7 @@ impl<R: Runtime> Entered<'_, R> {
                 Work::Registered(_) | Work::Manage(_) => malformed("a call that only reads"),
             };
         }
-        let Some(call) = call else {
-            return malformed("a call of no role");
-        };
-        let hash = call_hash(&call.role, &call.origin, &call.args);
+        let hash = call_hash(&row.role, &row.origin, &row.args.unwrap_or_default());
         self.admit_request(id, hash).map(Some)
     }
 }

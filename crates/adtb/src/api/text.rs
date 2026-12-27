@@ -268,11 +268,10 @@ impl Parsed<'_> {
     }
 }
 
-/// The role a text was admitted for and the audit identity of the text.
+/// The role a text was admitted for, the session sending it and what the role holds.
 #[derive(Clone, Debug)]
 pub(super) struct Issuer {
     pub role: String,
-    pub text: [u8; 32],
     /// The session sending the text.
     pub session: u64,
     /// What the role held when the text was last checked.

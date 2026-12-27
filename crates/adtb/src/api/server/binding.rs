@@ -10,14 +10,13 @@ use crate::exec::Val;
 use crate::runtime::Runtime;
 
 use super::super::bundle::{Callable, EDITION, Row, Stored};
-use super::super::registered::{Callee, Registered};
+use super::super::registered::Registered;
 use super::super::wire::{from_wire, result_type};
 use super::super::{Engine, Error, OWNER_ID, RejectReason};
-use super::call::Submission;
-use super::gate::AdmittedAs;
+use super::ending::{CallRow, served};
 use super::grant::Calls;
-use super::tables::{CallOrigin, Grant, Tables, service};
-use super::task::{Task, TaskOptions, served, submit};
+use super::tables::{CallOrigin, Grant, Tables};
+use super::task::{Task, TaskOptions, submit_admitted};
 use super::{RoleAuthority, RoleSession, denied};
 
 /// What a handshake expects of the bundle it names. A field left `None` expects nothing.
@@ -150,8 +149,8 @@ impl<R: Runtime> RoleAuthority<R> {
             bundle: bundle.to_owned(),
             query: 0,
         };
-        let caller = service(e.enter().schema(), &session.name);
-        let held = self.record_refusal(session, &caller, &origin, held)?;
+        let row = CallRow::new(session, origin)?;
+        let held = held.map_err(|err| row.refuse(&e, err.into()))?;
         let e = &e.call()?;
         let row = e.deployed.read(&e.rt).bundles.get(bundle).cloned();
         let header = row
@@ -301,22 +300,9 @@ impl<R: Runtime> RoleBinding<R> {
     ) -> Result<Task<R>, Error> {
         let submitted = || {
             let e = self.session.engine.upgrade().ok_or_else(Error::closed)?;
-            let AdmittedAs {
-                admitted,
-                work,
-                call,
-                entered: _open,
-            } = self.admit_registered(&e, ordinal, &args, &opts, None)?;
-            submit(
-                &e,
-                Submission {
-                    admitted,
-                    work,
-                    role_call: Some(call),
-                },
-                opts,
-                None,
-            )
+            let mut row = CallRow::new(&self.session, self.origin(ordinal)?)?;
+            let admitted = self.admit_registered(&e, ordinal, &args, &opts, None, &mut row);
+            submit_admitted(&e, &self.session, row, admitted, opts, None)
         };
         submitted().map_err(served)
     }
@@ -367,15 +353,19 @@ impl<R: Runtime> RoleBinding<R> {
         &self.registered
     }
 
-    pub(super) fn origin(&self, callee: &Callee<'_>, ordinal: u32) -> CallOrigin {
-        if let Some(name) = callee.function_name {
-            return CallOrigin::Function {
+    /// Returns what a call of `ordinal` runs. Fail with `UnknownQuery` for an ordinal past the
+    /// bundle's callables.
+    pub(super) fn origin(&self, ordinal: u32) -> Result<CallOrigin, Error> {
+        let callee = (self.registered.callee(ordinal))
+            .ok_or_else(|| Error::rejected(RejectReason::UnknownQuery))?;
+        Ok(match callee.function_name {
+            Some(name) => CallOrigin::Function {
                 name: name.to_owned(),
-            };
-        }
-        CallOrigin::Registered {
-            bundle: self.registered.name().to_owned(),
-            query: i32::try_from(ordinal).unwrap_or(i32::MAX),
-        }
+            },
+            None => CallOrigin::Registered {
+                bundle: self.registered.name().to_owned(),
+                query: i32::try_from(ordinal).unwrap_or(i32::MAX),
+            },
+        })
     }
 }

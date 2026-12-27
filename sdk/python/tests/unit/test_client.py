@@ -35,6 +35,9 @@ def held(value: str) -> bytes:
 
 SERIALIZATION = held("31 3b 2a00000000000000 00")
 SHUTDOWN = held("31 e103")
+STORAGE = held("33 6b 0178")
+MALFORMED = held("33 68 00")
+QUARANTINED = held("33 69 0178")
 CANCELLED = held("32 4e")
 
 NOTICES = [
@@ -283,10 +286,11 @@ class ClientTest(unittest.TestCase):
         self.assertTrue(ended.unsettled)
         assert isinstance(ended.__cause__, adtb.ServerError)
         self.assertEqual(ended.__cause__.reason, "Malformed")
-        stopped = failed(frame(Got.ERROR, 1, SHUTDOWN))[0]
+        stopped = failed(frame(Got.ERROR, 1, STORAGE))[0]
         self.assertTrue(isinstance(stopped, adtb.ServerError) and stopped.unsettled)
-        refused = failed(frame(Got.ERROR, 1, CANCELLED))[0]
-        self.assertTrue(isinstance(refused, adtb.ServerError) and not refused.unsettled)
+        for known in (SHUTDOWN, CANCELLED, SERIALIZATION, MALFORMED, QUARANTINED):
+            first = failed(frame(Got.ERROR, 1, known))[0]
+            self.assertTrue(isinstance(first, adtb.ServerError) and not first.unsettled, first)
 
     def test_a_request_on_a_connection_the_server_closed_while_idle_is_unwritten(self) -> None:
         with Fake(lambda _: None) as fake:
@@ -350,14 +354,34 @@ class ClientTest(unittest.TestCase):
                 self.assertIs(caught.exception, own)
             self.assertEqual(fake.kinds(), [Sent.HELLO, Sent.BEGIN, Sent.ROLLBACK])
 
+    def test_a_commit_a_shutdown_stopped_is_known_not_to_have_committed(self) -> None:
+        def answer(asked: Asked) -> bytes:
+            if asked.kind == Sent.BEGIN:
+                return frame(Got.TXN_OPENED, asked.stream, TXN)
+            return frame(Got.ERROR, asked.stream, SHUTDOWN)
+
+        with Fake(answer) as fake:
+            c = fake.connect(client_id=CLIENT_ID)
+            with self.assertRaises(adtb.ServerError) as caught:
+                c.transact(lambda _: 1, attempts=3, numbers=adtb.Numbers(811))
+        self.assertEqual(caught.exception.reason, "Shutdown")
+
     def test_a_commit_whose_outcome_is_unknown_is_sent_again_unchanged(self) -> None:
+        for lost in (None, STORAGE):
+            with self.subTest(lost=lost):
+                self.resent(lost)
+
+    def resent(self, lost: bytes | None) -> None:
+        """Lose the outcome of a Commit by the Error `lost` or a close, and send it again."""
         commits: list[bytes] = []
 
         def answer(asked: Asked) -> bytes | None:
             if asked.kind == Sent.BEGIN:
                 return frame(Got.TXN_OPENED, asked.stream, TXN)
             commits.append(asked.body)
-            return None if len(commits) == 1 else frame(Got.END, asked.stream, END)
+            if len(commits) > 1:
+                return frame(Got.END, asked.stream, END)
+            return None if lost is None else frame(Got.ERROR, asked.stream, lost)
 
         with Fake(answer) as fake:
             c = fake.connect(client_id=CLIENT_ID)

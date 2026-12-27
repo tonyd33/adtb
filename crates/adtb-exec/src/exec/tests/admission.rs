@@ -391,7 +391,7 @@ impl Queue<'_> {
         let reason = got
             .as_ref()
             .map(|_| ())
-            .map_err(|Refused { reason }| *reason);
+            .map_err(|Refused { reason, .. }| *reason);
         let expected = match want {
             Answer::Overloaded => Err(Refusal::Overloaded),
             Answer::TooLarge => Err(Refusal::TooLarge { most: 30 }),

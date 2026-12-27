@@ -6,12 +6,13 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use adtb::runtime::Instant;
+use adtb_client as client;
 use adtb_testkit::{Rng, profile};
+use adtb_wire::wire::Begin;
 
 use super::*;
 use crate::embedding::{JOINED, LONG_RUN, SPILLING, cancel_bound, device_op};
 
-const STORAGE: u64 = 107;
 /// Enough names that a read of them all passes [`CREDIT`].
 const MANY: usize = 1500;
 
@@ -230,6 +231,55 @@ fn a_fatal_stop_answers_every_open_stream_and_closes_the_connection() {
     profile::assert_reached("streams open at the stop", r.open_at_stop, FLOOR);
     profile::assert_reached("stalled reads open at the stop", r.stalled_at_stop, FLOOR);
     profile::assert_reached("requests after the stop", r.after_stop, FLOOR);
+}
+
+/// Contract: a client whose numbered Commit meets the failure that stops the database is left with
+/// the request to send again, its outcome unknown.
+#[test]
+fn a_commit_a_storage_failure_meets_is_unsettled_to_the_client() {
+    served_db(
+        18,
+        0,
+        Ending::Stopped,
+        |_| {},
+        |rt, addr, db| {
+            let options = client::Options {
+                client_id: [7; 16],
+                ..client::Options::peer("web", None)
+            };
+            let mut c = client::Client::connect(rt, addr, &options).expect("the client connects");
+            let mut numbers = client::Numbers::after(811);
+            let got = c.transact(&Begin::default(), 3, Some(&mut numbers), |c, txn| {
+                let options = CallOptions {
+                    txn: Some(txn),
+                    ..CallOptions::default()
+                };
+                c.call_text(
+                    "insert shop::customers { name: \"ann\" }",
+                    Vec::new(),
+                    options,
+                )?;
+                rt.plan(Plan::new().rule(
+                    Match::kinds([OpKind::Write, OpKind::Sync]).prefixed("wire.adt-log"),
+                    Action::Fail(IoError::Failed),
+                ));
+                Ok(())
+            });
+            let Err(client::Error::Unsettled { request, cause }) = got else {
+                panic!("the Commit's outcome is unknown: {got:?}");
+            };
+            assert_eq!(812, request.number());
+            let client::Error::Server(failure) = *cause else {
+                panic!("the server answers the Commit: {cause:?}");
+            };
+            assert_eq!(
+                (client::Class::Fatal, STORAGE),
+                (failure.class, failure.reason)
+            );
+            c.close().expect("the socket closes");
+            drop(db);
+        },
+    );
 }
 
 /// Returns the sorted names a call of `names` on `stream` answers.

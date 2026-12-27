@@ -1,8 +1,7 @@
 //! The call a task runs: a self-contained transaction of its own, run in steps on the engine's
 //! workers, its output formed into batches as the task's capacity allows.
 
-use crate::api::entered::{Enters, Handle, RETRY, WeakHandle};
-use std::cell::Cell;
+use crate::api::entered::{Enters, Handle, RETRY};
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::task::Waker;
@@ -10,11 +9,9 @@ use std::task::Waker;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::Ty;
 
-use crate::exec::{
-    self, Arena, Entry, Exceeded, Grant, Requested, Resumable, Step, Stopped, Ticket, Turn, Val,
-};
+use crate::exec::{self, Arena, Entry, Exceeded, Grant, Requested, Step, Ticket, Turn, Val};
 use crate::mvcc::{Watch, Xid};
-use crate::runtime::{FatalIo, Instant, Runtime};
+use crate::runtime::{Instant, Runtime};
 
 use crate::write::{
     self, Awaited, HoldWait, Local, OnWait, Outcome, Produced, Production, Rerun, Txn, either,
@@ -26,21 +23,20 @@ use super::super::carried::{Carrying, RunsAt};
 use super::super::command::changes_data;
 use super::super::registered::Bound;
 use super::super::statements::{CallTxn, Progress};
-use super::super::text::DynRows;
+use super::super::text::{DynRows, Prepared};
 use super::super::vacuuming::Asking;
-use super::super::{
-    Closes, Engine, Entered, Error, Halted, OWNER_ROLE, Position, RejectReason, TxnId,
-};
+use super::super::{Engine, Entered, Error, Halted, OWNER_ROLE, Position, TxnId};
 use super::activity::{Facts, Live, Wait};
 use super::deferring::Deferring;
+use super::ending::{CallRow, Doing, Due, Out, Owed, unjudged};
 use super::gate::Readmission;
 use super::manage::Issued;
-use super::requests::{self, Admission};
+use super::requests::{self, Resent};
 use super::result::{Completion, Layout};
 use super::store::Changes;
-use super::tables::{CallOrigin, CallRow, CommitBy};
-use super::task::{Ending, Out, Request, Shared, TaskOptions, stop, wake_ended};
-use super::transaction::{Claim, Open};
+use super::tables::CommitBy;
+use super::task::TaskOptions;
+use super::transaction::Open;
 use crate::api::expiry::Lent;
 use crate::api::txn::expired;
 
@@ -52,20 +48,17 @@ pub(super) enum Work {
     Manage(Box<Issued>),
 }
 
-/// A program admitted to run as a call: what it does, and what a role's call keeps.
-pub(super) struct Submission<R: Runtime> {
+/// A program admitted to run as a call, and what it does.
+pub(super) struct Submission {
     pub(super) admitted: Admitted,
     pub(super) work: Work,
-    pub(super) role_call: Option<RoleCall<R>>,
 }
 
 /// What a role's call keeps for its audit row and its recheck.
 pub(super) struct RoleCall<R: Runtime> {
-    pub(super) role: String,
+    pub(super) row: CallRow,
     /// The session making the call.
     pub(super) session: Arc<Live>,
-    pub(super) origin: CallOrigin,
-    pub(super) args: [u8; 32],
     pub(super) readmission: Option<Readmission<R>>,
 }
 
@@ -79,7 +72,7 @@ enum Phase<R: Runtime> {
     InTxn(Interactive<R>),
     Output(Output<R>),
     /// A read's output is formed; its transaction stays open until the drain is acknowledged.
-    Drain(Option<(TxnId, Txn)>),
+    Drain(End),
     Over,
 }
 
@@ -158,8 +151,26 @@ struct Output<R: Runtime> {
     results: Results<R>,
     /// Whether the front result's layout has been handed out.
     announced: bool,
-    /// A read's transaction, held until the drain is acknowledged.
-    tx: Option<(TxnId, Txn)>,
+    end: End,
+}
+
+/// How a call ends once its output is drained.
+enum End {
+    /// With the commit of the read, its transaction held until then.
+    Read(TxnId, Box<Txn>),
+    /// As a read that took no transaction, at this position.
+    At(Position),
+    /// It has ended.
+    Ended,
+}
+
+impl End {
+    fn id(&self) -> TxnId {
+        match self {
+            End::Read(id, _) => *id,
+            End::At(_) | End::Ended => TxnId::NONE,
+        }
+    }
 }
 
 enum Source<R: Runtime> {
@@ -181,13 +192,10 @@ struct Stream<R: Runtime> {
 }
 
 pub(super) struct Call<R: Runtime> {
-    engine: WeakHandle<R>,
-    close: Closes,
-    shared: Arc<Shared<R>>,
+    owed: Owed<R>,
     admitted: Admitted,
     work: Work,
-    /// A role's call not yet recorded in the audit.
-    role_call: Option<RoleCall<R>>,
+    readmission: Option<Readmission<R>>,
     /// What a role's call is, which its row of `sys::calls` shows while the call is held.
     facts: Option<Arc<Facts>>,
     opts: TaskOptions,
@@ -199,25 +207,15 @@ pub(super) struct Call<R: Runtime> {
     ticket: Option<Ticket>,
     /// Whether it asks for its first grant.
     turn: Turn,
-    grant: Option<Arc<Grant>>,
     phase: Phase<R>,
     /// The read whose safe snapshot a `verify` of the call reads at, begun once one waits for it.
     safe: Option<Deferring>,
     /// The vacuum a `vacuum` of the call waits for.
     asking: Asking,
-    /// Set once an abort record of the call's transaction failed: that failure is then the
-    /// call's reply, and no request of its owner replaces it.
-    unrecorded: Cell<bool>,
     /// What the statement whose failure the call last met violated.
     violated: Option<write::Violated>,
-    /// The call's claim on its interactive transaction, for a call of one.
-    txn: Option<Claim<R>>,
-    /// What a call of an interactive transaction carries, until its reply is decided.
-    carrying: Option<Carrying>,
-    /// What the gate decided for the request id the call carries.
-    request: Option<Admission<R>>,
-    /// What stopped the call, while its audit row waits.
-    stopping: Option<Error>,
+    /// The request that committed or runs, for a call that resends it.
+    resent: Option<Resent<R>>,
 }
 
 /// How a phase of a step ended.
@@ -239,63 +237,54 @@ enum Room {
 
 impl<R: Runtime> Call<R> {
     pub(super) fn new(
-        engine: &Handle<R>,
-        shared: Arc<Shared<R>>,
-        submission: Submission<R>,
+        handle: &Handle<R>,
+        mut owed: Owed<R>,
+        submission: Submission,
+        readmission: Option<Readmission<R>>,
         facts: Option<Arc<Facts>>,
         opts: TaskOptions,
-        txn: Option<Claim<R>>,
-        request: Option<Admission<R>>,
+        resent: Option<Resent<R>>,
     ) -> Call<R> {
-        let Submission {
-            admitted,
-            work,
-            role_call,
-        } = submission;
-        let e = engine.enter();
+        let Submission { admitted, work } = submission;
+        if let Some(due) = &mut owed.due {
+            let p = admitted.prepared();
+            due.resultless = matches!(work, Work::Text)
+                && p.commands().is_empty()
+                && p.result_types().is_empty();
+        }
+        let e = handle.enter();
         let limit = (opts.call.limit).or_else(|| e.settings.lock(&e.rt).statement());
         let reruns = e.reruns(admitted.prepared(), opts.call.retry);
         Call {
-            engine: engine.downgrade(),
-            close: e.close.clone(),
-            shared,
+            owed,
             admitted,
             work,
-            role_call,
+            readmission,
             facts,
             opts,
             limit,
             reruns,
             ticket: None,
             turn: Turn::First,
-            grant: None,
             phase: Phase::Start,
             safe: None,
             asking: Asking::default(),
-            unrecorded: Cell::new(false),
             violated: None,
-            txn,
-            carrying: None,
-            request,
-            stopping: None,
+            resent,
         }
     }
 
-    /// Refuse a call whose role may no longer make it, once, when the call leaves the queue. A
-    /// refusal has its `Denied` row and writes no `Call` row.
+    /// Refuse a call whose role may no longer make it, once, when the call leaves the queue.
     fn readmit(&mut self, e: &Entered<'_, R>) -> Result<(), Error> {
-        let Some(call) = self.role_call.as_mut() else {
+        let Some(readmission) = self.readmission.take() else {
             return Ok(());
         };
-        let Some(readmission) = call.readmission.take() else {
-            return Ok(());
-        };
-        let holds = readmission.check(e, &self.admitted).inspect_err(|err| {
-            if is_denied(err) {
-                self.role_call = None;
-            }
-        })?;
-        if let Some(holds) = holds
+        let admitted = &self.admitted;
+        let checked = (self.owed).judged(|row| readmission.check(e, admitted, row));
+        let holds = checked
+            .transpose()
+            .map_err(|refused| unjudged(e, refused.error))?;
+        if let Some(holds) = holds.flatten()
             && let Some(issuer) = self.admitted.issuer_mut()
         {
             issuer.holds = Some(holds);
@@ -314,78 +303,23 @@ impl<R: Runtime> Call<R> {
         }
     }
 
-    fn call_row<'c>(&'c self, call: &'c RoleCall<R>, failed: Option<&'c Error>) -> CallRow<'c> {
-        CallRow {
-            role: &call.role,
-            caller: self.admitted.prepared().caller(),
-            origin: &call.origin,
-            args: &call.args,
-            failed,
-        }
-    }
-
-    /// Record a call that did not write, in a transaction of its own, unless it is recorded: a
-    /// refusal for a lack of privilege as a `Denied` row, any other end as a `Call` row.
-    fn audit(&mut self, e: &Entered<'_, R>, failed: Option<&Error>) -> Result<(), Error> {
-        match self.role_call.take() {
-            Some(call) => self.recorded(e, &call, failed),
-            None => Ok(()),
-        }
-    }
-
-    /// Record `call`, the role's call, as [`Call::audit`] does.
-    fn recorded(
-        &self,
-        e: &Entered<'_, R>,
-        call: &RoleCall<R>,
-        failed: Option<&Error>,
-    ) -> Result<(), Error> {
-        if failed.is_some_and(is_denied) {
-            let caller = self.admitted.prepared().caller();
-            return e.audit_denied(&call.role, caller, &call.origin, self.grant.as_ref());
-        }
-        e.audit_call(&self.call_row(call, failed), self.grant.as_ref())
-    }
-
-    /// Record the failure `err`, or the owner's request that replaces it. Returns the error to
-    /// settle with.
-    fn audited(&mut self, e: &Entered<'_, R>, err: Error) -> Error {
-        let request = self.shared.state.lock(&self.shared.rt).request;
-        let shown = match request {
-            Some(r) if !self.unrecorded.get() => r.error(),
-            _ => match &self.work {
-                Work::Registered(bound) => bound.reported(err),
-                Work::Text | Work::Manage(_) => err,
-            },
-        };
-        let shown = match self
-            .admitted
-            .prepared()
-            .issuer
-            .as_ref()
-            .and_then(|i| i.holds.as_ref())
-        {
-            Some(holds) => holds.redact(e, shown, self.violated),
-            None => shown,
-        };
-        match self.audit(e, Some(&shown)) {
-            Ok(()) => shown,
-            Err(failed) => failed,
-        }
-    }
-
     /// Run the call's phases until one waits. A phase that runs statements holds the call's
     /// grant only while it runs: the grant goes back to the budget before any wait, and the
     /// call queues for it again, ordered by its transaction's start, before the phase resumes.
     fn advance(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Step, Error> {
         loop {
-            if self.txn.as_ref().is_some_and(|c| c.turn(waker).is_none()) {
-                self.shared.waits(Wait::Claim);
+            if self
+                .owed
+                .claim
+                .as_ref()
+                .is_some_and(|c| c.turn(waker).is_none())
+            {
+                self.owed.shared.waits(Wait::Claim);
                 let deadline = self.admitted.entry().deadline;
                 return Ok(deadline.map_or(Step::Wait, Step::WaitUntil));
             }
             if !self.admitted(e, waker)? {
-                self.shared.waits(Wait::Admission { since: e.clock() });
+                self.owed.shared.waits(Wait::Admission { since: e.clock() });
                 return Ok(self
                     .admitted
                     .entry()
@@ -407,7 +341,7 @@ impl<R: Runtime> Call<R> {
             }
             if let Then::Step(s) = then {
                 if self.phase.runs_statements() {
-                    self.give_back_grant();
+                    self.owed.give_back_grant();
                 }
                 return Ok(s);
             }
@@ -418,7 +352,7 @@ impl<R: Runtime> Call<R> {
     /// phase runs statements; else register `waker` with the queue. Fail with what stops the
     /// call while it waits.
     fn admitted(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<bool, Error> {
-        if self.grant.is_some() || !self.phase.runs_statements() {
+        if self.owed.grant.is_some() || !self.phase.runs_statements() {
             return Ok(true);
         }
         let me = self.phase.xid();
@@ -451,10 +385,7 @@ impl<R: Runtime> Call<R> {
             self.take_grant(g);
             return Ok(true);
         }
-        let requested = self.shared.state.lock(&self.shared.rt).request;
-        if let Some(r) = requested {
-            return Err(r.error());
-        }
+        self.owed.shared.requested()?;
         self.opts.call.stops().check(&e.rt)?;
         self.ticket = Some(ticket);
         Ok(false)
@@ -469,30 +400,12 @@ impl<R: Runtime> Call<R> {
     }
 
     fn take_grant(&mut self, grant: Arc<Grant>) {
-        self.shared.defer(|s| {
-            s.granted(&grant);
-            ((), [None, None])
-        });
-        self.grant = Some(grant);
+        self.owed.take_grant(grant);
         self.turn = Turn::Again;
     }
 
-    fn give_back_grant(&mut self) {
-        self.grant = None;
-        self.shared.defer(|s| {
-            s.released();
-            ((), [None, None])
-        });
-    }
-
     fn start(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Then, Error> {
-        let requested = self.shared.defer(|s| {
-            s.started = s.request.is_none();
-            (s.request, [None, None])
-        });
-        if let Some(r) = requested {
-            return Err(r.error());
-        }
+        self.owed.shared.passes(|s| s.started = true)?;
         self.opts.call.stops().check(&e.rt)?;
         if let Some(then) = self.resent(e, waker)? {
             return Ok(then);
@@ -503,7 +416,7 @@ impl<R: Runtime> Call<R> {
         {
             e.renew(b.name());
         }
-        if let Some(claim) = &self.txn {
+        if let Some(claim) = &self.owed.claim {
             self.phase = Phase::InTxn(Interactive {
                 began: claim.open().began(),
                 lent: None,
@@ -513,8 +426,9 @@ impl<R: Runtime> Call<R> {
             });
             return Ok(Then::Next);
         }
+        let audited = self.owed.audited();
         let p = self.admitted.prepared();
-        if self.role_call.is_some()
+        if audited
             && p.commands().iter().any(|c| changes_data(&c.command))
             && let Some(marked) = e.audit_unwritable()
         {
@@ -527,7 +441,7 @@ impl<R: Runtime> Call<R> {
                 Err(write::Error::Blocked { on, .. }) => {
                     self.phase = Phase::Start;
                     let (watch, _) = self.watch(e, TxnId::NONE, None, on, waker)?;
-                    self.shared.waits(awaited(e, on));
+                    self.owed.shared.waits(awaited(e, on));
                     return Ok(match watch {
                         Watch::Ended => Then::Next,
                         Watch::Pending => Then::Step(waiting(e, on, None)),
@@ -535,14 +449,12 @@ impl<R: Runtime> Call<R> {
                 }
                 Err(err) => return Err(e.write_error(TxnId::NONE, err)),
             };
+            let results = self.whole(e, vec![rows])?;
+            let snapshot = Position::from(e.pager.position(e.pager.durable()));
             self.phase = Phase::Output(Output {
-                results: self.whole(e, vec![rows])?,
+                results,
                 announced: false,
-                tx: None,
-            });
-            self.audit(e, None)?;
-            self.settle(Completion::Read {
-                snapshot: Position::from(e.pager.position(e.pager.durable())),
+                end: End::At(snapshot),
             });
             return Ok(Then::Next);
         }
@@ -569,7 +481,7 @@ impl<R: Runtime> Call<R> {
     /// Form the recorded reply of a request that committed, or wait for the call of the request
     /// this call resends and form its reply. Returns `None` for a call that runs.
     fn resent(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Option<Then>, Error> {
-        let Some(Admission::Resent(resent)) = &self.request else {
+        let Some(resent) = &self.resent else {
             return Ok(None);
         };
         let Some(row) = resent.outcome(waker) else {
@@ -577,22 +489,13 @@ impl<R: Runtime> Call<R> {
             return Ok(Some(Then::Step(Step::Wait)));
         };
         let row = row?;
+        self.owed.shared.fix();
         let results = self.whole(e, row.rows(self.admitted.prepared())?)?;
-        self.audit(e, None)?;
-        let (position, attempts) = row.completion();
-        self.shared.defer(|s| {
-            s.committed = true;
-            s.settled = Some(Completion::Committed {
-                position,
-                attempts,
-                incomplete: false,
-            });
-            ((), [None, None])
-        });
+        self.owed.succeed(e, row.completion())?;
         self.phase = Phase::Output(Output {
             results,
             announced: false,
-            tx: None,
+            end: End::Ended,
         });
         Ok(Some(Then::Next))
     }
@@ -607,7 +510,7 @@ impl<R: Runtime> Call<R> {
         }
         let (id, until) = (d.id, self.limit.map(|after| (after, d.since + after)));
         self.phase = Phase::Deferring(d);
-        self.shared.waits(Wait::SafeSnapshot);
+        self.owed.shared.waits(Wait::SafeSnapshot);
         match until {
             Some((after, at)) if at <= e.rt.now() => {
                 let limit = exec::Error::StatementLimit(Exceeded::Time { after });
@@ -670,7 +573,7 @@ impl<R: Runtime> Call<R> {
 
     fn bounds(&self, e: &Entered<'_, R>) -> write::Bounds {
         write::Bounds {
-            grant: self.grant.clone(),
+            grant: self.owed.grant.clone(),
             confined: true,
             limit: self.limit,
             ..(self.opts.call.stops()).bounds(e, self.opts.call.fix_rounds, OnWait::Suspend(()))
@@ -713,7 +616,7 @@ impl<R: Runtime> Call<R> {
             Ok(results) => Ok(Phase::Output(Output {
                 results,
                 announced: false,
-                tx: Some((id, tx)),
+                end: End::Read(id, Box::new(tx)),
             })),
             Err(err) => Err(either(self.abandon(e, id, tx, || err))),
         }
@@ -770,7 +673,8 @@ impl<R: Runtime> Call<R> {
     }
 
     fn arena(&self) -> Arena {
-        self.grant
+        self.owed
+            .grant
             .as_ref()
             .expect("a started call has its grant")
             .arena()
@@ -782,7 +686,7 @@ impl<R: Runtime> Call<R> {
             let managing = matches!(self.work, Work::Manage(_));
             let writer = managing.then(|| e.try_bundle_writer());
             if let Some(None) = writer {
-                self.shared.waits(Wait::BundleWriter);
+                self.owed.shared.waits(Wait::BundleWriter);
                 self.phase = Phase::Writing(w);
                 return Ok(Then::Step(waiting(e, Awaited::BundleWriter, None)));
             }
@@ -822,7 +726,7 @@ impl<R: Runtime> Call<R> {
                     let applied = m
                         .apply(e, &tx, id, &mut changes, &issued.by)
                         .and_then(|()| {
-                            (changes.apply(e, &tx, self.grant.as_ref()))
+                            (changes.apply(e, &tx, self.owed.grant.as_ref()))
                                 .map_err(|err| e.write_error(id, err))
                         });
                     match applied {
@@ -848,7 +752,7 @@ impl<R: Runtime> Call<R> {
                     match self.watch(e, id, tx.xid(), on, waker) {
                         Ok((Watch::Ended, _)) => w.tx = Some((id, tx)),
                         Ok((Watch::Pending, watched)) => {
-                            self.shared.waits(awaited(e, on));
+                            self.owed.shared.waits(awaited(e, on));
                             w.watched = watched;
                             w.tx = Some((id, tx));
                             self.phase = Phase::Writing(w);
@@ -931,7 +835,7 @@ impl<R: Runtime> Call<R> {
                             self.phase = Phase::Output(Output {
                                 results,
                                 announced: false,
-                                tx: Some((id, tx)),
+                                end: End::Read(id, Box::new(tx)),
                             });
                             Ok(Then::Next)
                         }
@@ -965,7 +869,7 @@ impl<R: Runtime> Call<R> {
                 return Err(e.write_error(id, limit));
             }
             if let (Watch::Pending, watched) = self.watch(e, id, None, on, waker)? {
-                self.shared.waits(awaited(e, on));
+                self.owed.shared.waits(awaited(e, on));
                 c.watched = watched;
                 return Ok(Then::Step(waiting(e, on, until.map(|(_, at)| at))));
             }
@@ -975,7 +879,7 @@ impl<R: Runtime> Call<R> {
     /// Returns what the call carries of its transaction `open`, taken from it at its first
     /// statement.
     fn carried(&mut self, open: &Open<R>) -> Result<Carrying, Error> {
-        if let Some(carrying) = self.carrying.take() {
+        if let Some(carrying) = self.owed.due.as_mut().and_then(|d| d.carrying.take()) {
             return Ok(carrying);
         }
         let at = match &self.work {
@@ -994,16 +898,15 @@ impl<R: Runtime> Call<R> {
         mut i: Interactive<R>,
         waker: &Waker,
     ) -> Result<Then, Error> {
-        let claim = (self.txn.as_ref()).expect("a call in a transaction holds its claim");
+        let claim = (self.owed.claim.as_ref()).expect("a call in a transaction holds its claim");
         let open = claim.open().clone();
         let lent = match i.lent.take() {
             Some(lent) => lent,
-            None => open.take(e)?,
+            None => self.owed.lent(e)?,
         };
         i.watched = None;
         let bounds = self.bounds(e);
         let mut carrying = self.carried(&open)?;
-        let mut role_call = self.role_call.take();
         let expires = open.expires();
         let ends = expires.as_ref().map(|d| d.at);
         let bounds = write::Bounds {
@@ -1016,22 +919,19 @@ impl<R: Runtime> Call<R> {
         };
         let limit = bounds.limit;
         let id = open.id();
+        let snapshot = Position::from(e.db.reached(lent.txn()));
+        let mut due = self.owed.due.take();
+        let mut ending = None;
         let call = &*self;
-        // The statements' end and a request of the owner are ordered under the task's lock:
-        // a request recorded first takes the call's effects back, one after leaves them.
+        // The statements' end and a request of the owner are ordered as the ending is decided: a
+        // request recorded first takes the call's effects back, one after leaves them.
         let mut finish = |rows| {
             let results = call.whole(e, rows)?;
-            let requested = call.shared.defer(|s| {
-                s.provisional = s.request.is_none();
-                (s.request, [None, None])
-            });
-            if let Some(r) = requested {
-                return Err(r.error());
-            }
-            if let Some(made) = &role_call {
-                call.recorded(e, made, None)?;
-                role_call = None;
-            }
+            let reply = Completion::Provisional {
+                snapshot,
+                incomplete: false,
+            };
+            ending = Some(Due::end(&mut due, e, reply, call.owed.grant.as_ref())?);
             Ok(results)
         };
         let ran = e.resumable(
@@ -1042,24 +942,25 @@ impl<R: Runtime> Call<R> {
             bounds,
             &mut finish,
         );
-        self.role_call = role_call;
-        self.carrying = Some(carrying);
+        if let Some(ending) = ending {
+            let Ok(results) = ran else {
+                unreachable!("nothing follows the end of a call's statements")
+            };
+            drop(lent);
+            self.phase = Phase::Output(Output {
+                results,
+                announced: false,
+                end: End::Ended,
+            });
+            ending.answer(Some(carrying));
+            return Ok(Then::Next);
+        }
+        if let Some(due) = &mut due {
+            due.carrying = Some(carrying);
+        }
+        self.owed.due = due;
         match ran {
-            Ok(results) => {
-                self.leave(Ok(()));
-                let snapshot = Position::from(e.db.reached(lent.txn()));
-                drop(lent);
-                self.settle(Completion::Provisional {
-                    snapshot,
-                    incomplete: false,
-                });
-                self.phase = Phase::Output(Output {
-                    results,
-                    announced: false,
-                    tx: None,
-                });
-                Ok(Then::Next)
-            }
+            Ok(_) => unreachable!("statements that finish decide the call's ending"),
             Err(Halted::Blocked { on, rerun }) => {
                 i.rerun = Some(rerun);
                 let until = limit.map(|l| (l, rerun.limit_at(l)));
@@ -1077,19 +978,23 @@ impl<R: Runtime> Call<R> {
                         Ok(Then::Next)
                     }
                     Ok((Watch::Pending, watched)) => {
-                        self.shared.waits(awaited(e, on));
+                        self.owed.shared.waits(awaited(e, on));
                         i.watched = watched;
                         i.lent = Some(lent);
                         self.phase = Phase::InTxn(i);
                         let at = until.map(|(_, at)| at).into_iter().chain(ends).min();
                         Ok(Then::Step(waiting(e, on, at)))
                     }
-                    Err(f) => Err(open.end(e, lent, f)),
+                    Err(f) => {
+                        self.owed.shared.fix();
+                        Err(open.end(e, lent, f))
+                    }
                 }
             }
             Err(Halted::Failed(f)) => {
                 self.violated = f.violated();
                 if f.ends || expired(&f.error) {
+                    self.owed.shared.fix();
                     return Err(open.end(e, lent, f.error));
                 }
                 Err(f.error)
@@ -1101,10 +1006,7 @@ impl<R: Runtime> Call<R> {
     /// it is no serialization failure, a command has run, the call has no reruns left, or its
     /// owner asked it to stop.
     fn retry(&self, w: &mut Writing, err: Error, commanded: bool) -> Result<(), Error> {
-        let requested = self.shared.state.lock(&self.shared.rt).request;
-        if let Some(r) = requested {
-            return Err(r.error());
-        }
+        self.owed.shared.requested()?;
         let p = self.admitted.prepared();
         if crate::api::reruns_after(p, self.reruns, w.attempts, &err, commanded) {
             w.attempts += 1;
@@ -1123,9 +1025,10 @@ impl<R: Runtime> Call<R> {
         tx: Txn,
         rows: Vec<DynRows>,
     ) -> Result<Then, Error> {
-        let reply = match &self.request {
-            Some(Admission::Runs(_)) => Some(requests::reply(self.admitted.prepared(), &rows)),
-            _ => None,
+        let p = self.admitted.prepared();
+        let reply = match self.owed.records() {
+            true => requests::reply(p, &rows),
+            false => Ok(Vec::new()),
         };
         let results = match self
             .opts
@@ -1137,104 +1040,24 @@ impl<R: Runtime> Call<R> {
             Ok(r) => r,
             Err(err) => return Err(either(self.abandon(e, id, tx, || err))),
         };
-        let commanded = !self.admitted.prepared().commands().is_empty();
-        let marked = self.role_call.as_ref().and_then(|_| e.audit_unwritable());
-        let row = match (&self.role_call, marked) {
-            (Some(_), Some(marked)) if tx.wrote() => {
-                return Err(either(self.abandon(e, id, tx, || marked)));
-            }
-            (Some(text), None) => {
-                e.audit_call_in(&tx, id, &self.call_row(text, None), self.grant.as_ref())
-            }
-            _ => Ok(()),
-        }
-        .and_then(|()| match (&mut self.request, reply) {
-            (Some(Admission::Runs(r)), Some(reply)) => {
-                r.record(e, id, &tx, reply?, w.attempts, self.grant.as_ref())
-            }
-            _ => Ok(()),
-        });
-        if let Err(err) = row {
-            let err = self.abandon(e, id, tx, || err)?;
-            self.retry(&mut w, err, commanded)?;
-            self.phase = Phase::Writing(w);
-            return Ok(Then::Next);
-        }
-        let requested = self.shared.defer(|s| {
-            s.committing = s.request.is_none();
-            (s.request, [None, None])
-        });
-        if let Some(r) = requested {
-            return Err(either(self.abandon(e, id, tx, || r.error())));
-        }
-        let done = self.commit_ending(e, id, tx);
-        if let Ok(at) = &done {
-            self.role_call = None;
-            if let Some(Admission::Runs(r)) = &mut self.request {
-                r.committed(Position::from(*at));
-            }
-        }
-        let after = self.shared.defer(|s| {
-            s.committing = false;
-            if let Ok(at) = &done {
-                s.committed = true;
-                s.settled = Some(Completion::Committed {
-                    position: Position::from(*at),
-                    attempts: w.attempts,
-                    incomplete: false,
-                });
-                if matches!(s.request, Some(Request::Idle(_) | Request::Drop)) {
-                    s.abandon();
-                    return (true, s.wakers());
-                }
-            }
-            (false, [None, None])
-        });
-        match done {
-            Ok(_) if after => Ok(Then::Step(Step::Done)),
-            Ok(_) => {
+        let commanded = !p.commands().is_empty();
+        let by = in_process(p);
+        match self.owed.commit(e, id, tx, reply, w.attempts, &by) {
+            Ok(ending) => {
+                ending.answer(None);
                 self.phase = Phase::Output(Output {
                     results,
                     announced: false,
-                    tx: None,
+                    end: End::Ended,
                 });
-                Ok(Then::Next)
             }
-            Err(Ok(err)) => {
+            Err(ended) => {
+                let err = self.recorded(ended)?;
                 self.retry(&mut w, err, commanded)?;
                 self.phase = Phase::Writing(w);
-                Ok(Then::Next)
             }
-            Err(Err(record)) => Err(record),
         }
-    }
-
-    /// Commit `tx`, the transaction `id`, its `Commit` row naming the role call's role and
-    /// origin, or the schema owner and the text's origin for a call of no role. On a failure,
-    /// returns `Ok` with the commit's failure once the abort is recorded, else `Err` with the
-    /// abort record's failure, which no request of the call's owner replaces.
-    fn commit_ending(
-        &self,
-        e: &Entered<'_, R>,
-        id: TxnId,
-        tx: Txn,
-    ) -> Result<adtb_store::storage::Position, Result<Error, Error>> {
-        let p = self.admitted.prepared();
-        let (role, origin) = match &self.role_call {
-            Some(call) => (call.role.as_str(), &call.origin),
-            None => (OWNER_ROLE, &p.audit),
-        };
-        let by = CommitBy {
-            role,
-            caller: p.caller(),
-            origin,
-        };
-        e.commit_by(id, tx, &by, self.grant.as_ref())
-            .inspect_err(|ended| {
-                if ended.is_err() {
-                    self.unrecorded.set(true);
-                }
-            })
+        Ok(Then::Next)
     }
 
     /// Form batches while capacity remains, then wait for more or end the output. On a failure,
@@ -1251,16 +1074,15 @@ impl<R: Runtime> Call<R> {
                 Ok(Then::Step(step))
             }
             Ok(None) => {
-                self.phase = match o.tx {
-                    Some(tx) => Phase::Drain(Some(tx)),
-                    None if self.txn.is_some() => Phase::Drain(None),
-                    None => Phase::Over,
+                self.phase = match o.end {
+                    End::Ended if self.owed.claim.is_none() => Phase::Over,
+                    end => Phase::Drain(end),
                 };
                 Ok(Then::Next)
             }
-            Err(err) => Err(match o.tx.take() {
-                Some((id, tx)) => either(self.abandon(e, id, tx, || err)),
-                None => err,
+            Err(err) => Err(match o.end {
+                End::Read(id, tx) => either(self.abandon(e, id, *tx, || err)),
+                End::At(_) | End::Ended => err,
             }),
         }
     }
@@ -1276,8 +1098,8 @@ impl<R: Runtime> Call<R> {
         while let Some((layout, source)) = o.results.front_mut() {
             let layout = layout.clone();
             let announce = !std::mem::replace(&mut o.announced, true);
-            let room = self.shared.defer(|s| {
-                if let Some(r) = s.request.filter(|_| !s.committed) {
+            let room = self.owed.shared.defer(|s| {
+                if let Some(r) = s.request {
                     return (Room::Stopped(r.error()), [None, None]);
                 }
                 if s.produced {
@@ -1296,13 +1118,13 @@ impl<R: Runtime> Call<R> {
             match room {
                 Room::Open => {}
                 Room::Full => {
-                    self.shared.waits(Wait::Capacity);
+                    self.owed.shared.waits(Wait::Capacity);
                     return Ok(Some(Step::Wait));
                 }
                 Room::Abandoned => return Ok(None),
                 Room::Stopped(err) => return Err(err),
             }
-            let id = o.tx.as_ref().map_or(TxnId::NONE, |(id, _)| *id);
+            let id = o.end.id();
             let rows = self.take(e, id, source)?;
             if rows.is_empty() {
                 if source.finished() {
@@ -1319,13 +1141,13 @@ impl<R: Runtime> Call<R> {
             held.grow(bytes)
                 .map_err(|err| e.write_error(id, err.into()))?;
             let batch = layout.batch(rows, held)?;
-            self.shared.defer(|s| {
+            self.owed.shared.defer(|s| {
                 s.room = s.room.saturating_sub(bytes);
                 s.out.push_back(Out::Batch(batch));
                 ((), [s.observer.take(), None])
             });
         }
-        self.shared.defer(|s| {
+        self.owed.shared.defer(|s| {
             s.produced = true;
             ((), [s.observer.take(), None])
         });
@@ -1377,35 +1199,38 @@ impl<R: Runtime> Call<R> {
     }
 
     /// Wait for the drain acknowledgement, then commit the read and settle it.
-    fn drain(
-        &mut self,
-        e: &Entered<'_, R>,
-        tx: Option<(TxnId, Txn)>,
-        waker: &Waker,
-    ) -> Result<Then, Error> {
-        let drained = self.shared.defer(|s| {
+    fn drain(&mut self, e: &Entered<'_, R>, end: End, waker: &Waker) -> Result<Then, Error> {
+        let drained = self.owed.shared.defer(|s| {
             if !s.drained {
                 s.producer = Some(waker.clone());
             }
             (s.drained, [None, None])
         });
         if !drained {
-            self.shared.waits(Wait::Drain);
-            self.phase = Phase::Drain(tx);
+            self.owed.shared.waits(Wait::Drain);
+            self.phase = Phase::Drain(end);
             return Ok(Then::Step(Step::Wait));
         }
-        if let Some((id, tx)) = tx {
-            let at = Position::from(self.commit_ending(e, id, tx).map_err(either)?);
-            self.audit(e, None)?;
-            self.settle(match &self.work {
-                Work::Registered(b) if b.commits() => Completion::Committed {
-                    position: at,
+        let commits = matches!(&self.work, Work::Registered(b) if b.commits());
+        let position = match end {
+            End::Read(id, tx) => {
+                let by = in_process(self.admitted.prepared());
+                self.owed.commit_read(e, id, *tx, &by)?
+            }
+            End::At(position) => position,
+            End::Ended => return Ok(Then::Step(Step::Done)),
+        };
+        self.owed.succeed(
+            e,
+            match commits {
+                true => Completion::Committed {
+                    position,
                     attempts: 1,
                     incomplete: false,
                 },
-                _ => Completion::Read { snapshot: at },
-            });
-        }
+                false => Completion::Read { snapshot: position },
+            },
+        )?;
         Ok(Then::Step(Step::Done))
     }
 
@@ -1419,56 +1244,47 @@ impl<R: Runtime> Call<R> {
         tx: Txn,
         cause: impl FnOnce() -> Error,
     ) -> Result<Error, Error> {
-        let reply = e.abandon(id, tx, cause);
-        if reply.is_err() {
-            self.unrecorded.set(true);
+        self.recorded(e.abandon(id, tx, cause))
+    }
+
+    /// Returns the failure `ended` holds of a transaction once its abort is recorded; else fail
+    /// with the record's failure, which no request of the call's owner replaces.
+    fn recorded(&self, ended: Result<Error, Error>) -> Result<Error, Error> {
+        if ended.is_err() {
+            self.owed.shared.fix();
         }
-        reply
+        ended
+    }
+}
+
+impl<R: Runtime> Doing for Call<R> {
+    type R = R;
+
+    fn owed(&mut self) -> &mut Owed<R> {
+        &mut self.owed
     }
 
-    fn settle(&self, c: Completion) {
-        self.shared.defer(|s| {
-            s.settle(c);
-            ((), [s.observer.take(), None])
-        });
+    fn step(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Step, Error> {
+        self.readmit(e)?;
+        self.advance(e, waker)
     }
 
-    /// Abort what the call holds and settle it as failed with `err`, or as its owner's request
-    /// asked, unless it has committed. Keep the wakers to wake for [`Shared::notify`].
-    fn fail(&mut self, err: Error) {
-        if let Some(Admission::Runs(r)) = &self.request {
-            r.failed(&err);
-        }
-        self.release();
-        let reply = self.shared.defer(|s| {
-            let reply = match s.request {
-                Some(r) if !self.unrecorded.get() => r.error(),
-                _ => err,
-            };
-            if s.committed || matches!(s.settled, Some(Completion::Provisional { .. })) {
-                s.abandon();
-            } else {
-                s.settle(Completion::Failed(reply.clone()));
-            }
-            (reply, s.wakers())
-        });
-        self.leave(Err(&reply));
-    }
-
-    /// Leave on the call's interactive transaction what the call carries, its `reply` decided: no
-    /// request of its owner replaces it any more.
-    fn leave(&mut self, reply: Result<(), &Error>) {
-        if let (Some(carrying), Some(claim)) = (self.carrying.take(), &self.txn) {
-            claim.open().leave(carrying, reply);
+    fn shown(&mut self, e: &Entered<'_, R>, err: Error) -> Error {
+        let err = match &self.work {
+            Work::Registered(bound) => bound.reported(err),
+            Work::Text | Work::Manage(_) => err,
+        };
+        let issuer = self.admitted.prepared().issuer.as_ref();
+        match issuer.and_then(|i| i.holds.as_ref()) {
+            Some(holds) => holds.redact(e, err, self.violated),
+            None => err,
         }
     }
 
     /// Withdraw the call's waker and abort its open transaction.
-    fn release(&mut self) {
+    fn release(&mut self) -> Option<Error> {
         let phase = std::mem::replace(&mut self.phase, Phase::Over);
-        let Some(handle) = self.engine.upgrade() else {
-            return;
-        };
+        let handle = self.owed.engine()?;
         let e = handle.enter();
         self.end_safe(&e);
         let tx = match phase {
@@ -1491,12 +1307,14 @@ impl<R: Runtime> Call<R> {
                 }
                 None
             }
-            Phase::Output(o) => o.tx,
-            Phase::Drain(tx) => tx,
+            Phase::Output(Output { end, .. }) | Phase::Drain(end) => match end {
+                End::Read(id, tx) => Some((id, *tx)),
+                End::At(_) | End::Ended => None,
+            },
             Phase::Start | Phase::Over => None,
         };
-        let tx = tx.filter(|_| e.failed_storage().is_none());
-        let failed = tx.and_then(|(id, tx)| match handle.try_serve() {
+        let (id, tx) = tx.filter(|_| e.failed_storage().is_none())?;
+        match handle.try_serve() {
             Some(e) => {
                 let record = |r| Some(e.write_error(id, r));
                 e.db.abandon(tx, || None, record).err().flatten()
@@ -1505,12 +1323,6 @@ impl<R: Runtime> Call<R> {
                 let record = |_| Some(Error::closed());
                 e.db.abandon(tx, || None, record).err().flatten()
             }
-        });
-        if let Some(err) = failed {
-            self.shared.with(|s| {
-                s.settle(Completion::Failed(err));
-                ((), [None, None])
-            });
         }
     }
 }
@@ -1524,85 +1336,12 @@ impl<R: Runtime> Source<R> {
     }
 }
 
-impl<R: Runtime> Drop for Call<R> {
-    /// Let go of the call's grant and output, then make its completion observable.
-    fn drop(&mut self) {
-        self.grant = None;
-        self.phase = Phase::Over;
-        self.shared.with(|s| {
-            s.released();
-            ((), [s.observer.take(), None])
-        });
-    }
-}
-
-impl<R: Runtime> Resumable for Call<R> {
-    fn run(&mut self, waker: &Waker) -> Step {
-        let step = match self.engine.upgrade() {
-            Some(e) => match e.step() {
-                Ok(Some(e)) => {
-                    self.shared.resumed();
-                    match self.stopping.take() {
-                        Some(err) => Err(err),
-                        None => (self.readmit(&e)).and_then(|()| self.advance(&e, waker)),
-                    }
-                    .map_err(|err| self.audited(&e, err))
-                }
-                Ok(None) => return Step::WaitUntil(self.shared.rt.now() + RETRY),
-                Err(err) => Err(err),
-            },
-            None => Err(Error::closed()),
-        };
-        let step = step.unwrap_or_else(|err| {
-            self.fail(err);
-            Step::Done
-        });
-        self.shared.notify();
-        step
-    }
-
-    fn stop(self: Box<Self>, why: Stopped) {
-        stop(self, why);
-    }
-
-    fn fatal(mut self: Box<Self>, failure: FatalIo) {
-        wake_ended(&mut *self, Error::stopped(&failure));
-    }
-}
-
-impl<R: Runtime> Ending<R> for Call<R> {
-    fn engine(&self) -> Option<Handle<R>> {
-        self.engine.upgrade()
-    }
-
-    fn close(&self) -> &Closes {
-        &self.close
-    }
-
-    fn shared(&self) -> &Arc<Shared<R>> {
-        &self.shared
-    }
-
-    fn stopping(&mut self) -> Option<Error> {
-        self.stopping.take()
-    }
-
-    fn unrecorded(&self) -> bool {
-        self.role_call.is_some()
-    }
-
-    fn audited(&mut self, e: &Entered<'_, R>, err: Error) -> Error {
-        Call::audited(self, e, err)
-    }
-
-    fn give_back(&mut self, err: Error) {
-        self.stopping = Some(err);
-        self.release();
-        self.give_back_grant();
-    }
-
-    fn fail(&mut self, err: Error) {
-        Call::fail(self, err);
+/// Returns whom the `Commit` row of a call of `p` that no role made states.
+fn in_process(p: &Prepared) -> CommitBy<'_> {
+    CommitBy {
+        role: OWNER_ROLE,
+        caller: p.caller(),
+        origin: &p.audit,
     }
 }
 
@@ -1630,13 +1369,4 @@ fn awaited<R: Runtime>(e: &Entered<'_, R>, on: Awaited) -> Wait {
         Awaited::Vacuum => Wait::Vacuum,
         Awaited::BundleWriter => Wait::BundleWriter,
     }
-}
-
-fn is_denied(err: &Error) -> bool {
-    matches!(
-        err,
-        Error::Rejected {
-            reason: RejectReason::Denied { .. }
-        }
-    )
 }

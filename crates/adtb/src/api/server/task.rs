@@ -3,7 +3,7 @@
 
 use crate::api::entered::{Enters, Handle};
 use adtb_sys::gated::Gated;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Wake, Waker};
 use std::time::Duration;
@@ -11,21 +11,20 @@ use std::time::Duration;
 use adtb_lang::schema::Schema;
 use adtb_lang::textual::{Form, print};
 use adtb_lang::types::Ty;
-use adtb_sys::lock::Lock;
 
-use crate::catalog::saturated;
-use crate::exec::{self, Entry, Grant, Refusal, Refused, Resumable, Stopped, Val};
+use crate::exec::{self, Entry, Val};
 use crate::runtime::Runtime;
 
-use super::super::{
-    CallOptions, CancelToken, Closes, Entered, Error, Limit, RejectReason, RetryReason,
-};
+use super::super::{CallOptions, CancelToken, Error};
 use super::RoleSession;
-use super::activity::{Facts, Wait};
-use super::call::{Call, Submission};
+use super::activity::Facts;
+use super::call::{Call, RoleCall, Submission};
+use super::ending::{CallRow, Doing, GateRefusal, Owed, Request, Serving, Shared, refuse, served};
 use super::gate::AdmittedAs;
-use super::requests::RequestId;
+use super::requests::{Admission, RequestId};
 use super::result::{Completion, Format, Layout, ResultBatch};
+use super::session::text_hash;
+use super::tables::CallOrigin;
 use super::transaction::{Claim, Place};
 
 /// The options of a submitted call.
@@ -49,310 +48,6 @@ pub enum Observation {
     Done(Completion),
     /// Nothing yet; the waker passed is woken once an observation may make progress.
     Pending,
-}
-
-/// Why the task's owner asked it to stop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Request {
-    Cancel,
-    Idle(Duration),
-    Drop,
-    Terminate,
-}
-
-impl Request {
-    pub(super) fn error(self) -> Error {
-        match self {
-            Request::Cancel | Request::Drop => Error::rejected(RejectReason::Cancelled),
-            Request::Terminate => Error::rejected(RejectReason::Terminated),
-            Request::Idle(limit) => Error::Retry {
-                reason: RetryReason::StreamIdle { limit },
-            },
-        }
-    }
-}
-
-pub(super) enum Out {
-    Layout(Arc<Layout>),
-    Batch(ResultBatch),
-}
-
-/// What a task's handle and its call share.
-#[derive(Default)]
-pub(super) struct State {
-    pub(super) out: VecDeque<Out>,
-    /// What a request or a failure discarded, dropped once the lock is released: a batch may hold
-    /// the last of its call's grant, whose release wakes a call that waits for one.
-    discarded: VecDeque<Out>,
-    /// The bytes of batches the call may still form.
-    pub(super) room: usize,
-    /// Set once the call has formed its last batch.
-    pub(super) produced: bool,
-    pub(super) drained: bool,
-    pub(super) settled: Option<Completion>,
-    pub(super) request: Option<Request>,
-    /// Set once the call starts; a request before then settles the task at once.
-    pub(super) started: bool,
-    /// Set while the call commits; a request then waits for the commit's outcome.
-    pub(super) committing: bool,
-    pub(super) committed: bool,
-    /// Set once a call of an interactive transaction has run its statements: a request then
-    /// abandons its output and leaves its effects.
-    pub(super) provisional: bool,
-    /// Set once the output of a committed or provisional call is abandoned, which marks its
-    /// completion incomplete whenever it settles.
-    abandoned: bool,
-    /// The transport's waker, which wakes with the waking thread unmarked.
-    pub(super) observer: Option<Waker>,
-    /// The call's waker while it waits for capacity or the drain acknowledgement.
-    pub(super) producer: Option<Waker>,
-    grant: Weak<Grant>,
-    /// Set while the call holds its grant, from its start until it is dropped.
-    granted: bool,
-    /// Wakers a step of the call notifies once it has left the engine.
-    pub(super) deferred: Vec<Waker>,
-    /// What the call waits for, `None` while it runs a step or has returned.
-    waiting: Option<Wait>,
-    /// Set for a Begin, Commit or Rollback, which no request of the owner stops.
-    control: bool,
-}
-
-impl State {
-    /// Returns the state of a Begin, Commit or Rollback.
-    pub(super) fn control() -> State {
-        State {
-            control: true,
-            ..State::default()
-        }
-    }
-
-    /// Record `grant` as the call's, held until [`State::released`].
-    pub(super) fn granted(&mut self, grant: &Arc<Grant>) {
-        self.grant = Arc::downgrade(grant);
-        self.granted = true;
-        self.waiting = None;
-    }
-
-    /// Record that the call no longer holds its grant.
-    pub(super) fn released(&mut self) {
-        self.granted = false;
-    }
-
-    /// Settle the task with `c` unless it has settled, discarding unobserved batches of a
-    /// failure. A failure is settled as [`served`] answers it.
-    pub(super) fn settle(&mut self, c: Completion) {
-        if self.settled.is_some() {
-            return;
-        }
-        let c = match c {
-            Completion::Failed(e) => {
-                self.discard();
-                self.produced = true;
-                Completion::Failed(served(e))
-            }
-            c => c,
-        };
-        self.settled = Some(c);
-        self.mark_abandoned();
-    }
-
-    /// Abandon the output of a committed or provisional call: discard unobserved batches and,
-    /// when a batch is discarded or still to come, mark its completion incomplete, now or when it
-    /// settles. A no-op once the output has been produced and drained.
-    pub(super) fn abandon(&mut self) {
-        if self.drained && self.produced {
-            return;
-        }
-        self.abandoned |= !self.out.is_empty() || !self.produced;
-        self.discard();
-        self.produced = true;
-        self.mark_abandoned();
-    }
-
-    fn discard(&mut self) {
-        self.discarded.append(&mut self.out);
-    }
-
-    fn mark_abandoned(&mut self) {
-        if !self.abandoned {
-            return;
-        }
-        match &mut self.settled {
-            Some(
-                Completion::Committed { incomplete, .. }
-                | Completion::Provisional { incomplete, .. },
-            ) => *incomplete = true,
-            Some(
-                Completion::Read { .. }
-                | Completion::Begun { .. }
-                | Completion::RolledBack
-                | Completion::Failed(_),
-            )
-            | None => {}
-        }
-    }
-
-    /// Returns the next observation of the task, taking the output it hands out, or `None` while
-    /// there is none.
-    fn observed(&mut self) -> Option<Observation> {
-        if let Some(o) = self.out.pop_front() {
-            return Some(match o {
-                Out::Layout(l) => Observation::Layout(l),
-                Out::Batch(b) => Observation::Batch(b),
-            });
-        }
-        let cut_short = matches!(
-            self.settled,
-            Some(
-                Completion::Failed(_)
-                    | Completion::Committed {
-                        incomplete: true,
-                        ..
-                    }
-            )
-        );
-        match &self.settled {
-            Some(c) if cut_short && !self.granted => return Some(Observation::Done(c.clone())),
-            Some(c) if self.drained && !self.granted => return Some(Observation::Done(c.clone())),
-            _ => {}
-        }
-        // A task cut short settles once its call lets go of its grant, never through the end of
-        // its batches.
-        if self.produced && !self.drained && !cut_short {
-            return Some(Observation::End);
-        }
-        None
-    }
-
-    pub(super) fn wakers(&mut self) -> [Option<Waker>; 2] {
-        [self.observer.take(), self.producer.take()]
-    }
-}
-
-pub(super) struct Shared<R: Runtime> {
-    pub(super) rt: R,
-    pub(super) state: Lock<State>,
-}
-
-/// What a call is doing.
-pub(super) struct Observed {
-    pub(super) started: bool,
-    /// What it waits for.
-    pub(super) waiting: Option<Wait>,
-    /// The bytes of the grant it holds.
-    pub(super) grant: usize,
-}
-
-impl<R: Runtime> Shared<R> {
-    pub(super) fn observed(&self) -> Observed {
-        let (started, waiting, grant) = {
-            let s = self.state.lock(&self.rt);
-            let grant = if s.granted { s.grant.upgrade() } else { None };
-            (s.started, s.waiting.clone(), grant)
-        };
-        Observed {
-            started,
-            waiting,
-            grant: grant.map_or(0, |g| g.limit()),
-        }
-    }
-
-    /// Fail with what the call's owner asked, once it has asked the call to stop.
-    pub(super) fn requested(&self) -> Result<(), Error> {
-        let requested = self.state.lock(&self.rt).request;
-        requested.map_or(Ok(()), |r| Err(r.error()))
-    }
-
-    /// Record that the call waits for `wait`, keeping the instant it queued for its grant.
-    pub(super) fn waits(&self, wait: Wait) {
-        let mut s = self.state.lock(&self.rt);
-        if !matches!(
-            (&s.waiting, &wait),
-            (Some(Wait::Admission { .. }), Wait::Admission { .. })
-        ) {
-            s.waiting = Some(wait);
-        }
-    }
-
-    /// Record that the call runs a step, still queued for its grant if it was.
-    pub(super) fn resumed(&self) {
-        let mut s = self.state.lock(&self.rt);
-        if !matches!(s.waiting, Some(Wait::Admission { .. })) {
-            s.waiting = None;
-        }
-    }
-
-    /// Run `f` on the state, then wake the wakers it returns once the lock is released.
-    pub(super) fn with<T>(&self, f: impl FnOnce(&mut State) -> (T, [Option<Waker>; 2])) -> T {
-        let (t, wakers) = self.change(f);
-        for w in wakers.into_iter().flatten() {
-            w.wake();
-        }
-        t
-    }
-
-    /// Run `f` on the state, keeping the wakers it returns for [`notify`](Shared::notify).
-    pub(super) fn defer<T>(&self, f: impl FnOnce(&mut State) -> (T, [Option<Waker>; 2])) -> T {
-        self.change(|s| {
-            let (t, wakers) = f(s);
-            s.deferred.extend(wakers.into_iter().flatten());
-            t
-        })
-    }
-
-    /// Run `f` on the state, then drop what it discarded once the lock is released.
-    fn change<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
-        let (t, discarded) = {
-            let mut s = self.state.lock(&self.rt);
-            let t = f(&mut s);
-            (t, std::mem::take(&mut s.discarded))
-        };
-        drop(discarded);
-        t
-    }
-
-    /// Wake the wakers [`defer`](Shared::defer) kept.
-    pub(super) fn notify(&self) {
-        for w in self.deferred() {
-            w.wake();
-        }
-    }
-
-    /// Returns the wakers [`defer`](Shared::defer) kept, keeping none.
-    pub(super) fn deferred(&self) -> Vec<Waker> {
-        std::mem::take(&mut self.state.lock(&self.rt).deferred)
-    }
-
-    /// Record the owner's request `r`, and stop the call unless it has committed, settled, or
-    /// produced and drained its output: cancel its running statement through `token` and
-    /// withdraw it from the scheduler. A call that committed keeps its output on a cancel.
-    fn request(&self, admitted: &exec::Admitted<R>, r: Request, token: &CancelToken) {
-        let stop = self.with(|s| {
-            let decided = s.committed || s.provisional;
-            if s.control || (s.drained && s.produced) || (s.settled.is_some() && !decided) {
-                return (false, [None, None]);
-            }
-            if decided {
-                if r != Request::Cancel || s.provisional {
-                    s.abandon();
-                    return (true, s.wakers());
-                }
-                return (false, [None, None]);
-            }
-            let r = *s.request.get_or_insert(r);
-            if !s.started {
-                s.settle(Completion::Failed(r.error()));
-                return (true, s.wakers());
-            }
-            (!s.committing, [None, None])
-        });
-        if stop {
-            if !self.state.lock(&self.rt).committed {
-                token.cancel();
-            }
-            admitted.cancel();
-        }
-    }
 }
 
 /// A waker of the embedder's, woken and dropped with the calling thread unmarked so a panic in
@@ -634,37 +329,11 @@ impl<R: Runtime> RoleSession<R> {
     ) -> Result<Task<R>, Error> {
         let submitted = || {
             let e = self.engine.upgrade().ok_or_else(Error::closed)?;
-            let AdmittedAs {
-                admitted,
-                work,
-                call,
-                entered: _open,
-            } = self.admit_text(&e, text, None, true, params, &opts)?;
-            submit(
-                &e,
-                Submission {
-                    admitted,
-                    work,
-                    role_call: Some(call),
-                },
-                opts,
-                None,
-            )
+            let mut row = CallRow::new(self, CallOrigin::AdHoc(text_hash(text)))?;
+            let admitted = self.admit_text(&e, text, None, true, params, &opts, &mut row);
+            submit_admitted(&e, self, row, admitted, opts, None)
         };
         submitted().map_err(served)
-    }
-}
-
-/// Returns `e` as a server answers it: a call the closing database refused or stopped fails
-/// with `Retry { Shutdown }`, never with `Closed`, which only the in-process API raises.
-pub(super) fn served(e: Error) -> Error {
-    match e {
-        Error::Rejected {
-            reason: RejectReason::Closed,
-        } => Error::Retry {
-            reason: RetryReason::Shutdown,
-        },
-        e => e,
     }
 }
 
@@ -685,77 +354,111 @@ pub(super) fn args_hash(schema: &Schema, params: &[(&str, &Ty, &Val)]) -> Result
     Ok(*hasher.finalize().as_bytes())
 }
 
-pub(super) fn submit<R: Runtime>(
+/// Submit what the gate made of a call of `session`, whose audit row is `row`: the call it
+/// `admitted`, or its refusal.
+pub(super) fn submit_admitted<R: Runtime>(
     handle: &Handle<R>,
-    submission: Submission<R>,
+    session: &RoleSession<R>,
+    row: CallRow,
+    admitted: Result<AdmittedAs<'_, R>, GateRefusal>,
     opts: TaskOptions,
     txn: Option<Claim<R>>,
 ) -> Result<Task<R>, Error> {
-    let Submission {
+    let AdmittedAs {
         admitted,
         work,
-        role_call,
-    } = &submission;
-    let request =
-        (handle.call()?).admit_call(admitted.prepared(), work, role_call.as_ref(), &opts, &txn)?;
+        readmission,
+        entered: _open,
+    } = admitted.map_err(|refused| row.refuse(handle, refused))?;
+    let call = RoleCall {
+        row,
+        session: session.live.clone(),
+        readmission,
+    };
+    submit(handle, Submission { admitted, work }, call, opts, txn)
+}
+
+fn submit<R: Runtime>(
+    handle: &Handle<R>,
+    submission: Submission,
+    call: RoleCall<R>,
+    opts: TaskOptions,
+    txn: Option<Claim<R>>,
+) -> Result<Task<R>, Error> {
+    let Submission { admitted, work } = &submission;
+    let RoleCall {
+        row,
+        session,
+        readmission,
+    } = call;
+    let request = (handle.call()?)
+        .admit_call(admitted.prepared(), work, &row, &opts)
+        .map_err(|err| row.refuse(handle, GateRefusal::checked(err)))?;
+    let (runs, resent) = match request {
+        Some(Admission::Runs(runs)) => (Some(runs), None),
+        Some(Admission::Resent(resent)) => (None, Some(resent)),
+        None => (None, None),
+    };
     let entry = admitted.entry();
-    let facts = role_call.as_ref().map(|c| {
-        let (query, fingerprint) = admitted.prepared().fingerprint();
-        let clock = handle.enter().clock();
-        let deadline = opts.call.deadline.map(super::super::micros);
-        let facts = Facts::new(c.session.clone(), query, clock, entry.priority, deadline);
-        facts.checked(fingerprint);
-        Arc::new(facts)
-    });
+    let (query, fingerprint) = admitted.prepared().fingerprint();
+    let clock = handle.enter().clock();
+    let deadline = opts.call.deadline.map(super::super::micros);
+    let facts = Facts::new(session, query, clock, entry.priority, deadline);
+    facts.checked(fingerprint);
+    let facts = Arc::new(facts);
     launch(handle, entry, None, facts.clone(), opts, |shared, opts| {
-        Box::new(Call::new(
-            handle, shared, submission, facts, opts, txn, request,
+        let owed = Owed::new(handle, shared, Some(row), runs, txn);
+        let facts = Some(facts);
+        Serving(Call::new(
+            handle,
+            owed,
+            submission,
+            readmission,
+            facts,
+            opts,
+            resent,
         ))
     })
 }
 
 /// Admit the call `make` makes of its shared state and its options to the scheduler as a task
-/// queued at `entry`, not to start before the turn of the place given comes. `facts` describe a
-/// role's call.
-pub(super) fn launch<R: Runtime>(
+/// queued at `entry`, not to start before the turn of the place given comes. `facts` describe the
+/// call.
+pub(super) fn launch<R: Runtime, D: Doing<R = R>>(
     handle: &Handle<R>,
     entry: Entry,
     place: Option<Place<R>>,
-    facts: Option<Arc<Facts>>,
+    facts: Arc<Facts>,
     mut opts: TaskOptions,
-    make: impl FnOnce(Arc<Shared<R>>, TaskOptions) -> Box<dyn Resumable>,
+    make: impl FnOnce(Arc<Shared<R>>, TaskOptions) -> Serving<D>,
 ) -> Result<Task<R>, Error> {
     let e = handle.enter();
     let sched = e.scheduler();
     let rt = &e.rt;
-    let shared = Arc::new(Shared {
-        rt: rt.clone(),
-        state: Lock::new(State::default()),
-    });
+    let shared = Shared::new(rt.clone(), false);
     let cancel = CancelToken::new();
     let stopper = Arc::new(Stopper {
         shared: Arc::downgrade(&shared),
         admitted: OnceLock::new(),
         cancel: cancel.clone(),
     });
-    let call_id = match &facts {
-        Some(f) => {
-            e.sample_waits();
-            Some(e.activity.add_call(f, stopper.clone())?)
-        }
-        None => None,
-    };
+    e.sample_waits();
     let caller = opts.call.cancel.replace(cancel.clone()).map(|t| {
         let id = t.on_cancel(Waker::from(stopper.clone()));
         (t, id)
     });
     let call = make(shared.clone(), opts);
-    let queued = match &place {
-        Some(_) => sched.admit_held(entry, call),
-        None => sched.admit(entry, call),
+    let queued = match e.activity.add_call(&facts, stopper.clone()) {
+        Ok(id) => match &place {
+            Some(_) => sched.admit_held(entry, Box::new(call)),
+            None => sched.admit(entry, Box::new(call)),
+        }
+        .map(|admitted| (admitted, id))
+        .map_err(refuse),
+        Err(err) => Err(call.refuse(handle, err)),
     };
     match queued {
-        Ok(admitted) => {
+        Ok((admitted, id)) => {
             if stopper.admitted.set(admitted.clone()).is_err() {
                 panic!("a call is admitted once");
             }
@@ -772,106 +475,15 @@ pub(super) fn launch<R: Runtime>(
                 parts: Gated::new(Parts { shared, admitted }),
                 cancel,
                 caller,
-                call: call_id,
+                call: Some(id),
             })
         }
-        Err(Refused { reason, .. }) => {
+        Err(err) => {
             if let Some((t, id)) = &caller {
                 t.forget(*id);
             }
-            Err(refusal(reason))
+            Err(err)
         }
-    }
-}
-
-/// Returns the error of a call the admission queue refused.
-pub(super) fn refusal(reason: Refusal) -> Error {
-    match reason {
-        Refusal::Overloaded => Error::Retry {
-            reason: RetryReason::Overloaded {
-                retry_after: Duration::ZERO,
-            },
-        },
-        Refusal::TooLarge { most } => Error::rejected(RejectReason::StatementLimit {
-            limit: Limit::Memory {
-                bytes: saturated(most),
-            },
-        }),
-        Refusal::ShutDown => Error::Retry {
-            reason: RetryReason::Shutdown,
-        },
-    }
-}
-
-/// A call that settles as failed, its audit row written first.
-pub(super) trait Ending<R: Runtime>: Resumable + Sized {
-    fn engine(&self) -> Option<Handle<R>>;
-
-    fn close(&self) -> &Closes;
-
-    fn shared(&self) -> &Arc<Shared<R>>;
-
-    /// Take what stopped the call, given to [`Ending::give_back`] while its audit row waits.
-    fn stopping(&mut self) -> Option<Error>;
-
-    /// Returns whether its audit row is still to be written.
-    fn unrecorded(&self) -> bool;
-
-    /// Record the failure `err`, or the owner's request that replaces it. Returns the error to
-    /// settle with.
-    fn audited(&mut self, e: &Entered<'_, R>, err: Error) -> Error;
-
-    /// Let go of what the call holds of its transaction and the budget, `err` its answer once its
-    /// audit row is written.
-    fn give_back(&mut self, err: Error);
-
-    /// Settle the call as failed with `err`, keeping the wakers to wake for [`Shared::notify`].
-    fn fail(&mut self, err: Error);
-}
-
-/// Settle `call` as stopped, in a later step while its audit row waits for the engine.
-pub(super) fn stop<R: Runtime, C: Ending<R>>(mut call: Box<C>, why: Stopped) {
-    let mut err = call.stopping().unwrap_or_else(|| stopped(why));
-    if let Some(handle) = call.engine() {
-        let entered = handle.step();
-        if let Some(failed) = handle.enter().failed_storage() {
-            err = failed;
-        } else if let Ok(Some(e)) = &entered {
-            err = call.audited(e, err);
-        } else if let (Ok(None), true) = (&entered, call.unrecorded())
-            && why != Stopped::ShutDown
-        {
-            call.give_back(err);
-            return handle.enter().scheduler().resume(call);
-        }
-    }
-    wake_ended(&mut *call, err);
-}
-
-/// Settle `call` as failed with `err`. While the engine closes, its observer is woken once the
-/// close has ended.
-pub(super) fn wake_ended<R: Runtime>(call: &mut impl Ending<R>, err: Error) {
-    call.fail(err);
-    let shared = call.shared();
-    let wakers = shared.deferred();
-    let now = match call.close().lock(&shared.rt).as_mut() {
-        Some(c) => {
-            c.kept.extend(wakers);
-            Vec::new()
-        }
-        None => wakers,
-    };
-    now.into_iter().for_each(Waker::wake);
-}
-
-/// Returns the error of a call the scheduler stopped for `why`.
-pub(super) fn stopped(why: Stopped) -> Error {
-    match why {
-        Stopped::Cancelled => Error::rejected(RejectReason::Cancelled),
-        Stopped::DeadlineExceeded => Error::rejected(RejectReason::DeadlineExceeded),
-        Stopped::ShutDown => Error::Retry {
-            reason: RetryReason::Shutdown,
-        },
     }
 }
 
@@ -882,13 +494,16 @@ mod tests {
 
     use adtb_sys::os::{Backend, OsRuntime};
 
-    use crate::exec::{Caller, Priority};
+    use crate::exec::{Caller, Priority, Refusal, Stopped};
     use crate::runtime::Threads;
 
     use super::super::super::admitted::{Authority, Queued};
     use super::super::super::text::Prepared;
-    use super::super::super::{CreateOptions, Database, Log, OWNER_ROLE, OpenOptions};
+    use super::super::super::{
+        CreateOptions, Database, Limit, Log, OWNER_ROLE, OpenOptions, RejectReason, RetryReason,
+    };
     use super::super::call::{RoleCall, Work};
+    use super::super::ending::{refusal, stopped};
     use super::super::gate::Readmission;
     use super::super::tables::{CallOrigin, RoleId};
     use super::*;
@@ -1020,10 +635,13 @@ mod tests {
         let p = Prepared::of_items(&e.over(&e.compiled), &e.explained(), &parsed, &[], caller)
             .expect("checks");
         let call = RoleCall {
-            role: "w".to_owned(),
+            row: CallRow {
+                role: "w".to_owned(),
+                caller: p.caller().clone(),
+                origin: CallOrigin::AdHoc([0; 32]),
+                args: Some([0; 32]),
+            },
             session: super::super::activity::Live::detached("w"),
-            origin: CallOrigin::AdHoc([0; 32]),
-            args: [0; 32],
             readmission: Some(Readmission::Text {
                 session: RoleSession {
                     live: super::super::activity::Live::detached("w"),
@@ -1031,7 +649,6 @@ mod tests {
                     id: RoleId(1),
                     name: "w".to_owned(),
                 },
-                text: [0; 32],
                 items: Vec::new(),
                 params: Vec::new(),
                 assertion: None,
@@ -1048,8 +665,8 @@ mod tests {
             Submission {
                 admitted,
                 work: Work::Text,
-                role_call: Some(call),
             },
+            call,
             TaskOptions::default(),
             None,
         )

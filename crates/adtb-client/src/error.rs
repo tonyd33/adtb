@@ -6,9 +6,9 @@ use adtb_wire::wire::{self, Kind, Refused, Value};
 
 use crate::{Request, prelude};
 
-/// The constructor ids of `RetryReason`'s `Serialization` and `Shutdown`.
+/// The constructor ids of `RetryReason`'s `Serialization` and `FatalReason`'s `Storage`.
 const SERIALIZATION: u64 = 59;
-const SHUTDOWN: u64 = 481;
+const STORAGE: u64 = 107;
 
 /// What a client does about a failure: the constructor of the prelude sum `Error`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,10 +60,10 @@ impl Failure {
         self.class == Class::Retry && self.reason == SERIALIZATION
     }
 
-    /// Returns whether it is `Retry { Shutdown }`, which a call the server stopped while its commit
-    /// was being made is answered with.
-    pub fn is_shutdown(&self) -> bool {
-        self.class == Class::Retry && self.reason == SHUTDOWN
+    /// Returns whether it is `Fatal { Storage }`, the one failure that can answer a request that
+    /// committed.
+    pub fn is_storage(&self) -> bool {
+        self.class == Class::Fatal && self.reason == STORAGE
     }
 }
 
@@ -110,10 +110,11 @@ pub enum Error {
 impl Error {
     /// Returns whether a request carrying a number may have committed although the client got no
     /// reply saying so: a failure after the client wrote a byte of it and before the server's
-    /// answer on its stream, and `Retry { Shutdown }` there.
+    /// answer on its stream, and `Fatal { Storage }` there. A Begin, a Rollback and a call inside
+    /// an interactive transaction commit nothing, whatever this returns.
     pub fn is_unsettled(&self) -> bool {
         match self {
-            Error::Server(f) => f.is_shutdown(),
+            Error::Server(f) => f.is_storage(),
             Error::Unwritten(_)
             | Error::Unencoded(_)
             | Error::Handshake(_)

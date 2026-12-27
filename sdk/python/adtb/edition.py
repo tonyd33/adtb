@@ -70,9 +70,9 @@ class Edition:
             if [f.name for f in ctor.fields] != ["reason"]:
                 raise DescriptorError(f"the prelude's {ctor.name} holds no reason alone")
             reasons = _sum(ctor.fields[0].type, ctor.name)
-            names = {c.name for c in reasons.ctors}
-            if ctor.name == "Retry" and not names >= {"Serialization", "Shutdown"}:
-                raise DescriptorError("the edition's Retry lacks Serialization or Shutdown")
+            needed = {"Retry": "Serialization", "Fatal": "Storage"}.get(ctor.name)
+            if needed and needed not in {c.name for c in reasons.ctors}:
+                raise DescriptorError(f"the edition's {ctor.name} lacks {needed}")
             kind = next(k for k in _KINDS if k == ctor.name)
             self._reasons[ctor.tag] = (kind, self.codec.variant(reasons))
 

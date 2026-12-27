@@ -28,6 +28,9 @@ function refusal(value: string): Uint8Array {
 
 const SERIALIZATION = refusal("31 3b 2a 00 00 00 00 00 00 00 00");
 const SHUTDOWN = refusal("31 e1 03");
+const STORAGE = refusal("33 6b 01 78");
+const MALFORMED = refusal("33 68 00");
+const QUARANTINED = refusal("33 69 01 78");
 const CANCELLED = refusal("32 4e");
 
 /** A value of each constructor of the prelude's `Notice`. */
@@ -280,10 +283,12 @@ test("a failure says whether the request it ended may have committed", async () 
   const ended = await failed(frame(Got.Error, 0, refusal("33 68 00")));
   assert.ok(ended.first instanceof ConnectionError && ended.first.unsettled);
   assert.ok(ended.first.cause instanceof ServerError && ended.first.cause.reason === "Malformed");
-  const stopped = await failed(frame(Got.Error, 1, SHUTDOWN));
+  const stopped = await failed(frame(Got.Error, 1, STORAGE));
   assert.ok(stopped.first instanceof ServerError && stopped.first.unsettled);
-  const refused = await failed(frame(Got.Error, 1, CANCELLED));
-  assert.ok(refused.first instanceof ServerError && !refused.first.unsettled);
+  for (const known of [SHUTDOWN, CANCELLED, SERIALIZATION, MALFORMED, QUARANTINED]) {
+    const { first } = await failed(frame(Got.Error, 1, known));
+    assert.ok(first instanceof ServerError && !first.unsettled, String(first));
+  }
 });
 
 /** Run `run` with a connected client whose waits are 100 ms of a clock only `mock` moves. */
@@ -425,6 +430,30 @@ test("a function's own error rolls its transaction back and is thrown as it is",
 });
 
 test("a Commit whose outcome is unknown is sent again unchanged under its client id", async () => {
+  await resent(null);
+  await resent(STORAGE);
+});
+
+test("a Commit a shutdown stopped is known not to have committed", async () => {
+  await against(
+    (a) => {
+      if (a.kind === Sent.Begin) return frame(Got.TxnOpened, a.stream, TXN);
+      return frame(Got.Error, a.stream, SHUTDOWN);
+    },
+    async (client) => {
+      const options = { attempts: 3, numbers: new Numbers(811n) };
+      const e: unknown = await (await client())
+        .transact(options, () => Promise.resolve(1))
+        .catch((e: unknown) => e);
+      assert.ok(e instanceof ServerError && e.reason === "Shutdown", String(e));
+    },
+    undefined,
+    CLIENT_ID,
+  );
+});
+
+/** Lose the outcome of a Commit by the Error `lost` or a close, and send it again. */
+async function resent(lost: Uint8Array | null): Promise<void> {
   const commits: Uint8Array[] = [];
   let replies = 0;
   await against(
@@ -433,23 +462,24 @@ test("a Commit whose outcome is unknown is sent again unchanged under its client
       if (a.kind !== Sent.Commit) return NONE;
       commits.push(a.body);
       replies += 1;
-      return replies === 1 ? null : frame(Got.End, a.stream, END);
+      if (replies > 1) return frame(Got.End, a.stream, END);
+      return lost && frame(Got.Error, a.stream, lost);
     },
     async (client) => {
       const options = { attempts: 3, numbers: new Numbers(811n) };
-      const lost: unknown = await (await client())
+      const unknown: unknown = await (await client())
         .transact(options, () => Promise.resolve(1))
         .catch((e: unknown) => e);
-      assert.ok(lost instanceof UnsettledError && lost.unsettled, String(lost));
-      assert.equal(lost.request.number, 812n);
-      await (await client()).send(lost.request);
+      assert.ok(unknown instanceof UnsettledError && unknown.unsettled, String(unknown));
+      assert.equal(unknown.request.number, 812n);
+      await (await client()).send(unknown.request);
     },
     undefined,
     CLIENT_ID,
   );
   const body = "2a 00 00 00 00 00 00 00 01 01 08 2c 03 00 00 00 00 00 00";
   assert.deepEqual(commits.map(shown), [shown(hex(body)), shown(hex(body))]);
-});
+}
 
 test("a request number needs a client id, and a transaction's call takes none", async () => {
   await against(

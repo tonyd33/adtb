@@ -10,9 +10,9 @@ use adtb_lang::check::Compiled;
 use adtb_lang::types::Ty;
 use adtb_sys::lock::Lock;
 
-use crate::api::entered::{Enters, Handle, RETRY, WeakHandle};
-use crate::exec::{self, Entry, Priority, Refused, Resumable, Step, Stopped, Val};
-use crate::runtime::{FatalIo, Instant, Runtime};
+use crate::api::entered::{Enters, Handle};
+use crate::exec::{self, Entry, Priority, Step, Val};
+use crate::runtime::{Instant, Runtime};
 use crate::write::{Txn, either};
 
 use super::super::admitted::{CALL_BYTES, Queued};
@@ -22,16 +22,18 @@ use super::super::expiry::{Expiry, Lent, Slot, Took};
 use super::super::stop::Stops;
 use super::super::text::Prepared;
 use super::super::txn::{TxnOptions, expired};
-use super::super::{Durability, Entered, Error, Position, RejectReason, TxnId};
+use super::super::{Durability, Entered, Error, RejectReason, TxnId};
 use super::binding::RoleBinding;
-use super::call::Submission;
 use super::deferring::Deferring;
-use super::gate::AdmittedAs;
+use super::ending::{
+    CallRow, Doing, Ending, GateRefusal, Owed, Reply, Serving, Shared, refuse, served,
+};
+use super::gate::unchecked_args;
 use super::requests::{self, Admission, RequestId, Resent, Runs, call_hash};
 use super::result::Completion;
 use super::session::{RoleSession, text_hash};
-use super::tables::{CallOrigin, CommitBy, RoleId, service};
-use super::task::{Shared, State, Task, TaskOptions, refusal, served, stopped, submit};
+use super::tables::{CallOrigin, CommitBy, RoleId};
+use super::task::{Task, TaskOptions, submit_admitted};
 use super::unchecked;
 
 /// The registration and versions a session is bound to.
@@ -54,14 +56,28 @@ struct Key {
 pub(in crate::api) struct Registry<R: Runtime> {
     rt: R,
     open: Lock<BTreeMap<TxnId, Arc<Open<R>>>>,
+    /// Of each role, its last [`REFUSED`] transactions whose Commit was refused because the engine
+    /// had ended them, each once.
+    refused: Lock<BTreeMap<RoleId, VecDeque<TxnId>>>,
 }
+
+/// As many as the calls the admission queue holds: a client that sends its Rollback behind a
+/// refused Commit finds its transaction, and a role whose clients never send it holds no more, nor
+/// takes the place of another role's.
+const REFUSED: usize = 1024;
 
 impl<R: Runtime> Registry<R> {
     pub(in crate::api) fn new(rt: R) -> Registry<R> {
         Registry {
             rt,
             open: Lock::new(BTreeMap::new()),
+            refused: Lock::default(),
         }
+    }
+
+    fn held(&self, id: TxnId, key: &Key) -> Option<Arc<Open<R>>> {
+        let open = self.open.lock(&self.rt).get(&id).cloned();
+        open.filter(|o| o.key == *key)
     }
 
     /// Returns transaction `id` of `key` for request `r`. A Rollback has it also once the
@@ -69,19 +85,36 @@ impl<R: Runtime> Registry<R> {
     ///
     /// Errors:
     /// - `UnknownTransaction` for a transaction that is not in the registry or not of `key`.
-    /// - What the engine ended it with, as [`disclosed`] answers it, for a call or a Commit,
-    ///   the registry then forgetting it for a Commit.
+    /// - What the engine ended it with, as [`disclosed`] answers it, for a call or a Commit.
     fn find(&self, id: TxnId, key: &Key, r: Naming) -> Result<Arc<Open<R>>, Error> {
-        let open = self.open.lock(&self.rt).get(&id).cloned();
-        let open = open.filter(|o| o.key == *key).ok_or_else(unknown)?;
+        let open = self.held(id, key).ok_or_else(unknown)?;
         match (open.slot.outcome(), r) {
             (None, _) | (Some(_), Naming::Rollback) => Ok(open),
             (Some(cause), r) => {
                 if r == Naming::Commit {
-                    self.forget(id);
+                    self.refuse(&open);
                 }
                 Err(disclosed(cause))
             }
+        }
+    }
+
+    /// Keep `open`, whose Commit was refused, until its Rollback or [`REFUSED`] later ones of its role.
+    fn refuse(&self, open: &Open<R>) {
+        let oldest = {
+            let mut refused = self.refused.lock(&self.rt);
+            let own = refused.entry(open.key.role).or_default();
+            if own.contains(&open.id) {
+                return;
+            }
+            own.push_back(open.id);
+            match own.len() > REFUSED {
+                true => own.pop_front(),
+                false => None,
+            }
+        };
+        if let Some(oldest) = oldest {
+            self.forget(oldest);
         }
     }
 
@@ -179,9 +212,13 @@ impl<R: Runtime> Open<R> {
     /// call's and the transaction's deadlines and statement limits.
     ///
     /// Errors:
+    /// - `Malformed` for a request number, which the transaction's Commit carries.
     /// - `Invalid` for an assertion, a position to read after or a rerun count, which only a
     ///   call outside a transaction states.
     fn options(&self, mut opts: TaskOptions) -> Result<TaskOptions, Error> {
+        if opts.request.is_some() {
+            return Err(requests::numbered_in_txn());
+        }
         let stated = [
             (opts.call.assert.is_some(), "an assertion"),
             (opts.call.after.is_some(), "a position to read after"),
@@ -234,8 +271,10 @@ impl<R: Runtime> Open<R> {
         self.carried.lock(&self.rt).admit(at, p)
     }
 
-    /// Keep what `call`, answered with `reply`, leaves the transaction, as [`Carried::leave`] does.
-    pub(super) fn leave(&self, call: Carrying, reply: Result<(), &Error>) {
+    /// Keep what `call`, which ended as `reply` says, leaves the transaction, as
+    /// [`Carried::leave`] does.
+    pub(super) fn leave(&self, call: Carrying, reply: &Reply) {
+        let reply = reply.get().as_ref().map(drop);
         self.carried.lock(&self.rt).leave(call, reply);
     }
 
@@ -253,8 +292,7 @@ impl<R: Runtime> Open<R> {
     }
 
     /// End the transaction lent for a call that failed with `cause`, which ends it. Returns the
-    /// call's reply. The transaction stays in the registry to answer later requests until its
-    /// Commit or Rollback.
+    /// call's reply. The transaction stays in the registry to answer later requests.
     pub(super) fn end(&self, e: &Entered<'_, R>, lent: Lent<R>, cause: Error) -> Error {
         let tx = lent.consume();
         self.slot.ended(cause.clone());
@@ -338,11 +376,8 @@ impl<R: Runtime> Drop for Claim<R> {
 /// What a Begin, Commit or Rollback does.
 enum Act<R: Runtime> {
     Begin(Box<Begin>),
-    End {
-        claim: Claim<R>,
-        commit: bool,
-        request: Option<Runs<R>>,
-    },
+    Commit,
+    Rollback,
     /// A Commit resending a request that committed or still runs.
     Resent(Resent<R>),
 }
@@ -360,104 +395,60 @@ struct Begin {
 
 /// A Begin, Commit or Rollback run as a task, which no request of its owner stops.
 struct Control<R: Runtime> {
-    engine: WeakHandle<R>,
-    shared: Arc<Shared<R>>,
+    owed: Owed<R>,
     act: Act<R>,
 }
 
-impl<R: Runtime> Control<R> {
-    /// Returns the completion once the act has one, `None` while it waits with `waker`
-    /// registered.
-    fn step(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Option<Completion>, Error> {
-        match &mut self.act {
-            Act::Begin(b) => begin(e, b, waker),
-            Act::End {
-                claim,
-                commit,
-                request,
-            } => {
-                if claim.turn(waker).is_none() {
-                    return Ok(None);
-                }
-                let ended = end(e, claim.open(), *commit, request.as_mut());
-                if let (Err(err), Some(r)) = (&ended, request) {
-                    r.failed(err);
-                }
-                ended.map(Some)
-            }
-            Act::Resent(resent) => {
-                let Some(row) = resent.outcome(waker) else {
-                    return Ok(None);
-                };
-                let (position, attempts) = row?.completion();
-                Ok(Some(Completion::Committed {
-                    position,
-                    attempts,
-                    incomplete: false,
-                }))
-            }
-        }
+impl<R: Runtime> Doing for Control<R> {
+    type R = R;
+
+    fn owed(&mut self) -> &mut Owed<R> {
+        &mut self.owed
     }
 
-    fn settle(&self, c: Completion) {
-        self.shared.with(|s| {
-            s.produced = true;
-            s.settle(c);
-            ((), [s.observer.take(), None])
-        });
+    fn step(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Step, Error> {
+        if self
+            .owed
+            .claim
+            .as_ref()
+            .is_some_and(|c| c.turn(waker).is_none())
+        {
+            return Ok(Step::Wait);
+        }
+        let done = match &mut self.act {
+            Act::Begin(b) => begin(e, b, waker)?,
+            Act::Commit => {
+                let ending = commit_open(e, &mut self.owed)?;
+                ending.answer(None);
+                return Ok(Step::Done);
+            }
+            Act::Rollback => Some(roll_back(e, &self.owed)?),
+            Act::Resent(resent) => match resent.outcome(waker) {
+                Some(row) => Some(row?.completion()),
+                None => None,
+            },
+        };
+        let Some(completion) = done else {
+            return Ok(Step::Wait);
+        };
+        self.owed.succeed(e, completion)?;
+        Ok(Step::Done)
     }
 
     /// Withdraw the waker of a deferrable read's Begin and abort the read.
-    fn release(&mut self) {
+    fn release(&mut self) -> Option<Error> {
         let Act::Begin(b) = &mut self.act else {
-            return;
+            return None;
         };
-        let (Some(d), Some(handle)) = (b.deferring.take(), self.engine.upgrade()) else {
-            return;
-        };
+        let (d, handle) = (b.deferring.take()?, self.owed.engine()?);
         let e = handle.enter();
         let (id, tx) = d.withdrawn(&e);
-        if let Some(e) = handle.try_serve() {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "permanent: a Begin stopped before it answered leaves no transaction"
-            )]
-            let aborted = e.abort(id, tx);
-            if let Err(err) = aborted {
-                self.settle(Completion::Failed(err));
-            }
-        }
-    }
-}
-
-impl<R: Runtime> Resumable for Control<R> {
-    fn run(&mut self, waker: &Waker) -> Step {
-        let done = match self.engine.upgrade() {
-            Some(handle) => match handle.step() {
-                Ok(Some(e)) => self.step(&e, waker),
-                Ok(None) => return Step::WaitUntil(self.shared.rt.now() + RETRY),
-                Err(err) => Err(err),
-            },
-            None => Err(Error::closed()),
-        };
-        let completion = match done {
-            Ok(None) => return Step::Wait,
-            Ok(Some(c)) => c,
-            Err(err) => Completion::Failed(err),
-        };
-        self.settle(completion);
-        Step::Done
-    }
-
-    fn stop(mut self: Box<Self>, why: Stopped) {
-        self.release();
-        self.settle(Completion::Failed(stopped(why)));
-    }
-
-    fn fatal(mut self: Box<Self>, failure: FatalIo) {
-        self.release();
-        let err = Error::stopped(&failure);
-        self.settle(Completion::Failed(err));
+        let e = handle.try_serve()?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "permanent: a Begin stopped before it answered leaves no transaction"
+        )]
+        e.abort(id, tx).err()
     }
 }
 
@@ -526,67 +517,46 @@ fn opened<R: Runtime>(e: &Entered<'_, R>, b: &Begin, id: TxnId, tx: Txn) -> Comp
     Completion::Begun { txn: id }
 }
 
-/// A transaction the registry forgets once this drops, as a fatal I/O failure unwinds too.
-struct Forgotten<'a, R: Runtime>(&'a Registry<R>, TxnId);
+/// A transaction whose Commit or Rollback runs. Once this drops, as a fatal I/O failure unwinds
+/// too, the registry forgets it unless the engine ended it.
+struct Closing<'a, R: Runtime>(&'a Registry<R>, &'a Open<R>);
 
-impl<R: Runtime> Drop for Forgotten<'_, R> {
+impl<R: Runtime> Drop for Closing<'_, R> {
     fn drop(&mut self) {
-        self.0.forget(self.1);
+        match self.1.slot.outcome() {
+            Some(_) => self.0.refuse(self.1),
+            None => self.0.forget(self.1.id),
+        }
     }
 }
 
-/// Commit or roll back `open`, then forget it: while either runs, the registry finds the
-/// transaction and answers another session `TransactionBusy`.
-fn end<R: Runtime>(
-    e: &Entered<'_, R>,
-    open: &Open<R>,
-    commit: bool,
-    request: Option<&mut Runs<R>>,
-) -> Result<Completion, Error> {
-    let _forgotten = Forgotten(&e.activity.registry, open.id);
-    if commit {
-        commit_open(e, open, request)
-    } else {
-        roll_back(e, open)
-    }
-}
-
-/// Commit `open`, recording `request` in its transaction. Fail with what ended it when the
-/// engine has ended it, and with `UnknownTransaction` once a Commit or Rollback has.
-fn commit_open<R: Runtime>(
-    e: &Entered<'_, R>,
-    open: &Open<R>,
-    mut request: Option<&mut Runs<R>>,
-) -> Result<Completion, Error> {
-    let tx = open.take(e)?.consume();
+/// Commit the transaction `owed` claims, recording the request in it: while it commits, the
+/// registry finds it and answers another session `TransactionBusy`. Returns the Commit's ending. Fail with what ended the transaction when the engine has ended it, and with
+/// `UnknownTransaction` once a Commit or Rollback has.
+fn commit_open<R: Runtime>(e: &Entered<'_, R>, owed: &mut Owed<R>) -> Result<Ending<R>, Error> {
+    let open = claimed(owed).clone();
+    let _closing = Closing(&e.activity.registry, &open);
+    let tx = owed.lent(e)?.consume();
     let (role, caller) = &open.by;
     let by = CommitBy {
         role,
         caller,
         origin: &CallOrigin::Interactive,
     };
-    let recorded = match &mut request {
-        Some(r) => r.record(e, open.id, &tx, requests::no_rows(), 1, None),
-        None => Ok(()),
-    };
-    if let Err(err) = recorded {
-        return Err(either(e.abandon(open.id, *tx, || err)));
-    }
-    let at = e.commit_by(open.id, *tx, &by, None).map_err(either)?;
-    if let Some(r) = request {
-        r.committed(Position::from(at));
-    }
-    Ok(Completion::Committed {
-        position: Position::from(at),
-        attempts: 1,
-        incomplete: false,
+    let done = owed.commit(e, open.id, *tx, Ok(requests::no_rows()), 1, &by);
+    done.map_err(|ended| {
+        let err = either(ended);
+        open.slot.ended(err.clone());
+        err
     })
 }
 
-/// Roll back `open`, which succeeds when the engine has ended it, failing only with the failure
-/// of the record of the engine's abort of it, and fails with `UnknownTransaction` once a Commit
-/// or Rollback has.
-fn roll_back<R: Runtime>(e: &Entered<'_, R>, open: &Open<R>) -> Result<Completion, Error> {
+/// Roll back the transaction `owed` claims and forget it, as [`commit_open`] does. It succeeds
+/// when the engine has ended the transaction, failing only with the failure of the record of the
+/// engine's abort of it, and fails with `UnknownTransaction` once a Commit or Rollback has.
+fn roll_back<R: Runtime>(e: &Entered<'_, R>, owed: &Owed<R>) -> Result<Completion, Error> {
+    let open = claimed(owed);
+    let _closing = Closing(&e.activity.registry, open);
     let (tx, unrecorded) = open.slot.close_open().ok_or_else(unknown)?;
     if let Some(failed) = unrecorded {
         return Err(failed);
@@ -599,6 +569,11 @@ fn roll_back<R: Runtime>(e: &Entered<'_, R>, open: &Open<R>) -> Result<Completio
         e.abort(open.id, *tx)?;
     }
     Ok(Completion::RolledBack)
+}
+
+fn claimed<R: Runtime>(owed: &Owed<R>) -> &Arc<Open<R>> {
+    let claim = owed.claim.as_ref();
+    claim.expect("a Commit or Rollback holds its claim").open()
 }
 
 /// The session and, on a bound connection, the binding a request of a transaction comes through.
@@ -659,19 +634,20 @@ impl<R: Runtime> Through<'_, R> {
                 ),
             ),
         };
-        let caller = service(handle.enter().schema(), &self.session.name);
-        let authority = self.session.authority();
-        authority.admit_principal(self.session, &caller, &origin, opts.assert.as_ref())?;
+        let mut row = CallRow::new(self.session, origin)?;
+        let principal = (self.session.authority()).principal(self.session, opts.assert.as_ref());
+        row.caller = principal.map_err(|err| row.refuse(&handle, err.into()))?;
         let entry = queued.entry(&handle.enter().rt);
         let begin = Begin {
             key: self.key(),
             session: self.session.live.id(),
-            by: (self.session.name.clone(), caller),
+            by: (row.role, row.caller),
             opts: opts.clone(),
             class: entry.priority,
             deferring: None,
         };
-        control(&handle, entry, false, Act::Begin(Box::new(begin)))
+        let act = Act::Begin(Box::new(begin));
+        control(&handle, &handle.call()?, entry, false, act, None, None)
     }
 
     fn end(&self, txn: TxnId, commit: bool, request: Option<RequestId>) -> Result<Task<R>, Error> {
@@ -682,24 +658,29 @@ impl<R: Runtime> Through<'_, R> {
         } else {
             Naming::Rollback
         };
+        let e = &handle.call()?;
         let request = match request {
             Some(id) => {
                 let args = *blake3::hash(&txn.get().to_le_bytes()).as_bytes();
                 let hash = call_hash(&self.session.name, &CallOrigin::Interactive, &args);
-                let admission = handle.call()?.admit_request(id, hash)?;
+                let admission = e.admit_request(id, hash)?;
                 match admission {
                     Admission::Runs(runs) => Some(runs),
                     Admission::Resent(resent) => {
                         let from = self.session.live.caller();
                         let queued = Queued::new(from, Priority::AdHoc, None, None, CALL_BYTES);
-                        let entry = queued.entry(&handle.enter().rt);
-                        return control(&handle, entry, false, Act::Resent(resent));
+                        let (entry, act) = (queued.entry(&e.rt), Act::Resent(resent));
+                        return control(&handle, e, entry, false, act, None, None);
                     }
                 }
             }
             None => None,
         };
-        let claim = self.claimed(&handle, txn, r)?;
+        let claim = self.claimed(&handle, txn, r).inspect_err(|err| {
+            if let Some(runs) = &request {
+                runs.failed(err);
+            }
+        })?;
         let open = claim.open().clone();
         let entry = Entry {
             caller: self.session.live.caller(),
@@ -710,12 +691,35 @@ impl<R: Runtime> Through<'_, R> {
             deadline: None,
         };
         let past = open.admits_past(commit);
-        let act = Act::End {
-            claim,
-            commit,
-            request,
+        let act = if commit { Act::Commit } else { Act::Rollback };
+        control(&handle, e, entry, past, act, Some(claim), request)
+    }
+
+    /// Returns a claim on transaction `txn` for a call of `origin` by the session, and the options
+    /// it runs under, `opts` its own. One refused has its audit row, for the transaction's
+    /// principal, unless another session's request runs, which the row would wait for.
+    fn call_in(
+        &self,
+        e: &Handle<R>,
+        txn: TxnId,
+        opts: TaskOptions,
+        origin: CallOrigin,
+        args: impl FnOnce() -> Option<[u8; 32]>,
+    ) -> Result<(Claim<R>, TaskOptions), Error> {
+        let claimed = self.claimed(e, txn, Naming::Call);
+        let error = match claimed.and_then(|c| c.open().options(opts).map(|opts| (c, opts))) {
+            Ok(claimed) => return Ok(claimed),
+            Err(error) => error,
         };
-        control(&handle, entry, past, act)
+        if error == Error::rejected(RejectReason::TransactionBusy) {
+            return Err(error);
+        }
+        let mut row = CallRow::new(self.session, origin)?;
+        row.args = args();
+        if let Some(open) = e.enter().activity.registry.held(txn, &self.key()) {
+            row.caller = open.by.1.clone();
+        }
+        Err(row.refuse(e, GateRefusal::checked(error)))
     }
 
     fn submit_text(
@@ -726,33 +730,30 @@ impl<R: Runtime> Through<'_, R> {
         opts: TaskOptions,
     ) -> Result<Task<R>, Error> {
         let e = self.engine()?;
-        let claim = self.claimed(&e, txn, Naming::Call)?;
-        let opts = claim.open().options(opts)?;
-        if opts.request.is_some() {
-            return Err(requests::numbered_in_txn());
-        }
+        let origin = CallOrigin::AdHoc(text_hash(text));
+        let (claim, opts) = self.call_in(&e, txn, opts, origin, || {
+            let given = params.iter().map(|(n, t, v)| (*n, t, v)).collect();
+            Some(unchecked_args(e.enter().schema(), text, given))
+        })?;
         unchecked::submit(&e, self.session, claim, text, params, opts)
     }
 }
 
-/// Admit `act` to the scheduler as a task queued at `entry`, past the admission bounds when `past`.
+/// Admit `act`, on the transaction of `claim` and under the number of `runs`, to the scheduler as a
+/// task queued at `entry`, past the admission bounds when `past`.
 fn control<R: Runtime>(
     handle: &Handle<R>,
+    e: &Entered<'_, R>,
     entry: Entry,
     past: bool,
     act: Act<R>,
+    claim: Option<Claim<R>>,
+    runs: Option<Runs<R>>,
 ) -> Result<Task<R>, Error> {
-    let e = handle.call()?;
+    let shared = Shared::new(e.rt.clone(), true);
+    let owed = Owed::new(handle, shared.clone(), None, runs, claim);
+    let control = Box::new(Serving(Control { owed, act }));
     let sched = e.scheduler();
-    let shared = Arc::new(Shared {
-        rt: e.rt.clone(),
-        state: Lock::new(State::control()),
-    });
-    let control = Box::new(Control {
-        engine: handle.downgrade(),
-        shared: shared.clone(),
-        act,
-    });
     let queued = if past {
         sched.admit_past(entry, control)
     } else {
@@ -760,7 +761,7 @@ fn control<R: Runtime>(
     };
     match queued {
         Ok(admitted) => Ok(Task::owned(shared, admitted)),
-        Err(Refused { reason, .. }) => Err(refusal(reason)),
+        Err(unqueued) => Err(refuse(unqueued)),
     }
 }
 
@@ -856,25 +857,14 @@ impl<R: Runtime> RoleBinding<R> {
         let submitted = || {
             let t = self.through();
             let e = t.engine()?;
-            let claim = t.claimed(&e, txn, Naming::Call)?;
-            let opts = claim.open().options(opts)?;
+            let origin = self.origin(ordinal)?;
+            let mut row = CallRow::new(self.session(), origin.clone())?;
+            let (claim, opts) = t.call_in(&e, txn, opts, origin, || {
+                self.registered().arguments(ordinal, &args).ok()
+            })?;
             let read_only = Some(claim.open().read_only);
-            let AdmittedAs {
-                admitted,
-                work,
-                call,
-                entered: _open,
-            } = self.admit_registered(&e, ordinal, &args, &opts, read_only)?;
-            submit(
-                &e,
-                Submission {
-                    admitted,
-                    work,
-                    role_call: Some(call),
-                },
-                opts,
-                Some(claim),
-            )
+            let admitted = self.admit_registered(&e, ordinal, &args, &opts, read_only, &mut row);
+            submit_admitted(&e, self.session(), row, admitted, opts, Some(claim))
         };
         submitted().map_err(served)
     }

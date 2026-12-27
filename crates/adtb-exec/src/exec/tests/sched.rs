@@ -558,7 +558,7 @@ fn admit_retrying<R: Runtime>(
     entry: Entry,
     make: impl Fn() -> Box<dyn Resumable>,
 ) {
-    while let Err(Refused { reason }) = pool.admit(entry, make()) {
+    while let Err(Refused { reason, .. }) = pool.admit(entry, make()) {
         assert_eq!(Refusal::Overloaded, reason);
         pool.runtime().yield_now();
     }

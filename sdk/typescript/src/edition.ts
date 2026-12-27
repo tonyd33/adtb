@@ -53,9 +53,9 @@ export class Edition {
     if (error.ctors.length !== CLASSES.length) {
       throw new DescriptorError("the prelude's Error has a class this client does not know");
     }
-    for (const name of ["Serialization", "Shutdown"]) {
-      if (!this.#reasons.get("Retry")?.ctors.some((c) => c.name === name)) {
-        throw new DescriptorError(`the edition's Retry has no reason ${name}`);
+    for (const [cls, name] of [["Retry", "Serialization"], ["Fatal", "Storage"]] as const) {
+      if (!this.#reasons.get(cls)?.ctors.some((c) => c.name === name)) {
+        throw new DescriptorError(`the edition's ${cls} has no reason ${name}`);
       }
     }
   }

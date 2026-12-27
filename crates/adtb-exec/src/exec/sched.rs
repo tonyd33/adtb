@@ -96,6 +96,8 @@ pub enum Stopped {
     Cancelled,
     DeadlineExceeded,
     ShutDown,
+    /// The scheduler never admitted it; said by whom [`Scheduler::admit`] hands the call back to.
+    Refused(Refusal),
 }
 
 /// Why [`Scheduler::admit`] refused a call.
@@ -111,10 +113,18 @@ pub enum Refusal {
     ShutDown,
 }
 
-/// Why [`Scheduler::admit`] refused a call.
-#[derive(Debug)]
+/// A call [`Scheduler::admit`] refused, and why.
 pub struct Refused {
     pub reason: Refusal,
+    pub call: Box<dyn Resumable>,
+}
+
+impl std::fmt::Debug for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Refused")
+            .field("reason", &self.reason)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A call the scheduler runs in steps on its workers.
@@ -531,14 +541,15 @@ impl<R: Runtime> Scheduler<R> {
             let mut c = self.inner.calls.lock(&self.rt);
             if c.closed {
                 let reason = Refusal::ShutDown;
-                return Err(Refused { reason });
+                return Err(Refused { reason, call });
             }
-            (c.queued.check(entry.caller, entry.bytes, fits)).map_err(|unfit| Refused {
-                reason: match unfit {
+            if let Err(unfit) = c.queued.check(entry.caller, entry.bytes, fits) {
+                let reason = match unfit {
                     Unfit::Full => Refusal::Overloaded,
                     Unfit::TooLarge { most } => Refusal::TooLarge { most },
-                },
-            })?;
+                };
+                return Err(Refused { reason, call });
+            }
             let id = self.queue(&mut c, state, entry, call);
             (id, c.watch_deadline(id))
         };

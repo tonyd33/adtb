@@ -444,7 +444,7 @@ impl Case<'_> {
         let turns = self.rng.below(TURNS);
         let short = Duration::from_micros(1 + self.rng.below(3000));
         match self.rng.below(16) {
-            0..=3 => Stop::Cancel(turns),
+            0..=3 => Stop::Cancel(turns / 16),
             4 => Stop::Terminate(turns),
             5 | 6 => Stop::Deadline(short),
             7..=12 if waits => Stop::Limit(short),

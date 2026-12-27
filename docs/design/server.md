@@ -120,9 +120,44 @@ Postconditions:
   does not replay them. Dropping the handle releases its completion
   record; durable request replay, when requested, is separate (§3).
 
-The engine's commit decision and cancellation decision have one
-ordering: the provider, rather than the transport, determines which
-won. Final delivery needs no result capacity, so an exhausted stream
+A request has one ending, decided once by the engine and not by the
+transport. It holds four facts that agree: the reply, what a call leaves
+its interactive transaction, the outcome of the request number, and the
+row of the audit.
+
+- It is decided under the lock a cancel, a drop, an idle expiry and a
+  terminate take. One of them recorded before is the ending of a call
+  that has not ended; one recorded after changes none of the four, except
+  that a request other than a cancel, and a cancel of a call of an
+  interactive transaction, abandon the output, and so does a deadline
+  that passes before the output is drained. The completion of a call that
+  has no result is never incomplete.
+- A call has ended once it committed, once its statements ended in an
+  interactive transaction, and, for one that replays a committed
+  request, once its result is formed, whatever of its output is still to
+  be sent. A read, a command that writes nothing among them, ends when
+  its output is drained.
+- Once the commit record may be in the log, the ending is the outcome of
+  the commit, or the storage failure that stopped the database.
+- The end of the call's transaction by the engine, for a conflict, a
+  limit or a failure to take its statements back, and the failure of an
+  abort record are the ending whatever was asked before. These, a
+  Rollback and the abort of an attempt that is rerun end the transaction
+  where they are met, before the ending is decided.
+- A row of the audit commits before the reply can be observed, and a
+  failure of the row is the reply. A call stopped before it started, and
+  not being checked, answers at once, whether or not a worker is free;
+  its row, which holds that answer, follows, and is lost when the
+  database closes or stops first.
+- A request that finishes, fails, is stopped, is handed back by the
+  admission queue or is cut short by a fatal I/O failure ends this way,
+  a Begin, Commit or Rollback too. One its submit refuses has its row
+  written before the submit returns the refusal, a call naming a
+  transaction it may not use included, except one refused
+  `TransactionBusy` or `Overloaded`; a resend that joined it gets the same
+  refusal.
+
+Final delivery needs no result capacity, so an exhausted stream
 cannot prevent error or commit metadata from becoming observable.
 
 Notifications signal that an observation may make progress; they
@@ -783,8 +818,9 @@ Every `RoleSession::submit_text` and `RoleBinding::submit` that checks or runs
 writes one `Call` row, except a call refused with `Denied`, which has its
 `Denied` row, and a call the queue refuses. A parameter that does not print as
 its type, and a registered argument of another type, refuses the call before it
-checks, with no row. A write's row commits with it; any other call's row commits in
-a system transaction before the call settles. A task stopped while the engine
+checks, with no row; the privilege to make a registered call is judged
+first. A write's row commits with it; any other call's row commits in a
+system transaction before the call settles. A task stopped while the engine
 closes writes none. A registered call's `args` hashes its arguments' wire
 encoding, ad hoc text's the canonical text of its parameters. Retiring a
 bundle writes its `Retire` row in the transaction that retires it, and each
@@ -865,10 +901,14 @@ limit, aborts it. The engine ends a transaction past its transaction or
 idle limit, the file's limits when it began, while no call runs its
 statements, a call waiting for capacity included; later calls and a
 Commit are answered `TransactionExpired`. A transaction the engine
-ended stays in the registry until its Commit or Rollback, which the
-registry then forgets: a Commit fails as its later calls do and a
-Rollback succeeds, failing only when the record of the engine's abort
-failed. A call states no
+ended stays in the registry until its Rollback: a Commit fails as its
+later calls do, and a Rollback succeeds, before or after the refused
+Commit, failing only when the record of the engine's abort failed. Of
+those whose Commit was refused or failed, the registry keeps the last
+1024 of each role, a Commit sent again counting once; every later request
+of an older one, its Rollback too, is answered `UnknownTransaction`. A
+call refused at its submit names in its row the principal its
+transaction's Begin asserted. A call states no
 assertion, position to read after or rerun count: each is refused with
 `Invalid`. Text runs at the snapshot's version and a registered call at
 its pinned version, and a transaction refuses the second with

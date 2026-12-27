@@ -23,10 +23,11 @@ use adtb_wire::scram::Verifier;
 
 use super::super::cause::Broken;
 use super::super::{Entered, Error, OWNER_ROLE, Position, TxnId};
+use super::ending::CallRow;
 use super::store::Changes;
 use super::{Capability, denied};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct RoleId(pub(super) i64);
 
 pub(super) struct Role {
@@ -609,22 +610,23 @@ impl<'s> Tables<'s> {
         Ok(())
     }
 
-    /// Record that `role`, running for `caller`, was refused the call of `origin`.
+    /// Record that `call` was refused for a lack of privilege.
     pub(super) fn audit_denied<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
         changes: &mut Changes,
-        role: &str,
-        caller: &Val,
-        origin: &CallOrigin,
+        call: &CallRow,
     ) -> Result<(), Error> {
-        let event = vec![(DENIED_ORIGIN, e.sums.origin(origin))];
+        let event = vec![(DENIED_ORIGIN, e.sums.origin(&call.origin))];
         self.audit_row(
             e,
             changes,
             k::AUDIT_DENIED,
             DENIED_HEAD,
-            Actor { role, caller },
+            Actor {
+                role: &call.role,
+                caller: &call.caller,
+            },
             event,
         )
     }
@@ -703,25 +705,27 @@ impl<'s> Tables<'s> {
         )
     }
 
-    /// Returns the `Call` row numbered `seq` of `call`.
+    /// Returns the `Call` row numbered `seq` of `call`, `failed` its error unless it succeeded.
     pub(super) fn call_row<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
         seq: i64,
-        call: &CallRow<'_>,
+        call: &CallRow,
+        failed: Option<&Error>,
     ) -> Result<Val, Error> {
+        let args = call.args.unwrap_or_default();
         let fields = vec![
-            (CALL_ORIGIN, e.sums.origin(call.origin)),
-            (CALL_ARGS, Val::Bytes(Arc::from(call.args.as_slice()))),
-            (CALL_OUTCOME, e.sums.outcome(call.failed)),
+            (CALL_ORIGIN, e.sums.origin(&call.origin)),
+            (CALL_ARGS, Val::Bytes(Arc::from(args.as_slice()))),
+            (CALL_OUTCOME, e.sums.outcome(failed)),
         ];
-        let principal = self.printed(call.caller, self.schema.principal)?;
+        let principal = self.printed(&call.caller, self.schema.principal)?;
         Ok(self.event_row(
             e,
             seq,
             k::AUDIT_CALL,
             CALL_HEAD,
-            call.role,
+            &call.role,
             &principal,
             fields,
         ))
@@ -844,19 +848,11 @@ pub struct Login<'l> {
 }
 
 /// A commit as its `Commit` audit row states it: the role and caller it ran for and what ran.
+#[derive(Clone, Copy)]
 pub(in super::super) struct CommitBy<'c> {
     pub(in super::super) role: &'c str,
     pub(in super::super) caller: &'c Val,
     pub(in super::super) origin: &'c CallOrigin,
-}
-
-/// A call as its `Call` audit row states it, `failed` its error unless it succeeded.
-pub(super) struct CallRow<'c> {
-    pub(super) role: &'c str,
-    pub(super) caller: &'c Val,
-    pub(super) origin: &'c CallOrigin,
-    pub(super) args: &'c [u8; 32],
-    pub(super) failed: Option<&'c Error>,
 }
 
 /// Returns the `Service` principal of role `name`.

@@ -5,7 +5,8 @@ import type { Fields, Value } from "./value.ts";
 export abstract class AdtbError extends Error {
   /**
    * Whether a request carrying a number may have committed although no reply said so. Send that
-   * request again unchanged to learn its outcome.
+   * request again unchanged to learn its outcome. A Begin, a Rollback and a call inside an
+   * interactive transaction commit nothing, whatever this says.
    */
   abstract readonly unsettled: boolean;
 }
@@ -125,9 +126,9 @@ export class ServerError extends AdtbError {
     return this.class === "Retry" && this.reason === "Serialization";
   }
 
-  /** True for `Retry { Shutdown }`, which answers a call stopped while its commit was being made. */
+  /** True for `Fatal { Storage }`, the one failure that can answer a request that committed. */
   get unsettled(): boolean {
-    return this.class === "Retry" && this.reason === "Shutdown";
+    return this.class === "Fatal" && this.reason === "Storage";
   }
 }
 

@@ -21,6 +21,7 @@ use crate::write::RebuildTurn;
 use adtb_store::storage::{Damage, HEADER_LEN, Pager, Pid};
 
 use super::super::RoleAuthority;
+use super::super::ending::CallRow;
 use super::{Capability, Error, Given, Tables, Val};
 
 type Authority = RoleAuthority<SimRuntime>;
@@ -756,15 +757,12 @@ fn a_role_dropped_in_the_admit_window_refuses_with_its_audit_row() {
             let w = authority.session("w").unwrap();
             authority.drop_role("w").unwrap();
             let denied_rows = "from a in catalog::audit.Denied select a.seq";
-            let service = super::service(db.tested().schema(), "w");
             assert_eq!(0, rows(db, denied_rows).len());
+            let origin = crate::api::server::CallOrigin::AdHoc([0; 32]);
+            let row = CallRow::new(&w, origin).expect("a row");
+            let refused = authority.principal(&w, None);
             denied(
-                authority.admit_principal(
-                    &w,
-                    &service,
-                    &crate::api::server::CallOrigin::AdHoc([0; 32]),
-                    None,
-                ),
+                refused.map_err(|err| row.refuse(&db.engine, err.into())),
                 "the authenticated role no longer exists",
             );
             assert_eq!(1, rows(db, denied_rows).len());

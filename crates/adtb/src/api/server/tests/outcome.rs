@@ -13,8 +13,9 @@ use crate::api::{
     RetryReason, TxnId,
 };
 
+use super::super::store;
 use super::tests::in_database;
-use super::{CallOrigin, CallRow, Form, Val, print};
+use super::{CallOrigin, CallRow, Form, Tables, Val, print};
 
 fn retry(reason: RetryReason) -> Error {
     Error::Retry { reason }
@@ -503,23 +504,21 @@ fn recorded(errors: &[Error]) -> (Vec<Val>, Form) {
         &Log::new(["module shop\nadd module shop\n"]),
         |_, db| {
             let engine = db.tested();
-            let caller = engine.principal(None).expect("principal");
-            let origin = CallOrigin::Function { name: text("f") };
+            let row = CallRow {
+                role: String::new(),
+                caller: engine.principal(None).expect("principal"),
+                origin: CallOrigin::Function { name: text("f") },
+                args: Some([0; 32]),
+            };
             for error in errors {
-                engine
-                    .enter()
-                    .expect("it is open")
-                    .audit_call(
-                        &CallRow {
-                            role: "",
-                            caller: &caller,
-                            origin: &origin,
-                            args: &[0; 32],
-                            failed: Some(error),
-                        },
-                        None,
-                    )
-                    .expect("the call's audit row is written");
+                let e = engine.enter().expect("it is open");
+                store::run_under(&e, true, None, &mut |e, _, id, changes| {
+                    let t = Tables::new(e.schema(), id, None);
+                    let call = t.call_row(e, e.audit_seq()?, &row, Some(error))?;
+                    changes.insert(t.audit_relation(), call);
+                    Ok(())
+                })
+                .expect("the call's audit row is written");
             }
             let mut results = db
                 .query_text(

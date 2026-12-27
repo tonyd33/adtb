@@ -716,6 +716,12 @@ transaction, the server drops the result rows not yet sent and ends
 the stream with End carrying the option `incomplete`. Closing the
 connection after its statements end leaves its effects alike.
 
+A call that has committed, or whose statements have all ended inside an
+interactive transaction, keeps its End when its deadline passes, its
+session is terminated ([catalog.md](catalog.md#84-cancel-and-terminate)),
+the server shuts down or a storage failure stops the database: the result
+rows not yet sent are dropped, and the End then carries `incomplete`.
+
 ### 5.8 Stream idle limit
 
 A stream whose call has result data ready but no credit for longer
@@ -1278,7 +1284,7 @@ The reasons this part produces:
 | --- | --- | --- | --- |
 | `Retry` | `Serialization` | A transaction lost a serialization conflict and was not, or no longer, retried by the server | Rerun the transaction |
 | `Retry` | `Overloaded` | Connection, stream or queue bound reached (§8); carries `retry_after` after Ready | Retry, after `retry_after` when it is not 0 |
-| `Retry` | `Shutdown` | The server refused or stopped the call because it is shutting down (below) | Retry once the server serves again; resend with its request number to learn the outcome of a commit it stopped |
+| `Retry` | `Shutdown` | The server refused or stopped the call because it is shutting down (below) | Retry once the server serves again |
 | `Retry` | `StreamIdle` | No credit for longer than the limit before commit (§5.8) | Read faster or grant more credit |
 | `Rejected` | `TransactionExpired` | The interactive transaction was aborted at its time or idle limit (§6.2) | Shorten the transaction |
 | `Rejected` | `TransactionBusy` | The transaction is in use from another connection (§6.2) | Wait for the other connection's request |
@@ -1313,6 +1319,7 @@ The reasons this part produces:
 | `Rejected` | `AuthFailed` | Authentication failed (§3.3) | None |
 | `Rejected` | `UnsupportedProtocol` | No common protocol version (§13); carries the server's range | Upgrade one side |
 | `Fatal` | `Malformed` | The message violates this part | Fix the driver |
+| `Fatal` | `Storage` | An I/O failure or full storage met the request; it may have committed (below) | Have an operator mend the storage; resend with its request number to learn the outcome |
 
 `Violated` names one constraint, the violated constraint with the
 smallest name, and carries its report: a ResultType descriptor (§7.2)
@@ -1334,10 +1341,19 @@ and every violating row is counted among the rows redacted.
 A call that the server refuses as it shuts down, or that is running
 or waiting when it shuts down, is answered with `Retry { reason:
 Shutdown }`, never with `Closed`, which only the in-process API raises
-([embedding.md](embedding.md#43-errors)). A call stopped before its
-commit has no effect. A call stopped while its commit was being made
-may have committed: a resend with its request number (§6.5) returns
-its End and rows when it committed and runs it again when it did not.
+([embedding.md](embedding.md#43-errors)). A call so answered has no
+effect. A call whose commit is being made is not stopped: it is answered
+with the outcome of the commit (§5.7), or with the storage failure that
+stopped the database, after which it may have committed. A resend with its
+request number (§6.5) then returns its End and rows when it committed and
+runs it again when it did not.
+
+Of the Errors that answer a request sent once, `Fatal { reason: Storage }`
+is the only one after which the request may have committed, and it does
+not say whether it did. That holds for a Commit and for a call outside an
+interactive transaction that may write. A read, a call inside an
+interactive transaction, a Begin and a Rollback commit no change, whatever
+answers them.
 
 ### 11.3 Malformed messages
 

@@ -71,8 +71,7 @@ pub enum RetryReason {
     ReplayConflict {
         waited: Duration,
     },
-    /// The server refused or stopped the call as it shut down. A call stopped while its commit
-    /// was being made may have committed.
+    /// The server refused or stopped the call as it shut down. Nothing of it was applied.
     Shutdown,
 }
 

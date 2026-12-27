@@ -448,7 +448,8 @@ impl<R: Runtime> Client<R> {
     /// transaction while a call of it or its Commit fails with `Retry { Serialization }`, at
     /// most `attempts` times in all. A failure of `f` that ends no transaction rolls it back.
     /// With `numbers`, each Commit carries the next of them, and a Commit whose failure [is
-    /// unsettled](Error::is_unsettled) is not run again but returned as `Unsettled`.
+    /// unsettled](Error::is_unsettled) is not run again but returned as `Unsettled`. After any
+    /// other failure of `f` or of a numbered Commit nothing was committed.
     ///
     /// Preconditions: `f` has no effect outside the database.
     pub fn transact<T>(

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::api::entered::{Enters, WeakHandle};
+use crate::api::entered::WeakHandle;
 use adtb_lang::types::{Base, Fields, RelId, Ty};
 use adtb_wire::wire::{self, Type};
 
@@ -17,10 +17,10 @@ use adtb_store::storage::Position;
 use super::super::bundle::BundleWriter;
 use super::super::error_value::Sums;
 use super::super::wire::{change_set, from_wire, migration_change_set};
-use super::super::{Entered, Error, RejectReason, TxnId};
+use super::super::{Entered, Error, TxnId};
 use super::activity::Live;
 use super::store::{self, Changes};
-use super::tables::{Actor, CallOrigin, CallRow, CommitBy, RoleId, Tables, service};
+use super::tables::{Actor, CallOrigin, CommitBy, RoleId, Tables, service};
 use super::{Capability, RoleAuthority, require};
 
 #[derive(Clone, Debug)]
@@ -107,29 +107,6 @@ impl<R: Runtime> RoleAuthority<R> {
         require(&t.grants(e, tx)?, session, Capability::Assert, false)?;
         e.principal(Some(assertion))
     }
-
-    pub(super) fn record_refusal<T>(
-        &self,
-        session: &RoleSession<R>,
-        caller: &Val,
-        origin: &CallOrigin,
-        got: Result<T, Error>,
-    ) -> Result<T, Error> {
-        if matches!(
-            got,
-            Err(Error::Rejected {
-                reason: RejectReason::Denied { .. }
-            })
-        ) {
-            let e = self.engine.upgrade().ok_or_else(Error::closed)?;
-            let e = &e.call()?;
-            if let Some(quarantined) = e.refusal() {
-                return Err(quarantined);
-            }
-            e.audit_denied(&session.name, caller, origin, None)?;
-        }
-        got
-    }
 }
 
 impl<R: Runtime> BundleWriter<'_, R> {
@@ -160,24 +137,6 @@ pub(super) fn text_hash(text: &str) -> [u8; 32] {
 }
 
 impl<R: Runtime> Entered<'_, R> {
-    /// Add the row of call `call`, the transaction `id`, to `tx` before its commit, charged to the
-    /// call's `grant`.
-    pub(super) fn audit_call_in(
-        &self,
-        tx: &Txn,
-        id: TxnId,
-        call: &CallRow<'_>,
-        grant: Option<&Arc<Grant>>,
-    ) -> Result<(), Error> {
-        let seq = self.audit_seq()?;
-        let t = Tables::new(self.schema(), id, grant);
-        let mut changes = Changes::default();
-        changes.insert(t.audit_relation(), t.call_row(self, seq, call)?);
-        changes
-            .apply(self, tx, grant)
-            .map_err(|error| self.write_error(id, error))
-    }
-
     /// Commit `tx`, the transaction `id`, its `Commit` row stating `by` charged to `grant`.
     /// Returns its commit position.
     ///
@@ -239,23 +198,6 @@ impl<R: Runtime> Entered<'_, R> {
         Some(self.write_error(TxnId::NONE, marked))
     }
 
-    /// Record the call `call`, in a transaction of its own charged to the call's `grant`, unless
-    /// a mark stops the row.
-    pub(super) fn audit_call(
-        &self,
-        call: &CallRow<'_>,
-        grant: Option<&Arc<Grant>>,
-    ) -> Result<(), Error> {
-        self.audit_unless_marked(|| {
-            let seq = self.audit_seq()?;
-            store::run_under(self, true, grant, &mut |e, _, id, changes| {
-                let t = Tables::new(e.schema(), id, grant);
-                changes.insert(t.audit_relation(), t.call_row(e, seq, call)?);
-                Ok(())
-            })
-        })
-    }
-
     /// Run `write`, the row of a call that changed nothing. A mark on the audit, found before or
     /// by `write`, leaves the row unwritten and the call's answer standing.
     pub(super) fn audit_unless_marked(
@@ -269,22 +211,6 @@ impl<R: Runtime> Entered<'_, R> {
         write().or_else(|err| match self.audit_unwritable() {
             Some(_) => Ok(()),
             None => Err(err),
-        })
-    }
-
-    /// Record, in a transaction of its own charged to the call's `grant`, that `role` running for
-    /// `caller` was refused the call of `origin`, unless a mark stops the row.
-    pub(in super::super) fn audit_denied(
-        &self,
-        role: &str,
-        caller: &Val,
-        origin: &CallOrigin,
-        grant: Option<&Arc<Grant>>,
-    ) -> Result<(), Error> {
-        self.audit_unless_marked(|| {
-            store::run_under(self, true, grant, &mut |e, _, id, changes| {
-                Tables::new(e.schema(), id, grant).audit_denied(e, changes, role, caller, origin)
-            })
         })
     }
 }

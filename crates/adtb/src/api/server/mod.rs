@@ -8,6 +8,7 @@ mod binding;
 mod call;
 mod credential;
 mod deferring;
+mod ending;
 mod gate;
 pub(in crate::api) use gate::Judged;
 mod grant;

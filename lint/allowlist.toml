@@ -501,7 +501,6 @@
 "crates/adtb-testkit/src/script.rs" = 2
 "crates/adtb-wire/src/wire/primitives.rs" = 1
 "crates/adtb/src/api/admitted.rs" = 1
-"crates/adtb/src/api/server/task.rs" = 1
 "crates/adtb/src/api/txn_id.rs" = 1
 "crates/adtb/src/catalog/mod.rs" = 1
 "crates/adtb/src/catalog/readers.rs" = 1

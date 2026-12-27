@@ -268,12 +268,10 @@ impl Txn {
         match (self.slot, kind) {
             (Slot::Expired | Slot::Aborted, Kind::Rollback) | (Slot::Open | Slot::Ended, _) => {}
             (Slot::Expired, _) => {
-                self.listed &= kind != Kind::Commit;
                 r.expired_submit += 1;
                 return Some(expired());
             }
             (Slot::Aborted, _) => {
-                self.listed &= kind != Kind::Commit;
                 r.unknown_ended += 1;
                 return Some(unknown());
             }
@@ -297,7 +295,6 @@ impl Txn {
         r: &mut Reached,
     ) -> Answer {
         match (self.slot, kind) {
-            (Slot::Ended, _) => return Answer::Failed(unknown()),
             (slot @ (Slot::Expired | Slot::Aborted), Kind::Rollback) => {
                 self.slot = Slot::Ended;
                 self.listed = false;
@@ -305,14 +302,10 @@ impl Txn {
                 return Answer::RolledBack;
             }
             (Slot::Expired, _) => {
-                self.listed &= kind != Kind::Commit;
                 r.expired_queued += 1;
                 return Answer::Failed(expired());
             }
-            (Slot::Aborted, _) => {
-                self.listed &= kind != Kind::Commit;
-                return Answer::Failed(unknown());
-            }
+            (Slot::Ended | Slot::Aborted, _) => return Answer::Failed(unknown()),
             (Slot::Open, _) => {}
         }
         let at = match kind {

@@ -214,7 +214,9 @@ fn an_error_on_stream_0_leaves_a_numbered_commit_unsettled_and_one_on_its_stream
         (Some(0), cancelled.clone(), true),
         (None, malformed, false),
         (None, cancelled, false),
-        (None, reason(RETRY, SHUTDOWN, &[]), true),
+        (None, reason(RETRY, SHUTDOWN, &[]), false),
+        (None, reason(FATAL, QUARANTINED, &[1, b'x']), false),
+        (None, reason(FATAL, STORAGE, &[1, b'x']), true),
     ] {
         let case = format!("{value:?} on {stream:?}");
         let answer = committing(stream, value.clone());

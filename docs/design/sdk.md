@@ -170,7 +170,12 @@ Each SDK's client implements, for protocol 1.0:
 - Request numbers under a nonzero client id: numbers drawn above a
   stated last one, and a write or Commit carrying one held as a request
   the caller sends again unchanged while its failure leaves its outcome
-  unknown, as `adtb_client::Request` and `Error::is_unsettled` are.
+  unknown, as `adtb_client::Request` and `Error::is_unsettled` are. Of
+  the Errors on the request's own stream only `Fatal { Storage }` leaves
+  it so ([../spec/wire.md §11.2](../spec/wire.md#112-errors-of-the-protocol)).
+  An error does not know what it answers: one of a request that cannot
+  commit, a call inside a transaction, a Begin or a Rollback, may say
+  that a commit is in doubt, and there is none.
 - An Error on stream 0 after Ready ends the connection: each request
   open then fails with an outcome unknown, the Error its cause.
 - A Push after Ready is dropped, whatever requests and transactions are

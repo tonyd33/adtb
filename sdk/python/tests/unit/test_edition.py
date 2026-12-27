@@ -32,7 +32,8 @@ class EditionTest(unittest.TestCase):
             ('"tag": "59"', '"tag": "٥"'),
             ('"name": "Fatal"', '"name": "Final"'),
             ('"notice": {', '"notices": {'),
-            ('"name": "Shutdown"', '"name": "Closing"'),
+            ('"name": "Serialization"', '"name": "Conflict"'),
+            ('"name": "Storage"', '"name": "Disk"'),
         ]
         cases = ["", "{", "null", "[" * 100_000]
         for old, new in changes:
@@ -53,7 +54,11 @@ class EditionTest(unittest.TestCase):
         cancelled = known.failure(body("32 4e"))
         self.assertEqual((cancelled.kind, cancelled.reason), ("Rejected", "Cancelled"))
         shutdown = known.failure(body("31 e103"))
-        self.assertEqual((shutdown.reason, shutdown.unsettled), ("Shutdown", True))
+        self.assertEqual((shutdown.reason, shutdown.unsettled), ("Shutdown", False))
+        storage = known.failure(body("33 6b 0178"))
+        self.assertEqual(
+            (storage.kind, storage.reason, storage.unsettled), ("Fatal", "Storage", True)
+        )
         for value in ("", "34 4e", "32 3b", "32 ff7f", "32 4e 00", "31 3d 40"):
             with self.assertRaises(adtb.MalformedError, msg=value):
                 known.failure(body(value))

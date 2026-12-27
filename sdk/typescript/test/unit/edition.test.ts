@@ -32,7 +32,8 @@ test("a descriptor of another format, version, key or kind is refused", () => {
     changed('"tag": "59"', '"tag": "60"'),
     changed('"name": "Fatal"', '"name": "Final"'),
     changed('"notice": {', '"notices": {'),
-    changed('"name": "Shutdown"', '"name": "Closing"'),
+    changed('"name": "Serialization"', '"name": "Conflict"'),
+    changed('"name": "Storage"', '"name": "Disk"'),
   ];
   for (const text of cases) assert.throws(() => new Edition(text), DescriptorError, text.slice(0, 200));
 });
@@ -121,7 +122,9 @@ test("an error reads by the edition's descriptor, and one it lacks is malformed"
   const cancelled = known.failure(body("32 4e"));
   assert.deepEqual([cancelled.class, cancelled.reason], ["Rejected", "Cancelled"]);
   const shutdown = known.failure(body("31 e1 03"));
-  assert.deepEqual([shutdown.reason, shutdown.unsettled], ["Shutdown", true]);
+  assert.deepEqual([shutdown.reason, shutdown.unsettled], ["Shutdown", false]);
+  const storage = known.failure(body("33 6b 01 78"));
+  assert.deepEqual([storage.class, storage.reason, storage.unsettled], ["Fatal", "Storage", true]);
   for (const value of ["", "34 4e", "32 3b", "32 ff 7f", "32 4e 00", "31 3d 40"]) {
     assert.throws(() => known.failure(body(value)), MalformedError, value);
   }

@@ -405,7 +405,8 @@ export class Client {
    * Run `f` in a new interactive transaction, given its id, and commit it. Run it again in a fresh
    * transaction while a call of it or its Commit fails with `Retry { Serialization }`, at most
    * `attempts` times in all. Any other failure of `f` rolls the transaction back and is thrown.
-   * With `numbers`, a Commit whose outcome is unknown throws an UnsettledError.
+   * With `numbers`, a Commit whose outcome is unknown throws an UnsettledError, and after any other
+   * failure nothing was committed.
    *
    * Preconditions: `f` has no effect outside the database.
    */

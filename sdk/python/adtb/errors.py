@@ -17,7 +17,8 @@ class AdtbError(Exception):
     def unsettled(self) -> bool:
         """
         Whether a request carrying a number may have committed although no reply said so. Send that
-        request again unchanged to learn its outcome.
+        request again unchanged to learn its outcome. A Begin, a Rollback and a call inside an
+        interactive transaction commit nothing, whatever this says.
         """
         raise NotImplementedError
 
@@ -139,8 +140,8 @@ class ServerError(AdtbError):
 
     @property
     def unsettled(self) -> bool:
-        """True for `Retry { Shutdown }`, which answers a call stopped while it was committing."""
-        return self.kind == "Retry" and self.reason == "Shutdown"
+        """True for `Fatal { Storage }`, the one failure that can answer a request that committed."""
+        return self.kind == "Fatal" and self.reason == "Storage"
 
 
 class UnsettledError(AdtbError):

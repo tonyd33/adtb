@@ -870,9 +870,9 @@ type Error = Retry    { reason: RetryReason }
 
 | Constructor | Meaning for the caller |
 | --- | --- |
-| `Retry` | Nothing was applied, except by a call stopped by `Shutdown` while its commit was being made (§4.2). Running the same call or transaction again may succeed. |
+| `Retry` | Nothing was applied. Running the same call or transaction again may succeed. |
 | `Rejected` | Nothing was applied. The same request fails again until something outside it changes: report it, fix it, or redeploy. |
-| `Fatal` | The connection or the part of the database the request needs cannot serve it. An operator or the driver must act. |
+| `Fatal` | The connection or the part of the database the request needs cannot serve it. An operator or the driver must act. Nothing was applied, except by a request whose commit met `Storage` (§4.2). |
 
 Values carry no references, so reasons name catalog objects by
 qualified name in `Text` fields (`identities.Google`,
@@ -975,7 +975,7 @@ process, and each stays below 2^63, so its `I64` fields hold them
 | `FileChanged` | a file read twice in one transaction changed between the reads | [interop.md](interop.md#33-file-integrity) |
 | `Fenced` | a commit reached a primary fenced by a promotion | [replication.md](replication.md#2-failover) |
 | `ReplayConflict` | a replica read was cancelled because applying the log would remove a row version its snapshot sees, after the replay waited `waited`, the `ReplicaVacuumWait` setting | [replication.md](replication.md#12-reads-on-a-replica) |
-| `Shutdown` | a server refused a call, or stopped one running or waiting, because it is shutting down; a call stopped while its commit was being made may have committed, and a resend with its request id settles it | [wire.md](wire.md#112-errors-of-the-protocol), [transactions.md](transactions.md#92-deduplication) |
+| `Shutdown` | a server refused a call, or stopped one running or waiting, because it is shutting down | [wire.md](wire.md#112-errors-of-the-protocol) |
 | `Violated` | the change set violated a constraint or a unique, including a duplicate under a unique; `constraint` is the violated constraint whose qualified name sorts first, `report` its result rows (below) | [constraints.md](constraints.md#7-checking-and-violation-reports) |
 | `KeyViolation` | two different rows with one value of the relation's key are inserted in one change set, an appended batch included, or an insert gives a key that a pre-state row the change set does not delete holds, even with an equal value; reported at the statement boundary; `key` is the key in the textual syntax. A duplicate under any unique is `Violated` with that unique's constraint | [writes.md](writes.md#14-combining-writes), [wire.md](wire.md#73-append) |
 | `KeyChanged` | an update gave a row another key | [writes.md](writes.md#3-update) |
@@ -1025,7 +1025,7 @@ process, and each stays below 2^63, so its `I64` fields hold them
 | `Malformed` | a message violates the server protocol | [wire.md](wire.md#113-malformed-messages) |
 | `Quarantined` | the call reads a quarantined constructor relation, or writes a constructor relation a quarantined index covers; `what` names it | §11.2 |
 | `MissingFunction` | the call needs a host function the program did not supply | [embedding.md](embedding.md#10-host-functions) |
-| `Storage` | an I/O failure or full storage | §11 |
+| `Storage` | an I/O failure or full storage; a request whose commit it met may have committed, and a resend with its request id settles it | §11, [wire.md](wire.md#112-errors-of-the-protocol), [transactions.md](transactions.md#92-deduplication) |
 
 `report` in `Violated` is a ResultType descriptor of the constraint's
 result type followed by a Rows body ([wire.md](wire.md#52-replies)),

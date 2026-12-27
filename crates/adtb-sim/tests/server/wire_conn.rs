@@ -473,6 +473,8 @@ const CANCELLED: u64 = 78;
 const UNKNOWN_QUERY: u64 = 84;
 const UNKNOWN_TRANSACTION: u64 = 85;
 const MALFORMED: u64 = 104;
+const QUARANTINED: u64 = 105;
+const STORAGE: u64 = 107;
 
 /// Returns the encoding of the prelude `Error` of constructor `ctor` and reason `reason`, its
 /// fields encoded as `fields`.

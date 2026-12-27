@@ -439,7 +439,8 @@ class Client:
         Call `run` with the id of a new interactive transaction and commit it. Do so again in a
         fresh transaction while a call of it or its Commit fails with `Retry { Serialization }`, at
         most `attempts` times in all. Any other exception of `run` rolls the transaction back and is
-        raised. With `numbers`, a Commit whose outcome is unknown raises an UnsettledError.
+        raised. With `numbers`, a Commit whose outcome is unknown raises an UnsettledError, and after
+        any other exception nothing was committed.
 
         Preconditions: `run` has no effect outside the database.
         """

@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::task::Waker;
 
-use adtb_sys::lock::Lock;
 use adtb_sys::os::{Backend, OsRuntime};
 
 use crate::api::server::call::Submission;
@@ -16,8 +15,9 @@ use super::super::super::{
     TxnCallOptions, TxnOptions,
 };
 use super::super::call::{Call, Work};
+use super::super::ending::{Owed, Request, Serving, Shared};
 use super::super::result::Completion;
-use super::super::task::{Request, Shared, State, TaskOptions};
+use super::super::task::{Observation, TaskOptions};
 use crate::exec::Stopped;
 use crate::test_world::open;
 use crate::testing::Plant;
@@ -45,24 +45,20 @@ fn a_call_dropped_holding_its_read_leaves_nothing_of_its_transaction() {
     let items = Prepared::parsed("from u in users select u").expect("parses");
     let p = Prepared::of_items(&e.over(&e.compiled), &e.explained(), &items, &[], caller)
         .expect("checks");
-    let shared = Arc::new(Shared {
-        rt: e.rt.clone(),
-        state: Lock::new(State::default()),
-    });
+    let shared = Shared::new(e.rt.clone(), false);
     let submission = Submission {
         admitted: admitted(e, p),
         work: Work::Text,
-        role_call: None,
     };
-    let mut call = Call::new(
+    let mut call = Serving(Call::new(
         &db.engine,
-        shared,
+        Owed::new(&db.engine, shared, None, None, None),
         submission,
+        None,
         None,
         TaskOptions::default(),
         None,
-        None,
-    );
+    ));
     assert_eq!(
         Step::Wait,
         call.run(Waker::noop()),
@@ -70,7 +66,13 @@ fn a_call_dropped_holding_its_read_leaves_nothing_of_its_transaction() {
     );
     let held = |e: &super::super::super::Engine<OsRuntime>| (e.db.tracked(), e.db.readers_held());
     assert_eq!((1, 1), held(e), "the call holds its read");
-    drop(call);
+    let unwinds = move || {
+        let _call = call;
+        std::panic::resume_unwind(Box::new("unwinds"));
+    };
+    let raised = std::panic::catch_unwind(std::panic::AssertUnwindSafe(unwinds))
+        .expect_err("the thread unwinds");
+    assert_eq!(Some(&"unwinds"), raised.downcast_ref());
     assert_eq!((0, 0), held(e), "serializer, readers");
     assert_eq!(
         1,
@@ -87,7 +89,7 @@ type Left = (Option<Completion>, usize);
 
 /// What a test does to a write call waiting on another transaction.
 struct Waiting<'a> {
-    call: Box<Call<SimRuntime>>,
+    call: Box<Serving<Call<SimRuntime>>>,
     shared: Arc<Shared<SimRuntime>>,
     other: AdHocTransaction<'a, SimRuntime>,
     /// Refuse the status page of the call's id as unreadable.
@@ -124,24 +126,20 @@ fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
         let items = Prepared::parsed(&text).expect("parses");
         let p = Prepared::of_items(&e.over(&e.compiled), &e.explained(), &items, &[], caller)
             .expect("checks");
-        let shared = Arc::new(Shared {
-            rt: e.rt.clone(),
-            state: Lock::new(State::default()),
-        });
+        let shared = Shared::new(e.rt.clone(), false);
         let submission = Submission {
             admitted: admitted(e, p),
             work: Work::Text,
-            role_call: None,
         };
-        let call = Call::new(
+        let call = Serving(Call::new(
             &db.engine,
-            shared.clone(),
+            Owed::new(&db.engine, shared.clone(), None, None, None),
             submission,
+            None,
             None,
             TaskOptions::default(),
             None,
-            None,
-        );
+        ));
         let mut call = Box::new(call);
         let waits = call.run(Waker::noop());
         assert_eq!(Step::Wait, waits, "the call waits on the other");
@@ -173,7 +171,7 @@ fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
             plant: &plant,
             failed: failed.clone(),
         });
-        let settled = shared.state.lock(&e.rt).settled.clone();
+        let settled = answered(&shared);
         let counted = e.db.txns().unrecorded_aborts() - unrecorded;
         let unwritten = crate::test_world::api::windows_unwritten(&unreadable);
         assert_eq!(Err(unwritten), db.close(), "the close");
@@ -204,6 +202,15 @@ fn a_write_call_released_while_its_abort_record_fails_settles_the_records_failur
         );
     });
     assert_eq!((Some(Completion::Failed(failed)), 1), left);
+}
+
+/// Returns the failure `shared` holds as its call's answer.
+fn answered(shared: &Shared<SimRuntime>) -> Option<Completion> {
+    let seen = shared.state.lock(&shared.rt).observed();
+    match seen {
+        Some(Observation::Done(c)) => Some(c),
+        _ => None,
+    }
 }
 
 fn admitted<R: crate::runtime::Runtime>(
@@ -240,24 +247,20 @@ fn stopped_while_committing() -> (Left, Error) {
         let items = Prepared::parsed(RENAME).expect("parses");
         let p = Prepared::of_items(&e.over(&e.compiled), &e.explained(), &items, &[], caller)
             .expect("checks");
-        let shared = Arc::new(Shared {
-            rt: e.rt.clone(),
-            state: Lock::new(State::default()),
-        });
+        let shared = Shared::new(e.rt.clone(), false);
         let submission = Submission {
             admitted: admitted(e, p),
             work: Work::Text,
-            role_call: None,
         };
-        let mut call = Call::new(
+        let mut call = Serving(Call::new(
             &db.engine,
-            shared.clone(),
+            Owed::new(&db.engine, shared.clone(), None, None, None),
             submission,
+            None,
             None,
             TaskOptions::default(),
             None,
-            None,
-        );
+        ));
         let pages = db
             .testing()
             .transactions()
@@ -280,9 +283,9 @@ fn stopped_while_committing() -> (Left, Error) {
         };
         let unrecorded = e.db.txns().unrecorded_aborts();
         assert_eq!(Step::Done, call.run(Waker::noop()), "the call fails");
-        let settled = shared.state.lock(&e.rt).settled.clone();
         let counted = e.db.txns().unrecorded_aborts() - unrecorded;
         drop(call);
+        let settled = answered(&shared);
         db.testing().on_step(|_| {});
         let unwritten = crate::test_world::api::windows_unwritten(&unreadable);
         assert_eq!(Err(unwritten), db.close(), "the close");
