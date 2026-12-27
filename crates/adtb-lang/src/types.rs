@@ -969,12 +969,17 @@ pub(crate) fn class_root(parents: &[SumClass], mut c: SumClass) -> SumClass {
     c
 }
 
-/// Returns `ty` with each sum still being inferred at the root of its class among `parents`.
-pub(crate) fn canonical(ty: &Ty, parents: &[SumClass]) -> Ty {
-    if !mentions_open(ty) {
-        return ty.clone();
+/// Put each sum of `ty` still being inferred at the root of its class among `parents`. When `ty`
+/// holds one, list the constructors of each of its sums in name order.
+pub(crate) fn root_classes(ty: &mut Ty, parents: &[SumClass]) {
+    let below = |c: SumClass| parents[c.index()] != c;
+    let changes = |t: &Ty| {
+        matches!(t, Ty::Sum { ctors, .. }
+            if ctors.written.0.is_some() || ctors.class().is_some_and(below))
+    };
+    if ty.mentions(&changes) && mentions_open(ty) {
+        *ty = map_classes(ty, &|c| class_root(parents, c));
     }
-    map_classes(ty, &|c| class_root(parents, c))
 }
 
 /// Returns whether `a` and `b` are equal but for the constructors of the forms of the sums
@@ -1028,13 +1033,5 @@ fn map_classes(ty: &Ty, to: &impl Fn(SumClass) -> SumClass) -> Ty {
 
 /// Returns whether `ty` holds a sum still being inferred.
 pub(crate) fn mentions_open(ty: &Ty) -> bool {
-    let mut open = false;
-    map_sums(ty, &mut |ctors, _| {
-        open |= ctors.class().is_some()
-            || ctors
-                .iter()
-                .any(|(_, fs)| fs.iter().any(|(_, t)| mentions_open(t)));
-        Ty::Unit
-    });
-    open
+    ty.mentions(&|t| matches!(t, Ty::Sum { ctors, .. } if ctors.class().is_some()))
 }

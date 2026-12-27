@@ -670,23 +670,21 @@ impl Terms {
         self.add(kind, ty)
     }
 
-    /// Replace the type of each term from `tm` on, each type argument it applies, and the type
-    /// of each variable from `var` on by `f` of it.
-    pub(crate) fn map_types(&mut self, tm: usize, var: usize, mut f: impl FnMut(&Ty) -> Ty) {
+    /// Change by `f` the type of each term from `tm` on, each type argument it applies, and the
+    /// type of each variable from `var` on.
+    pub(crate) fn map_types(&mut self, tm: usize, var: usize, f: impl Fn(&mut Ty)) {
         let Extent {
             terms: tm,
             vars: var,
         } = self.own(tm, var);
         for node in &mut self.nodes[tm..] {
-            node.ty = f(&node.ty);
+            f(&mut node.ty);
             if let Kind::Call { type_args, .. } = &mut node.kind {
-                for t in type_args {
-                    *t = f(t);
-                }
+                type_args.iter_mut().for_each(&f);
             }
         }
         for info in &mut self.vars[var..] {
-            info.ty = f(&info.ty);
+            f(&mut info.ty);
         }
     }
 

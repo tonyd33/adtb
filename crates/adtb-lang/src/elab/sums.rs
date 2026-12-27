@@ -113,7 +113,7 @@ impl Checker<'_> {
                 vars: var,
             } = self.sums.start;
             let parents = &self.sums.parents;
-            self.terms.map_types(tm, var, |t| canonical(t, parents));
+            self.terms.map_types(tm, var, |t| root_classes(t, parents));
         } else {
             self.sums = before;
         }

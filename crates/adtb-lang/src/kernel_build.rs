@@ -5,7 +5,9 @@ use super::{
 use crate::kernel::CaseArm;
 use crate::schema::{Generator, Schema, elem, held_field, restrict};
 use crate::span::Span;
-use crate::types::{Base, CtorSet, Fields, FnId, KeyCtors, RelId, RelRef, SumClass, Ty, canonical};
+use crate::types::{
+    Base, CtorSet, Fields, FnId, KeyCtors, RelId, RelRef, SumClass, Ty, root_classes,
+};
 
 /// Build kernel terms into one arena, typing each node from its children where its kind's rule
 /// fixes the type and at a given type where the rule leaves it open. Sort record and constructor
@@ -48,10 +50,10 @@ impl<'a> Build<'a> {
 
     fn put(&mut self, mut kind: Kind, mut ty: Ty) -> Tm {
         if !self.classes.is_empty() {
-            ty = canonical(&ty, self.classes);
+            root_classes(&mut ty, self.classes);
             if let Kind::Call { type_args, .. } = &mut kind {
                 for t in type_args {
-                    *t = canonical(t, self.classes);
+                    root_classes(t, self.classes);
                 }
             }
             let named = match &kind {
@@ -59,7 +61,8 @@ impl<'a> Build<'a> {
                 k => k.bound().concat(),
             };
             for x in named {
-                let t = canonical(&self.terms.var_info(x).ty, self.classes);
+                let mut t = self.terms.var_info(x).ty.clone();
+                root_classes(&mut t, self.classes);
                 self.terms.set_var_type(x, t);
             }
         }
