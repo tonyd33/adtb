@@ -3,26 +3,25 @@ use std::ops::Bound;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::btree::Index;
-use crate::heap::{FieldType, Flags, Heap, HeapNo, Successor, walk};
-use crate::key::{CtorId, Entry, Scalar, Tid, Value};
-use crate::mvcc::{Hold, Scope, Status, Transactions, Xid};
-use crate::runtime::{Entropy, Threads};
-use crate::storage::{PageError, Pager, Pid};
-use crate::test_world::history::key_schema;
-use crate::vacuum::{self, Phase, Progress, Sum, Vacuuming};
+use adtb_heap::heap::{FieldType, Flags, Heap, HeapNo, Successor, walk};
+use adtb_heap::test_world::history::key_schema;
+use adtb_heap::vacuum::{self, Phase, Progress, Sum, Vacuuming};
 use adtb_sim::{Config, Ledger, Outcome, Sim, SimRuntime};
+use adtb_store::btree::Index;
+use adtb_store::key::{CtorId, Entry, Scalar, Tid, Value};
+use adtb_store::mvcc::{Hold, Scope, Status, Transactions, Xid};
+use adtb_store::storage::{PageError, Pager, Pid};
 use adtb_sys::runtime::Faults;
+use adtb_sys::runtime::{Entropy, Threads};
 
-use crate::test_world as harness;
-use crate::test_world::rows;
+use adtb_heap::test_world::rows;
 use adtb_testkit::crash;
 use adtb_testkit::{profile, seeds};
 
-use crate::test_world::fixture::{Layout, Parts, Storage};
+use adtb_heap::test_world::fixture::{Layout, Parts, Storage};
 use adtb_store::test_world::options;
+use adtb_testkit::process::finished;
 use crash::{Reopen, Rounds, crash_loop};
-use harness::finished;
 use rows::{APPLE, Live, Op, Rows, key_of, replay};
 use seeds::{assert_reached, sweep};
 
@@ -258,7 +257,7 @@ fn perform(db: &Db, live: &mut Live, op: &Op, xid: Xid) {
             let mut judge = db.txns.judge(&db.pager, db.txns.horizon_now(h.id().get()));
             let tid = h
                 .insert_pruning(&db.pager, xid, row, &mut judge)
-                .kept(&crate::heap::Tested)
+                .kept(&adtb_heap::heap::Tested)
                 .expect("insert");
             db.index(*heap, *key, tid);
             live.insert(*key, (*heap, tid, row.clone()));
@@ -269,7 +268,7 @@ fn perform(db: &Db, live: &mut Live, op: &Op, xid: Xid) {
             let mut judge = db.txns.judge(&db.pager, db.txns.horizon_now(h.id().get()));
             let (u, _) = h
                 .update_pruning(&db.pager, Successor::of(tid, xid, row), &[0], &mut judge)
-                .kept(&crate::heap::Tested)
+                .kept(&adtb_heap::heap::Tested)
                 .expect("update");
             if !u.heap_only {
                 db.index(heap, *key, u.tid);
@@ -280,9 +279,9 @@ fn perform(db: &Db, live: &mut Live, op: &Op, xid: Xid) {
             let (heap, tid, _) = live.remove(key).unwrap();
             db.heaps[heap]
                 .delete(&db.pager, tid, xid)
-                .kept(&crate::heap::Tested)
+                .kept(&adtb_heap::heap::Tested)
                 .expect("delete")
-                .unchecked(&crate::heap::Tested);
+                .unchecked(&adtb_heap::heap::Tested);
         }
         Op::Retag { key, to, row } => {
             let (heap, tid, _) = live[key].clone();

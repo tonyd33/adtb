@@ -28,8 +28,6 @@ pub use chain::{successor, walk};
 pub use dir::planted::create_directories_with_fanout;
 #[cfg(any(test, feature = "testing"))]
 pub use handle::Laid;
-#[cfg(test)]
-pub use handle::Pruned;
 pub use handle::{EncodedRow, Headed, Heap, HeapNo, Link, Oversize, RowLimits, Slots, Version};
 pub use large::{LargeStore, OvercountedHead};
 pub use named::{OrphanEntry, refuse_named, vacant};

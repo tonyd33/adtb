@@ -271,7 +271,10 @@ fn vacuum_in_place_and_pruning_on_access_keep_what_the_window_keeps() {
         let before = headers(&db);
         let report = db.vacuum_in_place();
         for pid in db.heap().pages(&db.pager).expect("pages") {
-            vacuum::prune(&db.pager, &db.txns, db.heap(), pid).expect("prune");
+            let judge = db.txns.judge_now(&db.pager, db.heap().id().get());
+            db.heap()
+                .prune(&db.pager, pid, judge, &[], false)
+                .expect("prune");
         }
         let after = headers(&db);
         assert_eq!(0, report.moved);

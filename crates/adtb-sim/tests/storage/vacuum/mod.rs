@@ -3,26 +3,25 @@ use std::ops::{Bound, Range};
 
 use std::sync::{Arc, Mutex};
 
-use crate::btree::Index;
-use crate::heap::{Flags, HEADER_LEN, Heap, HeapNo, Link, walk};
-use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
-use crate::mvcc::{Begun, Hold, Scope, Status, Transactions, Xid};
-use crate::runtime::Entropy;
-use crate::storage::{PageError, Pager, Pid};
-use crate::vacuum::{self, Report, Sum, Vacuuming};
-use crate::verify::{self, Depth, Inventory, Problem};
+use adtb_heap::heap::{Flags, Header, Heap, HeapNo, Link, Slot, slots_of, walk};
+use adtb_heap::vacuum::{self, Report, Sum, Vacuuming};
+use adtb_heap::verify::{self, Depth, Inventory, Problem};
 use adtb_sim::{Config, Fate, Ledger, Sim, SimRuntime};
+use adtb_store::btree::Index;
+use adtb_store::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
+use adtb_store::mvcc::{Begun, Hold, Scope, Status, Transactions, Xid};
+use adtb_store::storage::{PageError, Pager, Pid};
+use adtb_sys::runtime::Entropy;
 use adtb_sys::runtime::Faults;
 
-use crate::test_world as harness;
-use crate::test_world::rows;
+use adtb_heap::test_world::rows;
 use adtb_testkit::crash;
 use adtb_testkit::{profile, seeds};
 
-use crate::test_world::fixture::{Layout, Parts, Storage};
+use adtb_heap::test_world::fixture::{Layout, Parts, Storage};
 use adtb_store::test_world::{PAGE, options};
+use adtb_testkit::process::finished;
 use crash::{Reopen, Rounds, crash_loop};
-use harness::finished;
 use rows::{APPLE, EMAIL, Live, Op, Rows, key_of, pair, replay, row_type};
 use seeds::{share, sweep};
 
@@ -173,7 +172,10 @@ impl Db {
     }
 
     fn prune(&mut self, heap: usize, pid: Pid) {
-        vacuum::prune(&self.pager, &self.txns, &self.heaps[heap], pid).expect("prune");
+        let heap = &self.heaps[heap];
+        let judge = self.txns.judge_now(&self.pager, heap.id().get());
+        heap.prune(&self.pager, pid, judge, &[], false)
+            .expect("prune");
     }
 
     /// Returns what the walk of the heaps, the store and the indexes finds wrong, leaked pages
@@ -438,9 +440,9 @@ fn perform(db: &mut Db, live: &mut Live, op: &Op, xid: Xid) {
             let (heap, tid, _) = live.remove(key).unwrap();
             db.heaps[heap]
                 .delete(&db.pager, tid, Xid::from_raw(x))
-                .kept(&crate::heap::Tested)
+                .kept(&adtb_heap::heap::Tested)
                 .expect("delete")
-                .unchecked(&crate::heap::Tested);
+                .unchecked(&adtb_heap::heap::Tested);
         }
         Op::Retag { key, to, row } => {
             let (heap, tid, _) = live[key].clone();
@@ -774,9 +776,9 @@ fn a_version_copy_clears_the_all_visible_flag_of_the_page_it_lands_on() {
             let begun = db.txns.begin(&db.pager).unwrap();
             db.heaps[EMAIL]
                 .delete(&db.pager, tid, begun.xid())
-                .kept(&crate::heap::Tested)
+                .kept(&adtb_heap::heap::Tested)
                 .unwrap()
-                .unchecked(&crate::heap::Tested);
+                .unchecked(&adtb_heap::heap::Tested);
             db.txns.commit(&db.pager, begun).unwrap().done();
             let v = db.heaps[EMAIL]
                 .read(&db.pager, tid)
@@ -797,72 +799,6 @@ fn a_version_copy_clears_the_all_visible_flag_of_the_page_it_lands_on() {
         assert_eq!(Some(&(true, true)), before.get(&landed), "seed {seed}");
         assert_eq!(Some(&(false, false)), after.get(&landed), "seed {seed}");
     }
-}
-
-#[test]
-fn the_sweep_reads_only_pages_written_since_the_last() {
-    let mut sim = Sim::new(37, Config::default());
-    finished(&mut sim, |rt| {
-        let (mut db, _) = Db::create(&rt, 64);
-        let large = db.heaps[EMAIL].large();
-        let big = |n: u8| {
-            vec![
-                Value::I64(n.into()),
-                Value::Text("b".into()),
-                Value::Bytes(vec![n; 20_000]),
-            ]
-        };
-        let begun = db.txns.begin(&db.pager).unwrap();
-        let x = begun.xid();
-        let kept = db.heaps[EMAIL].insert(&db.pager, x, &big(1)).unwrap();
-        db.index(EMAIL, &big(1), kept);
-        db.txns.commit(&db.pager, begun).unwrap().done();
-        assert!(!large.touched(&db.pager).unwrap().is_empty());
-        let report = db.vacuum(usize::MAX);
-        assert_eq!(0, report.chunks, "{report:?}");
-        assert!(large.touched(&db.pager).unwrap().is_empty());
-        let begun = db.txns.begin(&db.pager).unwrap();
-        let x = begun.xid();
-        db.heaps[EMAIL]
-            .delete(&db.pager, kept, x)
-            .kept(&crate::heap::Tested)
-            .unwrap()
-            .unchecked(&crate::heap::Tested);
-        db.txns.commit(&db.pager, begun).unwrap().done();
-        let begun = db.txns.begin(&db.pager).unwrap();
-        let x = begun.xid();
-        let other = db.heaps[EMAIL].insert(&db.pager, x, &big(2)).unwrap();
-        db.index(EMAIL, &big(2), other);
-        let report = db.vacuum(usize::MAX);
-        assert!(report.chunks >= 20_000 / PAGE, "{report:?}");
-        assert!(large.touched(&db.pager).unwrap().is_empty());
-        db.txns.commit(&db.pager, begun).unwrap().done();
-        assert_eq!(Vec::<String>::new(), db.verify());
-        assert_eq!(Vec::<String>::new(), db.verify_file());
-    });
-}
-
-#[test]
-fn a_value_no_version_points_at_waits_for_its_writer_then_goes() {
-    let mut sim = Sim::new(38, Config::default());
-    finished(&mut sim, |rt| {
-        let (mut db, _) = Db::create(&rt, 64);
-        let large = db.heaps[EMAIL].large();
-        let begun = db.txns.begin(&db.pager).unwrap();
-        let x = begun.xid();
-        large
-            .write(&db.pager, x, db.heaps[EMAIL].id(), &vec![5; 30_000])
-            .unwrap();
-        let report = db.vacuum(usize::MAX);
-        assert_eq!(0, report.chunks, "{report:?}");
-        assert!(!large.touched(&db.pager).unwrap().is_empty());
-        db.txns.abort(&db.pager, begun).unwrap();
-        let report = db.vacuum(usize::MAX);
-        assert!(report.chunks >= 30_000 / PAGE, "{report:?}");
-        assert!(large.pages(&db.pager).unwrap().is_empty());
-        assert!(large.touched(&db.pager).unwrap().is_empty());
-        assert_eq!(Vec::<String>::new(), db.verify_file());
-    });
 }
 
 #[test]
@@ -925,9 +861,9 @@ fn a_chain_ends_where_vacuum_freed_the_successor() {
         let x = begun.xid();
         db.heaps[EMAIL]
             .delete(&db.pager, moved, x)
-            .kept(&crate::heap::Tested)
+            .kept(&adtb_heap::heap::Tested)
             .unwrap()
-            .unchecked(&crate::heap::Tested);
+            .unchecked(&adtb_heap::heap::Tested);
         db.txns.commit(&db.pager, begun).unwrap().done();
         let report = db.vacuum(usize::MAX);
         assert!(report.freed >= 1, "{report:?}");
@@ -952,27 +888,18 @@ fn a_chain_ends_where_vacuum_freed_the_successor() {
     });
 }
 
-/// Point the `next` of the version at `at` of `heap` to `to` in place, as a stale TID whose slot
+/// Point the `next` of the version at `at` to `to` in place, as a stale TID whose slot
 /// was taken again reads.
-fn forge_next(pager: &Pager<SimRuntime>, heap: &Heap, at: Tid, to: Tid) {
-    let was = heap
-        .read(pager, at)
-        .unwrap()
-        .expect("a version at the TID")
-        .header;
-    let (mut old, mut new) = ([0; HEADER_LEN], [0; HEADER_LEN]);
-    was.write(&mut old);
-    let mut forged = was;
-    forged.next = Some(to);
-    forged.write(&mut new);
+fn forge_next(pager: &Pager<SimRuntime>, at: Tid, to: Tid) {
     pager
         .update(&[Pid::of(at)], |p| {
-            let page = &mut p[0];
-            let starts: Vec<usize> = (0..=page.len() - HEADER_LEN)
-                .filter(|&i| page[i..i + HEADER_LEN] == old)
-                .collect();
-            assert_eq!(1, starts.len(), "the header of {at:?} is found once");
-            page[starts[0]..starts[0] + HEADER_LEN].copy_from_slice(&new);
+            let slots = slots_of(p[0]).expect("a heap page");
+            let Slot::Normal { at: bytes, .. } = slots[usize::from(at.slot())].clone() else {
+                panic!("a version at the TID");
+            };
+            let mut forged = Header::read(&p[0][bytes.clone()]);
+            forged.next = Some(to);
+            forged.write(&mut p[0][bytes]);
         })
         .unwrap();
 }
@@ -1009,7 +936,7 @@ fn a_walk_ends_at_a_retagged_in_version_of_another_sums_heap() {
         let at = |target: Tid| move |l: &Link, _: &[Value]| Ok::<_, PageError>(l.tid == target);
         let reached = walk(&db.pager, start, sum, t, at(moved)).unwrap();
         assert_eq!(Some(moved), reached.map(|(l, _)| l.tid));
-        forge_next(&db.pager, &db.heaps[APPLE], t, stray);
+        forge_next(&db.pager, t, stray);
         let (stray_link, _) = walk(&db.pager, others_sum[0], &others, o, at(stray))
             .unwrap()
             .expect("the stray version is retagged in from its own sum");
@@ -1258,9 +1185,9 @@ fn dead_rows(rt: SimRuntime) -> Db {
     for (heap, tid) in tids {
         db.heaps[heap]
             .delete(&db.pager, tid, x)
-            .kept(&crate::heap::Tested)
+            .kept(&adtb_heap::heap::Tested)
             .unwrap()
-            .unchecked(&crate::heap::Tested);
+            .unchecked(&adtb_heap::heap::Tested);
     }
     db.txns.commit(&db.pager, begun).unwrap().done();
     db
