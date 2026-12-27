@@ -3,26 +3,24 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::heap::handle::Updated;
-use crate::heap::{Error, Flags, Heap, HeapNo, walk};
-use crate::key::{CtorId, Tid, Value};
-use crate::mvcc::{Fate, Writers, Xid};
-use crate::runtime::{Entropy, Threads};
-use crate::storage::{PageError, PageKind, Pager, Pid};
-use crate::verify::{Finding, Inventory, Problem, Sum, verify_store};
+use adtb_heap::heap::{Error, Flags, Heap, HeapNo, walk};
+use adtb_heap::verify::{Finding, Inventory, Problem, Sum, verify_store};
 use adtb_sim::{Config, Fate as LedgerFate, Ledger, Sim, SimRuntime};
+use adtb_store::key::{CtorId, Tid, Value};
+use adtb_store::mvcc::{Fate, Writers, Xid};
+use adtb_store::storage::{PageError, PageKind, Pager, Pid};
 use adtb_sys::runtime::Faults;
+use adtb_sys::runtime::{Entropy, Threads};
 
-use crate::test_world as harness;
-use crate::test_world::recovery;
-use crate::test_world::rows;
+use adtb_heap::test_world::recovery;
+use adtb_heap::test_world::rows;
 use adtb_testkit::crash;
 use adtb_testkit::{profile, seeds};
 
-use crate::test_world::fixture::{Layout, Parts, Storage};
+use adtb_heap::test_world::fixture::{Layout, Parts, Storage};
 use adtb_store::test_world::options;
+use adtb_testkit::process::finished;
 use crash::{Reopen, Rounds, crash_loop};
-use harness::finished;
 use recovery::verify_after_crash;
 use rows::{APPLE, EMAIL, Live, Op, Rows, key_of, pair, replay, row_type};
 use seeds::{assert_reached, share, sweep};
@@ -112,7 +110,8 @@ fn generate(next: &mut impl FnMut() -> u64, live: &Live, next_key: &mut i64) -> 
     }
 }
 
-fn perform(db: &mut Db, live: &mut Live, op: &Op, xid: u64) -> Result<Option<Updated>, Error> {
+/// Apply `op` as `xid`. Returns whether an update stayed on its page, `None` for no update.
+fn perform(db: &mut Db, live: &mut Live, op: &Op, xid: u64) -> Result<Option<bool>, Error> {
     let pager = &mut db.pager;
     match op {
         Op::Insert { key, heap, row } => {
@@ -124,14 +123,14 @@ fn perform(db: &mut Db, live: &mut Live, op: &Op, xid: u64) -> Result<Option<Upd
             let (heap, tid, _) = live[key].clone();
             let u = db.heaps[heap].update(pager, tid, Xid::from_raw(xid), row, &[0])?;
             live.insert(*key, (heap, u.tid, row.clone()));
-            Ok(Some(u))
+            Ok(Some(u.heap_only))
         }
         Op::Delete { key } => {
             let (heap, tid, _) = live.remove(key).unwrap();
             db.heaps[heap]
                 .delete(pager, tid, Xid::from_raw(xid))
-                .kept(&crate::heap::Tested)?
-                .unchecked(&crate::heap::Tested);
+                .kept(&adtb_heap::heap::Tested)?
+                .unchecked(&adtb_heap::heap::Tested);
             Ok(None)
         }
         Op::Retag { key, to, row } => {
@@ -224,7 +223,7 @@ fn rows(live: &Live) -> Rows {
 
 #[test]
 fn inserts_updates_deletes_and_retags_match_a_model() {
-    for seed in 0..3 {
+    for seed in sweep(0..3) {
         let mut sim = Sim::new(seed, Config::default());
         finished(&mut sim, |rt| {
             let (mut db, _) = Db::create(&rt, 4);
@@ -237,8 +236,8 @@ fn inserts_updates_deletes_and_retags_match_a_model() {
             for xid in 1..=1500 {
                 let op = generate(&mut next, &live, &mut next_key);
                 match perform(&mut db, &mut live, &op, xid).expect("perform") {
-                    Some(u) if u.heap_only => hot += 1,
-                    Some(_) => cold += 1,
+                    Some(true) => hot += 1,
+                    Some(false) => cold += 1,
                     None => {}
                 }
                 if let Op::Insert { key, .. } = op {
@@ -296,9 +295,9 @@ fn a_hot_link_to_a_heap_only_version_of_another_writer_ends_the_chain() {
             .unwrap();
         assert!(e.heap_only && e.tid.page() == t.page(), "{e:?}");
         heap.delete(pager, t, Xid::from_raw(3))
-            .kept(&crate::heap::Tested)
+            .kept(&adtb_heap::heap::Tested)
             .unwrap()
-            .unchecked(&crate::heap::Tested);
+            .unchecked(&adtb_heap::heap::Tested);
         heap.plant_next(pager, t, e.tid).unwrap();
         assert_eq!(
             None,
@@ -412,9 +411,9 @@ fn writes_between_all_visible_pages_of_deep_directories_stay_within_the_latch_bo
         for key in [1, 3, 5] {
             db.heaps[GOOGLE]
                 .delete(&db.pager, rows[&key].1, Xid::from_raw(2))
-                .kept(&crate::heap::Tested)
+                .kept(&adtb_heap::heap::Tested)
                 .unwrap()
-                .unchecked(&crate::heap::Tested);
+                .unchecked(&adtb_heap::heap::Tested);
             rows.remove(&key);
         }
         settle_all_visible(&db, EMAIL, 2);
@@ -441,9 +440,9 @@ fn writes_between_all_visible_pages_of_deep_directories_stay_within_the_latch_bo
         rows.insert(2, (EMAIL, u.tid));
         db.heaps[EMAIL]
             .delete(&db.pager, rows[&4].1, Xid::from_raw(3))
-            .kept(&crate::heap::Tested)
+            .kept(&adtb_heap::heap::Tested)
             .unwrap()
-            .unchecked(&crate::heap::Tested);
+            .unchecked(&adtb_heap::heap::Tested);
         rows.remove(&4);
         for (key, (h, t)) in rows {
             let v = db.heaps[h].read(&db.pager, t).unwrap().unwrap();
@@ -458,7 +457,7 @@ fn writes_between_all_visible_pages_of_deep_directories_stay_within_the_latch_bo
             }],
             ..Inventory::default()
         };
-        let report = crate::verify::verify(&db.pager, &inventory);
+        let report = adtb_heap::verify::verify(&db.pager, &inventory);
         let wrong: Vec<_> = report
             .findings
             .iter()
@@ -471,7 +470,7 @@ fn writes_between_all_visible_pages_of_deep_directories_stay_within_the_latch_bo
 
 /// Returns whether `pager` holds a directory entry promising less than its child holds.
 fn unsettled(pager: &Pager<SimRuntime>, inventory: &Inventory<'_, SimRuntime>) -> bool {
-    crate::verify::verify(pager, inventory)
+    adtb_heap::verify::verify(pager, inventory)
         .findings
         .iter()
         .any(|f| matches!(f.problem, Problem::Unsettled(..)))
@@ -505,9 +504,9 @@ fn a_crash_while_pruning_raises_entries_leaves_what_repair_mends() {
                 if key % 4 != 0 {
                     db.heaps[EMAIL]
                         .delete(&db.pager, t, Xid::from_raw(2))
-                        .kept(&crate::heap::Tested)
+                        .kept(&adtb_heap::heap::Tested)
                         .unwrap()
-                        .unchecked(&crate::heap::Tested);
+                        .unchecked(&adtb_heap::heap::Tested);
                 }
             }
             db.heaps[EMAIL].settle_directory(&db.pager).unwrap();
@@ -786,9 +785,9 @@ fn readers_with_a_stale_page_list_meet_a_freed_page_another_allocation_reserved_
             .collect();
         for &t in &gone {
             heap.delete(&db.pager, t, Xid::from_raw(2))
-                .kept(&crate::heap::Tested)
+                .kept(&adtb_heap::heap::Tested)
                 .unwrap()
-                .unchecked(&crate::heap::Tested);
+                .unchecked(&adtb_heap::heap::Tested);
             rows.remove(&t);
         }
         let judge = |w: &Writers| {

@@ -1,11 +1,12 @@
 use super::unreserved::options;
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 
-use super::super::{Error, FieldType, Heap, HeapNo, LargeStore, Undo, WriteTarget};
-use crate::key::{Scalar, Tid, Value};
-use crate::mvcc::{Conflict, Xid};
-use crate::runtime::Threads;
+use adtb_heap::heap::{Error, FieldType, Header, Heap, LargeStore, Undo, WriteTarget};
+use adtb_store::key::{Scalar, Tid, Value};
+use adtb_store::mvcc::{Conflict, Xid};
 use adtb_store::storage::{Damage, FIRST_EDITABLE, PageError, Pager, Pid, Shape};
+use adtb_store::testing::writers;
+use adtb_sys::runtime::Threads;
 
 pub(super) fn fields() -> Vec<FieldType> {
     vec![FieldType::Scalar(Scalar::I64)]
@@ -34,7 +35,10 @@ fn rejected_changes(cross_page: bool) {
                 .unwrap();
             assert_eq!(next.tid.page() != old.page(), cross_page);
             let header = heap.read(&pager, old).unwrap().unwrap().header;
-            assert_eq!(header, super::header(1, 2, Some(next.tid)));
+            let mut superseded = Header::new(Xid::from_raw(1));
+            superseded.writers = writers(1, 2);
+            superseded.next = Some(next.tid);
+            assert_eq!(header, superseded);
             let unchanged = heap.headers(&pager).unwrap();
             let expected = Error::Changed(Conflict::changed(41, vec![Xid::from_raw(2)]));
             assert_eq!(
@@ -43,7 +47,7 @@ fn rejected_changes(cross_page: bool) {
             );
             assert_eq!(
                 heap.delete(&pager, stale, Xid::from_raw(3))
-                    .kept(&super::super::Tested),
+                    .kept(&adtb_heap::heap::Tested),
                 Err(expected.clone())
             );
             assert_eq!(
@@ -117,7 +121,8 @@ fn in_sim(f: impl FnOnce(SimRuntime)) {
     assert_eq!(sim.run(f), Outcome::Finished);
 }
 
-type Write = fn(&Heap, &Pager<SimRuntime>, WriteTarget, &Heap) -> Result<(), Error>;
+/// A write of a version of the first heap, by its checked target and its TID, and another heap.
+type Write = fn(&Heap, &Pager<SimRuntime>, WriteTarget, Tid, &Heap) -> Result<(), Error>;
 
 /// Plant a page of another heap holding a version with the same header over the page of a
 /// version of a heap, then run `write` on a target checked against that version. Returns its
@@ -144,7 +149,13 @@ fn foreign_target(write: Write) -> (Result<(), Error>, Option<bool>, Pid) {
         let pid = Pid::of(old);
         plant(&pager, pid, Pid::of(theirs));
         let planted = pager.read(pid).unwrap().to_vec();
-        let answer = write(&heap, &pager, WriteTarget::checked(old, header), &other);
+        let answer = write(
+            &heap,
+            &pager,
+            WriteTarget::checked(old, header),
+            old,
+            &other,
+        );
         let kept = pager.read(pid).ok().map(|p| p.to_vec() == planted);
         out = Some((answer, kept, pid));
     });
@@ -154,21 +165,21 @@ fn foreign_target(write: Write) -> (Result<(), Error>, Option<bool>, Pid) {
 #[test]
 fn each_write_meeting_a_page_another_heap_now_owns_is_changed_and_a_take_back_refused() {
     let writes: [(&str, Write); 4] = [
-        ("delete", |h, p, t, _| {
+        ("delete", |h, p, t, _, _| {
             h.delete(p, t, Xid::from_raw(3))
-                .kept(&super::super::Tested)
+                .kept(&adtb_heap::heap::Tested)
                 .map(drop)
         }),
-        ("update", |h, p, t, _| {
+        ("update", |h, p, t, _, _| {
             h.update(p, t, Xid::from_raw(3), &[Value::I64(3)], &[0])
                 .map(drop)
         }),
-        ("retag", |h, p, t, to| {
+        ("retag", |h, p, t, _, to| {
             h.retag(p, t, Xid::from_raw(3), to, &[Value::I64(3)])
                 .map(drop)
         }),
-        ("take back", |h, p, t, _| {
-            h.take_back(p, Undo::Restore(t.tid, Xid::from_raw(1)))
+        ("take back", |h, p, _, at, _| {
+            h.take_back(p, Undo::Restore(at, Xid::from_raw(1)))
         }),
     ];
     for (what, write) in writes {
@@ -252,23 +263,4 @@ fn a_page_whose_format_byte_names_no_format_of_the_heap_is_refused_as_damage() {
             });
         }
     }
-}
-
-#[test]
-fn a_store_page_found_refused_leaves_a_page_no_longer_of_the_store_alone() {
-    in_sim(|rt| {
-        let pager = Pager::create(rt, &options()).unwrap();
-        let other = Heap::create(&pager, 42, 40, fields()).unwrap();
-        let large = other.large();
-        large
-            .write(&pager, Xid::from_raw(1), HeapNo::from_raw(42), &[1; 100])
-            .unwrap();
-        let pages = large.pages(&pager).unwrap();
-        assert_eq!(1, pages.len(), "one store page");
-        plant(&pager, pages[0], other.root());
-        let planted = pager.read(pages[0]).unwrap().to_vec();
-        assert_eq!(Ok(()), large.refused(&pager, pages[0]));
-        assert_eq!(planted, pager.read(pages[0]).unwrap().to_vec());
-        assert!(pager.damaged().is_empty(), "{:?}", pager.damaged());
-    });
 }

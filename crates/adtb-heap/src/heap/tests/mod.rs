@@ -11,11 +11,8 @@ use super::vm;
 use super::{chain, prune};
 use super::{fixed, slotted};
 
-mod claims;
-mod model;
 mod row_damage;
 mod threads;
-mod unreserved;
 
 const PAGE: usize = 4096;
 

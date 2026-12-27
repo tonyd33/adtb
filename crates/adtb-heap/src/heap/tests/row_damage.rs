@@ -9,7 +9,7 @@ use crate::heap::{CtorType, Error, FieldType, HEADER_LEN, Heap, HeapNo, Refused,
 use crate::key::{CtorId, Scalar, Tid, Value};
 use crate::mvcc::{Fate, Transactions, Xid};
 use crate::steps::{Judging, Step};
-use crate::storage::{Damage, PageError, Pager, Pid, Shape, Undecoded, Walk};
+use crate::storage::{Damage, FIRST_EDITABLE, PageError, Pager, Pid, Shape, Undecoded, Walk};
 use crate::verify::{self, Finding, Inventory, Owner, Problem, Report, Sum};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process::finished;
@@ -991,5 +991,29 @@ fn a_chunk_insert_refuses_the_page_of_a_tail_it_cannot_find() {
         let damage = Damage::Shape(Shape::Frame);
         assert_eq!(Err(Error::Page(PageError { pid, damage })), got.map(|_| ()));
         assert_eq!(BTreeMap::from([(pid, damage)]), pager.damaged());
+    });
+}
+
+#[test]
+fn a_store_page_found_refused_leaves_a_page_no_longer_of_the_store_alone() {
+    finished(&mut Sim::new(0, Config::default()), |rt| {
+        let pager = Pager::create(rt, &options(FRAMES)).unwrap();
+        let other = Heap::create(&pager, 42, 40, vec![FieldType::Scalar(Scalar::I64)]).unwrap();
+        let large = other.large();
+        large
+            .write(&pager, Xid::from_raw(1), HeapNo::from_raw(42), &[1; 100])
+            .unwrap();
+        let pages = large.pages(&pager).unwrap();
+        assert_eq!(1, pages.len(), "one store page");
+        let root = pager.read(other.root()).unwrap().to_vec();
+        pager
+            .update(&[pages[0]], |p| {
+                p[0][FIRST_EDITABLE..].copy_from_slice(&root[FIRST_EDITABLE..]);
+            })
+            .unwrap();
+        let planted = pager.read(pages[0]).unwrap().to_vec();
+        assert_eq!(Ok(()), large.refused(&pager, pages[0]));
+        assert_eq!(planted, pager.read(pages[0]).unwrap().to_vec());
+        assert!(pager.damaged().is_empty(), "{:?}", pager.damaged());
     });
 }

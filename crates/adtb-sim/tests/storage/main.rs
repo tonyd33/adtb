@@ -9,6 +9,7 @@ mod directory_damage;
 mod dump_checks;
 mod entry_fault;
 mod faults;
+mod heap;
 mod heap_kind;
 mod interleavings;
 mod io_contract;
