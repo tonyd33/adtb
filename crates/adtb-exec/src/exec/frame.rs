@@ -253,12 +253,12 @@ impl Frame {
         Frame::of(len, cols, &Taken(Some(grant.arena())))
     }
 
-    /// Returns an estimate of the bytes the frame's own columns hold.
+    /// Returns an estimate of the bytes the values of the frame's own columns hold past the columns.
     pub fn size(&self) -> usize {
         self.cols
             .iter()
             .map(|c| match c {
-                Col::Many(vs) => vs.iter().map(Val::size).sum(),
+                Col::Many(vs) => vs.iter().map(|v| v.size() - size_of::<Val>()).sum(),
                 _ => 0,
             })
             .sum()
