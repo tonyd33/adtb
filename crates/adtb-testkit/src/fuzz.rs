@@ -1011,6 +1011,8 @@ pub enum Growth {
     Lets,
     /// A `let` of a row a block inserts, whose keys it returns.
     Inserts,
+    /// A value more, in a list, of one constructor that holds other sums.
+    Tagged,
 }
 
 impl Growth {
@@ -1030,7 +1032,7 @@ impl Growth {
     ];
 
     /// Each growth whose work grows as its text does, which an allowance admits at any length.
-    pub const ACCEPTED: [Growth; 2] = [Growth::Lets, Growth::Inserts];
+    pub const ACCEPTED: [Growth; 3] = [Growth::Lets, Growth::Inserts, Growth::Tagged];
 
     /// Each growth whose run grows as its text does, with the links of a text to run beside one of
     /// twice as many.
@@ -1118,6 +1120,10 @@ impl Growth {
                 let calls = each(&|i| format!("f{i}(")).concat();
                 let ends = ")".repeat(links);
                 format!("transact\n{}  return {calls}1{ends}\n", each(&one).concat())
+            }
+            Growth::Tagged => {
+                let one = |i| format!("{{ id: {i}, a: A {{ x: Yes, y: [Zed] }} }}");
+                format!("[{}]", each(&one).join(", "))
             }
             Growth::Inserts => {
                 let row = |i| format!("  let a{i} = insert steps.Level {{ id: {i}, next: 0 }}\n");

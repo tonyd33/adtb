@@ -75,8 +75,10 @@ struct Class {
     members: Vec<SumClass>,
     /// Each constructor, by name, with where it was first written.
     ctors: BTreeMap<String, (Place, Fields)>,
-    /// The classes the fields of the constructors hold, some more than once.
-    holds: Vec<SumClass>,
+    /// The classes the fields of the constructors hold.
+    holds: BTreeSet<SumClass>,
+    /// Whether a field of some class holds this one.
+    inner: bool,
     /// Whether the class is a sum written in a type, to which no join adds a constructor.
     fixed: bool,
     /// Whether two types that must be equal hold the sum at different constructors, so that a
@@ -95,7 +97,7 @@ fn form(class: SumClass, names: &[&str], equal: bool) -> Ty {
 
 impl Class {
     fn new(root: SumClass, ctors: &Ctors, fixed: bool) -> Class {
-        let mut holds = Vec::new();
+        let mut holds = BTreeSet::new();
         for (_, t) in ctors.iter().flat_map(|(_, fs)| fs) {
             classes_in(t, &mut holds);
         }
@@ -106,6 +108,7 @@ impl Class {
                 .map(|(place, (name, fields))| (name, (place, fields)))
                 .collect(),
             holds,
+            inner: false,
             fixed,
             whole: false,
         }
@@ -134,9 +137,11 @@ impl Class {
 }
 
 /// Add to `out` each class whose sum `ty` holds.
-fn classes_in(ty: &Ty, out: &mut Vec<SumClass>) {
+fn classes_in(ty: &Ty, out: &mut BTreeSet<SumClass>) {
     match ty {
-        Ty::Open(open) if open.class != SumClass::UNKNOWN => out.push(open.class),
+        Ty::Open(open) if open.class != SumClass::UNKNOWN => {
+            out.insert(open.class);
+        }
         _ => ty.children().iter().for_each(|t| classes_in(t, out)),
     }
 }
@@ -152,7 +157,10 @@ impl Sums {
 
     fn open(&mut self, ctors: &Ctors, fixed: bool) -> SumClass {
         let c = SumClass::new(self.classes.len() as u32);
-        self.classes.push(Class::new(c, ctors, fixed));
+        let class = Class::new(c, ctors, fixed);
+        let holds = class.holds.clone();
+        self.classes.push(class);
+        self.hold(c, holds);
         c
     }
 
@@ -243,20 +251,34 @@ impl Sums {
 }
 
 impl Sums {
-    /// Give constructor `name` of class `c` the `fields` it was found to have.
-    fn give_fields(&mut self, c: SumClass, name: &str, fields: Fields) {
-        let class = &mut self.classes[c.index()];
-        for (_, t) in &fields {
-            classes_in(t, &mut class.holds);
+    /// Record that a field of class `c` holds each of `held`. Returns whether it held one of them
+    /// not at all.
+    fn hold(&mut self, c: SumClass, held: BTreeSet<SumClass>) -> bool {
+        let mut more = false;
+        for k in held {
+            let k = self.root(k);
+            self.classes[k.index()].inner = true;
+            more |= self.classes[c.index()].holds.insert(k);
         }
-        if let Some((_, had)) = class.ctors.get_mut(name) {
+        more
+    }
+
+    /// Give constructor `name` of class `c` the `fields` it was found to have. Returns whether
+    /// they hold a class it did not.
+    fn give_fields(&mut self, c: SumClass, name: &str, fields: Fields) -> bool {
+        let mut held = BTreeSet::new();
+        for (_, t) in &fields {
+            classes_in(t, &mut held);
+        }
+        if let Some((_, had)) = self.classes[c.index()].ctors.get_mut(name) {
             *had = fields;
         }
+        self.hold(c, held)
     }
 
     /// Returns whether a sum of a class of `from` is one of class `c` or holds one.
-    fn reaches(&self, from: &[SumClass], c: SumClass, span: Span) -> R<bool> {
-        let (mut seen, mut todo) = (BTreeSet::new(), from.to_vec());
+    fn reaches(&self, from: &BTreeSet<SumClass>, c: SumClass, span: Span) -> R<bool> {
+        let (mut seen, mut todo) = (BTreeSet::new(), Vec::from_iter(from.clone()));
         while let Some(k) = todo.pop() {
             Limits::at(span).charge(1)?;
             let k = self.root(k);
@@ -446,8 +468,9 @@ impl<'a> Checker<'a> {
             let had = self.sums.classes[c.index()].fields(name).cloned();
             if let (Some(had), Some(now)) = (had, alone.named(name)) {
                 let fields = self.unite_fields(&had, now, span)?;
-                self.sums.give_fields(c, name, fields);
-                self.ends(c, span)?;
+                if self.sums.give_fields(c, name, fields) {
+                    self.ends(c, span)?;
+                }
             }
             return Ok(form(c, &[name], false));
         }
@@ -690,13 +713,16 @@ impl<'a> Checker<'a> {
             std::mem::take(&mut gone.members),
             std::mem::take(&mut gone.ctors),
         );
-        let (holds, fixed, whole) = (std::mem::take(&mut gone.holds), gone.fixed, gone.whole);
+        let holds = std::mem::take(&mut gone.holds);
+        let (inner, fixed, whole) = (gone.inner, gone.fixed, gone.whole);
         for m in &members {
             self.sums.classes[m.index()].root = p;
         }
         let class = &mut self.sums.classes[p.index()];
+        // The class that stays may have held the one that goes.
+        let around = inner && !class.holds.is_empty();
         class.members.extend(members);
-        class.holds.extend(holds);
+        class.inner |= inner;
         class.fixed |= fixed;
         class.whole |= whole;
         for (name, (place, theirs)) in ctors {
@@ -710,7 +736,9 @@ impl<'a> Checker<'a> {
             let of = (place.min(had), fields.written_as(first));
             self.sums.classes[p.index()].ctors.insert(name, of);
         }
-        self.ends(p, span)?;
+        if self.sums.hold(p, holds) || around {
+            self.ends(p, span)?;
+        }
         Ok(Some(p))
     }
 
@@ -722,7 +750,7 @@ impl<'a> Checker<'a> {
         }
         for (name, (_, fields)) in &class.ctors {
             for (field, ty) in fields {
-                let mut holds = Vec::new();
+                let mut holds = BTreeSet::new();
                 classes_in(ty, &mut holds);
                 if self.sums.reaches(&holds, c, span)? {
                     let names: Vec<String> =
