@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use adtb::{CallOptions, CreateOptions, Database, Log, OpenOptions, QueryMemory};
@@ -45,6 +46,12 @@ const BYTES_AT_LEAST: usize = 1 << 20;
 /// bounds those of any text in proportion to its own.
 const BYTES: usize = 256 << 20;
 
+/// The programs [`plans`] compiled whose frames have fewer slots than their plans have variables.
+static SHARING: AtomicUsize = AtomicUsize::new(0);
+
+/// The programs of [`SHARING`] the drawn texts reach at least.
+const SHARING_FLOOR: usize = 100;
+
 /// Plan each item of `normal` as the engine plans ad hoc text. Returns whether every plan kept
 /// within the allowance of the text.
 fn plans(compiled: &Compiled, program: &NormalProgram, normal: &NormalAdhoc) -> bool {
@@ -67,6 +74,10 @@ fn plans(compiled: &Compiled, program: &NormalProgram, normal: &NormalAdhoc) -> 
             Ok(planned) => {
                 // A form the executor does not run is refused as the plan runs.
                 let program = exec::compile(schema, catalog, &planned, &|| Ok(()));
+                if let Ok(program) = &program {
+                    let shared = program.slots() < planned.terms.var_count();
+                    SHARING.fetch_add(usize::from(shared), Ordering::Relaxed);
+                }
                 !matches!(program, Err(exec::Error::Spent(_)))
             }
             Err(e) => !matches!(e, plan::Error::Spent(_)),
@@ -135,6 +146,13 @@ fn the_front_end_accepts_or_refuses_every_drawn_program() {
         "{} of {cases} cases from seed {first} crashed:\n{}",
         failures.len(),
         failures.join("\n---\n")
+    );
+    let sharing = SHARING.load(Ordering::Relaxed);
+    println!("{sharing} programs whose variables share slots");
+    profile::assert_reached(
+        "programs whose variables share slots",
+        sharing,
+        SHARING_FLOOR,
     );
 }
 
@@ -274,13 +292,20 @@ fn every_growing_text_is_compiled_or_refused_within_the_bounds_of_its_allowance(
 }
 
 /// The grant of a run, and the most it holds past what compiling its text does.
-const GRANT: usize = 16 << 20;
+const GRANT: usize = 1 << 20;
+
+/// The rows of each relation a text of [`Growth`] runs over, one leading to the next.
+const ROWS: usize = 1600;
+
+/// The fields of the row a wide select computes.
+const COMPUTED: usize = 60;
 
 /// Contract: what a run holds follows its text and stays within its grant. A text of twice the
-/// links of another holds at most two and a half times the bytes, compiled and run, and the reads
-/// of a relation of many constructors run within the bytes of their allowance and their grant.
+/// links of another holds at most two and a half times the bytes, compiled and run, the reads of a
+/// relation of many constructors run within the bytes of their allowance and their grant, and a
+/// select of many computed fields runs in a grant that a morsel of a thousand of its rows is past.
 #[test]
-fn a_growing_text_runs_in_memory_that_grows_as_it_does() {
+fn a_growing_text_runs_over_rows_in_memory_that_grows_as_it_does() {
     let schema = front_schema();
     let decls = schema.strip_prefix("module app\n").expect("one module");
     let log = Log::new([corpus::migration(decls).expect("the schema is a migration")]);
@@ -291,28 +316,61 @@ fn a_growing_text_runs_in_memory_that_grows_as_it_does() {
     };
     process::once(1, |rt| {
         let db = Database::open_in(rt, "growth.adt", &log, &options).expect("it opens");
-        let held = |growth: Growth, links: usize| {
-            let text = growth.text(links);
+        // The rows the text returns, the most its last statement held of its grant, and the most
+        // it held in all.
+        let run = |text: &str| {
             let live = adtb_heap_cap::live();
             adtb_heap_cap::take_peak();
-            let got = db.query_text(&text, &[], &CallOptions::default());
+            let got = db.query_text(text, &[], &CallOptions::default());
             let held = adtb_heap_cap::take_peak().saturating_sub(live);
-            got.unwrap_or_else(|e| panic!("{growth:?} {links}: {e:?}"));
-            (limit::allowance(limit::tokens(&text)), held)
+            let got = got.unwrap_or_else(|e| panic!("{text:.200}: {e:?}"));
+            let rows = got.items.into_iter().map(Iterator::count).sum::<usize>();
+            (rows, db.testing().charged_peak().0, held)
         };
+        let ones = (0..40)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        for relation in ["steps.Level", "wides.W0"] {
+            for first in (0..ROWS).step_by(400) {
+                run(&format!(
+                    "insert {relation} from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [{ones}] \
+                     select {{ id: {first} + a * 40 + b, next: {first} + a * 40 + b + 1 }})"
+                ));
+            }
+        }
         for (growth, links) in Growth::RUN {
-            let (_, one) = held(growth, links);
-            let (_, two) = held(growth, 2 * links);
-            println!("{growth:?} holds {one} bytes at {links} links, {two} at twice as many");
+            let [one, two] = [links, 2 * links].map(|links| {
+                let (rows, charged, held) = run(&growth.text(links));
+                println!("{growth:?} at {links} links holds {held} bytes, {charged} of its grant");
+                assert_eq!(links, rows, "{growth:?} returns a row for each link");
+                assert!(
+                    charged >= links * 24,
+                    "{growth:?} at {links}: {charged} charged"
+                );
+                held
+            });
             assert!(
                 two * 2 <= one * 5 + BYTES_AT_LEAST,
                 "{growth:?} holds {one} bytes at {links} links, {two} at twice as many"
             );
         }
-        let (allowed, wide) = held(Growth::Wide, 2);
+        let text = Growth::Wide.text(2);
+        let allowed = limit::allowance(limit::tokens(&text));
+        let (rows, _, wide) = run(&text);
+        assert_eq!(1, rows);
         assert!(
             wide <= BYTES / BASE_SPEND.shipped() * allowed + GRANT + BYTES_AT_LEAST,
             "three reads hold {wide} bytes for {allowed} units"
+        );
+        let fields = (0..COMPUTED).map(|i| format!("f{i}: s.id % 2 + {i}"));
+        let fields = fields.collect::<Vec<_>>().join(", ");
+        let (rows, charged, _) = run(&format!("from s in steps select {{ {fields} }}"));
+        println!("{COMPUTED} fields charge {charged} bytes");
+        assert_eq!(2, rows);
+        assert!(
+            charged >= GRANT / 16,
+            "{charged} charged for {COMPUTED} fields"
         );
     });
 }
