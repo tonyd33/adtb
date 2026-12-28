@@ -1,0 +1,27 @@
+# A condition that may fault is evaluated only where every binder before it holds a row, whichever
+# of them a statement changes.
+schema
+  module test
+  type A = { id: I64, g: I64, n: I64 }
+  relation accts : A key id index (g)
+  type B = { id: I64, g: I64 }
+  relation bs : B key id index (g)
+  relation cs : B key id index (g)
+  constraint c =
+    from b in bs, c in cs, a in accts
+    where c.g == a.g and 6 / a.n > 5 and b.g == a.g
+    select a.id
+  constraint d =
+    from b in bs, i in inserted(cs), p in prior(accts)
+    where i.g == p.g and 6 / p.n > 5 and b.g == p.g
+    select p.id
+run
+  insert accts { id: 1, g: 1, n: 0 }
+run
+  insert cs { id: 1, g: 1 }
+error Faulted { fault: DivisionByZero }
+  insert bs { id: 1, g: 1 }
+query rowsort
+  from c in cs select c
+----
+B { id: 1, g: 1 }

@@ -322,8 +322,8 @@ pub(crate) fn denials(schema: &Schema, normal: &NormalProgram) -> Result<Vec<Nam
 
 /// Returns `s`, the constructors a read of `r` keeps, every one of `r` when it is `None`.
 fn ctors_or_all(schema: &Schema, r: RelId, s: &Option<CtorSet>) -> CtorSet {
-    let every = || 0..schema.ty(schema.relation(r).elem_def).ctors().len() as u32;
-    s.clone().unwrap_or_else(|| every().collect())
+    let n = schema.ty(schema.relation(r).elem_def).ctors().len() as u32;
+    s.clone().unwrap_or_else(|| (0..n).collect())
 }
 
 /// Returns the qualified name of `r`, with the constructor set `ctors` when it is not every
@@ -1123,14 +1123,18 @@ impl Compiler<'_> {
     ///
     /// A generator whose source is not a constructor set or a change set keeps the order of
     /// the whole chain. A condition comes after every row it reads; a partial one also after
-    /// every condition before it.
+    /// every condition and generator before it.
     fn ordered(&mut self, links: Vec<Link>, tail: Tm, ty: Ty) -> Tm {
         let mut gens: Vec<(Var, Tm)> = Vec::new();
         let mut conds: Vec<Tm> = Vec::new();
+        let mut under = Vec::new();
         for l in &links {
             match l {
                 Link::Gen(v, s) => gens.push((*v, *s)),
-                Link::Cond(c) => conds.push(*c),
+                Link::Cond(c) => {
+                    conds.push(*c);
+                    under.push(gens.len());
+                }
             }
         }
         let vars: Vec<Var> = gens.iter().map(|(v, _)| *v).collect();
@@ -1141,21 +1145,24 @@ impl Compiler<'_> {
             .iter()
             .map(|c| !(self.facts.scalar(self.terms, *c) && self.total.total(self.terms, *c)))
             .collect();
+        // A total one first, as it may connect a generator to the rows before it.
+        let mut order = Vec::from_iter(0..conds.len());
+        order.sort_by_key(|i| partial[*i]);
         let mut placed: BTreeSet<Var> = BTreeSet::new();
         let mut done = vec![false; conds.len()];
         let mut steps: Vec<Link> = Vec::new();
-        let mut left: Vec<(Var, Tm)> = gens.clone();
+        let mut left = gens;
         loop {
-            for (i, c) in conds.iter().enumerate() {
-                if done[i] {
-                    continue;
-                }
-                let free = self.facts.free(self.terms, *c);
-                let ready = free.iter().all(|v| !vars.contains(v) || placed.contains(v))
-                    && (!partial[i] || done[..i].iter().all(|d| *d));
+            for &i in &order {
+                let free = self.facts.free(self.terms, conds[i]);
+                let ready = !done[i]
+                    && free.iter().all(|v| !vars.contains(v) || placed.contains(v))
+                    && (!partial[i]
+                        || !done[..i].contains(&false)
+                            && vars[..under[i]].iter().all(|v| placed.contains(v)));
                 if ready {
                     done[i] = true;
-                    steps.push(Link::Cond(*c));
+                    steps.push(Link::Cond(conds[i]));
                 }
             }
             if left.is_empty() {
@@ -1179,11 +1186,6 @@ impl Compiler<'_> {
             let (v, s) = left.remove(pick);
             placed.insert(v);
             steps.push(Link::Gen(v, s));
-        }
-        for (i, c) in conds.iter().enumerate() {
-            if !done[i] {
-                steps.push(Link::Cond(*c));
-            }
         }
         let mut out = tail;
         for step in steps.into_iter().rev() {
