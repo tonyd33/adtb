@@ -781,7 +781,11 @@ Postconditions on a normal form, beyond those of §1:
   the normal form wherever its free variables have the same values.
 - Each binder of a node taken apart where it is used, a generator's
   source or a choice of function, is a new variable at each use, so a
-  source the text repeats ranges on its own at each place.
+  source the text repeats ranges on its own at each place. A function
+  value applied within its own argument is applied under the binder that
+  already chose it, which stands for the same value. The validator does
+  not see a term captured by a binder it already mentions: only the
+  search that compares normal forms with checked terms does.
 - Every `fix` is stratified
   ([../spec/semantics.md §5.10](../spec/semantics.md#510-fixpoints)).
 - Every `sum` and `avg` ranges over bindings, never over values a
