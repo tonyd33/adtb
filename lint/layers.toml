@@ -215,6 +215,7 @@
 "self to grant" = 1
 "self to logged" = 1
 "self to memo" = 2
+"self to model" = 1
 
 [upward."adtb-store"]
 "storage to mvcc" = 3
