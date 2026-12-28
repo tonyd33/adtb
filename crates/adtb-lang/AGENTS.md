@@ -8,12 +8,20 @@
 - A text pays from its `limit::Purse`, made by `parse_new` of
   `crates/adtb/src/api/text.rs` alone, and only for what runs
   within `Purse::pay` or `Account::pay`. All other work charges nothing, so what a database holds
-  is compiled free whatever command sets it off, a new command's included. Pay only for a pass over
+  is compiled free whatever command sets it off, a new command's included. `parse_new` returns a
+  `New`, which lends the parsed text only to a pass it charges, and the declarations of a
+  registration are read only from the `Paid` that a `Payer` lends, which charges a new text and
+  not one the file holds: a pass over either that forgets to pay does not compile. Review alone
+  finds a pass that parses the raw text again, as `Catalog::migrate_by` of
+  `crates/adtb/src/catalog/migration.rs` and `recheck` do under the `Account` they take, or that compiles the items an ad hoc text lends for its admission. Pay only for a pass over
   what the text states. A pass that goes over the stored schema too, as a migration's checks and
   admissions do, is paid through an `Account` with the same pass over the schema before the text:
   the text pays the difference. A text has one `Account`, which takes its purse and is handed to
   every such pass: another would not credit what the first held. Within a `pay`, `Source::check` and `norm::program` compile a
   stored version and charge nothing; `check_new` and `new_program` charge.
+- The plans of a registration the file holds, made again, charge no text, but each callable is
+  planned within the whole allowance of the registration's text: past it the calls of that one are
+  refused with the limit, and neither the open nor another call is.
 - What checking an ad hoc text leaves in its purse goes with it, and each run of it plans its own
   terms from a copy.
 - A loop that goes on until nothing changes charges at each turn. It also ends by a measure of its
@@ -26,8 +34,9 @@
 - A recursion that may visit one term, expression or class again for each path to it charges at
   the one function every visit passes: `Checker::check` and `synth` through `sized`,
   `result_origin`, `Checker::current` and `closed` through `pays_for`, `Normaliser::norm`,
-  `Flows::raw`, `ReadSet::occurrences`, and in the planner `Planner::step`
-  of `crates/adtb-exec/src/plan/lower/mod.rs`. No lint finds one that
+  `Flows::raw`, `ReadSet::occurrences`, in the planner `Planner::step`
+  of `crates/adtb-exec/src/plan/lower/mod.rs`, whose nodes pay for the chains of the program too, and
+  in the compiler of the program `Compiler::visit` of `crates/adtb-exec/src/exec/code.rs`. No lint finds one that
   does not. Two searches bound the allocations of a text by its allowance: `front_fuzz` of
   `crates/adtb-testkit/tests/front_fuzz.rs`, which bounds the bytes it holds too and names the seed of a text that would never
   end, and `every_chain_of_shared_calls_is_compiled_within_its_spend_or_refused_naming_the_pass` of

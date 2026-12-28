@@ -168,7 +168,8 @@ impl HeldSlots {
     }
 
     /// Hold `runs`, current as of place `replan` in the order of replans, for the calls of
-    /// callable `at`, unless it holds what is current as of a later place already.
+    /// callable `at`, unless it holds what is current as of a later place already, or `runs` is
+    /// the refusal of a plan past the allowance of its text and it holds anything.
     pub(crate) fn hold<R: Runtime>(
         &self,
         h: &Holding<'_, R>,
@@ -177,7 +178,8 @@ impl HeldSlots {
         runs: Runs,
     ) {
         let mut slots = self.0.lock(h.rt);
-        if !slots.get(&at).is_some_and(|(held, _)| *held > replan) {
+        let spent = matches!(runs, Runs::Unplanned(Error::Spent(_)));
+        if !(slots.get(&at)).is_some_and(|(held, _)| spent || *held > replan) {
             slots.insert(at, (replan, runs));
         }
     }

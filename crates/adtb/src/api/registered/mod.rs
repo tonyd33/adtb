@@ -239,6 +239,9 @@ pub(super) struct Checked {
     held: crate::write::HeldSlots,
     /// The normal program of each earlier version a read of the past was typed at.
     pasts: Vec<(u64, Arc<NormalProgram>)>,
+    /// What pays for planning its callables as the open that registers it does: what checking a
+    /// new text left of its allowance.
+    payer: Payer,
 }
 
 impl Checked {
@@ -629,7 +632,8 @@ pub(super) fn register(
             ))));
         }
         let payer = payer(r, stored).map_err(refused)?;
-        out.push(registration(over, r, &payer, stored, now, s, &mut pins).map_err(refused)?);
+        let checked = registration(over, r, &payer, stored, now, s, &mut pins).map_err(refused)?;
+        out.push(Checked { payer, ..checked });
     }
     Ok(out)
 }

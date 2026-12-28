@@ -17,6 +17,7 @@ use crate::write::{self, Charge, EngineRow, Holding, Runs};
 use super::super::bundle::Header;
 use super::super::command::Old;
 use super::super::stop::Stops;
+use super::super::text::Payer;
 use super::super::{Engine, OpenError, TxnId};
 use super::{Callable, Checked, Entry, prepared};
 use crate::plan::{Node, json_text};
@@ -116,6 +117,14 @@ impl Planned {
 }
 
 impl Checked {
+    /// Returns what pays for its plans when the file did not hold it before this open.
+    fn unaccepted(&self) -> Option<&Payer> {
+        match &self.payer {
+            Payer::New(_) => Some(&self.payer),
+            Payer::Held => None,
+        }
+    }
+
     /// Returns the failure of a call of callable `at` that finds nothing held for it.
     fn unheld(&self, at: usize) -> write::Error {
         let e = self.entries.get(at);
@@ -247,12 +256,15 @@ impl<R: Runtime> Engine<R> {
     ///
     /// An imported function and a callable of a registration with no header have no row.
     ///
-    /// A callable the engine cannot plan yet has no row, and runs its refusal.
+    /// A callable the engine cannot plan yet, or not within the allowance of an accepted text, has
+    /// no new row, and runs its refusal. A registration the file did not hold pays for its plans
+    /// from `new`: fail with `Spent` when it cannot.
     pub(in super::super) fn replan_in(
         &self,
         tx: &write::Txn,
         served: &[&Checked],
         owed: Owed,
+        new: Option<&Payer>,
         call_id: &dyn Fn(&Checked, &str) -> Option<i64>,
         write: &mut dyn FnMut(RelId, bool, Val),
     ) -> Result<Planned, write::Error> {
@@ -271,6 +283,7 @@ impl<R: Runtime> Engine<R> {
         for (ci, c) in served.iter().enumerate() {
             let grant = self.db.call_grant(c.header.as_ref().map(Header::share));
             let grant = Val::Int(i64::try_from(grant).unwrap_or(i64::MAX));
+            let payer = new.map(Payer::for_a_run);
             let covers = |e: &Entry| {
                 let row = (e.kind != Callable::Fn)
                     .then(|| call_id(c, &e.name))
@@ -283,7 +296,7 @@ impl<R: Runtime> Engine<R> {
                 row,
                 name,
                 plan: planned,
-            } in self.planned(tx, c, covers)?
+            } in self.planned(tx, c, payer.as_ref(), covers)?
             {
                 let (node, terms) = match planned {
                     Ok(planned) => planned,
@@ -357,7 +370,7 @@ impl<R: Runtime> Engine<R> {
     ) -> Result<(), write::Error> {
         let served: Vec<_> = self.registered.lock(&self.rt).clone();
         let served: Vec<&Checked> = served.iter().map(|c| &**c).collect();
-        self.replanned(&served, Owed::Changed, charge, stop)
+        self.replanned(&served, Owed::Changed, None, charge, stop)
     }
 
     /// Record `release` in place of the engine's in each `Current` row of `catalog::plans`, as
@@ -401,7 +414,7 @@ impl<R: Runtime> Engine<R> {
                 reason,
             };
             let e = self.enter().map_err(refused)?;
-            e.replanned(&[&**c], Owed::Shape, Charge::Own, &stop)
+            e.replanned(&[&**c], Owed::Shape, c.unaccepted(), Charge::Own, &stop)
                 .map_err(|err| refused(e.write_error(TxnId::NONE, err)))?;
         }
         Ok(())
@@ -420,6 +433,7 @@ impl<R: Runtime> Engine<R> {
         &self,
         served: &[&Checked],
         owed: Owed,
+        new: Option<&Payer>,
         charge: Charge<'_>,
         stop: &write::Stop,
     ) -> Result<(), write::Error> {
@@ -429,7 +443,7 @@ impl<R: Runtime> Engine<R> {
         let retries = self.settings.lock(&self.rt).retries;
         let mut attempt = 0;
         loop {
-            match self.replanned_once(served, owed, charge, stop) {
+            match self.replanned_once(served, owed, new, charge, stop) {
                 Err(
                     write::Error::Serialization { .. }
                     | write::Error::Exec(exec::Error::Serialization(_)),
@@ -449,13 +463,14 @@ impl<R: Runtime> Engine<R> {
         &self,
         served: &[&Checked],
         owed: Owed,
+        new: Option<&Payer>,
         charge: Charge<'_>,
         stop: &write::Stop,
     ) -> Result<(), write::Error> {
         let deployed = self.deployed.read(&self.rt);
         let call_id = |c: &Checked, name: &str| deployed.call_id(&c.name, name);
         let (look, at) = self.db.begin_ordered(|| self.db.begin_untracked())?;
-        let looked = self.replan_in(&look, served, owed, &call_id, &mut |_, _, _| {});
+        let looked = self.replan_in(&look, served, owed, new, &call_id, &mut |_, _, _| {});
         self.db.end_untracked(look);
         let looked = looked?;
         if !looked.wrote {
@@ -467,7 +482,7 @@ impl<R: Runtime> Engine<R> {
         let _writer = self.bundle_writer(stop, &grant)?;
         let (tx, since) = self.db.begin_ordered(|| self.db.begin())?;
         let (mut old, mut new_rows) = (BTreeSet::new(), BTreeSet::new());
-        let planned = self.replan_in(&tx, served, owed, &call_id, &mut |_, insert, row| {
+        let planned = self.replan_in(&tx, served, owed, new, &call_id, &mut |_, insert, row| {
             if insert {
                 new_rows.insert(row)
             } else {
@@ -541,6 +556,7 @@ impl<R: Runtime> Engine<R> {
                 .replanned(
                     &served,
                     Owed::Shape,
+                    None,
                     Charge::Call(&self.db.engine_grant()),
                     &stops.waiting(&self.rt),
                 )
@@ -556,14 +572,18 @@ impl<R: Runtime> Engine<R> {
     /// `catalog::registered` for, `None` where it has none, served at the version it pins and
     /// unbound to arguments, with its position, that row and its name as `registration::name`:
     /// its operators and the programs of its terms, or the error planning it failed with where
-    /// the engine cannot plan it yet.
+    /// the engine cannot plan it yet. A new registration pays from `payer`, and fails with `Spent`
+    /// past it; an accepted one, with none, has that error for each callable past the whole
+    /// allowance of its text.
     fn planned(
         &self,
         tx: &write::Txn,
         c: &Checked,
+        payer: Option<&Payer>,
         covers: impl Fn(&Entry) -> Option<Option<i64>>,
     ) -> Result<Vec<PlannedCall>, write::Error> {
         let caller = self.owner_principal();
+        let mut whole = None;
         let mut out = Vec::new();
         for (at, e) in c.entries.iter().enumerate() {
             let Some(row) = covers(e) else {
@@ -575,26 +595,33 @@ impl<R: Runtime> Engine<R> {
             p.params
                 .extend(vars.iter().flatten().map(|x| (*x, Val::record(Vec::new()))));
             let name = format!("{}::{}", c.name, e.name);
-            match self.db.hold(tx, self.text_of(&p, &[t]), t) {
-                Ok((_, terms)) if let Some(spent) = spent_in(&terms) => {
-                    return Err(write::Error::Spent(spent));
+            let hold = || self.db.hold(tx, self.text_of(&p, &[t]), t);
+            let held = match payer {
+                Some(payer) => payer.pay(c, |_| hold()),
+                None => {
+                    let whole = whole.get_or_insert_with(|| Payer::again(&c.text));
+                    whole.for_a_run().pay(c, |_| hold())
                 }
-                Ok(held) => out.push(PlannedCall {
-                    at,
-                    row,
-                    name,
-                    plan: Ok(held),
-                }),
-                Err(write::Error::Exec(e @ exec::Error::Unsupported(_))) => {
-                    out.push(PlannedCall {
-                        at,
-                        row,
-                        name,
-                        plan: Err(e.into()),
-                    });
-                }
-                Err(err) => return Err(err),
-            }
+            };
+            let held = held.and_then(|(node, terms)| match spent_in(&terms) {
+                Some(spent) => Err(write::Error::Spent(spent)),
+                None => Ok((node, terms)),
+            });
+            let refused = match &held {
+                Err(write::Error::Spent(_)) => payer.is_none(),
+                Err(write::Error::Exec(exec::Error::Unsupported(_))) => true,
+                _ => false,
+            };
+            let plan = match held {
+                Err(e) if !refused => return Err(e),
+                held => held,
+            };
+            out.push(PlannedCall {
+                at,
+                row,
+                name,
+                plan,
+            });
         }
         Ok(out)
     }

@@ -37,7 +37,11 @@ migration is what it is credited, whatever the migration drops: one that
 drops costly declarations may add as costly ones. Work over what the database holds is
 charged to no text, whatever text sets it off: not when a file opens, a
 logged migration is replayed, a stored bundle is read again, a dump or
-backup is restored, or `verify` checks a stored constraint.
+backup is restored, or `verify` checks a stored constraint. The plan of
+each query and transaction of a stored bundle, made again, is still
+bounded by the budget of the bundle's text: past it the calls of that
+one are rejected with `Invalid` and the same detail, and every other
+call of the bundle runs.
 
 Rulings: engine/limits/observed/refusal-only, engine/limits/refusal-class/invalid, engine/limits/stored-open/free
 

@@ -116,9 +116,14 @@ impl<R: Runtime> Entered<'_, R> {
                     .or_else(|| deployed.call_id(c.name(), name))
             };
             // A transaction that runs again plans again, under the same rest.
-            let planned = payer.for_a_run().pay(&*checked, |c| {
-                e.replan_in(tx, &[&*c], Owed::Both, &call_id, &mut write)
-            });
+            let planned = e.replan_in(
+                tx,
+                &[&*checked],
+                Owed::Both,
+                Some(&payer),
+                &call_id,
+                &mut write,
+            );
             let planned = planned.map_err(|err| e.write_error(id, err))?;
             let header = &claim.row.header;
             t.audit_register(e, changes, by_name, &header.name, header.pins)?;

@@ -212,6 +212,19 @@ impl<T> New<T> {
         Ok(self.purse.pay(|| pass(parsed)))
     }
 
+    /// Return what `pass` makes of the parsed text as [`New::pay`] does, charged to it for what
+    /// that costs more than `held`, the same pass over what the database held before the text.
+    ///
+    /// Preconditions: `pass` gives the same each time it runs.
+    pub(super) fn pay_beyond<U>(
+        self,
+        held: impl FnOnce(),
+        pass: impl Fn(&T) -> U,
+    ) -> Result<U, Vec<Diag>> {
+        let parsed = self.parsed?;
+        Ok(Account::of_new(self.purse).pay(held, || pass(&parsed)))
+    }
+
     /// Returns the account every pass over what the text states and the database holds pays from.
     pub(super) fn into_account<'a>(self) -> Account<'a> {
         Account::of_new(self.purse)
@@ -244,6 +257,12 @@ impl<T> std::ops::Deref for Paid<'_, T> {
 }
 
 impl Payer {
+    /// Returns the whole allowance of `text`, which the database holds, to bound a pass over it
+    /// that nothing pays for.
+    pub(super) fn again(text: &str) -> Payer {
+        Payer::New(allowed(limit::tokens(text)))
+    }
+
     /// Return what `pass` makes of `text`, charged to it.
     pub(super) fn pay<T, U>(&self, text: &T, pass: impl FnOnce(Paid<'_, T>) -> U) -> U {
         match self {

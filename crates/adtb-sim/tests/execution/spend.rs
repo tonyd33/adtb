@@ -13,7 +13,10 @@ use adtb_lang::span::FileId;
 use adtb_sim::SimRuntime;
 use adtb_sys::os::{Backend, OsRuntime};
 
-use adtb::{CreateOptions, Database, Error, Log, OpenOptions, Registration, RejectReason};
+use adtb::{
+    CallOptions, CreateOptions, Database, Error, Log, OpenError, OpenOptions, Registration,
+    RejectReason,
+};
 use adtb_simkit::open;
 
 /// The most allocations compiling a text makes per unit of its allowance, refused or not.
@@ -224,5 +227,110 @@ fn a_bundle_at_its_allowance_registers_alike_in_the_migrating_process_and_after_
                 "the {process} process at {least}"
             );
         }
+    });
+}
+
+const STEPS: &str = "module app
+add module app
+add type Step { id: I64, next: I64 } = Up | Down | Level
+add relation steps : Step key id
+";
+
+/// An allowance within which [`PLANNED`] checks and its last query plans.
+const LOW: usize = 1 << 10;
+
+/// A registration of two queries, the first of which plans past [`LOW`].
+const PLANNED: &str = "import app
+query deep () -> Set I64 =
+  from a in steps where a.id == 1
+  from b in steps where b.id == a.next
+  from c in steps where c.id == b.next
+  from d in steps where d.id == c.next
+  select d.id
+query all () -> Set I64 = from s in steps select s.id
+";
+
+/// Contract: an open refuses a registration it is first given whose plans spend past the
+/// allowance, and no registration the file holds: a query of one is then refused by the limit at
+/// each call, beside others that run, until it plans within the allowance again.
+#[test]
+fn plans_past_the_allowance_refuse_a_new_registration_and_only_the_calls_of_an_accepted_one() {
+    let spent = || Error::Rejected {
+        reason: RejectReason::Invalid {
+            detail: "the text spends past this build's limits planning it".to_owned(),
+        },
+    };
+    let bundled = |pin: &str| {
+        let head = format!("bundle web-1.0 pins 1 ({pin}) edition \"2026-10\"\n");
+        Registration::bundle(head + PLANNED).expect("the bundle parses")
+    };
+    let first = parse_migration(STEPS, Options::default()).ok();
+    let source = Source::default().migrate(&first.expect("it parses"), STEPS);
+    let hash = adtb::version_hash(&source.expect("it applies")).expect("the log resolves");
+    let bundle = bundled(&adtb_testkit::hex(&hash));
+    let bare = Registration::new("bare", PLANNED);
+    let low = || (BASE_SPEND.hold(LOW), SPEND_PER_TOKEN.hold(0));
+    adtb_testkit::process::once(1, |rt| {
+        let with = |registered: &[&Registration]| {
+            let options = OpenOptions {
+                registrations: registered.iter().map(|r| (*r).clone()).collect(),
+                ..open::options(1)
+            };
+            open::open(&rt, "planned.adt", &Log::new([STEPS]), &options)
+        };
+        let call = |db: &Database<SimRuntime>, query: &str| {
+            let web = db.registered("web-1.0").expect("the bundle is served");
+            let ordinal = web.ordinal(query).expect("it declares the query");
+            web.call(ordinal, &[], &CallOptions::default()).map(drop)
+        };
+        with(&[]).expect("it opens").close().expect("it closes");
+        {
+            let _low = low();
+            for r in [&bundle, &bare] {
+                match with(&[r]).map(drop) {
+                    Err(OpenError::RegistrationRefused { bundle, reason }) => {
+                        assert_eq!((r.name(), spent()), (bundle.as_str(), reason));
+                    }
+                    got => panic!("{} opens as {got:?}", r.name()),
+                }
+            }
+        }
+        let db = with(&[&bundle, &bare]).expect("both plan within the shipped allowance");
+        assert_eq!(Ok(()), call(&db, "deep"));
+        db.close().expect("it closes");
+        {
+            let _low = low();
+            let db = with(&[&bundle]).expect("an accepted bundle keeps no file shut");
+            assert_eq!(
+                [Err(spent()), Ok(())],
+                ["deep", "all"].map(|q| call(&db, q))
+            );
+            db.close().expect("it closes");
+        }
+        let db = with(&[&bundle]).expect("it opens");
+        assert_eq!(Ok(()), call(&db, "deep"));
+        db.close().expect("it closes");
+    });
+}
+
+/// Contract: a log whose text of a migration is not the file's own, though it gives the version the
+/// file's gave, opens the file within the allowance of a new text. Past it, it is another text.
+#[test]
+fn a_text_in_place_of_a_migration_is_judged_within_its_allowance_or_is_another_text() {
+    let respaced = STEPS.replace(" key id", "  key id");
+    adtb_testkit::process::once(1, |rt| {
+        let with = |text: &str| {
+            let got = open::open(&rt, "respaced.adt", &Log::new([text]), &open::options(1));
+            got.map(|db| db.close().expect("it closes"))
+        };
+        with(STEPS).expect("it opens");
+        with(&respaced).expect("the texts give one version");
+        let _low = (BASE_SPEND.hold(8), SPEND_PER_TOKEN.hold(0));
+        with(STEPS).expect("the file's own text is judged by its bytes");
+        let got = with(&respaced);
+        assert!(
+            matches!(got, Err(OpenError::Diverged { version: 1 })),
+            "{got:?}"
+        );
     });
 }

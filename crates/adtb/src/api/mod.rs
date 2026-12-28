@@ -79,7 +79,7 @@ use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{Logged, Source};
 use adtb_lang::ids::engine_rel;
 use adtb_lang::norm;
-use adtb_lang::parse::{Options as ParseOptions, parse_migration};
+use adtb_lang::parse::parse_migration;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::Ty;
 use adtb_sys::lock::{Lock, RwLock};
@@ -135,7 +135,7 @@ use settings::{Sampling, Settings};
 use sized::Sized;
 use statements::Halted;
 use stop::Stops;
-use text::{Parsed, Prepared};
+use text::{Parsed, Prepared, parse_new};
 
 use crate::catalog::OWNER_ROLE;
 
@@ -1518,7 +1518,8 @@ fn diverged(catalog: &Catalog, log: &Log) -> Result<(), OpenError> {
 }
 
 /// Returns whether `text`, applied where migration `m` of the log was, gives the hash `hash`
-/// holds for `m`'s version; not when `text` does not parse, apply, build or resolve.
+/// holds for `m`'s version; not when `text` does not parse, apply, build or resolve, or takes more
+/// than the allowance of a new text to apply.
 ///
 /// Fail as any catalog read of an open fails when `hash` cannot read a version's hash, and when
 /// the migration model fails on `text`.
@@ -1527,18 +1528,31 @@ fn same_hash(hash: &catalog::VersionHash, m: &Logged, text: &str) -> Result<bool
         version: m.number(),
         reason,
     };
-    let Ok(file) = parse_migration(text, ParseOptions::default()).ok() else {
+    let before = m.before();
+    let decls = before.decls().iter().map(|d| d.text.as_str());
+    let Ok(new) = parse_new(text, decls, parse_migration) else {
         return Ok(false);
     };
-    let source = match m.before().migrate(&file, text) {
-        Ok(source) => source,
+    let migrated = new.pay_beyond(
+        || drop(before.check_new()),
+        |file| {
+            let source = before.migrate(file, text)?;
+            let built = source.schema().is_ok();
+            Ok((source, built))
+        },
+    );
+    let Ok(migrated) = migrated else {
+        return Ok(false);
+    };
+    let (source, built) = match migrated {
+        Ok(migrated) => migrated,
         Err(f) => {
             return catalog::model_fault(&f).map_or(Ok(false), |b| {
                 Err(refused(Error::internal(Broken::Catalog(b))))
             });
         }
     };
-    if source.schema().is_err() {
+    if !built {
         return Ok(false);
     }
     let stored = |v: u64| -> Result<catalog::Hash, OpenError> {

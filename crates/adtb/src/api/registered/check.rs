@@ -19,7 +19,7 @@ use super::super::bundle::CallRow;
 use super::super::cause::Broken;
 use super::super::error::{Error, FatalReason};
 use super::super::reads::Reads;
-use super::super::text::{Paid, deep_result, messages};
+use super::super::text::{Paid, Payer, deep_result, messages};
 use super::past::Past;
 use super::{Callable, Checked, Entry, EntryText, Over, Registration};
 
@@ -119,6 +119,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Paid<'_, Registration>) -> Result<Che
         source_reads,
         header: r.header().cloned(),
         version: over.source.version(),
+        payer: Payer::Held,
         held: crate::write::HeldSlots::default(),
         pasts: past.programs(),
     })
