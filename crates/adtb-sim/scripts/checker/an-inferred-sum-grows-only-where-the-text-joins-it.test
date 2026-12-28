@@ -5,6 +5,7 @@
 migrate
   module app
   add module app
+  define fn wrapped [a] (x: a) -> W { v: a } | N = W { v: x }
   define fn area (s: Point | Square { w: I64 }) -> I64 = match s | Point -> 0 | Square s -> s.w * s.w
 
 probe type
@@ -116,3 +117,8 @@ probe type
   from v in [A { x: Zed }] select { n: [v.x] == [v.x], l: [v, A { x: Ann }] }
 ----
 Set { l: Set (A { x: Ann | Zed }), n: Bool }
+
+probe type
+  [Wrap { in: app::wrapped(Point) }, Wrap { in: app::wrapped(Line) }]
+----
+Set (Wrap { in: N | W { v: Line | Point } })

@@ -645,6 +645,9 @@ impl<'a> Checker<'a> {
                     (Some(p), Some(q)) => self.one_sum(p, q, seen, limits),
                     (Some(p), None) => self.one_sum(p, &written(b), seen, limits),
                     (None, Some(q)) => self.one_sum(&written(a), q, seen, limits),
+                    (None, None) if mentions_open(a) || mentions_open(b) => {
+                        self.one_sum(&written(a), &written(b), seen, limits)
+                    }
                     (None, None) => Ok(subtype(self.schema, a, b) && subtype(self.schema, b, a)),
                 };
             }
