@@ -791,6 +791,33 @@ fn shape_refusals() -> Vec<(&'static str, Build)> {
                 alone(terms, agg, int())
             },
         ),
+        ("a set that may be empty is typed `Set⁺`", |_, terms| {
+            let x = terms.var("x", int());
+            let read = terms.add(Kind::Var(x), int());
+            let source = terms.add(Kind::EmptySet, set(int()));
+            let nonempty = Ty::NonEmpty(Box::new(int()));
+            let one = terms.add(Kind::Singleton(read), nonempty.clone());
+            alone(terms, Kind::For(x, source, one), nonempty)
+        }),
+        ("a set that may be empty is typed `Set⁺`", |_, terms| {
+            let source = terms.add(Kind::EmptySet, set(int()));
+            let nonempty = Ty::NonEmpty(Box::new(int()));
+            alone(terms, Kind::Union(source, source), nonempty)
+        }),
+        ("a set that may be empty is typed `Set⁺`", |_, terms| {
+            let x = terms.var("x", int());
+            let read = terms.add(Kind::Var(x), int());
+            let nonempty = Ty::NonEmpty(Box::new(int()));
+            let count = one(terms);
+            let one = terms.add(Kind::Singleton(count), nonempty.clone());
+            let top = Kind::Top {
+                count,
+                keys: vec![(read, false)],
+                var: x,
+                source: one,
+            };
+            alone(terms, top, nonempty)
+        }),
         ("the sum has no constructor 1", |_, terms| {
             let sum = Ty::Sum {
                 ctors: Ctors::new([("P".into(), Fields::new([("a".into(), int())]))]),
@@ -1219,7 +1246,7 @@ fn validate_refuses_each_broken_invariant_at_the_node_that_breaks_it() {
         }
     }
     assert_eq!(Vec::<String>::new(), differ);
-    assert_eq!(91, cases.len());
+    assert_eq!(94, cases.len());
 }
 
 /// Returns each primitive with the number of operands it takes.

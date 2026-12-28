@@ -637,6 +637,7 @@ impl Validator<'_> {
             } => {
                 self.same("the count", self.ty(*count), &Ty::Base(Base::I64))?;
                 self.ordered(keys)?;
+                self.never_empty(ty, &[])?;
                 self.within("the top's source", self.ty(*source), ty)
             }
             Kind::Present {
@@ -792,7 +793,16 @@ impl Validator<'_> {
             };
             self.within("a union's element", xe, el)?;
         }
-        Ok(())
+        self.never_empty(ty, &[a, b])
+    }
+
+    /// Refuse the type `Set⁺` for a term that may be empty when each of `sources` is.
+    fn never_empty(&self, ty: &Ty, sources: &[Tm]) -> Checked {
+        let holds = |t: &Tm| matches!(self.ty(*t), Ty::NonEmpty(_));
+        expect(
+            !matches!(ty, Ty::NonEmpty(_)) || sources.iter().any(holds),
+            || "a set that may be empty is typed `Set⁺`".into(),
+        )
     }
 
     fn generator(&self, x: Var, src: Tm, b: Tm, ty: &Ty) -> Checked {
@@ -801,6 +811,7 @@ impl Validator<'_> {
         };
         self.within("the generator's element", se, &self.terms.var_info(x).ty)?;
         element(ty)?;
+        self.never_empty(ty, &[src])?;
         self.within("the comprehension's body", self.ty(b), ty)
     }
 

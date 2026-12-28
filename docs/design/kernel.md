@@ -442,12 +442,12 @@ with a `Let` binding a variable of a narrower type than its value.
 | `Rel(r, S)` | `τ = Set` of `r`'s row type at `S` |
 | `Transition(t, r, S)` | as `Rel`; only in a constraint body |
 | `Restrict(e, S)` | `ty(e)` is a set of a sum; `τ` is that set restricted to `S` |
-| `EmptySet`, `Singleton(e)`, `Union(a, b)` | `τ` is a set type; elements are subtypes of its element type |
-| `For(x, src, b)` | `ty(src)` is a set of `ty(x)`; `τ = ty(b)`, a set |
+| `EmptySet`, `Singleton(e)`, `Union(a, b)` | `τ` is a set type; elements are subtypes of its element type; an `EmptySet` is never `Set⁺`, a `Union` only when an operand is |
+| `For(x, src, b)` | `ty(src)` is a set of `ty(x)`; `τ = ty(b)`, a set, `Set⁺` only when `ty(src)` and `ty(b)` are |
 | `IsEmpty(e)`, `Exists(e)` | `ty(e)` is a set; `τ = Bool` |
 | `Agg { op, nonempty, var, source, body }` | `ty(source)` is a set; `nonempty` states that the range always holds a binding (a single generator over a group, with no filter), and `ty(source)` is then `Set⁺`, but a source of type `Set⁺` alone does not make it hold; `τ` is `I64` for `count` and `ty(body)` for `sum`; for `min`, `max` and `avg` it is `ty(body)` when `nonempty`, else `Option ty(body)`; for `User(a)`, `ty(body)` is the type of the aggregate's one parameter and `τ` is its declared result type when `nonempty`, else `Option` of it. A consumer reads `nonempty` for whether the result is wrapped, never the types |
 | `Group { var, source, by }` | an element of `source` is a subtype of `ty(var)`; `τ = Set { key: K, rows: Set⁺ ty(var) }` with `ty(by)` a subtype of `K`; a pass that rebuilds the node keeps `K`, which the types of the terms reading the groups name |
-| `Top { count, keys, var, source }` | `ty(count) = I64`; each key is over `var`, ordered, `true` for `desc`; `τ = ty(source)` |
+| `Top { count, keys, var, source }` | `ty(count) = I64`; each key is over `var`, ordered, `true` for `desc`; `τ = ty(source)`, never `Set⁺` |
 | `Present { var, source, keys, take, after }` | the final result of an ad hoc statement or a registered query body, nested nowhere else; `take : I64`; `after : Option K` for one key of type `K`, or an `Option` of a record with one field per key, whose fields in name order match the keys in order; `τ = ty(source)`, delivered as a sequence |
 | `Fix(binds, b)` | each body has its binder's type; `τ = ty(b)` |
 | `Placeholder { occurrence, generator, rel, scope }` | `τ` is `Instant` for `Clock` and a `Key` of `rel` for `Sequence` and `Uuidv7`; each term of `scope` is a `Var`; built by a consumer in place of an occurrence of a `Fresh`; `adtb-lang` never builds one, and passes one it receives through: translation maps its `rel`, normalisation and permission evaluation are congruent over it |
