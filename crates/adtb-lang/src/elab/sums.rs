@@ -179,15 +179,18 @@ impl Sums {
     }
 
     /// Returns `ty` with each open sum that is whole at every constructor of its class, anywhere in
-    /// it where `equal`, and else within a record, whose fields take one type each.
+    /// it where `equal`, and else within a record or a sum, whose fields take one type each.
     fn held(&self, ty: &Ty, equal: bool) -> Ty {
         match (ty, self.class(ty)) {
             (_, Some(class)) if equal && class.whole => {
                 spend_later(class.ctors.len());
                 form(class.root, &class.names())
             }
-            (Ty::Sum { .. }, _) => ty.clone(),
-            _ => ty.map(|t| self.held(t, equal || matches!(ty, Ty::Record(_)))),
+            _ if !mentions_open(ty) => ty.clone(),
+            _ => {
+                let equal = equal || matches!(ty, Ty::Record(_) | Ty::Sum { .. });
+                ty.map(|t| self.held(t, equal))
+            }
         }
     }
 
@@ -196,7 +199,7 @@ impl Sums {
     /// runs out, and with no refusal where part of it is unknown.
     fn closed(&self, ty: &Ty, limits: Limits) -> Result<Ty, Option<Diag>> {
         let Ty::Open(open) = ty else {
-            if matches!(ty, Ty::Sum { .. }) {
+            if !mentions_open(ty) {
                 return Ok(ty.clone());
             }
             let below = limits.below()?;
@@ -231,6 +234,10 @@ impl Sums {
             return Ok(None);
         };
         match self.closed(&self.held_at(at, ty), Limits::at(span)) {
+            Ok(ty) if mentions_open(&ty) => Err(Diag::internal(
+                span,
+                "an inferred type holds a sum still being inferred",
+            )),
             Ok(ty) => Ok(Some(ty)),
             Err(None) => Ok(None),
             Err(Some(d)) => Err(d),

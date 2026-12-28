@@ -610,6 +610,8 @@ struct Held {
     nodes: usize,
     /// How many levels of types the fields hold in one another.
     height: u32,
+    /// Whether the type of a field holds a sum still being inferred.
+    open: bool,
 }
 
 impl Held {
@@ -619,6 +621,7 @@ impl Held {
         Held {
             nodes: nodes.fold(ctors.len(), usize::saturating_add),
             height: fields().map(|t| 1 + t.height()).max().unwrap_or(0),
+            open: fields().any(mentions_open),
             ctors,
         }
     }
@@ -1171,5 +1174,9 @@ impl Ty {
 
 /// Returns whether `ty` holds a sum still being inferred.
 pub(crate) fn mentions_open(ty: &Ty) -> bool {
-    ty.mentions(&|t| matches!(t, Ty::Open(_)))
+    match ty {
+        Ty::Open(_) => true,
+        Ty::Sum { ctors, .. } => ctors.held.open,
+        _ => ty.children().into_iter().any(mentions_open),
+    }
 }
