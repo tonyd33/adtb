@@ -236,7 +236,7 @@ fn a_transition_constraint_judges_the_rows_a_statement_leaves_alone_too() {
                     },
             }) => {
                 let want: Vec<String> = (priors.iter())
-                    .map(|r| format!("constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::{r})`: range over `inserted(app::{r})` for the rows a statement changes"))
+                    .map(|r| format!("constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::{r})`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone"))
                     .collect();
                 let of_prior = !want.is_empty() && want.join("\n") == detail;
                 assert_ne!(admitted, of_prior, "seed {seed}: `{constraint}`: {detail}");

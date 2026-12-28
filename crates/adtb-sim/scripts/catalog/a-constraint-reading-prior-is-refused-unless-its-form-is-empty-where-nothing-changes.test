@@ -9,41 +9,76 @@ migrate
   add type P = { a: I64, b: I64, n: I64 }
   add relation ps : P key (a, b) index (n) index (a)
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
   module app
   add constraint c = from a in ts, p in prior(ts) where key a == key p and a.n <= p.n select a
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts.A)`: range over `inserted(app::ts.A)` for the rows a statement changes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts.A)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
   module app
   add constraint c = from p in prior(ts.A) where p.n == 3 select p
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
   module app
   add constraint c = from p in prior(ts) where not exists a in ts where key a == key p select p
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
   module app
   add constraint c = from a in ts, p in prior(ts) where key a == key p and a.n + 1 != p.n select a
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
   module app
   add constraint c = from a in ts, p in prior(ts) where key a == key p and 1 / a.n > 1 and a.n != p.n select a
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ps)`: range over `inserted(app::ps)` for the rows a statement changes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ps)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
   module app
   add constraint c = from a in ps, p in prior(ps) where a.a == p.a and a.n != p.n select a
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
   module app
   add constraint c = from a in ps, p in prior(ts) where a.n == p.n and a.n != p.n and a.a != p.n select a
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
   module app
   add constraint c = (from p in prior(ts) where p.n == 1 select p.n) union (from n in inserted(ps), p in prior(ps) where n.a == p.a select n.n)
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ps)`: range over `inserted(app::ps)` for the rows a statement changes\nconstraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ps)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone\nconstraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
   module app
   add constraint c = (from p in prior(ts) where p.n == 1 select p.n) union (from p in prior(ps) where p.n == 1 select p.n)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts.A)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
+  module app
+  add constraint c = from p in prior(ts.A), q in ts.B where key p == key q select q
+
+# What the refusal names is admitted, whichever is written first.
+migrate
+  module app
+  add constraint c = from p in prior(ts.A), q in inserted(ts.B) where key p == key q select q
+  drop constraint c
+
+migrate
+  module app
+  add constraint c = from q in inserted(ts.B), p in prior(ts.A) where key p == key q select q
+  drop constraint c
+
+migrate
+  module app
+  add constraint c = from p in prior(ts), a in inserted(ts) where a.id == p.id and a.n + 1 != p.n select a
+  drop constraint c
+
+migrate
+  module app
+  add constraint c = from p in deleted(ts) where not exists a in ts where key a == key p select p
+  drop constraint c
+
+migrate
+  module app
+  add constraint c = from a in inserted(ps), p in prior(ps) where a.a == p.a and a.n != p.n select a
+  drop constraint c
+
+migrate
+  module app
+  add constraint c = from a in inserted(ts), p in prior(ts) where key a == key p and 1 / a.n > 1 and a.n != p.n select a
+  drop constraint c
 
 # Each of these is admitted.
 migrate

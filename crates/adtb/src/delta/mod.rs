@@ -206,7 +206,7 @@ pub(super) fn compile(
             refused.extend(open.into_iter().map(|r| Refusal {
                 constraint: name.clone(),
                 detail: format!(
-                    "a statement that changes nothing may violate it, as it reads `prior({r})`: range over `inserted({r})` for the rows a statement changes"
+                    "a statement that changes nothing may violate it, as it reads `prior({r})`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone"
                 ),
             }));
             continue;
@@ -1207,7 +1207,7 @@ impl Compiler<'_> {
     /// Returns whether `src` is a set parameter of the change set.
     fn is_input(&self, src: Tm) -> bool {
         self.terms.kind(src).as_var().is_some_and(|v| {
-            self.inputs.values().any(|i| *i == v) || self.transitions.contains_key(&v)
+            self.inputs.values().any(|i| *i == v) || self.transition_input(v).is_some()
         })
     }
 

@@ -357,7 +357,7 @@ fn a_restore_of_a_log_ending_with_a_constraint_no_longer_admitted_names_it_not_d
     });
     assert_eq!(
         RejectReason::Invalid {
-            detail: "the dumped log does not open: constraint app::grows is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::users)`: range over `inserted(app::users)` for the rows a statement changes\nthe file is sound: a log ending with a migration that drops or restates the constraint opens it".to_owned(),
+            detail: "the dumped log does not open: constraint app::grows is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::users)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone\nthe file is sound: a log ending with a migration that drops or restates the constraint opens it".to_owned(),
         },
         refused(&sim.files())
     );

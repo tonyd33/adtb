@@ -495,15 +495,16 @@ fault:
 - it ranges over `inserted(S)` or `deleted(S)`, or has a condition
   `exists` over such a range;
 - it ranges over two rows `a` and `b` of one relation variable, has the
-  condition `key a == key b`, and has a condition `a.f != b.f`,
-  `a.f < b.f` or `a.f > b.f` on one field, or one path of fields, of
-  both.
+  condition `key a == key b`, and has a condition `!=`, `<` or `>`
+  between the two rows themselves, or between one field, or one path of
+  fields, of both.
 
-A condition here is one operand of the `and`s of a `where`; an `or` of
-such comparisons counts as one. A constraint with a side that reads
+A condition here is one operand of the `and`s of a `where`, once
+functions are inlined; an `or` of such comparisons counts as one. A constraint with a side that reads
 `prior` otherwise is refused as above, naming the constraint and each
-such read. Range over `inserted(R)` in place of `R` to judge only the
-rows a statement changes:
+such read. Range over `inserted(R)` in place of the `R` that is compared
+with it, or over `deleted(R)` for rows that go, to judge only the rows a
+statement changes:
 
 ```adt fragment
 constraint grows =
