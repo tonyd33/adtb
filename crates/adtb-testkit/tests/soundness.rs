@@ -23,6 +23,7 @@ use adtb_lang::span::FileId;
 use adtb_lang::textual::Form;
 use adtb_lang::types::{ModuleId, Ty};
 use adtb_reference::{Abort, Database, Disk, Files, InMemory, Interpreter, Outcome, Supply, Value};
+use adtb_testkit::calls;
 use adtb_testkit::cases::case;
 use adtb_testkit::draw::draw;
 use adtb_testkit::fixture::Fixture;
@@ -448,6 +449,30 @@ fn generated_case_results_inhabit_their_types() {
         }
     }
     out.assert("generated statements");
+}
+
+/// Cases per run whose texts call functions more than once with one argument.
+const CALL_CASES: u64 = 10;
+
+#[test]
+fn results_of_repeated_calls_inhabit_their_types() {
+    let mut out = Report::default();
+    for seed in seeds(CALL_CASES) {
+        let c = calls::case(seed, QUERIES, QUERIES);
+        let mut fx = Fixture::new(&c.decls);
+        let before = out.failures.len();
+        let texts = c.queries.iter().chain(&c.writes).map(|t| &t.text);
+        for t in c.load.iter().chain(texts) {
+            assert!(
+                text(&mut fx, t, true, &mut out),
+                "seed {seed}: `{t}` checks"
+            );
+        }
+        for f in &mut out.failures[before..] {
+            *f = format!("seed {seed}: {f}");
+        }
+    }
+    out.assert("statements that repeat a call");
 }
 
 /// The rows the fuzzed statements range over, one write a line.

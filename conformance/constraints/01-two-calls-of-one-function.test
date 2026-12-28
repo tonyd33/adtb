@@ -1,0 +1,51 @@
+# A statement and a constraint may call one function twice; each call ranges over its rows on its own.
+schema
+  module test
+  type U = { id: I64, v: I64 }
+  relation us : U key id
+    index (v)
+  type P = { id: Key ps, a: I64, b: I64 }
+  relation ps : P key id generate sequence
+  fn all () -> Set U = from i in us select i
+  type W = { id: I64, v: I64 }
+  relation ws : W key id
+    index (v)
+  fn at (n: I64) -> Set W = from i in ws where i.v == n select i
+  fn repeated (n: I64) -> Bool = exists a in at(n), b in at(n) where a.id != b.id
+  constraint one = from u in ws where repeated(u.v) select u.id
+  constraint spread = from a in all(), b in all() where a.v == b.v and a.id != b.id select { a: a.id, b: b.id }
+run
+  insert us from [U { id: 1, v: 10 }, U { id: 2, v: 20 }]
+error Violated
+  insert us { id: 3, v: 10 }
+error Violated
+  update u in us where u.v == 20 set U { u with v: 10 }
+run
+  insert ws from [W { id: 1, v: 10 }, W { id: 2, v: 20 }]
+error Violated
+  insert ws { id: 3, v: 10 }
+run
+  insert ps from (from a in all(), b in all() select { a: a.v, b: b.v })
+query rowsort
+  from p in ps select { a: p.a, b: p.b }
+----
+{ a: 10, b: 10 }
+{ a: 10, b: 20 }
+{ a: 20, b: 10 }
+{ a: 20, b: 20 }
+run
+  update p in ps where p.a != p.b set P { p with b: count(1 for x in all(), y in all()) }
+query rowsort
+  from p in ps select { a: p.a, b: p.b }
+----
+{ a: 10, b: 10 }
+{ a: 10, b: 4 }
+{ a: 20, b: 20 }
+{ a: 20, b: 4 }
+run
+  delete p in ps where exists x in all(), y in all() where x.v == p.a and x.v < y.v
+query rowsort
+  from p in ps select { a: p.a, b: p.b }
+----
+{ a: 20, b: 20 }
+{ a: 20, b: 4 }

@@ -27,6 +27,8 @@ use adtb_testkit::fixture::Fixture;
 use adtb_testkit::fuzz::{self, Kind};
 use adtb_testkit::{Rng, profile};
 
+#[path = "differential/calls.rs"]
+mod calls;
 #[path = "differential/memory.rs"]
 mod memory;
 #[path = "differential/migration_searches.rs"]

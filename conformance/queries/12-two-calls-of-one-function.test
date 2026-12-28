@@ -1,0 +1,51 @@
+# A call means its function's body, so two calls of one function with one argument range over its rows independently.
+schema
+  module test
+  type U = { id: I64, v: I64 }
+  relation us : U key id
+  fn all () -> Set U = from i in us select i
+  fn from_ (n: I64) -> Set I64 = from i in us where i.v >= n select i.v
+  fn twice (f: I64 -> Set I64) -> Set { a: I64, b: I64 } = from a in f(1), b in f(1) select { a: a, b: b }
+run
+  insert us from [U { id: 1, v: 10 }, U { id: 2, v: 20 }]
+query rowsort
+  from a in all() from b in all() select { a: a.v, b: b.v }
+----
+{ a: 10, b: 10 }
+{ a: 10, b: 20 }
+{ a: 20, b: 10 }
+{ a: 20, b: 20 }
+query
+  count(1 for a in all(), b in all())
+----
+4
+query
+  from a in all() where exists b in all() where b.v > a.v select a.v
+----
+10
+query rowsort
+  from a in all() select { a: a.v, n: count(1 for b in all() where b.v != a.v), s: sum(a.v + b.v for b in all()) }
+----
+{ a: 10, n: 1, s: 50 }
+{ a: 20, n: 1, s: 70 }
+query rowsort
+  from u in us, a in from_(u.v), b in from_(a) select { u: u.v, a: a, b: b }
+----
+{ u: 10, a: 10, b: 10 }
+{ u: 10, a: 10, b: 20 }
+{ u: 10, a: 20, b: 20 }
+{ u: 20, a: 20, b: 20 }
+query rowsort
+  from n in [10], a in from_(n), b in from_(n) select { a: a, b: b }
+----
+{ a: 10, b: 10 }
+{ a: 10, b: 20 }
+{ a: 20, b: 10 }
+{ a: 20, b: 20 }
+query rowsort
+  twice(fn n -> from_(n))
+----
+{ a: 10, b: 10 }
+{ a: 10, b: 20 }
+{ a: 20, b: 10 }
+{ a: 20, b: 20 }

@@ -1,6 +1,6 @@
 //! Normalise checked programs to the terms planners and the reference interpreter run.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -495,6 +495,16 @@ impl<'a> Normaliser<'a> {
             .map(|v| (v, self.out.var_like(v)))
             .collect();
         self.out.renamed(t, &map, &mut self.out_frees)
+    }
+
+    /// Returns a new variable for the binder `v` of the output term `body` and `body` over it, to
+    /// put terms that may mention `v` under the binder.
+    fn opened(&mut self, v: Var, body: Tm) -> (Var, Tm) {
+        let x = self.out.var_like(v);
+        let body = self
+            .out
+            .renamed(body, &BTreeMap::from([(v, x)]), &mut self.out_frees);
+        (x, body)
     }
 
     /// Returns a new output variable for binder `v` of `cx`'s arena.
@@ -1413,9 +1423,9 @@ impl<'a> Normaliser<'a> {
                 Ok(self.b().union(a, b, ty.clone()))
             }
             Form::For(y, a, b) => {
+                let (y, b) = self.opened(y, b);
                 let inner = self.for_over(var, b, body, cx, ty)?;
-                let t = self.b().for_(y, a, inner, ty.clone());
-                Ok(self.bound_afresh(t))
+                Ok(self.b().for_(y, a, inner, ty.clone()))
             }
             Form::If(c, a, b) => {
                 let a = self.for_over(var, a, body, cx, ty)?;

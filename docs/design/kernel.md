@@ -779,6 +779,9 @@ Postconditions on a normal form, beyond those of §1:
   constructors.
 - A node shared by several parents in the checked term is one node in
   the normal form wherever its free variables have the same values.
+- Each binder of a node taken apart where it is used, a generator's
+  source or a choice of function, is a new variable at each use, so a
+  source the text repeats ranges on its own at each place.
 - Every `fix` is stratified
   ([../spec/semantics.md §5.10](../spec/semantics.md#510-fixpoints)).
 - Every `sum` and `avg` ranges over bindings, never over values a
