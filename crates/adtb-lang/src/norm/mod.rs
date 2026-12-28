@@ -12,7 +12,7 @@ use crate::elab::{
 };
 use crate::kernel::{Build, CaseArm, Form, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var, Vars};
 use crate::limit::{Pass, charge, charged_by, uncharged};
-use crate::schema::Schema;
+use crate::schema::{Schema, restrict};
 use crate::types::*;
 
 mod env;
@@ -973,6 +973,10 @@ impl<'a> Normaliser<'a> {
             return self.norm(*e, &cx);
         }
         let named = self.node(cx.arena, scrutinee).kind.as_var();
+        let row = match self.out.ty(s) {
+            Ty::Tag(_) => None,
+            row => Some(row.clone()),
+        };
         let mut out = Vec::with_capacity(arms.len());
         for CaseArm {
             ctor: c,
@@ -980,7 +984,13 @@ impl<'a> Normaliser<'a> {
             body: e,
         } in arms
         {
-            let x = self.fresh(*v, cx);
+            let x = match &row {
+                Some(row) => {
+                    let name = self.src[cx.arena].var_info(*v).name.clone();
+                    self.out.var(&name, restrict(self.schema, row, vec![*c]))
+                }
+                None => self.fresh(*v, cx),
+            };
             let xt = self.var_tm(x);
             let mut cx = cx.with(*v, Val::Tm(xt));
             if let Some(y) = named {

@@ -403,6 +403,9 @@ impl<'w> Gen<'w> {
             Join::If,
             Join::Union,
             Join::List,
+            Join::Unwrapped,
+            Join::First,
+            Join::Declared,
         ]);
         let names = [self.fresh("j"), self.fresh("j"), self.fresh("j")];
         let c = self.expr(rng, &T::Bool, d);

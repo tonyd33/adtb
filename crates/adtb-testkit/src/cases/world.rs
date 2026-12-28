@@ -240,6 +240,12 @@ impl World {
                 "define",
                 "fn some (n: I64) -> Option I64 = Some { value: n }".into(),
             ),
+            ("define", "fn first [a] (x: a, y: a) -> a = x".into()),
+            (
+                "define",
+                "fn unwrapped [a] (x: Option a, y: a) -> a = match x | Some s -> s.value | None -> y"
+                    .into(),
+            ),
             (
                 "define",
                 "aggregate last (x: Option I64) -> Option I64 =

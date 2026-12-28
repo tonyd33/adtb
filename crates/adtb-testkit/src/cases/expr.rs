@@ -21,6 +21,12 @@ pub(super) enum Join {
     If,
     Union,
     List,
+    /// A generic function that matches its argument, whose argument is of one constructor.
+    Unwrapped,
+    /// A generic function whose other argument is of a third constructor, its result matched.
+    First,
+    /// `Unwrapped` over the constructors of `Shade`.
+    Declared,
 }
 
 /// A step of a fixpoint: the rows `var` of a relation, or of one of its constructors, from whose
@@ -480,6 +486,17 @@ fn joined(join: Join, [x, y, z]: &[String; 3], c: &str, a: &str, b: &str) -> Str
             "(match (if {c} then Lj {{ v: {p} }} else Rj {{ v: {q} }}) | Lj {{ v: {z} }} | Rj {{ v: {z} }} -> {z})"
         )),
         Join::If => back(&format!("(if {c} then {p} else {q})")),
+        Join::Unwrapped => back(&format!(
+            "unwrapped((if {c} then Some {{ value: {p} }} else None), {q})"
+        )),
+        Join::First => format!(
+            "(match first((if {c} then {p} else {q}), Nj) | Pj {{ n: {x} }} -> {x} \
+             | Qj {{ m: {y} }} -> ({y} + 1) | Nj -> 0)"
+        ),
+        Join::Declared => format!(
+            "(match unwrapped((if {c} then Some {{ value: Blue {{ n: {a} }} }} else None), Red) \
+             | Red -> ({b} + 1) | Blue {{ n: {x} }} -> {x})"
+        ),
         Join::Union => format!(
             "(if {c} then sum({} for {z} in ([{p}] union [{q}])) else 0)",
             back(z)
