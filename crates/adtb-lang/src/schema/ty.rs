@@ -395,8 +395,16 @@ pub(crate) fn held_fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
 
 /// Returns the type of the field `name` of each value of `ty`, as [`held_fields`] gives it.
 pub(crate) fn held_field(schema: &Schema, ty: &Ty, name: &str) -> Option<Ty> {
-    let Ty::Data { def, args, ctors } = ty else {
-        return (fields(schema, ty).into_iter()).find_map(|(n, t)| (n == name).then_some(t));
+    let (def, args, ctors) = match ty {
+        Ty::Data { def, args, ctors } => (def, args, ctors),
+        Ty::Record(fs) => return field_named(fs, name).cloned(),
+        Ty::Sum { ctors, sel } => {
+            let (first, rest) = selected(ctors, sel)?;
+            return field_named(first, name)
+                .filter(|t| shared_by(schema, &rest, name, t))
+                .cloned();
+        }
+        _ => return None,
     };
     let TypeDefKind::Sum {
         header, ctors: all, ..
@@ -419,6 +427,28 @@ pub(crate) fn held_field(schema: &Schema, ty: &Ty, name: &str) -> Option<Ty> {
     (first.fields.iter().filter(|f| f.name == name)).find_map(|f| shared_field(all, args, set, f))
 }
 
+fn field_named<'t>(fs: &'t Fields, name: &str) -> Option<&'t Ty> {
+    let at = fs.binary_search_by(|(n, _)| n.as_str().cmp(name)).ok()?;
+    Some(&fs[at].1)
+}
+
+/// Returns the fields of the first constructor `sel` selects of `ctors`, and those of each other.
+fn selected<'t>(
+    ctors: &'t Ctors,
+    sel: &'t Option<CtorSet>,
+) -> Option<(&'t Fields, Vec<&'t Fields>)> {
+    let names = sum_selected(ctors, sel);
+    let mut chosen = (ctors.iter()).filter(|(c, _)| names.contains(&c.as_str()));
+    let (_, first) = chosen.next()?;
+    Some((first, chosen.map(|(_, fs)| fs).collect()))
+}
+
+/// Returns whether each of `rest` holds the field `name` at type `ty`.
+fn shared_by(schema: &Schema, rest: &[&Fields], name: &str, ty: &Ty) -> bool {
+    let at = |fs: &&Fields| field_named(fs, name).is_some_and(|u| equiv(schema, ty, u));
+    rest.iter().all(at)
+}
+
 /// Returns the type of `f`, a field of one constructor of `all`, under `args` when each
 /// constructor of `set` declares it at that type.
 fn shared_field(all: &[CtorDef], args: &[Ty], set: &[u32], f: &FieldDef) -> Option<Ty> {
@@ -434,18 +464,11 @@ pub(crate) fn fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
     match ty {
         Ty::Record(fs) => fs.to_vec(),
         Ty::Sum { ctors, sel } => {
-            let names = sum_selected(ctors, sel);
-            let mut chosen = ctors.iter().filter(|(c, _)| names.contains(&c.as_str()));
-            let Some((_, first)) = chosen.next() else {
+            let Some((first, rest)) = selected(ctors, sel) else {
                 return Vec::new();
             };
-            let rest: Vec<&Fields> = chosen.map(|(_, fs)| fs).collect();
-            first
-                .iter()
-                .filter(|(n, t)| {
-                    rest.iter()
-                        .all(|fs| fs.iter().any(|(m, u)| m == n && equiv(schema, t, u)))
-                })
+            (first.iter())
+                .filter(|(n, t)| shared_by(schema, &rest, n, t))
                 .cloned()
                 .collect()
         }

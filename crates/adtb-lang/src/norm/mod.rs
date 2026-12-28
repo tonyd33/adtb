@@ -910,25 +910,34 @@ impl<'a> Normaliser<'a> {
     fn field_step(&mut self, source: Tm, x: Tm, l: &str, ty: &Ty, cx: &Cx) -> Result<Val, Cause> {
         let carry = self.src[cx.arena].is_transport(source);
         let x = self.tm(x, cx)?;
-        let fs = self.out.kind(x).built_fields().map(<[_]>::to_vec);
-        if let Some(fs) = fs
-            && let Some((_, e)) = fs.iter().find(|(n, _)| n == l)
+        let fs = self.out.kind(x).built_fields();
+        let found = fs.and_then(|fs| {
+            let at = fs.binary_search_by(|(n, _)| n.as_str().cmp(l)).ok()?;
+            Some((at, fs[at].1))
+        });
+        if let Some((at, e)) = found
+            && (self.copyable(x) || self.copyable_beside(x, at)?)
         {
-            let e = *e;
-            let others: Vec<Tm> = fs.iter().filter(|(n, _)| n != l).map(|(_, t)| *t).collect();
-            if others.into_iter().all(|o| self.copyable(o)) {
-                if !carry && self.out.is_transport(e) {
-                    let node = self.out.node(e).clone();
-                    return Ok(self.kept(node.kind, &node.ty));
-                }
-                return Ok(Val::Tm(e));
+            if !carry && self.out.is_transport(e) {
+                let node = self.out.node(e).clone();
+                return Ok(self.kept(node.kind, &node.ty));
             }
+            return Ok(Val::Tm(e));
         }
         let tm = self.b().kept(Kind::Field(x, l.into()), ty);
         if carry {
             self.out.transport_fields.insert(tm);
         }
         Ok(Val::Tm(tm))
+    }
+
+    /// Returns whether every field of the record or constructor `x` but the one at `at` is
+    /// copyable.
+    fn copyable_beside(&mut self, x: Tm, at: usize) -> Result<bool, Cause> {
+        let fields = self.out.children(x);
+        visited(fields.len())?;
+        let mut others = fields.into_iter().enumerate().filter(|(i, _)| *i != at);
+        Ok(others.all(|(_, o)| self.copyable(o)))
     }
 
     fn case_step(

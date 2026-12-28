@@ -985,6 +985,8 @@ pub enum Growth {
     Fields,
     /// A constructor more in a list.
     Constructors,
+    /// A field more of a record, and a copy more of it with that field changed.
+    Copies,
     /// A `let` of a function chosen by a condition, each applied to what the next gives.
     Functions,
     /// A `let` of a block that returns every one.
@@ -995,7 +997,7 @@ pub enum Growth {
 
 impl Growth {
     /// Each growth whose work outgrows its text, with the most links a text of it has.
-    pub const REFUSED: [(Growth, usize); 8] = [
+    pub const REFUSED: [(Growth, usize); 9] = [
         (Growth::Reads, 12),
         (Growth::Ring, 48),
         (Growth::Fixpoints, 8),
@@ -1003,6 +1005,7 @@ impl Growth {
         (Growth::Calls, 20),
         (Growth::Fields, 40),
         (Growth::Constructors, 640),
+        (Growth::Copies, 640),
         (Growth::Functions, 24),
     ];
 
@@ -1062,6 +1065,11 @@ impl Growth {
                 format!("fix r = [{{ {seed} }}] union (from x in r select {{ {step} }}) in r")
             }
             Growth::Constructors => format!("[{}]", each(&|i| format!("C{i}")).join(", ")),
+            Growth::Copies => {
+                let row = each(&|i| format!("f{i}: {i}")).join(", ");
+                let copies = each(&|i| format!("{{ x with f{i}: 0 }}")).join(", ");
+                format!("from x in [{{ {row} }}] select [{copies}]")
+            }
             Growth::Functions => {
                 let one = |i| {
                     let chosen = "then fn (v: I64) -> v + 1 else fn (v: I64) -> v + 2";
