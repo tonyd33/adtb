@@ -936,6 +936,8 @@ impl Checker<'_> {
                 ..
             } => (self.schema.ty(self.schema.relation(*rel).elem_def).ctors()).len(),
             Ty::Sum { ctors, .. } => ctors.len(),
+            // One more for a value read where one type alone is taken.
+            Ty::Open(open) => 1 + open.names.len(),
             _ => 0,
         };
         let within = ty.children().into_iter().map(|t| self.widenings(t));

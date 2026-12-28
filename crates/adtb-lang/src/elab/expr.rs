@@ -1146,7 +1146,7 @@ impl Checker<'_> {
             Ty::Sum { ctors, sel: have } => {
                 let mut out = Vec::new();
                 for n in sel.idents() {
-                    self.awaits(&whole, &n.text, n.span);
+                    self.reads_ctor(&whole, &n.text, n.span);
                     let i = ctors
                         .iter()
                         .position(|(c, _)| *c == n.text)

@@ -591,6 +591,9 @@ pub struct OpenSum {
     pub(crate) class: SumClass,
     /// In name order.
     pub(crate) names: Arc<[String]>,
+    /// Whether the value stands, or was read, where one type alone is taken: it then has every
+    /// constructor of a whole class.
+    pub(crate) equal: bool,
 }
 
 /// The constructors of an anonymous sum, in name order, each with its fields, with the order they
@@ -829,6 +832,7 @@ impl Ty {
         Ty::Open(OpenSum {
             class: SumClass::UNKNOWN,
             names: Arc::default(),
+            equal: false,
         })
     }
 

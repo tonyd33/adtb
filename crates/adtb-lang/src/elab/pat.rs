@@ -593,7 +593,7 @@ impl Checker<'_> {
                     ));
                 }
                 let name = ctor.as_ref().unwrap_or(&path.name);
-                self.awaits(ty, &name.text, name.span);
+                self.reads_ctor(ty, &name.text, name.span);
                 let (matched, opened) = (ty, self.opened(ty));
                 let ty = opened.as_ref();
                 let set = self.pattern_ctor(ty, path, ctor.as_ref(), p.span)?;

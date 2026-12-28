@@ -21,9 +21,9 @@ pub(super) struct Sums {
     slots: HashMap<Slot, Ty>,
     /// The constructors of each class whose sum was written out once no class changes.
     closed: RefCell<HashMap<SumClass, Ctors>>,
-    /// The constructors a pattern or a selection names that their sum lacked, by where each is
-    /// named.
-    awaited: BTreeMap<u32, (SumClass, String)>,
+    /// What the walk read of a class that more constructors may change, by where the text reads
+    /// it: the class and how many constructors it had.
+    read: BTreeMap<u32, (SumClass, usize)>,
     /// The refusal of a join that makes a sum hold itself or too large.
     refused: Option<Diag>,
 }
@@ -84,10 +84,13 @@ struct Class {
     whole: bool,
 }
 
-/// Returns the sum of class `c` at the constructors `names`.
-fn form(class: SumClass, names: &[&str]) -> Ty {
-    let names = names.iter().map(|n| (*n).to_owned()).collect();
-    Ty::Open(OpenSum { class, names })
+/// Returns the open sum of `class` at the constructors `names`.
+fn form(class: SumClass, names: &[&str], equal: bool) -> Ty {
+    Ty::Open(OpenSum {
+        class,
+        names: names.iter().map(|n| (*n).to_owned()).collect(),
+        equal,
+    })
 }
 
 impl Class {
@@ -172,25 +175,20 @@ impl Sums {
         match (ty, self.class(ty)) {
             (Ty::Open(open), Some(class)) => Ty::Open(OpenSum {
                 class: class.root,
-                names: open.names.clone(),
+                ..open.clone()
             }),
             _ => ty.map(|t| self.rooted(t)),
         }
     }
 
-    /// Returns `ty` with each open sum that is whole at every constructor of its class, anywhere in
-    /// it where `equal`, and else within a record or a sum, whose fields take one type each.
-    fn held(&self, ty: &Ty, equal: bool) -> Ty {
+    /// Returns the names of the constructors a value of the sum `ty` may have, every one of its
+    /// class where it is of the whole sum, and none for another type.
+    fn names_of<'t>(&'t self, ty: &'t Ty) -> Vec<&'t str> {
         match (ty, self.class(ty)) {
-            (_, Some(class)) if equal && class.whole => {
-                spend_later(class.ctors.len());
-                form(class.root, &class.names())
-            }
-            _ if !mentions_open(ty) => ty.clone(),
-            _ => {
-                let equal = equal || matches!(ty, Ty::Record(_) | Ty::Sum { .. });
-                ty.map(|t| self.held(t, equal))
-            }
+            (Ty::Open(open), Some(class)) if open.equal && class.whole => class.names(),
+            (Ty::Open(open), _) => open.names.iter().map(String::as_str).collect(),
+            (Ty::Sum { ctors, sel }, _) => sum_selected(ctors, sel),
+            _ => Vec::new(),
         }
     }
 
@@ -212,8 +210,7 @@ impl Sums {
             None => {
                 limits.charge(class.nodes())?;
                 let below = limits.below()?;
-                let into =
-                    class.written(|fs| fs.try_map(|t| self.closed(&self.held(t, true), below)))?;
+                let into = class.written(|fs| fs.try_map(|t| self.closed(&equal_at(t), below)))?;
                 if !self.inferring {
                     let of = (class.root, into.clone());
                     self.closed.borrow_mut().extend([of]);
@@ -223,7 +220,7 @@ impl Sums {
         };
         limits.charge(1 + open.names.len())?;
         Ok(Ty::Sum {
-            sel: sum_sel(&into, &names_of(open)),
+            sel: sum_sel(&into, &self.names_of(ty)),
             ctors: into,
         })
     }
@@ -233,7 +230,7 @@ impl Sums {
         let Some(ty) = self.slots.get(&at) else {
             return Ok(None);
         };
-        match self.closed(&self.held_at(at, ty), Limits::at(span)) {
+        match self.closed(ty, Limits::at(span)) {
             Ok(ty) if mentions_open(&ty) => Err(Diag::internal(
                 span,
                 "an inferred type holds a sum still being inferred",
@@ -241,14 +238,6 @@ impl Sums {
             Ok(ty) => Ok(Some(ty)),
             Err(None) => Ok(None),
             Err(Some(d)) => Err(d),
-        }
-    }
-
-    fn held_at(&self, at: Slot, ty: &Ty) -> Ty {
-        match at {
-            Slot::Ctor(_) => ty.clone(),
-            Slot::Beside(_) => self.held(ty, false),
-            Slot::Field(_) | Slot::Arg(..) => self.held(ty, true),
         }
     }
 }
@@ -299,13 +288,13 @@ impl<'a> Checker<'a> {
     }
 
     /// Returns the sums of `item`, found by a walk over it that builds no term. The walk runs
-    /// again while a constructor a pattern names was joined to its sum only after the pattern.
+    /// again while a class has gained a constructor since it was read. Each turn but the last so
+    /// adds one to the classes, which only grow.
     pub(super) fn inferred(&self, item: &AdhocItem) -> R<Sums> {
         let mut sums = Sums {
             inferring: true,
             ..Sums::default()
         };
-        let mut met = BTreeSet::new();
         loop {
             limit::charge(Pass::Check, 1 + sums.slots.len()).map_err(|s| s.at(Span::default()))?;
             let mut walk = self.walking(std::mem::take(&mut sums));
@@ -317,9 +306,8 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
             let mut again = false;
-            for (at, (c, name)) in std::mem::take(&mut sums.awaited) {
-                let class = &sums.classes[sums.root(c).index()];
-                again |= class.ctors.contains_key(&name) && met.insert(at);
+            for (c, had) in std::mem::take(&mut sums.read).into_values() {
+                again |= sums.classes[sums.root(c).index()].ctors.len() > had;
             }
             if !again {
                 sums.inferring = false;
@@ -376,7 +364,7 @@ impl<'a> Checker<'a> {
             return Cow::Borrowed(ty);
         };
         spend_later(class.nodes());
-        let Ok(ctors) = class.written(|fs| Ok::<_, std::convert::Infallible>(fs.clone()));
+        let Ok(ctors) = class.written(|fs| Ok::<_, std::convert::Infallible>(fs.map(equal_at)));
         Cow::Owned(Ty::Sum { ctors, sel: None })
     }
 
@@ -385,19 +373,24 @@ impl<'a> Checker<'a> {
     pub(super) fn row_of(&self, ty: &Ty, opened: &Ty, set: CtorSet) -> Ty {
         match (ty, opened) {
             (Ty::Open(open), Ty::Sum { ctors, .. }) => {
-                form(open.class, &sum_selected(ctors, &Some(set)))
+                form(open.class, &sum_selected(ctors, &Some(set)), false)
             }
             _ => restrict(self.schema, ty, set),
         }
     }
 
-    /// Returns the fields every value of the open sum `ty` has, `None` for another type.
+    /// Returns the fields every value of the open sum `ty` has, each at the type one constructor
+    /// gives it, and `None` for another type.
     pub(super) fn open_fields(&self, ty: &Ty) -> Option<Vec<(String, Ty)>> {
-        let (Ty::Open(open), Cow::Owned(Ty::Sum { ctors, .. })) = (ty, self.opened(ty)) else {
-            return None;
-        };
-        let sel = sum_sel(&ctors, &names_of(open));
-        Some(schema::fields(self.schema, &Ty::Sum { ctors, sel }))
+        let class = self.sums.class(ty)?;
+        let names = self.sums.names_of(ty);
+        spend_later(names.len());
+        let mut held = names.iter().filter_map(|name| class.fields(name));
+        let mut fields = held.next()?.map(equal_at).to_vec();
+        for other in held {
+            fields.retain(|(name, _)| other.iter().any(|(n, _)| n == name));
+        }
+        Some(fields)
     }
 
     /// Returns `ty` as it stands, each open sum written out, `None` where it cannot be.
@@ -405,14 +398,15 @@ impl<'a> Checker<'a> {
         self.sums.closed(ty, Limits::at(Span::default())).ok()
     }
 
-    /// Record that the text names constructor `name` of `ty` at `span`, where the open sum `ty` has
-    /// none yet.
-    pub(super) fn awaits(&mut self, ty: &Ty, name: &str, span: Span) {
+    /// Record that the text reads constructor `name` of `ty` at `span`, where the open sum `ty` has
+    /// none yet. No other read is changed by a later join: a type names its class and is written
+    /// out when the walks are done.
+    pub(super) fn reads_ctor(&mut self, ty: &Ty, name: &str, span: Span) {
         if let Some(Class { root, ctors, .. }) = self.sums.class(ty)
             && !ctors.contains_key(name)
         {
-            let awaited = (*root, name.to_owned());
-            self.sums.awaited.insert(span.start, awaited);
+            let read = (*root, ctors.len());
+            self.sums.read.insert(span.start, read);
         }
     }
 
@@ -425,13 +419,15 @@ impl<'a> Checker<'a> {
         if !mentions_open(ty) {
             return Ok(ty.clone());
         }
-        let ty = match self.sums.slots.get(&at).cloned() {
-            Some(had) => self.unite(&had, ty, false, span)?,
-            None => ty.clone(),
+        let mut ty = match at {
+            Slot::Field(_) | Slot::Arg(..) => equal_at(ty),
+            Slot::Ctor(_) | Slot::Beside(_) => ty.clone(),
         };
-        let held = self.sums.held_at(at, &ty);
-        self.sums.slots.insert(at, ty);
-        Ok(held)
+        if let Some(had) = self.sums.slots.get(&at).cloned() {
+            ty = self.unite(&had, &ty, false, span)?;
+        }
+        self.sums.slots.insert(at, ty.clone());
+        Ok(ty)
     }
 
     /// Returns the type of the anonymous constructor `name`, written at `at` with `fields`.
@@ -449,13 +445,13 @@ impl<'a> Checker<'a> {
             // The same expression read again, where the types it reads may have widened.
             let had = self.sums.classes[c.index()].fields(name).cloned();
             if let (Some(had), Some(now)) = (had, alone.named(name)) {
-                let fields = self.unite_fields(&had, now, false, span)?;
+                let fields = self.unite_fields(&had, now, span)?;
                 self.sums.give_fields(c, name, fields);
                 self.ends(c, span)?;
             }
-            return Ok(form(c, &[name]));
+            return Ok(form(c, &[name], false));
         }
-        let ty = form(self.sums.open(&alone, false), &[name]);
+        let ty = form(self.sums.open(&alone, false), &[name], false);
         self.sums.slots.insert(at, ty.clone());
         Ok(ty)
     }
@@ -500,14 +496,15 @@ impl<'a> Checker<'a> {
                 let Some(c) = self.unite_classes(a, b, span)? else {
                     return Ok(a.clone());
                 };
-                let (xs, mut names) = (ctor_names_of(a), ctor_names_of(b));
+                let (xs, mut names) = (self.sums.names_of(a), self.sums.names_of(b));
                 let differ = names != xs;
                 names.extend(xs);
                 names.sort_unstable();
                 names.dedup();
                 spend_later(names.len());
+                let joined = form(c, &names, equal || is_equal(a) || is_equal(b));
                 self.sums.classes[c.index()].whole |= equal && differ;
-                form(c, &names)
+                joined
             }
             (Ty::NonEmpty(x), Ty::NonEmpty(y)) => {
                 Ty::NonEmpty(boxed(self.unite(x, y, equal, span))?)
@@ -525,7 +522,7 @@ impl<'a> Checker<'a> {
                 boxed(self.unite(x, y, equal, span))?,
             ),
             (Ty::Record(x), Ty::Record(y)) if same_names(x, y) => {
-                Ty::Record(self.unite_fields(x, y, true, span)?)
+                Ty::Record(self.unite_fields(x, y, span)?)
             }
             (
                 Ty::Data {
@@ -650,9 +647,9 @@ impl<'a> Checker<'a> {
         Ok(heads)
     }
 
-    fn unite_fields(&mut self, a: &Fields, b: &Fields, equal: bool, span: Span) -> R<Fields> {
+    fn unite_fields(&mut self, a: &Fields, b: &Fields, span: Span) -> R<Fields> {
         let pairs = a.iter().zip(b);
-        let fields = pairs.map(|((n, x), (_, y))| Ok((n.clone(), self.unite(x, y, equal, span)?)));
+        let fields = pairs.map(|((n, x), (_, y))| Ok((n.clone(), self.unite(x, y, true, span)?)));
         Ok(Fields::new(fields.collect::<R<Vec<_>>>()?).written_as(a))
     }
 
@@ -708,7 +705,7 @@ impl<'a> Checker<'a> {
                 class.ctors.insert(name, (place, theirs));
                 continue;
             };
-            let fields = self.unite_fields(&mine, &theirs, true, span)?;
+            let fields = self.unite_fields(&mine, &theirs, span)?;
             let first = if place < had { &theirs } else { &mine };
             let of = (place.min(had), fields.written_as(first));
             self.sums.classes[p.index()].ctors.insert(name, of);
@@ -751,16 +748,19 @@ fn spend_later(n: usize) {
     limit::charge(Pass::Check, n).ok();
 }
 
-fn names_of(open: &OpenSum) -> Vec<&str> {
-    open.names.iter().map(String::as_str).collect()
+fn is_equal(ty: &Ty) -> bool {
+    matches!(ty, Ty::Open(open) if open.equal)
 }
 
-/// Returns the names of the constructors a value of the sum `ty` may have, none for another type.
-fn ctor_names_of(ty: &Ty) -> Vec<&str> {
+/// Returns `ty`, the type of a place that takes no other, as each open sum in it is there.
+fn equal_at(ty: &Ty) -> Ty {
     match ty {
-        Ty::Open(open) => names_of(open),
-        Ty::Sum { ctors, sel } => sum_selected(ctors, sel),
-        _ => Vec::new(),
+        Ty::Open(open) => Ty::Open(OpenSum {
+            equal: true,
+            ..open.clone()
+        }),
+        _ if !mentions_open(ty) => ty.clone(),
+        _ => ty.map(equal_at),
     }
 }
 
