@@ -214,17 +214,17 @@ fn a_transition_constraint_judges_the_rows_a_statement_leaves_alone_too() {
         let mut rng = Rng::new(seed);
         let first = BRANCHES[seed as usize % BRANCHES.len()];
         let mut branches = vec![drawn(&mut rng, first)];
-        // A union with a branch over changed rows has no index-bounded check.
         let second = *rng.pick(&BRANCHES);
-        if rng.below(4) == 0 && ![first, second].contains(&Branch::Changed) {
+        if rng.below(4) == 0 {
             branches.push(drawn(&mut rng, second));
         }
         let query: Vec<String> = branches.iter().map(|b| format!("({})", b.text)).collect();
         let constraint = format!("constraint c = {}", query.join(" union "));
-        let priors: BTreeSet<&str> = branches.iter().filter_map(|b| b.prior).collect();
-        let empty =
-            |b: &Drawn| matches!(b.branch, Branch::Changed | Branch::Exists | Branch::OneRow);
-        let admitted = priors.is_empty() || branches.iter().all(empty);
+        let open = |b: &&Drawn| matches!(b.branch, Branch::Faulting | Branch::Prior);
+        let priors: BTreeSet<&str> = (branches.iter().filter(open))
+            .filter_map(|b| b.prior)
+            .collect();
+        let admitted = priors.is_empty();
         let texts: Vec<String> = (0..STATEMENTS).map(|_| statement(&mut rng)).collect();
         let got = match on_engine(seed, &constraint, &texts) {
             Ok(got) => got,

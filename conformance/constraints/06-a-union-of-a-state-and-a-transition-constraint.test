@@ -1,0 +1,21 @@
+# Each side of a union is a constraint of its own: one over the state beside one over the change.
+schema
+  module test
+  type A = { id: I64, n: I64 }
+  relation accts : A key id index (n)
+  constraint c =
+    (from a in accts where a.n < 0 select a)
+    union (from i in inserted(accts), p in prior(accts) where key i == key p and i.n < p.n select i)
+run
+  insert accts from [A { id: 1, n: 5 }, A { id: 2, n: 7 }]
+error Violated
+  insert accts { id: 3, n: -1 }
+error Violated
+  update a in accts where a.id == 1 set A { a with n: 4 }
+run
+  update a in accts where a.id == 1 set A { a with n: 6 }
+query rowsort
+  from a in accts select a
+----
+A { id: 1, n: 6 }
+A { id: 2, n: 7 }

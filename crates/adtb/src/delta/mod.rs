@@ -23,6 +23,7 @@ mod unchanged;
 
 pub(crate) use admission::{AdmissionError, refusals};
 pub(crate) use broken::Broken;
+use unchanged::open_priors;
 pub(crate) use unchanged::unchanged;
 
 /// The rows of a constructor set that a delta query reads from the change set.
@@ -199,21 +200,16 @@ pub(super) fn compile(
             &mut reads,
         );
         let whole = unchanged(schema, terms, body);
-        let priors: BTreeSet<String> = (found_transitions.iter())
-            .filter(|(_, x)| x.transition == Transition::Prior)
-            .map(|(_, x)| scope_name(schema, x.rel, &ctors_or_all(schema, x.rel, &x.ctors)))
-            .collect();
-        if !priors.is_empty() {
-            (written.charge(Pass::Delta, terms, whole)).map_err(Unadmitted::Spent)?;
-            if !unchanged::empty_by_form(schema, terms, &mut total, whole) {
-                refused.extend(priors.into_iter().map(|r| Refusal {
-                    constraint: name.clone(),
-                    detail: format!(
-                        "a statement that changes nothing may violate it, as it reads `prior({r})`: range over `inserted({r})` for the rows a statement changes"
-                    ),
-                }));
-                continue;
-            }
+        let open = open_priors(schema, terms, &mut total, &mut written, body);
+        let open = open.map_err(Unadmitted::Spent)?;
+        if !open.is_empty() {
+            refused.extend(open.into_iter().map(|r| Refusal {
+                constraint: name.clone(),
+                detail: format!(
+                    "a statement that changes nothing may violate it, as it reads `prior({r})`: range over `inserted({r})` for the rows a statement changes"
+                ),
+            }));
+            continue;
         }
         let mut vars = HashMap::new();
         let mut own = Vec::new();
@@ -243,7 +239,10 @@ pub(super) fn compile(
     };
     let mut built = Vec::new();
     for (of, name, t, reads, whole) in found {
-        let queries = cx.constraint(t).map_err(Unadmitted::Spent)?;
+        let mut queries = Vec::new();
+        for side in sides(cx.terms, t) {
+            queries.extend(cx.constraint(side).map_err(Unadmitted::Spent)?);
+        }
         built.push((of, name, reads, whole, queries));
     }
     let roots: Vec<_> = (built.iter().flat_map(|(.., queries)| queries))
@@ -318,6 +317,14 @@ pub(crate) fn denials(schema: &Schema, normal: &NormalProgram) -> Result<Vec<Nam
             None => Err(Broken::NoDenial(name)),
         })
         .collect()
+}
+
+/// Returns the sides of the union query `q` is, `q` alone when it is none.
+fn sides(terms: &Terms, q: Tm) -> Vec<Tm> {
+    if let Kind::Union(a, b) = *terms.kind(q) {
+        return [sides(terms, a), sides(terms, b)].concat();
+    }
+    vec![q]
 }
 
 /// Returns `s`, the constructors a read of `r` keeps, every one of `r` when it is `None`.
@@ -655,7 +662,7 @@ impl Compiler<'_> {
         })
     }
 
-    /// Returns the delta queries of the constraint with query `q`, each charged to the spend.
+    /// Returns the delta queries of `q`, a side of a constraint's query, each charged to the spend.
     fn constraint(&mut self, q: Tm) -> Result<Vec<Query>, Spent> {
         self.inputs.clear();
         let q = self.arm_queries(q);

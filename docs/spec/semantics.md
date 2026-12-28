@@ -1153,8 +1153,8 @@ D valid ∧ run(s, σ) = (res, Δ*, D*)  ⟹  D* valid
 the empty change of `D*`, which `valid` asks of it, so a schema holds
 only constraints for which it does not: none reads `inserted` or
 `deleted` under negation or inside an aggregate, so emptying them
-returns no new row, and one that reads `prior` returns nothing on the
-empty change of any state, by its form
+returns no new row, and a side of its union that reads `prior` returns
+nothing on the empty change of any state, by its form
 ([constraints.md §6.2](constraints.md#62-checking)). No constraint is checked inside a statement, and none
 is deferred to commit.
 

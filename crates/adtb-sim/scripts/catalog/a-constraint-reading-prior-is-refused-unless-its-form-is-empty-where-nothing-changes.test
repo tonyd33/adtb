@@ -37,15 +37,20 @@ migrate refused MigrationRefused { version: 2, reason: Rejected { reason: Schema
   module app
   add constraint c = from a in ps, p in prior(ts) where a.n == p.n and a.n != p.n and a.a != p.n select a
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ps)`: range over `inserted(app::ps)` for the rows a statement changes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
   module app
-  add constraint c = (from a in ts where a.n == 9 select a.n) union (from n in inserted(ps), p in prior(ps) where n.a == p.a select n.n)
+  add constraint c = (from p in prior(ts) where p.n == 1 select p.n) union (from n in inserted(ps), p in prior(ps) where n.a == p.a select n.n)
 
 migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ps)`: range over `inserted(app::ps)` for the rows a statement changes\nconstraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
   module app
   add constraint c = (from p in prior(ts) where p.n == 1 select p.n) union (from p in prior(ps) where p.n == 1 select p.n)
 
 # Each of these is admitted.
+migrate
+  module app
+  add constraint c = (from a in ts where a.n == 9 select a.n) union (from n in inserted(ps), p in prior(ps) where n.a == p.a select n.n)
+  drop constraint c
+
 migrate
   module app
   add constraint c = from n in inserted(ts), p in prior(ts) where key n == key p and n.n <= p.n select n

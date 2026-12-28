@@ -1,8 +1,13 @@
+use std::collections::BTreeSet;
+
 use adtb_lang::analysis::Totality;
 use adtb_lang::kernel::{Build, Kind, Prim, Terms, Tm, Transition, Var};
+use adtb_lang::limit::{Pass, Spent};
+use adtb_lang::norm::Written;
 use adtb_lang::schema::Schema;
 
 use super::polarity::literal;
+use super::{TransitionOf, ctors_or_all, scan, scope_name, sides};
 
 /// Returns `t` with every transition it reads bound to the empty change: `inserted` and
 /// `deleted` empty, and `prior(R)` as `R`.
@@ -20,6 +25,42 @@ pub(crate) fn unchanged(schema: &Schema, terms: &mut Terms, t: Tm) -> Tm {
     })
 }
 
+/// Returns the scope of each read of `prior` in a side of constraint query `q` that may return a
+/// row or fault where nothing changes, charging each side that reads one to `written`.
+pub(super) fn open_priors(
+    schema: &Schema,
+    terms: &mut Terms,
+    total: &mut Totality<'_>,
+    written: &mut Written,
+    q: Tm,
+) -> Result<BTreeSet<String>, Spent> {
+    let mut open = BTreeSet::new();
+    for side in sides(terms, q) {
+        let mut read = Vec::new();
+        scan(
+            terms,
+            side,
+            &mut BTreeSet::new(),
+            &mut read,
+            &mut BTreeSet::new(),
+        );
+        read.retain(|(_, x)| x.transition == Transition::Prior);
+        if read.is_empty() {
+            continue;
+        }
+        let still = unchanged(schema, terms, side);
+        written.charge(Pass::Delta, terms, still)?;
+        if !empty_by_form(schema, terms, total, still) {
+            let scope = |x: &TransitionOf| ctors_or_all(schema, x.rel, &x.ctors);
+            open.extend(
+                read.iter()
+                    .map(|(_, x)| scope_name(schema, x.rel, &scope(x))),
+            );
+        }
+    }
+    Ok(open)
+}
+
 /// Returns whether query `t`, which reads no transition, returns no row and does not fault in any
 /// state, by its form alone: each branch ranges over the empty set, or compares a field of two rows
 /// whose keys it equates as apart, and evaluates nothing partial before that.
@@ -27,12 +68,7 @@ pub(crate) fn unchanged(schema: &Schema, terms: &mut Terms, t: Tm) -> Tm {
 /// Preconditions:
 /// - The written out size of `t` is charged to the text this thread compiles: the walk takes a
 ///   shared term each time it is reached.
-pub(super) fn empty_by_form(
-    schema: &Schema,
-    terms: &Terms,
-    total: &mut Totality<'_>,
-    t: Tm,
-) -> bool {
+fn empty_by_form(schema: &Schema, terms: &Terms, total: &mut Totality<'_>, t: Tm) -> bool {
     let mut judge = Judge {
         schema,
         terms,

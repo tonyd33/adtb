@@ -33,11 +33,11 @@ no constructor relation that `Δ*` touches returns the same set as in
 Admission precondition: no admitted constraint reads `inserted` or
 `deleted` under negation or inside an aggregate. Under an empty change
 such a read could make the query return rows, and the skip above would
-miss them. Nor does one that reads `prior` return a row on the empty
-change of some state: its form shows that it returns none
+miss them. Nor does a side of its union that reads `prior` return a row
+on the empty change of some state: its form shows that it returns none
 ([../spec/constraints.md §6.2](../spec/constraints.md#62-checking)), so
-every row it returns comes of a row the change set changes, which the
-delta queries of §3 start from.
+every row that side returns comes of a row the change set changes, which
+the delta queries of §3 start from.
 
 Rulings: derived/ivm/delta-rules, constraint/enforce/delta, constraint/admit/bounded, constraint/admit/transition-negation/monotone-only
 
@@ -72,7 +72,8 @@ and deleted rows for a read nested in an expression or a dereference,
 the transition itself for `inserted` and `deleted`, and none for
 `prior`, which reads the pre-state the constraint held in. A constraint
 whose top level ranges over `inserted` or `deleted` has one delta
-query, the query itself.
+query, the query itself. Each side of a query that is a union has the
+delta queries of a constraint of its own.
 
 Admission postcondition: a constraint is admitted exactly when every
 delta query plans under `plan::plan_bounded`
