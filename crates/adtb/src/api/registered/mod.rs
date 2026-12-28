@@ -653,9 +653,15 @@ pub(super) fn register(
         }
         let payer = payer(r, stored).map_err(refused)?;
         let checked = registration(over, r, &payer, stored, now, s, &mut pins);
-        // The budget refuses the uses of a registration with no header and never the open.
+        // The budget refuses the uses of a registration with no header and never the open. What is
+        // no refusal of the text, such as damage, stops the open.
         let checked = match (checked, payer.spent()) {
-            (Err(_), Some(spent)) if r.header.is_none() => Checked::refused(over, r, spent),
+            (
+                Err(Error::Rejected {
+                    reason: RejectReason::Invalid { .. },
+                }),
+                Some(spent),
+            ) if r.header.is_none() => Checked::refused(over, r, spent),
             (checked, _) => checked.map_err(refused)?,
         };
         out.push(Checked { payer, ..checked });
