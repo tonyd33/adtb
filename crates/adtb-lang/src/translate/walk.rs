@@ -293,6 +293,19 @@ impl<'p, 'a> Walk<'p, 'a> {
         Ok(x)
     }
 
+    /// Bind variable `v` of a `let`, before its body is walked, at a type that holds `value`, the
+    /// translated term it names: the row a key names may be of a constructor the pin lacks.
+    fn let_var(&mut self, out: &mut Terms, v: Var, value: Tm) -> R<()> {
+        let x = self.var(out, v)?;
+        let ty = out.ty(value).clone();
+        if !subtype(self.map.to, &ty, &out.var_info(x).ty) {
+            let name = out.var_info(x).name.clone();
+            let x = out.var(&name, ty);
+            self.vars.insert(v, x);
+        }
+        Ok(())
+    }
+
     fn ty_probed(&self, ty: &Ty) -> R<Ty> {
         self.map
             .ty_unnarrowed(ty)
@@ -680,6 +693,9 @@ impl<'p, 'a> Walk<'p, 'a> {
                 site.filter(|_| keeps)
             };
             children.push(self.tm(out, c, at)?);
+            if let (Kind::Let(v, ..), [value]) = (kind, &children[..]) {
+                self.let_var(out, *v, *value)?;
+            }
         }
         let mut bound = Vec::new();
         kind.with_vars(&mut |v| {
@@ -1122,6 +1138,14 @@ impl<'p, 'a> Walk<'p, 'a> {
         let held = Map::ctor_set(self.map.to, &xt).unwrap_or_default();
         self.project_new(&xt, *def, &held, image);
         if images.values().all(|n| n == image) && held.iter().all(|k| images.contains_key(k)) {
+            if let Ty::Key { rel, .. } = src_ty
+                && let RelRef::Declared(r) = *rel
+                && self.map.from.relation(r).elem_def == *def
+                && self.map.from.self_key(r, name)
+            {
+                let fty = self.ty_of(x, src_ty)?;
+                return Ok(self.b(out).kept(Kind::Field(x2, image.clone()), &fty));
+            }
             return Ok(self.b(out).field(x2, image.clone()));
         }
         let fty = self.ty_of(x, src_ty)?;

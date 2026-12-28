@@ -152,6 +152,8 @@ pub(super) struct Rel {
     /// Each default with the literal it gives.
     pub(super) defaults: Vec<(Index, String)>,
     pub(super) checks: Vec<Check>,
+    /// Whether a function of its rows by constructor is declared.
+    pub(super) read: bool,
 }
 
 /// A check bounding an integer header field below by [`INT_MIN`], over the relation or over one
@@ -210,9 +212,6 @@ pub(super) struct World {
     names: usize,
     /// The index in [`SHADE`] of the body of `shade`.
     pub(super) shade: usize,
-    /// Whether each relation has a function of its rows by constructor, which no schema walk
-    /// keeps.
-    pub(super) reads: bool,
 }
 
 impl World {
@@ -223,11 +222,10 @@ impl World {
             rows: Vec::new(),
             names: 0,
             shade: 0,
-            reads: false,
         };
         for i in 0..2 + rng.below(2) as usize {
             let rel = Rel::draw(rng, i);
-            w.rels.push(rel);
+            w.rels.push(Rel { read: true, ..rel });
         }
         w
     }
@@ -258,8 +256,8 @@ impl World {
             out.push(("add", r.type_decl(self)));
             out.push(("add", r.relation_decl()));
         }
-        if self.reads {
-            out.extend(self.rels.iter().map(|r| ("define", r.read_decl())));
+        for (k, r) in self.rels.iter().enumerate().filter(|(_, r)| r.read) {
+            out.push(("define", r.read_decl(k)));
         }
         for r in &self.rels {
             out.extend(r.checks.iter().map(|k| ("add", r.check_decl(k))));
@@ -584,6 +582,7 @@ impl Rel {
             uniques: Vec::new(),
             defaults: Vec::new(),
             checks: Vec::new(),
+            read: false,
         }
     }
 
@@ -607,22 +606,24 @@ impl Rel {
         out
     }
 
-    /// Returns the function of the relation's rows that gives `Some` an integer for one
-    /// constructor and `None` for the next.
-    fn read_decl(&self) -> String {
-        let arms: Vec<String> = (self.ctors.iter().enumerate())
-            .map(|(k, c)| {
-                let mut fields = self.header.iter().chain(&c.fields);
-                let int = fields.find(|f| f.ty == T::Int);
-                let value = int.map_or_else(|| k.to_string(), |f| format!("x.{}", f.name));
-                match k % 2 {
-                    0 => format!("{} x -> Some {{ value: {value} }}", c.name),
-                    _ => format!("{} _ -> None", c.name),
-                }
-            })
-            .collect();
-        let (name, ty, arms) = (&self.name, &self.ty, arms.join(" | "));
-        format!("fn of_{name} (o: {ty}) -> Option I64 = match o | {arms}")
+    /// Returns the function of the rows of this relation, the one of index `r`, that gives `Some`
+    /// an integer for one constructor and `None` for the next.
+    fn read_decl(&self, r: usize) -> String {
+        let arms: Vec<String> = (0..self.ctors.len()).map(|k| self.read_arm(k)).collect();
+        let (ty, arms) = (&self.ty, arms.join(" | "));
+        format!("fn of{r} (o: {ty}) -> Option I64 = match o | {arms}")
+    }
+
+    /// Returns the arm of constructor `k` in the function of the relation's rows.
+    pub(super) fn read_arm(&self, k: usize) -> String {
+        let c = &self.ctors[k];
+        if k % 2 == 1 {
+            return format!("{} _ -> None", c.name);
+        }
+        let mut fields = self.header.iter().chain(&c.fields);
+        let int = fields.find(|f| f.ty == T::Int);
+        let value = int.map_or_else(|| k.to_string(), |f| format!("x.{}", f.name));
+        format!("{} x -> Some {{ value: {value} }}", c.name)
     }
 
     pub(super) fn relation_decl(&self) -> String {

@@ -1,0 +1,39 @@
+# A match on the row a key names, whose arms read nothing of it, keeps its test that the row
+# exists, at the pin and across migrations that add a constructor, an index and a name.
+seed 73
+log
+  module w
+  add module w
+  add type O { id: Key os, v: I64 } = Web | Gift
+  add relation os : O key id generate sequence
+bundle web-1.0 pins 1 edition "2026-10"
+  import w
+  query kind (k: Key os) -> I64 = match k | Web _ -> 1 | Gift _ -> 2
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import w
+  query kind (k: Key os) -> I64 = match k | Web _ -> 1 | Gift _ -> 2
+run
+  insert w::os from [Web { id: w::os.key(1), v: 1 }, Gift { id: w::os.key(2), v: 2 }]
+
+call web-1.0 1
+  w::os.key(2)
+----
+2
+
+migrate
+  module w
+  add constructor O.New { z: I64 }
+  module w
+  add index (v) in os
+  module w
+  rename constructor O.Gift to Given
+
+call web-1.0 1
+  w::os.key(2)
+----
+2
+
+call web-1.0 1 error Faulted { fault: NoSuchRow }
+  w::os.key(3)

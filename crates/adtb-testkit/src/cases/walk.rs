@@ -247,6 +247,26 @@ const DRAWN: [Operator; 31] = [
     Operator::RedefineFn,
 ];
 
+/// The operators that change a constructor or field the function of a relation's rows names, which
+/// a migration drops before one.
+const RESHAPES: [Operator; 15] = [
+    Operator::RemoveConstructor,
+    Operator::Split,
+    Operator::SplitByLiteral,
+    Operator::SplitRenaming,
+    Operator::LossySplit,
+    Operator::Merge,
+    Operator::Nest,
+    Operator::Unnest,
+    Operator::AddField,
+    Operator::DropField,
+    Operator::RenameField,
+    Operator::MoveFieldUp,
+    Operator::MoveFieldDown,
+    Operator::MoveFieldDownMany,
+    Operator::AlterField,
+];
+
 /// Apply a schema operator not in `skip` drawn at random to a relation of `w`, and return
 /// the relation it touches, `None` for a function, and the operator. A relation or function in
 /// `touched` is not touched again, so an operator of a migration names nothing an earlier one
@@ -272,7 +292,11 @@ fn operator(
         if skip.contains(&operator) || touched.contains(&at) {
             continue;
         }
-        if let Some(op) = draw(operator, rng, w, r) {
+        if let Some(mut op) = draw(operator, rng, w, r) {
+            if w.rels[r].read && RESHAPES.contains(&operator) {
+                w.rels[r].read = false;
+                op.lines.insert(0, format!("drop fn of{r}"));
+            }
             return (at, op);
         }
     }
@@ -405,7 +429,12 @@ fn add_constructor(rng: &mut Rng, w: &mut World, r: usize) -> Option<Vec<String>
         lines.push(format!("enable {}.{}", rel.name, ctor.name));
         ctor.state = State::Enabled;
     }
-    w.rels[r].ctors.push(ctor);
+    let rel = &mut w.rels[r];
+    rel.ctors.push(ctor);
+    if rel.read {
+        let arm = rel.read_arm(rel.ctors.len() - 1);
+        lines[0].push_str(&format!(" arm of{r}: {arm}"));
+    }
     Some(lines)
 }
 

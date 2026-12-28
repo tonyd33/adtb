@@ -85,13 +85,16 @@ impl<'a> Build<'a> {
     }
 
     /// Returns `kind` built with the type its children give, or at `given` when its typing rule
-    /// leaves the type open.
+    /// leaves the type open or `kind` is a `Group`, whose key may be wider than its `by`.
     ///
     /// Preconditions:
     /// - The children of `kind` are terms of this arena.
     pub(crate) fn rebuilt(&mut self, kind: Kind, given: &Ty) -> Tm {
         match Self::computed(self.schema, self.terms, &kind) {
-            Ok(ty) => self.put(kind, ty.unwrap_or_else(|| given.clone())),
+            Ok(ty) => {
+                let ty = ty.filter(|_| !matches!(kind, Kind::Group { .. }));
+                self.put(kind, ty.unwrap_or_else(|| given.clone()))
+            }
             Err(reason) => self.untypable(kind, reason),
         }
     }

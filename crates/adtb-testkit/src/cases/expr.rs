@@ -46,6 +46,8 @@ pub(super) enum E {
     /// A match on a row variable: an arm per constructor, each binding a variable. Only the arms
     /// of the constructors the variable ranges over are rendered.
     Row(String, usize, Vec<(usize, String, E)>),
+    /// A match on the row the own key of a row variable names: an arm per constructor.
+    KeyRow(String, usize, Vec<(usize, String, E)>),
     /// A match on a `Shade`: the arms for `Red`, `Green` and `Blue`, `Blue` binding a variable.
     Shade(Box<E>, Box<E>, Box<E>, String, Box<E>),
     /// A match on an `Option I64`: the arms for `None` and `Some`, `Some` binding a variable.
@@ -99,7 +101,7 @@ impl E {
             E::Bin(_, a, b) | E::Union(a, b) => vec![a, b],
             E::Not(a) | E::Call(_, a) | E::Tried(a, _) => vec![a],
             E::If(c, a, b) | E::Joined(_, _, c, a, b) => vec![c, a, b],
-            E::Row(_, _, arms) => arms.iter().map(|(_, _, e)| e).collect(),
+            E::Row(_, _, arms) | E::KeyRow(_, _, arms) => arms.iter().map(|(_, _, e)| e).collect(),
             E::Shade(s, r, g, _, b) => vec![s, r, g, b],
             E::Opt(o, n, _, s) => vec![o, n, s],
             E::List(xs) => xs.iter().collect(),
@@ -120,7 +122,9 @@ impl E {
             E::Bin(_, a, b) | E::Union(a, b) => vec![a, b],
             E::Not(a) | E::Call(_, a) | E::Tried(a, _) => vec![a],
             E::If(c, a, b) | E::Joined(_, _, c, a, b) => vec![c, a, b],
-            E::Row(_, _, arms) => arms.iter_mut().map(|(_, _, e)| e).collect(),
+            E::Row(_, _, arms) | E::KeyRow(_, _, arms) => {
+                arms.iter_mut().map(|(_, _, e)| e).collect()
+            }
             E::Shade(s, r, g, _, b) => vec![s, r, g, b],
             E::Opt(o, n, _, s) => vec![o, n, s],
             E::List(xs) => xs.iter_mut().collect(),
@@ -150,7 +154,7 @@ impl E {
     pub(super) fn reads(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         self.visit(&mut |e| match e {
-            E::Path(v, _) | E::KeyOf(v) | E::Of(v, _) | E::Row(v, ..) => {
+            E::Path(v, _) | E::KeyOf(v) | E::Of(v, _) | E::Row(v, ..) | E::KeyRow(v, ..) => {
                 out.insert(v.clone());
             }
             _ => {}
@@ -161,7 +165,9 @@ impl E {
     pub(super) fn binds(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         self.visit(&mut |e| match e {
-            E::Row(_, _, arms) => out.extend(arms.iter().map(|(_, x, _)| x.clone())),
+            E::Row(_, _, arms) | E::KeyRow(_, _, arms) => {
+                out.extend(arms.iter().map(|(_, x, _)| x.clone()));
+            }
             E::Shade(_, _, _, x, _) | E::Opt(_, _, x, _) => {
                 out.insert(x.clone());
             }
@@ -228,7 +234,9 @@ impl E {
                 vec![a.as_ref().clone(), b.as_ref().clone()]
             }
             E::Not(a) => vec![a.as_ref().clone()],
-            E::Row(_, _, arms) => arms.iter().filter_map(|(_, x, e)| unbound(x, e)).collect(),
+            E::Row(_, _, arms) | E::KeyRow(_, _, arms) => {
+                arms.iter().filter_map(|(_, x, e)| unbound(x, e)).collect()
+            }
             E::Shade(_, red, green, x, blue) => {
                 [Some(red.as_ref().clone()), Some(green.as_ref().clone())]
                     .into_iter()
@@ -364,7 +372,7 @@ impl<'w> Render<'w> {
             E::Lit(s) => s.clone(),
             E::Path(v, f) => format!("{v}.{f}"),
             E::KeyOf(v) => format!("(key {v})"),
-            E::Of(v, r) => format!("of_{}({v})", self.w.rels[*r].name),
+            E::Of(v, r) => format!("of{r}({v})"),
             E::Bin(op, a, b) => format!("({} {op} {})", self.expr(a), self.expr(b)),
             E::Not(a) => format!("(not {})", self.expr(a)),
             E::If(c, a, b) => format!(
@@ -373,7 +381,14 @@ impl<'w> Render<'w> {
                 self.expr(a),
                 self.expr(b)
             ),
-            E::Row(v, rel, arms) => self.row(v, *rel, arms),
+            E::Row(v, rel, arms) => {
+                let ctors = self.ctors.get(v).cloned().unwrap_or_default();
+                self.row(v, *rel, &ctors, arms)
+            }
+            E::KeyRow(v, rel, arms) => {
+                let all: Vec<usize> = (0..self.w.rels[*rel].ctors.len()).collect();
+                self.row(&format!("{v}.id"), *rel, &all, arms)
+            }
             E::Shade(s, red, green, x, blue) => format!(
                 "(match {} | Red -> {} | Green -> {} | Blue {x} -> {})",
                 self.expr(s),
@@ -442,8 +457,7 @@ impl<'w> Render<'w> {
         }
     }
 
-    fn row(&mut self, v: &str, rel: usize, arms: &[(usize, String, E)]) -> String {
-        let ctors = self.ctors.get(v).cloned().unwrap_or_default();
+    fn row(&mut self, v: &str, rel: usize, ctors: &[usize], arms: &[(usize, String, E)]) -> String {
         let mut out = format!("(match {v}");
         for (c, x, body) in arms.iter().filter(|(c, ..)| ctors.contains(c)) {
             self.ctors.insert(x.clone(), vec![*c]);

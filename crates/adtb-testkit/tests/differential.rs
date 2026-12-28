@@ -589,7 +589,7 @@ const NONEMPTY: usize = 45;
 type Holds = fn(&Forms) -> bool;
 
 /// The least share, in percent, of generated queries holding each form.
-const FORMS: [(&str, Holds, usize); 8] = [
+const FORMS: [(&str, Holds, usize); 10] = [
     ("fix", |f| f.fix, 8),
     ("group", |f| f.group, 12),
     ("match", |f| f.matches, 35),
@@ -597,6 +597,8 @@ const FORMS: [(&str, Holds, usize); 8] = [
     ("float", |f| f.float, 12),
     ("aggregate over a group", |f| f.over_group, 6),
     ("aggregate over a query", |f| f.over_query, 2),
+    ("path", |f| f.path, 20),
+    ("group by a narrowed option", |f| f.by_narrowed, 6),
     ("aggregate of a narrowed option", |f| f.over_narrowed, 3),
 ];
 

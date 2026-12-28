@@ -196,6 +196,25 @@ impl<'w> Gen<'w> {
             .collect()
     }
 
+    /// Returns the expressions of type `t` that follow a key of a variable in scope, its own or a
+    /// reference it holds, to a header field.
+    fn paths(&self, t: &T) -> Vec<E> {
+        let mut out = Vec::new();
+        for (v, vt) in &self.scope {
+            let T::Row(r, _) = vt else { continue };
+            let own = std::iter::once(("id".to_owned(), *r));
+            let held = self.w.rels[*r].header.iter().filter_map(|f| match f.ty {
+                T::Key(j) => Some((f.name.clone(), j)),
+                _ => None,
+            });
+            for (key, to) in own.chain(held) {
+                let ends = self.w.rels[to].header.iter().filter(|f| f.ty == *t);
+                out.extend(ends.map(|f| E::Path(v.clone(), format!("{key}.{}", f.name))));
+            }
+        }
+        out
+    }
+
     /// Returns a literal of scalar type `t` as an expression of that type.
     fn literal(t: &T, text: String) -> E {
         match t {
@@ -206,6 +225,11 @@ impl<'w> Gen<'w> {
     }
 
     fn leaf(&mut self, rng: &mut Rng, t: &T) -> E {
+        if rng.below(6) == 0
+            && let Some(path) = rng.pick_some(&self.paths(t))
+        {
+            return path.clone();
+        }
         let reads = self.reads(t);
         if !reads.is_empty() && rng.below(4) != 0 {
             return rng.pick(&reads).clone();
@@ -296,13 +320,20 @@ impl<'w> Gen<'w> {
         match rng.below(3) {
             0 if !rows.is_empty() => {
                 let (v, r, cs) = rng.pick(&rows).clone();
+                let by_key = rng.below(3) == 0;
+                let cs = if by_key {
+                    (0..self.w.rels[r].ctors.len()).collect()
+                } else {
+                    cs
+                };
                 let mut arms = Vec::new();
                 for c in cs {
                     let x = self.fresh("a");
                     let body = self.with(&x, T::Row(r, vec![c]), |g| g.expr(rng, t, d));
                     arms.push((c, x, body));
                 }
-                E::Row(v, r, arms)
+                let row = if by_key { E::KeyRow } else { E::Row };
+                row(v, r, arms)
             }
             1 => {
                 let s = self.expr(rng, &T::Shade, d);
@@ -440,12 +471,24 @@ impl<'w> Gen<'w> {
         }
     }
 
+    /// Returns an `Option I64` that is always, or never, a value for a constructor of `row` once
+    /// its function is inlined.
+    pub(super) fn narrowed(&mut self, rng: &mut Rng, row: &Binding) -> E {
+        if self.w.rels[row.rel].read && rng.below(3) != 0 {
+            return E::Of(row.var.clone(), row.rel);
+        }
+        E::Call("some", Box::new(self.leaf(rng, &T::Int)))
+    }
+
     /// Returns an aggregate over a group of the rows of one of `gens`, or over their bindings.
     pub(super) fn ranged(&mut self, rng: &mut Rng, gens: &[Binding]) -> Ranged {
         let row = rng.pick(gens).clone();
         let grouped = (rng.below(3) != 0).then(|| {
             let by = self.leaf_ty(rng);
-            self.within(gens, |g| g.expr(rng, &by, 1))
+            self.within(gens, |g| match rng.below(3) {
+                0 => g.narrowed(rng, &row),
+                _ => g.expr(rng, &by, 1),
+            })
         });
         let over = match grouped {
             Some(_) => std::slice::from_ref(&row),
@@ -461,8 +504,7 @@ impl<'w> Gen<'w> {
                 ),
             };
             let arg = match ty {
-                T::OptInt if g.w.reads && rng.below(2) == 0 => E::Of(row.var.clone(), row.rel),
-                T::OptInt if rng.below(2) == 0 => E::Call("some", Box::new(g.leaf(rng, &T::Int))),
+                T::OptInt if rng.below(4) != 0 => g.narrowed(rng, &row),
                 _ => g.expr(rng, &ty, 1),
             };
             let kept = (rng.below(2) == 0).then(|| value(rng, &T::OptInt, g.w, &[]));

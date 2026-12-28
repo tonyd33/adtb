@@ -135,6 +135,10 @@ pub struct Forms {
     /// query.
     pub over_group: bool,
     pub over_query: bool,
+    /// A field or a match reached through a key of a row.
+    pub path: bool,
+    /// A group by an `Option` that is always, or never, a value for a constructor.
+    pub by_narrowed: bool,
     /// Such an aggregate of an `Option` that is always, or never, a value once its function is
     /// inlined.
     pub over_narrowed: bool,
@@ -308,11 +312,16 @@ impl Query {
             group: d.group.is_some(),
             over_group: d.ranged.as_ref().is_some_and(grouped),
             over_query: d.ranged.as_ref().is_some_and(|r| !grouped(r)),
-            over_narrowed: d
-                .ranged
-                .as_ref()
-                .is_some_and(|r| matches!(r.arg, E::Of(..) | E::Call("some", _))),
-            matches: any(&|e| matches!(e, E::Row(..) | E::Shade(..) | E::Opt(..))),
+            path: any(&|e| match e {
+                E::Path(_, f) => f.contains('.'),
+                E::KeyRow(..) => true,
+                _ => false,
+            }),
+            by_narrowed: (d.group.iter().map(|(_, by)| by))
+                .chain(d.ranged.iter().filter_map(|r| r.grouped.as_ref()))
+                .any(narrowed),
+            over_narrowed: d.ranged.iter().any(|r| narrowed(&r.arg)),
+            matches: any(&|e| matches!(e, E::Row(..) | E::KeyRow(..) | E::Shade(..) | E::Opt(..))),
             join: d.comp.gens.len() > 1
                 || d.comp.correlated()
                 || group.iter().any(|e| e.correlated()),
@@ -368,6 +377,10 @@ impl Query {
         }
         out
     }
+}
+
+fn narrowed(e: &E) -> bool {
+    matches!(e, E::Of(..) | E::Call("some", _))
 }
 
 fn floats(t: &T) -> bool {
@@ -427,7 +440,6 @@ impl Drawn {
 pub fn case_doubled(seed: u64, queries: usize) -> (Case, Case) {
     let mut rng = Rng::new(seed);
     let mut world = World::draw(&mut rng);
-    world.reads = true;
     let load = world.load(&mut rng);
     let more = world.load(&mut rng);
     let world = Arc::new(world);
@@ -443,7 +455,6 @@ pub fn case_doubled(seed: u64, queries: usize) -> (Case, Case) {
 pub fn case(seed: u64, queries: usize) -> Case {
     let mut rng = Rng::new(seed);
     let mut world = World::draw(&mut rng);
-    world.reads = true;
     let load = world.load(&mut rng);
     let world = Arc::new(world);
     let queries = (0..queries).map(|_| query(&mut rng, &world)).collect();
@@ -457,7 +468,12 @@ fn query(rng: &mut Rng, world: &Arc<World>) -> Query {
     let (p, group) = g.within(&comp.gens, |g| {
         let group = (rng.below(5) == 0).then(|| {
             let by = g.leaf_ty(rng);
-            (g.expr(rng, &T::Int, 2), g.expr(rng, &by, 1))
+            let value = g.expr(rng, &T::Int, 2);
+            let by = match rng.below(3) {
+                0 => g.narrowed(rng, &comp.gens[0]),
+                _ => g.expr(rng, &by, 1),
+            };
+            (value, by)
         });
         (g.boolean(rng, 2), group)
     });
