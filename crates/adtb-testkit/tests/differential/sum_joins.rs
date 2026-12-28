@@ -6,9 +6,8 @@
 use std::collections::BTreeMap;
 
 use adtb_lang::parse::{Options, parse_adhoc};
-use adtb_testkit::cases::Case;
 
-use super::{Got, adhoc_checked, engine_eval, profile, reference_eval, with_case};
+use super::*;
 
 const SCHEMA: &str = "module app
 type Item = { id: Key items, qty: I64 }
@@ -43,10 +42,9 @@ fn migration() -> String {
     )
 }
 
-/// Returns the types the texts are checked against.
-fn compiled() -> adtb_lang::check::Compiled {
-    let source =
-        adtb_lang::signature::replay([migration().as_str()]).expect("the migration replays");
+/// Returns the types the texts are checked against, those `migration` declares.
+fn compiled(migration: &str) -> adtb_lang::check::Compiled {
+    let source = adtb_lang::signature::replay([migration]).expect("the migration replays");
     let compiled = source.check().expect("the schema checks");
     compiled.commit().expect("the schema settles")
 }
@@ -310,7 +308,7 @@ const PLACES: [(&str, &str); 20] = [
 #[test]
 fn a_pattern_and_a_read_take_the_whole_sum_in_every_place_before_and_after_the_join() {
     let case = Case::of_text(SCHEMA.to_owned(), migration(), Vec::new(), Vec::new());
-    let compiled = compiled();
+    let compiled = compiled(&migration());
     let [join, joined] = JOIN;
     let [every, omitting] = MATCHES;
     with_case(0, &case, |env| {
@@ -349,7 +347,7 @@ fn each_form_that_joins_two_sums_gives_one_holding_every_constructor_of_both() {
         vec!["insert items from (from q in [1, 2] select { qty: q })".to_owned()],
         Vec::new(),
     );
-    let compiled = compiled();
+    let compiled = compiled(&migration());
     let mut found = Vec::new();
     let mut agreed: BTreeMap<&str, usize> = BTreeMap::new();
     with_case(0, &case, |env| {
@@ -431,8 +429,8 @@ const DECLARED: [(&str, &str, &str); 4] = [
 
 #[test]
 fn the_sums_of_a_text_are_its_own_wherever_it_stands_in_its_file() {
-    let compiled = compiled();
     let migration = migration();
+    let compiled = compiled(&migration);
     for (text, ty, shared) in DECLARED {
         let at = text.find(shared).expect("the text holds it");
         let mut met = 0;
@@ -451,4 +449,259 @@ fn the_sums_of_a_text_are_its_own_wherever_it_stands_in_its_file() {
         }
         assert!(met > 0, "`{text}` stands at no offset of its expression");
     }
+}
+
+/// The relations the writes of [`WRITES`] write.
+const WRITTEN: &str = "type O { k: I64, amt: I64 } = Web { url: Text } | Shop { q: I64 } | Gift
+relation os : O key k
+relation bad : RejectedRow key (load, line)
+";
+
+const WRITTEN_ROWS: &str =
+    "insert os from [Web { k: 1, amt: 1, url: \"a\" }, Gift { k: 2, amt: 2 }]";
+
+/// Each kind of write a `let` binds, with the constructors of `O` the rows it binds may have and
+/// whether it binds a set of them.
+const WRITES: [(&str, &[&str], bool); 28] = [
+    (
+        "update o in os set match o | Web a -> a | Shop s -> s | Gift g -> g",
+        &["Web", "Shop", "Gift"],
+        true,
+    ),
+    (
+        "update o in os set match o | Web a -> Shop { q: 9 } | Shop s -> s | Gift g -> Web { url: \"g\" }",
+        &["Web", "Shop"],
+        true,
+    ),
+    (
+        "update o in os set match o | Web a if a.amt > 5 -> Gift {} | Web a -> Shop { q: 9 } \
+         | Shop s -> s | Gift g -> Shop { q: 1 }",
+        &["Shop", "Gift"],
+        true,
+    ),
+    (
+        "update o in os set match o | Web a -> (match a.amt | 1 -> Shop { q: 9 } | _ -> a) \
+         | Shop s -> Shop { q: 8 } | Gift g -> Shop { q: 7 }",
+        &["Web", "Shop"],
+        true,
+    ),
+    (
+        "update o in os set if o.amt == 1 then Shop { k: 1, amt: 3, q: 1 } else Gift { k: 2, amt: 3 }",
+        &["Web", "Shop", "Gift"],
+        true,
+    ),
+    (
+        "update o in os.Web set Web { o with amt: 3 }",
+        &["Web"],
+        true,
+    ),
+    ("update o in os.Web set Shop { q: 3 }", &["Shop"], true),
+    ("update o in os set o", &["Web", "Shop", "Gift"], true),
+    (
+        "insert os from (from o in os select match o | Web a -> Shop { k: 3, amt: 1, q: 9 } \
+         | Shop s -> Gift { k: 4, amt: 1 } | Gift g -> Gift { k: 5, amt: 4 })",
+        &["Web", "Shop", "Gift"],
+        true,
+    ),
+    (
+        "insert os.(Web | Gift) from [Gift { k: 3, amt: 1 }]",
+        &["Web", "Gift"],
+        true,
+    ),
+    ("insert os.Shop { k: 3, amt: 1, q: 1 }", &["Shop"], false),
+    (
+        "insert os.Shop from (from o in os select { k: o.k + 7, amt: o.amt, q: 1 }) \
+         rejects into bad",
+        &["Shop"],
+        true,
+    ),
+    ("delete o in os.(Web | Gift)", &["Web", "Gift"], true),
+    ("delete o in os", &["Web", "Shop", "Gift"], true),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key else update old set old",
+        &["Web", "Shop", "Gift"],
+        false,
+    ),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key else update old set Gift {}",
+        &["Shop", "Gift"],
+        false,
+    ),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key \
+         else update old set match old | Web w -> w | Shop s -> Shop { q: 2 } | Gift g -> Web { url: \"g\" }",
+        &["Web", "Shop"],
+        false,
+    ),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key else skip",
+        &["Web", "Shop", "Gift"],
+        false,
+    ),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key \
+         else match old | Web w -> update old set Gift {} | Shop s -> update old set Gift {} | Gift g -> skip",
+        &["Web", "Shop", "Gift"],
+        false,
+    ),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key \
+         else match old | Web w -> update old set Gift {} | Shop s -> update old set Gift {} \
+         | Gift g -> update old set Shop { q: 2 }",
+        &["Shop", "Gift"],
+        false,
+    ),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key \
+         else if old.amt == 1 then update old set Gift {} else fail \"no\"",
+        &["Shop", "Gift"],
+        false,
+    ),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key \
+         else if old.amt == 2 then update old set Gift {} else skip",
+        &["Web", "Shop", "Gift"],
+        false,
+    ),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key \
+         else update old where old.amt == 1 set Gift {}",
+        &["Web", "Shop", "Gift"],
+        false,
+    ),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key \
+         else match (if old.amt == 1 then old else old) | Web w -> update w set Gift {} \
+         | Shop _ | Gift _ -> update old set Gift {}",
+        &["Shop", "Gift"],
+        false,
+    ),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key \
+         else match (match old.amt | 1 -> old | _ -> old) | o -> update o set Gift {}",
+        &["Shop", "Gift"],
+        false,
+    ),
+    (
+        "insert os.Shop { k: 1, amt: 1, q: 1 } unless conflict on key \
+         else match os.key(2) | Web o -> update o set Gift {} | Shop _ -> skip \
+         | Gift o -> update o set Shop { q: 1 }",
+        &["Web", "Shop", "Gift"],
+        false,
+    ),
+    (
+        "insert os.Shop from (from o in os select { k: o.k + 1, amt: 7, q: 1 }) \
+         unless conflict on key else skip",
+        &["Web", "Shop", "Gift"],
+        true,
+    ),
+    (
+        "insert os.Shop from (from o in os select { k: o.k + 1, amt: 7, q: 1 }) \
+         unless conflict on key else update old set Gift {}",
+        &["Shop", "Gift"],
+        true,
+    ),
+];
+
+/// What holds each row `ROW` that a write binds, ranged over by `ROWS`, with the type of the
+/// result, `@` that of a row and `#` that of its key.
+const HELD: [(&str, &str); 10] = [
+    ("return (from ROWS select A { r: ROW })", "Set (A { r: @ })"),
+    (
+        "return (from ROWS select A { r: key ROW })",
+        "Set (A { r: # })",
+    ),
+    (
+        "return (from ROWS select [A { r: ROW }, B])",
+        "Set (Set (A { r: @ } | B))",
+    ),
+    (
+        "return (from ROWS select { a: B, r: ROW })",
+        "Set { a: B, r: @ }",
+    ),
+    (
+        "return (from ROWS select Some { value: A { r: [ROW] } })",
+        "Set (Option.Some (A { r: Set @ }))",
+    ),
+    (
+        "return (from ROWS select match A { r: ROW } | A { r } -> r)",
+        "Set @",
+    ),
+    (
+        "return (from ROWS group A { r: ROW } by A { r: key ROW } into g select g)",
+        "Set (Set (A { r: @ }))",
+    ),
+    (
+        "let y = (from ROWS select A { r: ROW }) return [y]",
+        "Set (Set (A { r: @ }))",
+    ),
+    (
+        "return (from ROWS select if ROW.amt > 1 then A { r: ROW } else B)",
+        "Set (A { r: @ } | B)",
+    ),
+    ("return A { r: (from ROWS select ROW) }", "A { r: Set @ }"),
+];
+
+/// Returns the type `of`, `.` and the constructors `ctors` of `O`, `of` alone for every one.
+fn selected(of: &str, ctors: &[&str]) -> String {
+    match ctors {
+        [one] => format!("{of}.{one}"),
+        [_, _, _] => of.to_owned(),
+        some => format!("{of}.({})", some.join(" | ")),
+    }
+}
+
+#[test]
+fn a_sum_holds_the_rows_each_write_binds_at_every_constructor_they_may_have() {
+    let added: Vec<String> = WRITTEN.lines().map(|l| format!("add {l}\n")).collect();
+    let migration = format!("module app\nadd module app\n{}", added.concat());
+    let compiled = compiled(&migration);
+    let mut found = Vec::new();
+    process(&mut Sim::new(0, Config::default()), |rt| {
+        let db = open(rt, std::slice::from_ref(&migration));
+        let mut fx = Fixture::new(WRITTEN);
+        for (i, (bound, ctors, many)) in WRITES.into_iter().enumerate() {
+            let (row, key) = (selected("O", ctors), selected("Key os", ctors));
+            for (j, (held, ty)) in HELD.into_iter().enumerate() {
+                let (rows, one) = if many {
+                    ("x in w", "x")
+                } else {
+                    ("i in [0]", "w")
+                };
+                let held = held.replace("ROWS", rows).replace("ROW", one);
+                let text = format!("transact let w = {bound} {held}");
+                let ty = ty.replace('@', &row).replace('#', &key);
+                let got = type_of(&compiled, &text);
+                if got != Ok(ty.clone()) {
+                    found.push(format!("`{text}` has type {got:?}, not {ty}"));
+                    continue;
+                }
+                if (i + j) % HELD.len() != 0 {
+                    continue;
+                }
+                fx.ok(WRITTEN_ROWS);
+                write(&db, &[WRITTEN_ROWS.to_owned()]);
+                let want = match fx.ok(&text) {
+                    Value::Set(rows) => Got::Rows(rows.into_iter().collect()),
+                    one => Got::Rows(vec![one]),
+                };
+                let got = engine_eval(&db, &text);
+                if !matches!(&want, Got::Rows(rows) if !rows.is_empty()) || !got.agrees(&want, 0.0)
+                {
+                    found.push(format!("`{text}` gives {got:?}, the reference {want:?}"));
+                }
+                let clear = "(delete o in os, delete b in bad)";
+                fx.ok(clear);
+                write(&db, &[clear.to_owned()]);
+            }
+        }
+        close(db);
+    });
+    assert!(
+        found.is_empty(),
+        "{} of {} texts:\n{}",
+        found.len(),
+        WRITES.len() * HELD.len(),
+        found[..found.len().min(12)].join("\n")
+    );
 }

@@ -436,7 +436,11 @@ impl<'a> Checker<'a> {
     /// it, joined with `ty` while sums are inferred, and `ty` where none was inferred.
     pub(super) fn slot(&mut self, at: Slot, ty: &Ty, span: Span) -> R<Ty> {
         if !self.sums.inferring {
-            return Ok((self.sums.found(at, span)?).unwrap_or_else(|| ty.clone()));
+            let Some(found) = self.sums.found(at, span)? else {
+                return Ok(ty.clone());
+            };
+            self.holds(&found, ty, span)?;
+            return Ok(found);
         }
         if !mentions_open(ty) {
             return Ok(ty.clone());
@@ -456,11 +460,20 @@ impl<'a> Checker<'a> {
     pub(super) fn anon_sum(&mut self, name: &str, fields: Fields, at: Slot, span: Span) -> R<Ty> {
         let alone = Ctors::placed_at([(span.start, (name.to_owned(), fields))]);
         if !self.sums.inferring {
-            let alone = || Ty::Sum {
-                ctors: alone,
-                sel: None,
+            let Some(found) = self.sums.found(at, span)? else {
+                return Ok(Ty::Sum {
+                    ctors: alone,
+                    sel: None,
+                });
             };
-            return Ok(self.sums.found(at, span)?.unwrap_or_else(alone));
+            if let (Ty::Sum { ctors, .. }, Some(given)) = (&found, alone.named(name))
+                && let Some(slots) = ctors.named(name)
+            {
+                for ((_, slot), (_, ty)) in slots.iter().zip(given) {
+                    self.holds(slot, ty, span)?;
+                }
+            }
+            return Ok(found);
         }
         let had = self.sums.slots.get(&at).and_then(|t| self.sums.class(t));
         if let Some(c) = had.map(|class| class.root) {
@@ -477,6 +490,17 @@ impl<'a> Checker<'a> {
         let ty = form(self.sums.open(&alone, false), &[name], false);
         self.sums.slots.insert(at, ty.clone());
         Ok(ty)
+    }
+
+    /// Fail, as a defect of the walk that infers sums, where the type `found` for a place is
+    /// narrower than `ty`, that of a value it holds.
+    fn holds(&self, found: &Ty, ty: &Ty, span: Span) -> R<()> {
+        if subtype(self.schema, ty, found) {
+            return Ok(());
+        }
+        let (found, ty) = (self.show(found), self.show(ty));
+        let why = format!("the sums inferred give {found} to a place that holds {ty}");
+        Err(Diag::internal(span, why))
     }
 
     pub(super) fn subtype(&self, a: &Ty, b: &Ty) -> bool {

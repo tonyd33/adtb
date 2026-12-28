@@ -649,11 +649,13 @@ impl Checker<'_> {
                     let body = self.new_value(&arm.body, expected, site);
                     self.scope.pop();
                     let body = body?;
+                    // An arm that gives no row is refused, so it joins the others at no type of its own.
+                    let row = matches!(body.ty, Ty::Data { .. });
+                    let ty = if row { &body.ty } else { expected };
                     joined = Some(match joined {
-                        None => body.ty.clone(),
-                        Some(j) if self.sums.inferring() => j,
+                        None => ty.clone(),
                         Some(j) => self
-                            .join(&j, &body.ty, arm.body.span)?
+                            .join(&j, ty, arm.body.span)?
                             .unwrap_or_else(|| expected.clone()),
                     });
                     ir.guard = guard;

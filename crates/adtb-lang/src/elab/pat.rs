@@ -376,7 +376,7 @@ impl Checker<'_> {
             })
         };
         if self.sums.inferring() {
-            let o = self.untyped(ty);
+            let o = self.ends_of(s.tm, &irs, ty);
             return self.with_row_origin(o, rows);
         }
         let xi = self.fresh(sty.clone());
@@ -415,6 +415,24 @@ impl Checker<'_> {
         let tm = self.b().let_(xi, s.tm, body, ty);
         let o = self.out(tm);
         self.with_row_origin(o, rows)
+    }
+
+    /// Returns a term of type `ty` that ends where the `arms` of a match on `s` do, each name an arm
+    /// gives the whole value bound to `s`, for the walk that infers sums.
+    fn ends_of(&mut self, s: Tm, arms: &[ArmIr], ty: Ty) -> Out {
+        let mut tm = self.untyped(ty.clone()).tm;
+        for arm in arms.iter().rev() {
+            let mut body = arm.body.as_ref().expect("checked").tm;
+            for p in arm.pat.alts() {
+                if let Pat::Ctor { binder, .. } | Pat::Wild { binder, .. } = p
+                    && let Some(&x) = binder.as_ref().and_then(|name| arm.binds.get(name))
+                {
+                    body = self.b().let_(x, s, body, ty.clone());
+                }
+            }
+            tm = self.b().if_(s, body, tm, ty.clone());
+        }
+        self.out(tm)
     }
 
     /// Elaborate an arm's alternatives and join the types of the names they bind.

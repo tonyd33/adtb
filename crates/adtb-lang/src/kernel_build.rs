@@ -21,7 +21,7 @@ pub struct Build<'a> {
     schema: &'a Schema,
     terms: &'a mut Terms,
     charging: bool,
-    /// Whether no term is built, only its type.
+    /// Whether a term may be at a type still being inferred, so that it need not be valid.
     typing: bool,
 }
 
@@ -35,8 +35,8 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// Build in place of each term but a variable and an empty set, when `typing`, an
-    /// `Unreachable` of its type, or of `unknown` where its children give it none.
+    /// When `typing`, build each term without asking whether it is valid, at the type `unknown`
+    /// where its children give it none.
     pub(crate) fn typing(mut self, typing: bool) -> Self {
         self.typing = typing;
         self
@@ -48,10 +48,7 @@ impl<'a> Build<'a> {
         self
     }
 
-    fn put(&mut self, mut kind: Kind, ty: Ty) -> Tm {
-        if self.typing && !matches!(kind, Kind::Var(_) | Kind::EmptySet) {
-            kind = Kind::Unreachable;
-        }
+    fn put(&mut self, kind: Kind, ty: Ty) -> Tm {
         if self.charging {
             // The checker meets a refusal at its next charge, which names this pass.
             crate::limit::charge(crate::limit::Pass::Check, ty.copied_nodes()).ok();
