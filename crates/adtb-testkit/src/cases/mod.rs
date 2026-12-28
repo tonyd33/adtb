@@ -167,9 +167,21 @@ struct Drawn {
     comp: Comp,
     /// The value grouped and the expression grouped by, when the query groups its bindings.
     group: Option<(E, E)>,
+    /// The expression of [`HELD`] a query that groups its bindings selects.
+    held: &'static str,
     ranged: Option<Ranged>,
     p: E,
 }
+
+/// Expressions that use a group of integers `g` as a set.
+const HELD: [&str; 6] = [
+    "(g == [1])",
+    "({ a: [1] } == { a: g })",
+    "(if count(t for t in g) > 1 then g else [])",
+    "(if count(t for t in g) > 1 then [] else g)",
+    "(g union [7])",
+    "(from t in g where t > 0 select t)",
+];
 
 /// `min`, `max`, `avg` or the user aggregate `last` of `arg`, in the place of the select
 /// expression.
@@ -412,9 +424,11 @@ impl Drawn {
                 let filter = r.filter(&self.comp.filter);
                 format!(
                     "(from {gens}{filter} group {} by {} into g \
-                     select {{ key: g.key, n: count(t for t in g), s: sum(t for t in g) }})",
+                     select {{ key: g.key, n: count(t for t in g), s: sum(t for t in g), \
+                     h: {} }})",
                     r.expr(value),
-                    r.expr(by)
+                    r.expr(by),
+                    self.held
                 )
             }
         }
@@ -483,6 +497,7 @@ fn query(rng: &mut Rng, world: &Arc<World>) -> Query {
         sel,
         comp,
         group,
+        held: rng.pick(&HELD),
         ranged,
         p,
     })))

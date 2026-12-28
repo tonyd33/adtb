@@ -589,7 +589,7 @@ impl Checker<'_> {
         let xi = self.fresh(row_elem);
         let xt = self.var_tm(xi);
         let value = self.group_value(g, xt);
-        let set_ty = Ty::NonEmpty(Box::new(g.value_ty.clone()));
+        let set_ty = Ty::Set(Box::new(g.value_ty.clone()));
         let one = self.singleton_checked(value, set_ty.clone());
         let tm = self.b().for_(xi, rows_tm, one, set_ty.clone());
         Out {
