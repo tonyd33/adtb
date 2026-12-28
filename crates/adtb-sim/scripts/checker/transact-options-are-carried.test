@@ -5,7 +5,7 @@ probe kernel
              return count(i for i in identities)
 ----
 Transact(Tm(0), TxnOptions { retry: None, read_only: true, deferrable: true, durability: None }): I64
-. Agg { op: Count, var: i0, source: Tm(0), body: Tm(1) }: I64
+. Agg { op: Count, nonempty: false, var: i0, source: Tm(0), body: Tm(1) }: I64
 . . Rel(identities, None): Set Identity
 . . Var(i0): Identity
 

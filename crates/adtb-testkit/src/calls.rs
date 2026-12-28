@@ -53,6 +53,7 @@ fn all () -> Set U = from i in us select i
 fn at (n: I64) -> Set U = from i in us where i.v == n select i
 fn twice (f: I64 -> Set I64, n: I64) -> Set I64 = from x in f(n), y in f(n) where x < y select x * 10 + y
 fn chosen (s: S) -> (I64 -> I64) -> I64 = match s | Aa x -> (fn k -> k(x.n)) | Bb y -> (fn k -> k(0 - y.m))
+fn held (s: S) -> Option I64 = match s | Aa x -> Some { value: x.n } | Bb _ -> None
 fn within (g: (I64 -> I64) -> I64) -> I64 = g(fn a -> g(fn b -> a * 10 + b))
 ";
 
@@ -377,7 +378,18 @@ impl Gen<'_> {
     }
 
     fn write(&mut self) -> String {
-        match self.rng.below(5) {
+        match self.rng.below(6) {
+            5 => {
+                let (ctor, agg) = (
+                    self.rng.pick(&["", ".Aa", ".Bb"]),
+                    self.rng.pick(&["min", "max"]),
+                );
+                format!(
+                    "transact\n  delete p in ps\n  insert ps from (from s in ss{ctor} group s by \
+                     s.k into g select {{ a: g.key, b: match {agg}(held(x) for x in g) \
+                     | None -> 0 | Some s -> s.value }})"
+                )
+            }
             0 => {
                 let rows = self.under(2, |g, gens| {
                     let filter = g.filter(1);

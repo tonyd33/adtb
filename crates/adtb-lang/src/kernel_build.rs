@@ -290,8 +290,8 @@ impl<'a> Build<'a> {
                 Some(Ty::Set(Box::new(restrict(schema, el, s.clone()))))
             }
             Kind::Agg {
-                op, source, body, ..
-            } => Some(Self::aggregate(schema, *op, ty(source), ty(body))),
+                op, nonempty, body, ..
+            } => Some(Self::aggregate(schema, *op, *nonempty, ty(body))),
             Kind::IsEmpty(_) | Kind::Exists(_) => {
                 Some(Self::data(schema.prelude().bool(), Vec::new()))
             }
@@ -337,11 +337,14 @@ impl<'a> Build<'a> {
         })
     }
 
-    /// Returns the type of aggregate `op` over a source of type `source`, its body of type `body`.
-    fn aggregate(schema: &Schema, op: Agg, source: &Ty, body: &Ty) -> Ty {
-        let partial = |r: &Ty| match source {
-            Ty::NonEmpty(_) => r.clone(),
-            _ => Self::data(schema.prelude().option(), vec![r.clone()]),
+    /// Returns the type of aggregate `op`, its range `nonempty` or not, its body of type `body`.
+    fn aggregate(schema: &Schema, op: Agg, nonempty: bool, body: &Ty) -> Ty {
+        let partial = |r: &Ty| {
+            if nonempty {
+                r.clone()
+            } else {
+                Self::data(schema.prelude().option(), vec![r.clone()])
+            }
         };
         match op {
             Agg::Count => Ty::Base(Base::I64),
@@ -604,9 +607,10 @@ impl<'a> Build<'a> {
         self.typed(Kind::Exists(e))
     }
 
-    pub fn agg(&mut self, op: Agg, var: Var, source: Tm, body: Tm) -> Tm {
+    pub fn agg(&mut self, op: Agg, nonempty: bool, var: Var, source: Tm, body: Tm) -> Tm {
         self.typed(Kind::Agg {
             op,
+            nonempty,
             var,
             source,
             body,

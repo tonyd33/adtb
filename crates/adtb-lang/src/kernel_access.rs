@@ -60,7 +60,7 @@ impl Kind {
         as_fix -> (&[(Var, Tm)], Tm) { Kind::Fix(binds, body) => (binds, *body) }
         /// Returns the operation, variable, source and body of an aggregate.
         as_agg -> (Agg, Var, Tm, Tm) {
-            Kind::Agg { op, var, source, body } => (*op, *var, *source, *body)
+            Kind::Agg { op, var, source, body, .. } => (*op, *var, *source, *body)
         }
         /// Returns the transition, relation and kept constructors of a read of a statement's
         /// transition.

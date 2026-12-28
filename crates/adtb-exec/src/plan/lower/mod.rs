@@ -708,12 +708,7 @@ impl Planner<'_> {
                 let lookup = self.lookup(t, k, &admits)?;
                 Ok(wrap_eval(lets, Eval::Lookup(lookup)))
             }
-            Kind::Agg {
-                op,
-                var,
-                source,
-                body,
-            } => self.aggregate(op, var, source, body, ty),
+            Kind::Agg { .. } => self.aggregate(t),
             Kind::Exists(s) => self.query(s, Sink::Exists, Some(&[])),
             Kind::IsEmpty(s) => self.query(s, Sink::IsEmpty, Some(&[])),
             Kind::Group { var, source, by } => {
@@ -812,27 +807,31 @@ impl Planner<'_> {
         Ok(wrap_eval(lets, Eval::Case(s, out)))
     }
 
-    /// Plan the aggregate `op`, of result type `ty`, of `body` over each `var` of `source`.
-    fn aggregate(
-        &mut self,
-        op: Agg,
-        var: Var,
-        source: Tm,
-        body: Tm,
-        ty: Ty,
-    ) -> Result<Eval, Error> {
+    /// Plan the aggregate `t`.
+    fn aggregate(&mut self, t: Tm) -> Result<Eval, Error> {
+        let Kind::Agg {
+            op,
+            nonempty,
+            var,
+            source,
+            body,
+        } = self.kind(t)
+        else {
+            panic!("a planned aggregate is an aggregate")
+        };
         let folded = self.eval(body)?;
         let sink = match op {
             Agg::User(a) => Sink::Fold {
                 var,
                 body: folded,
-                fold: self.fold(a, &ty)?,
+                fold: self.fold(a, nonempty)?,
             },
             Agg::Count | Agg::Sum | Agg::Min | Agg::Max | Agg::Avg => Sink::Agg {
                 op,
+                nonempty,
                 var,
                 body: folded,
-                ty,
+                ty: self.ty(t),
                 body_ty: self.ty(body),
             },
         };
@@ -951,8 +950,8 @@ impl Planner<'_> {
         }
     }
 
-    /// Returns the parts of user-defined aggregate `a` copied into the plan's arena, for a result of type `ty`.
-    fn fold(&mut self, a: u32, ty: &Ty) -> Result<Fold, Error> {
+    /// Returns the parts of user-defined aggregate `a` copied into the plan's arena, over a range `nonempty` or not.
+    fn fold(&mut self, a: u32, nonempty: bool) -> Result<Fold, Error> {
         let (schema, normal) = (self.schema, self.normal);
         let def = &schema.aggregates[a as usize];
         let refused = || Error::UserCode(def.name.clone());
@@ -978,7 +977,7 @@ impl Planner<'_> {
             finish,
             state,
             value,
-            optional: *ty != def.result,
+            optional: !nonempty,
         })
     }
 

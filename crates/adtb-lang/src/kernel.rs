@@ -315,6 +315,8 @@ pub enum Kind {
     Exists(Tm),
     Agg {
         op: Agg,
+        /// Whether the range always holds a binding.
+        nonempty: bool,
         var: Var,
         source: Tm,
         body: Tm,
@@ -1256,8 +1258,11 @@ impl Kind {
                 args: cs.to_vec(),
                 site: *site,
             },
-            Kind::Agg { op, var, .. } => Kind::Agg {
+            Kind::Agg {
+                op, nonempty, var, ..
+            } => Kind::Agg {
                 op: *op,
+                nonempty: *nonempty,
                 var: *var,
                 source: next(),
                 body: next(),

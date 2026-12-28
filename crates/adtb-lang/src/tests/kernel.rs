@@ -394,6 +394,7 @@ fn value_refusals() -> Vec<(&'static str, Build)> {
             let c = one(terms);
             let agg = Kind::Agg {
                 op: Agg::Count,
+                nonempty: false,
                 var: x,
                 source: c,
                 body: c,
@@ -766,6 +767,23 @@ fn shape_refusals() -> Vec<(&'static str, Build)> {
                 let body = terms.add(Kind::Var(x), int());
                 let agg = Kind::Agg {
                     op: Agg::Max,
+                    nonempty: false,
+                    var: x,
+                    source,
+                    body,
+                };
+                alone(terms, agg, int())
+            },
+        ),
+        (
+            "a nonempty range over a set that may be empty",
+            |_, terms| {
+                let x = terms.var("x", int());
+                let source = terms.add(Kind::EmptySet, set(int()));
+                let body = terms.add(Kind::Var(x), int());
+                let agg = Kind::Agg {
+                    op: Agg::Max,
+                    nonempty: true,
                     var: x,
                     source,
                     body,
@@ -1201,7 +1219,7 @@ fn validate_refuses_each_broken_invariant_at_the_node_that_breaks_it() {
         }
     }
     assert_eq!(Vec::<String>::new(), differ);
-    assert_eq!(90, cases.len());
+    assert_eq!(91, cases.len());
 }
 
 /// Returns each primitive with the number of operands it takes.
@@ -1455,13 +1473,14 @@ fn validate_accepts_each_term_at_the_wider_type_its_rule_allows() {
             |fx, terms| {
                 let option = super::Build::data(fx.schema.prelude().option(), vec![int()]);
                 let mut roots = Vec::new();
-                for ty in [int(), option] {
+                for (nonempty, ty) in [(true, int()), (false, option)] {
                     let x = terms.var("x", int());
                     let r = terms.var("s", Ty::NonEmpty(Box::new(int())));
                     let source = terms.add(Kind::Var(r), Ty::NonEmpty(Box::new(int())));
                     let body = terms.add(Kind::Var(x), int());
                     let agg = Kind::Agg {
                         op: Agg::Min,
+                        nonempty,
                         var: x,
                         source,
                         body,

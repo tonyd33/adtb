@@ -51,6 +51,8 @@ pub(super) enum E {
     /// A match on an `Option I64`: the arms for `None` and `Some`, `Some` binding a variable.
     Opt(Box<E>, Box<E>, String, Box<E>),
     Call(&'static str, Box<E>),
+    /// The function by constructor of the relation of this index, of a row variable over it.
+    Of(String, usize),
     /// An aggregate of the select expression of the comprehension over its bindings.
     Agg(&'static str, Box<Comp>),
     Exists(Box<Comp>),
@@ -89,6 +91,7 @@ impl E {
             E::Lit(_)
             | E::Path(..)
             | E::KeyOf(_)
+            | E::Of(..)
             | E::Agg(..)
             | E::Exists(_)
             | E::Set(_)
@@ -109,6 +112,7 @@ impl E {
             E::Lit(_)
             | E::Path(..)
             | E::KeyOf(_)
+            | E::Of(..)
             | E::Agg(..)
             | E::Exists(_)
             | E::Set(_)
@@ -146,7 +150,7 @@ impl E {
     pub(super) fn reads(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         self.visit(&mut |e| match e {
-            E::Path(v, _) | E::KeyOf(v) | E::Row(v, ..) => {
+            E::Path(v, _) | E::KeyOf(v) | E::Of(v, _) | E::Row(v, ..) => {
                 out.insert(v.clone());
             }
             _ => {}
@@ -360,6 +364,7 @@ impl<'w> Render<'w> {
             E::Lit(s) => s.clone(),
             E::Path(v, f) => format!("{v}.{f}"),
             E::KeyOf(v) => format!("(key {v})"),
+            E::Of(v, r) => format!("of_{}({v})", self.w.rels[*r].name),
             E::Bin(op, a, b) => format!("({} {op} {})", self.expr(a), self.expr(b)),
             E::Not(a) => format!("(not {})", self.expr(a)),
             E::If(c, a, b) => format!(

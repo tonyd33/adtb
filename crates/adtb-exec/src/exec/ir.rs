@@ -11,7 +11,7 @@ use super::Error;
 use super::code::{Code, Compiler, Shared, StopCheck};
 use super::meter::{Meters, Tallies};
 use super::store::{Conv, conv};
-use super::types::{base, ctor_count, ctor_fields, option_arg, row_place};
+use super::types::{base, ctor_count, ctor_fields, row_place};
 
 pub(super) type Expr = Arc<Code>;
 
@@ -788,9 +788,9 @@ impl Lower<'_> {
             .transpose()
     }
 
-    fn agg(&self, op: Agg, ty: &Ty, body_ty: &Ty) -> Result<AggOp, Error> {
+    fn agg(&self, op: Agg, nonempty: bool, ty: &Ty, body_ty: &Ty) -> Result<AggOp, Error> {
         let s = self.schema();
-        let wrap = ty != body_ty && option_arg(s, ty).is_some();
+        let wrap = !nonempty;
         Ok(match op {
             Agg::Count => AggOp::Count,
             Agg::Sum => match base(s, ty) {
@@ -819,6 +819,7 @@ impl Lower<'_> {
             plan::Sink::IsEmpty => Sink::IsEmpty,
             plan::Sink::Agg {
                 op,
+                nonempty,
                 var,
                 body,
                 ty,
@@ -826,7 +827,7 @@ impl Lower<'_> {
             } => {
                 let (var, body) = self.binding(*var, |l| l.eval(body))?;
                 Sink::Agg {
-                    op: self.agg(*op, ty, body_ty)?,
+                    op: self.agg(*op, *nonempty, ty, body_ty)?,
                     var,
                     body,
                 }
@@ -872,7 +873,7 @@ impl Lower<'_> {
                     })?;
                     let (elem, body) = self.binding(a.elem, |l| l.eval(&a.body))?;
                     compiled.push(GroupAgg {
-                        op: self.agg(a.op, &a.ty, &a.body_ty)?,
+                        op: self.agg(a.op, a.nonempty, &a.ty, &a.body_ty)?,
                         row,
                         filter,
                         elem,

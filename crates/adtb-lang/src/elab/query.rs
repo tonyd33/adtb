@@ -1173,7 +1173,7 @@ impl Checker<'_> {
             let xt = self.var_tm(var);
             self.over_record(&record_binders, xt, v.tm)
         };
-        Ok(Out::of(self.b().agg(op, var, source, body), ty))
+        Ok(Out::of(self.b().agg(op, nonempty, var, source, body), ty))
     }
 }
 

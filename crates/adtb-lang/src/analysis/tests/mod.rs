@@ -259,6 +259,7 @@ fn a_sum_over_shared_branches_is_checked_for_merged_bindings_once() {
         let sum = terms.add_ill_typed(
             Kind::Agg {
                 op: Agg::Sum,
+                nonempty: false,
                 var: y,
                 source,
                 body,

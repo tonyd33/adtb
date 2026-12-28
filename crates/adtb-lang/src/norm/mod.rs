@@ -10,9 +10,7 @@ use crate::elab::{
     Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, EngineIndexes, Judged, Program,
     ProgramBody, Query, Txn, bodies,
 };
-use crate::kernel::{
-    Agg, Build, CaseArm, Form, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var, Vars,
-};
+use crate::kernel::{Build, CaseArm, Form, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var, Vars};
 use crate::limit::{Pass, charge, charged_by, uncharged};
 use crate::schema::Schema;
 use crate::types::*;
@@ -712,12 +710,7 @@ impl<'a> Normaliser<'a> {
                 let s = self.tm(*s, cx)?;
                 Ok(Val::Tm(self.for_over(*v, s, *b, cx, &ty)?))
             }
-            Kind::Agg {
-                op,
-                var,
-                source,
-                body,
-            } => self.agg_step(*op, *var, *source, *body, ty, cx),
+            Kind::Agg { .. } => self.agg_step(kind, ty, cx),
             Kind::Group { var, source, by } => self.group_step(*var, *source, *by, &ty, cx),
             Kind::Top {
                 count,
@@ -1081,19 +1074,22 @@ impl<'a> Normaliser<'a> {
         Ok(f)
     }
 
-    fn agg_step(
-        &mut self,
-        op: Agg,
-        var: Var,
-        source: Tm,
-        body: Tm,
-        ty: Ty,
-        cx: &Cx,
-    ) -> Result<Val, Cause> {
+    fn agg_step(&mut self, kind: &Kind, ty: Ty, cx: &Cx) -> Result<Val, Cause> {
+        let Kind::Agg {
+            op,
+            nonempty,
+            var,
+            source,
+            body,
+        } = *kind
+        else {
+            unreachable!("an aggregate's step takes an aggregate")
+        };
         let source = self.tm(source, cx)?;
         let (var, body) = self.under(var, body, cx)?;
         let agg = Kind::Agg {
             op,
+            nonempty,
             var,
             source,
             body,

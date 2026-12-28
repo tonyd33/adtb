@@ -749,6 +749,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             },
             Kind::Agg {
                 op: Agg::User(a),
+                nonempty,
                 var,
                 source,
                 body,
@@ -760,6 +761,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                         "it folds by an aggregate whose code changed since the pin",
                     )
                 })?),
+                nonempty,
                 var,
                 source,
                 body,

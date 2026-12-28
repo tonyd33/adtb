@@ -4,7 +4,7 @@ schema use running
 probe kernel fn f
 ----
 Lam(ξ0, Tm(0)): () -> I64
-. Agg { op: Sum, var: o1, source: Tm(0), body: Tm(1) }: I64
+. Agg { op: Sum, nonempty: false, var: o1, source: Tm(0), body: Tm(1) }: I64
 . . For(o2, Tm(0), Tm(1)): Set Order
 . . . Rel(orders, None): Set Order
 . . . If(Tm(0), Tm(1), Tm(2)): Set Order

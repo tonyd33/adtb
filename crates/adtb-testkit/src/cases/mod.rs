@@ -131,6 +131,13 @@ pub struct Forms {
     pub fix: bool,
     pub group: bool,
     pub matches: bool,
+    /// An aggregate that has a result of its own over an empty range, over a group or over a
+    /// query.
+    pub over_group: bool,
+    pub over_query: bool,
+    /// Such an aggregate of an `Option` that is always, or never, a value once its function is
+    /// inlined.
+    pub over_narrowed: bool,
     /// Two generators of one comprehension, or a comprehension reading a variable bound
     /// outside it.
     pub join: bool,
@@ -156,7 +163,62 @@ struct Drawn {
     comp: Comp,
     /// The value grouped and the expression grouped by, when the query groups its bindings.
     group: Option<(E, E)>,
+    ranged: Option<Ranged>,
     p: E,
+}
+
+/// `min`, `max`, `avg` or the user aggregate `last` of `arg`, in the place of the select
+/// expression.
+#[derive(Clone, Debug)]
+struct Ranged {
+    /// The row variable grouped.
+    row: String,
+    /// The expression grouped by, when the range is a group and not every binding.
+    grouped: Option<E>,
+    agg: &'static str,
+    /// The type of `arg`: an integer, a float or an `Option I64`.
+    ty: T,
+    arg: E,
+    /// The `Option I64` a filter compares the aggregate with.
+    kept: Option<String>,
+}
+
+impl Ranged {
+    /// Returns the query of the aggregate over `gens` where `filter`: its value, which a `match`
+    /// of its cases reads too.
+    fn text(&self, r: &mut Render<'_>, gens: &str, filter: &str) -> String {
+        let (agg, arg) = (self.agg, r.expr(&self.arg));
+        let cased = |a: &str| match self.ty {
+            T::OptInt => format!("(match {a} | None -> (-8) | Some t -> t.value)"),
+            T::Int => a.to_owned(),
+            _ => "1".to_owned(),
+        };
+        let kept = |a: &str| match (&self.kept, &self.ty) {
+            (Some(k), T::OptInt) => format!(" where {a} == opt({k})"),
+            (Some(_), T::Int) => format!(" where {a} >= 0"),
+            _ => String::new(),
+        };
+        match &self.grouped {
+            Some(by) => {
+                let (row, by) = (&self.row, r.expr(by));
+                let a = format!("{agg}({arg} for {row} in g)");
+                format!(
+                    "(from {gens}{filter} group {row} by {by} into g{} \
+                     select {{ key: g.key, a: {a}, n: {} }})",
+                    kept(&a),
+                    cased(&a)
+                )
+            }
+            None => {
+                let a = format!("{agg}({arg} for {gens}{filter})");
+                let n = format!(
+                    "(match {a} | None -> (-7) | Some s -> {})",
+                    cased("s.value")
+                );
+                format!("(from i in [0] select {{ a: {a}, n: {n} }})")
+            }
+        }
+    }
 }
 
 impl Query {
@@ -174,7 +236,7 @@ impl Query {
             return None;
         };
         let b = &d.comp.gens[0];
-        if !d.world.rels[b.rel].sum || d.group.is_some() {
+        if !d.world.rels[b.rel].sum || d.reduced() {
             return None;
         }
         let parts = b
@@ -194,7 +256,7 @@ impl Query {
         let Form::Drawn(d) = &self.0 else {
             return None;
         };
-        if d.group.is_some() {
+        if d.reduced() {
             return None;
         }
         let parts = d.restrictions().map(|c| Render::new(&d.world).comp(&c));
@@ -225,7 +287,11 @@ impl Query {
         let Form::Drawn(d) = &self.0 else {
             return Forms::default();
         };
-        let group: Vec<&E> = d.group.iter().flat_map(|(v, by)| [v, by]).collect();
+        let mut group: Vec<&E> = d.group.iter().flat_map(|(v, by)| [v, by]).collect();
+        let grouped = |r: &Ranged| r.grouped.is_some();
+        if let Some(r) = &d.ranged {
+            group.extend(std::iter::once(&r.arg).chain(&r.grouped));
+        }
         let any = |f: &dyn Fn(&E) -> bool| {
             let mut found = false;
             let mut visit = |e: &E| found |= f(e);
@@ -240,6 +306,12 @@ impl Query {
         Forms {
             fix: any(&|e| matches!(e, E::Fix(..))),
             group: d.group.is_some(),
+            over_group: d.ranged.as_ref().is_some_and(grouped),
+            over_query: d.ranged.as_ref().is_some_and(|r| !grouped(r)),
+            over_narrowed: d
+                .ranged
+                .as_ref()
+                .is_some_and(|r| matches!(r.arg, E::Of(..) | E::Call("some", _))),
             matches: any(&|e| matches!(e, E::Row(..) | E::Shade(..) | E::Opt(..))),
             join: d.comp.gens.len() > 1
                 || d.comp.correlated()
@@ -271,6 +343,23 @@ impl Query {
                 out.push(with(&|d| d.group = Some((v.clone(), s.clone()))));
             }
         }
+        if let Some(r) = &d.ranged {
+            outside.insert(r.row.clone());
+            outside.extend(r.arg.reads());
+            outside.extend(r.grouped.iter().flat_map(E::reads));
+            let but = |f: &dyn Fn(&mut Ranged)| {
+                let mut r = r.clone();
+                f(&mut r);
+                with(&|d| d.ranged = Some(r.clone()))
+            };
+            out.push(with(&|d| d.ranged = None));
+            if r.kept.is_some() {
+                out.push(but(&|r| r.kept = None));
+            }
+            out.extend(r.arg.shrinks().iter().map(|s| but(&|r| r.arg = s.clone())));
+            let by = r.grouped.iter().flat_map(E::shrinks);
+            out.extend(by.map(|s| but(&|r| r.grouped = Some(s.clone()))));
+        }
         for c in d.comp.shrinks(&outside) {
             out.push(with(&|d| d.comp = c.clone()));
         }
@@ -291,8 +380,18 @@ fn floats(t: &T) -> bool {
 }
 
 impl Drawn {
+    /// Returns whether the query's rows are of an aggregate, and not one for each binding.
+    fn reduced(&self) -> bool {
+        self.group.is_some() || self.ranged.is_some()
+    }
+
     fn text(&self) -> String {
         let mut r = Render::new(&self.world);
+        if let Some(ranged) = &self.ranged {
+            let gens = r.gens(&self.comp.gens);
+            let filter = r.filter(&self.comp.filter);
+            return ranged.text(&mut r, &gens, &filter);
+        }
         match &self.group {
             None => r.comp(&self.comp),
             Some((value, by)) => {
@@ -328,6 +427,7 @@ impl Drawn {
 pub fn case_doubled(seed: u64, queries: usize) -> (Case, Case) {
     let mut rng = Rng::new(seed);
     let mut world = World::draw(&mut rng);
+    world.reads = true;
     let load = world.load(&mut rng);
     let more = world.load(&mut rng);
     let world = Arc::new(world);
@@ -343,6 +443,7 @@ pub fn case_doubled(seed: u64, queries: usize) -> (Case, Case) {
 pub fn case(seed: u64, queries: usize) -> Case {
     let mut rng = Rng::new(seed);
     let mut world = World::draw(&mut rng);
+    world.reads = true;
     let load = world.load(&mut rng);
     let world = Arc::new(world);
     let queries = (0..queries).map(|_| query(&mut rng, &world)).collect();
@@ -360,11 +461,13 @@ fn query(rng: &mut Rng, world: &Arc<World>) -> Query {
         });
         (g.boolean(rng, 2), group)
     });
+    let ranged = (group.is_none() && rng.below(5) == 0).then(|| g.ranged(rng, &comp.gens));
     Query(Form::Drawn(Box::new(Drawn {
         world: world.clone(),
         sel,
         comp,
         group,
+        ranged,
         p,
     })))
 }

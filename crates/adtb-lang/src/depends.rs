@@ -155,11 +155,13 @@ impl Positions {
             },
             Kind::Agg {
                 op: Agg::User(i),
+                nonempty,
                 var,
                 source,
                 body,
             } => Kind::Agg {
                 op: Agg::User(*self.aggregates.get(&(*i as usize))? as u32),
+                nonempty: *nonempty,
                 var: *var,
                 source: *source,
                 body: *body,

@@ -1,3 +1,4 @@
+use super::Ranged;
 use super::expr::{Binding, Comp, E, Join, Step};
 use super::world::{Field, T, World, literal_int, value};
 use crate::Rng;
@@ -437,6 +438,43 @@ impl<'w> Gen<'w> {
         } else {
             rng.pick(&tys).clone()
         }
+    }
+
+    /// Returns an aggregate over a group of the rows of one of `gens`, or over their bindings.
+    pub(super) fn ranged(&mut self, rng: &mut Rng, gens: &[Binding]) -> Ranged {
+        let row = rng.pick(gens).clone();
+        let grouped = (rng.below(3) != 0).then(|| {
+            let by = self.leaf_ty(rng);
+            self.within(gens, |g| g.expr(rng, &by, 1))
+        });
+        let over = match grouped {
+            Some(_) => std::slice::from_ref(&row),
+            None => gens,
+        };
+        self.within(over, |g| {
+            let (agg, ty) = match rng.below(8) {
+                0 => ("avg", T::Float),
+                1 | 2 => ("last", T::OptInt),
+                n => (
+                    if n < 5 { "min" } else { "max" },
+                    rng.pick(&[T::Int, T::Float, T::OptInt, T::OptInt]).clone(),
+                ),
+            };
+            let arg = match ty {
+                T::OptInt if g.w.reads && rng.below(2) == 0 => E::Of(row.var.clone(), row.rel),
+                T::OptInt if rng.below(2) == 0 => E::Call("some", Box::new(g.leaf(rng, &T::Int))),
+                _ => g.expr(rng, &ty, 1),
+            };
+            let kept = (rng.below(2) == 0).then(|| value(rng, &T::OptInt, g.w, &[]));
+            Ranged {
+                row: row.var.clone(),
+                grouped,
+                agg,
+                ty,
+                arg,
+                kept,
+            }
+        })
     }
 
     pub(super) fn leaf_ty(&self, rng: &mut Rng) -> T {

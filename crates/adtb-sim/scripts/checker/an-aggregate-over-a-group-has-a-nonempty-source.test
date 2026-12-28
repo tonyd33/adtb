@@ -26,7 +26,7 @@ Lam(ξ0, Tm(0)): () -> Set { a: I64, b: Option I64 }
 . . . . . . Var(o7): Order
 . . . Singleton(Tm(0)): Set { a: I64, b: Option I64 }
 . . . . Record([("a", Tm(0)), ("b", Tm(1))]): { a: I64, b: Option I64 }
-. . . . . Agg { op: Min, var: ξ8, source: Tm(0), body: Tm(1) }: I64
+. . . . . Agg { op: Min, nonempty: true, var: ξ8, source: Tm(0), body: Tm(1) }: I64
 . . . . . . For(ξ9, Tm(0), Tm(1)): NonEmpty { x: Order, ξ: { o: Order } }
 . . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
 . . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
@@ -47,7 +47,7 @@ Lam(ξ0, Tm(0)): () -> Set { a: I64, b: Option I64 }
 . . . . . . . . . Var(ξ8): { x: Order, ξ: { o: Order } }
 . . . . . . . . Field(Tm(0), "total"): I64
 . . . . . . . . . Var(x12): Order
-. . . . . Agg { op: Min, var: ξ13, source: Tm(0), body: Tm(1) }: Option I64
+. . . . . Agg { op: Min, nonempty: false, var: ξ13, source: Tm(0), body: Tm(1) }: Option I64
 . . . . . . For(ξ14, Tm(0), Tm(1)): Set { x: Order, ξ: { o: Order } }
 . . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
 . . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
@@ -102,7 +102,7 @@ Lam(ξ0, Tm(0)): () -> Set { a: I64, b: Option I64 }
 . . . . . . Var(o7): Order
 . . . Singleton(Tm(0)): Set { a: I64, b: Option I64 }
 . . . . Record([("a", Tm(0)), ("b", Tm(1))]): { a: I64, b: Option I64 }
-. . . . . Agg { op: Max, var: ξ8, source: Tm(0), body: Tm(1) }: I64
+. . . . . Agg { op: Max, nonempty: true, var: ξ8, source: Tm(0), body: Tm(1) }: I64
 . . . . . . For(ξ9, Tm(0), Tm(1)): NonEmpty { x: Order, ξ: { o: Order } }
 . . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
 . . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
@@ -123,7 +123,7 @@ Lam(ξ0, Tm(0)): () -> Set { a: I64, b: Option I64 }
 . . . . . . . . . Var(ξ8): { x: Order, ξ: { o: Order } }
 . . . . . . . . Field(Tm(0), "total"): I64
 . . . . . . . . . Var(x12): Order
-. . . . . Agg { op: Max, var: ξ13, source: Tm(0), body: Tm(1) }: Option I64
+. . . . . Agg { op: Max, nonempty: false, var: ξ13, source: Tm(0), body: Tm(1) }: Option I64
 . . . . . . For(ξ14, Tm(0), Tm(1)): Set { x: Order, ξ: { o: Order } }
 . . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
 . . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
@@ -178,7 +178,7 @@ Lam(ξ0, Tm(0)): () -> Set { a: F64, b: Option F64 }
 . . . . . . Var(o7): Order
 . . . Singleton(Tm(0)): Set { a: F64, b: Option F64 }
 . . . . Record([("a", Tm(0)), ("b", Tm(1))]): { a: F64, b: Option F64 }
-. . . . . Agg { op: Avg, var: ξ8, source: Tm(0), body: Tm(1) }: F64
+. . . . . Agg { op: Avg, nonempty: true, var: ξ8, source: Tm(0), body: Tm(1) }: F64
 . . . . . . For(ξ9, Tm(0), Tm(1)): NonEmpty { x: Order, ξ: { o: Order } }
 . . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
 . . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
@@ -200,7 +200,7 @@ Lam(ξ0, Tm(0)): () -> Set { a: F64, b: Option F64 }
 . . . . . . . . Prim(Convert { checked: false }, [Tm(0)]): F64
 . . . . . . . . . Field(Tm(0), "total"): I64
 . . . . . . . . . . Var(x12): Order
-. . . . . Agg { op: Avg, var: ξ13, source: Tm(0), body: Tm(1) }: Option F64
+. . . . . Agg { op: Avg, nonempty: false, var: ξ13, source: Tm(0), body: Tm(1) }: Option F64
 . . . . . . For(ξ14, Tm(0), Tm(1)): Set { x: Order, ξ: { o: Order } }
 . . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
 . . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
@@ -234,7 +234,7 @@ schema use running
 probe kernel fn f
 ----
 Lam(ξ0, Tm(0)): () -> Option I64
-. Agg { op: Min, var: o1, source: Tm(0), body: Tm(1) }: Option I64
+. Agg { op: Min, nonempty: false, var: o1, source: Tm(0), body: Tm(1) }: Option I64
 . . Rel(orders, None): Set Order
 . . Field(Tm(0), "total"): I64
 . . . Var(o1): Order

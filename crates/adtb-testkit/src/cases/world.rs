@@ -210,6 +210,9 @@ pub(super) struct World {
     names: usize,
     /// The index in [`SHADE`] of the body of `shade`.
     pub(super) shade: usize,
+    /// Whether each relation has a function of its rows by constructor, which no schema walk
+    /// keeps.
+    pub(super) reads: bool,
 }
 
 impl World {
@@ -220,6 +223,7 @@ impl World {
             rows: Vec::new(),
             names: 0,
             shade: 0,
+            reads: false,
         };
         for i in 0..2 + rng.below(2) as usize {
             let rel = Rel::draw(rng, i);
@@ -234,11 +238,28 @@ impl World {
             ("add", "type Shade = Red | Green | Blue { n: I64 }".into()),
             ("define", self.shade_decl()),
             ("define", "fn opt (o: Option I64) -> Option I64 = o".into()),
+            (
+                "define",
+                "fn some (n: I64) -> Option I64 = Some { value: n }".into(),
+            ),
+            (
+                "define",
+                "aggregate last (x: Option I64) -> Option I64 =
+  state { o: Option I64 }
+  init { o: None }
+  step (s, x) -> { o: if x < s.o then s.o else x }
+  merge (a, b) -> { o: if a.o < b.o then b.o else a.o }
+  finish s -> s.o"
+                    .into(),
+            ),
         ];
         out.extend(self.sums.iter().map(|s| ("add", s.decl(self))));
         for r in &self.rels {
             out.push(("add", r.type_decl(self)));
             out.push(("add", r.relation_decl()));
+        }
+        if self.reads {
+            out.extend(self.rels.iter().map(|r| ("define", r.read_decl())));
         }
         for r in &self.rels {
             out.extend(r.checks.iter().map(|k| ("add", r.check_decl(k))));
@@ -584,6 +605,24 @@ impl Rel {
             out.push_str(&c.decl(w));
         }
         out
+    }
+
+    /// Returns the function of the relation's rows that gives `Some` an integer for one
+    /// constructor and `None` for the next.
+    fn read_decl(&self) -> String {
+        let arms: Vec<String> = (self.ctors.iter().enumerate())
+            .map(|(k, c)| {
+                let mut fields = self.header.iter().chain(&c.fields);
+                let int = fields.find(|f| f.ty == T::Int);
+                let value = int.map_or_else(|| k.to_string(), |f| format!("x.{}", f.name));
+                match k % 2 {
+                    0 => format!("{} x -> Some {{ value: {value} }}", c.name),
+                    _ => format!("{} _ -> None", c.name),
+                }
+            })
+            .collect();
+        let (name, ty, arms) = (&self.name, &self.ty, arms.join(" | "));
+        format!("fn of_{name} (o: {ty}) -> Option I64 = match o | {arms}")
     }
 
     pub(super) fn relation_decl(&self) -> String {

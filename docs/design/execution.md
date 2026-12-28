@@ -215,7 +215,7 @@ each element's key is the values of `key` with `var` bound to it.
 | --- | --- |
 | `Set` | `S` |
 | `Exists`, `IsEmpty` | Whether `S` is nonempty, empty |
-| `Agg { op, var, body, ty, body_ty }` | The aggregate `op` of `body`'s values, one per element of `S` bound to `var`, at `ty`, by [../spec/semantics.md §5.7](../spec/semantics.md#57-aggregates); `body_ty` is `body`'s type, and `ty` is `Option body_ty` exactly when a `min`, `max` or `avg` may range over nothing |
+| `Agg { op, nonempty, var, body, ty, body_ty }` | The aggregate `op` of `body`'s values, one per element of `S` bound to `var`, at `ty`, by [../spec/semantics.md §5.7](../spec/semantics.md#57-aggregates); `body_ty` is `body`'s type, and a `min`, `max` or `avg` gives an `Option` of it unless `nonempty`, the kernel node's; either type may be narrower than the values' declared one |
 | `Group { var, by, rows, aggs }` | One record per distinct value of `by` over the elements of `S` bound to `var`: `key`, the value; `rows`, when `rows` is set, the elements with that key; and one field per `GroupAgg`, its `field` |
 | `Top { count, keys, var }` | The first `count` elements of `S` ordered by `keys`, each `(key, descending)` over `var`; fails with `NegativeCount`, after `S` and the keys are computed, when `count` is negative |
 | `Present { var, keys, take, after }` | The elements of `S` ordered by `keys` as a sequence, past the cursor `after` and at most `take` of them, as `Present` of kernel.md §3; `take` and then `after` are evaluated after the keys |

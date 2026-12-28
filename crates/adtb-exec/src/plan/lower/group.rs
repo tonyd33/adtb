@@ -136,6 +136,7 @@ impl Planner<'_> {
     fn group_agg(&mut self, a: Tm, field: String) -> Result<GroupAgg, Error> {
         let Kind::Agg {
             op,
+            nonempty,
             var,
             source,
             body,
@@ -157,6 +158,7 @@ impl Planner<'_> {
         Ok(GroupAgg {
             field,
             op,
+            nonempty,
             ty: self.ty(a),
             body_ty: self.ty(body),
             row,

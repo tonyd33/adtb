@@ -617,10 +617,17 @@ impl Validator<'_> {
             }),
             Kind::Agg {
                 op,
+                nonempty,
                 var,
                 source,
                 body,
-            } => self.aggregate(*op, *var, *source, *body, ty),
+            } => {
+                expect(
+                    !nonempty || matches!(self.ty(*source), Ty::NonEmpty(_)),
+                    || "a nonempty range over a set that may be empty".into(),
+                )?;
+                self.aggregate(*op, *nonempty, *var, *source, *body, ty)
+            }
             Kind::Group { var, source, by } => self.group(*var, *source, *by, ty),
             Kind::Top {
                 count,
@@ -1061,17 +1068,24 @@ impl Validator<'_> {
         }
     }
 
-    fn aggregate(&self, op: Agg, var: Var, source: Tm, body: Tm, ty: &Ty) -> Checked {
-        let st = self.ty(source);
-        let Some(se) = elem(st) else {
+    fn aggregate(
+        &self,
+        op: Agg,
+        nonempty: bool,
+        var: Var,
+        source: Tm,
+        body: Tm,
+        ty: &Ty,
+    ) -> Checked {
+        let Some(se) = elem(self.ty(source)) else {
             return Err("an aggregate over a term that is not a set".into());
         };
         self.within("the aggregate's element", se, &self.terms.var_info(var).ty)?;
         let partial = |r: &Ty| -> Checked {
-            let optional = Build::data(self.schema.prelude().option(), vec![r.clone()]);
-            if matches!(st, Ty::NonEmpty(_)) && self.sub(r, ty) {
-                return Ok(());
+            if nonempty {
+                return self.within("the aggregate", r, ty);
             }
+            let optional = Build::data(self.schema.prelude().option(), vec![r.clone()]);
             self.within("the aggregate", &optional, ty)
         };
         match op {

@@ -540,11 +540,9 @@ impl Run<'_, '_> {
     /// Fold the inputs `ms` of user-defined aggregate `i` from its `init` with its `step`, then
     /// finish the state; `None` over no input when `ty`, the result type, is an `Option` of the
     /// declared result.
-    fn user_aggregate(&self, i: u32, ms: Vec<Value>, ty: &Ty) -> R<Value> {
-        let def = &self.it.schema.aggregates[i as usize];
+    fn user_aggregate(&self, i: u32, ms: Vec<Value>, nonempty: bool) -> R<Value> {
         let parts = self.it.program.aggregates()[i as usize].expect("a checked aggregate");
-        let direct = *ty == def.result;
-        if ms.is_empty() && !direct {
+        if ms.is_empty() && !nonempty {
             return Ok(Value::none());
         }
         let h = Here {
@@ -559,7 +557,7 @@ impl Run<'_, '_> {
         }
         let finish = self.eval(&h, parts.finish, &Env::default())?;
         let v = self.apply_each(finish, vec![state], accumulator)?;
-        Ok(if direct { v } else { Value::some(v) })
+        Ok(if nonempty { v } else { Value::some(v) })
     }
 
     fn call(&self, f: FnId, targs: Rc<[Ty]>, args: Vec<Value>) -> R<Value> {
@@ -787,12 +785,7 @@ impl Run<'_, '_> {
             },
             Kind::IsEmpty(x) => Ok(Value::bool(self.set(h, *x, env)?.is_empty())),
             Kind::Exists(x) => Ok(Value::bool(!self.set(h, *x, env)?.is_empty())),
-            Kind::Agg {
-                op,
-                var,
-                source,
-                body,
-            } => self.aggregate(h, *op, *var, *source, *body, &self.ty(h, t), env),
+            Kind::Agg { .. } => self.aggregate(h, t, env),
             Kind::Group { var, source, by } => self.group(h, *var, *source, *by, env),
             Kind::Top {
                 count,
@@ -1046,17 +1039,18 @@ impl Run<'_, '_> {
         Value::Set(self.it.rows(db, r, s))
     }
 
-    /// Returns `op` at type `ty` of `body` at each `var` of `source`.
-    fn aggregate(
-        &self,
-        h: &Here,
-        op: Agg,
-        var: Var,
-        source: Tm,
-        body: Tm,
-        ty: &Ty,
-        env: &Env,
-    ) -> R<Value> {
+    /// Returns aggregate `t`: its operator over its body at each element of its source.
+    fn aggregate(&self, h: &Here, t: Tm, env: &Env) -> R<Value> {
+        let Kind::Agg {
+            op,
+            nonempty,
+            var,
+            source,
+            body,
+        } = *self.terms(h.arena).kind(t)
+        else {
+            return internal("an aggregate's value is of an aggregate");
+        };
         let a = self.set(h, source, env)?;
         self.note(|o| o.bound(self.terms(h.arena), var));
         let mut ms = Vec::with_capacity(a.len());
@@ -1068,8 +1062,8 @@ impl Run<'_, '_> {
             self.note(|o| o.whole(&self.ty(h, body), Whole::Compared, &ms));
         }
         match op {
-            Agg::User(i) => self.user_aggregate(i, ms, ty),
-            _ => aggregate(op, ms, ty, &self.ty(h, body)),
+            Agg::User(i) => self.user_aggregate(i, ms, nonempty),
+            _ => aggregate(op, ms, &self.ty(h, t), nonempty),
         }
     }
 
@@ -1184,12 +1178,10 @@ fn constant(c: &Const, ty: &Ty) -> R<Value> {
     })
 }
 
-/// Returns the value of an aggregate over the body values of its bindings, at the node's type
-/// `ty`, where a semigroup aggregate's type is its body type `body` exactly when its range is
-/// nonempty.
-fn aggregate(op: Agg, ms: Vec<Value>, ty: &Ty, body: &Ty) -> R<Value> {
-    let direct = ty == body;
-    let wrap = |v: Value| if direct { v } else { Value::some(v) };
+/// Returns the value at type `ty` of an aggregate over the body values of its bindings, wrapped
+/// in an `Option` when a semigroup aggregate's range is not `nonempty`.
+fn aggregate(op: Agg, ms: Vec<Value>, ty: &Ty, nonempty: bool) -> R<Value> {
+    let wrap = |v: Value| if nonempty { v } else { Value::some(v) };
     match op {
         Agg::Count => Ok(Value::Int(ms.len() as i64)),
         Agg::Sum => sum(ms, ty),
@@ -1201,13 +1193,13 @@ fn aggregate(op: Agg, ms: Vec<Value>, ty: &Ty, body: &Ty) -> R<Value> {
             };
             match m {
                 Some(v) => Ok(wrap(v)),
-                None if direct => internal("an aggregate over a nonempty range saw no binding"),
+                None if nonempty => internal("an aggregate over a nonempty range saw no binding"),
                 None => Ok(Value::none()),
             }
         }
         Agg::Avg => {
             if ms.is_empty() {
-                if direct {
+                if nonempty {
                     return internal("an aggregate over a nonempty range saw no binding");
                 }
                 return Ok(Value::none());

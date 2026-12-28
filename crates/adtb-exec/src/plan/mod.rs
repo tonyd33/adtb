@@ -275,6 +275,8 @@ pub enum Sink {
     /// The aggregate of `body` over the emitted values, each bound to `var`.
     Agg {
         op: Agg,
+        /// Whether the range always holds a value: otherwise the result is an `Option`.
+        nonempty: bool,
         var: Var,
         body: Eval,
         ty: Ty,
@@ -326,6 +328,7 @@ pub struct Fold {
 pub struct GroupAgg {
     pub field: String,
     pub op: Agg,
+    pub nonempty: bool,
     pub ty: Ty,
     pub body_ty: Ty,
     pub row: Var,
