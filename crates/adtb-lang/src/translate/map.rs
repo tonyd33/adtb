@@ -12,7 +12,7 @@ pub struct Map<'a> {
     pub from: &'a Schema,
     pub to: &'a Schema,
     /// What each relation the earlier version takes as added later is at the later version, by
-    /// its `AheadId` index.
+    /// what adds it.
     ahead: BTreeMap<Adder, Later>,
 }
 

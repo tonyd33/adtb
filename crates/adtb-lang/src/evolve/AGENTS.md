@@ -6,12 +6,14 @@ its refusals and its revert is [evolution.md](../../../../docs/spec/evolution.md
 
 - `model/` holds a source as declarations keyed by catalog id and applies each operator as a
   function of it.
-- An operator builds and checks what it adds or changes, never the whole schema: the model builds
-  from its last build (`crates/adtb-lang/src/evolve/model/extend.rs`), and what changed since is read off the maps two versions of it
-  share (`Shared::changed`), so no operator reports it. Hold an object in a `Shared` map and change
-  it only through one. What the extension does not allow is built whole, once for each such operator;
-  the migration's end checks every declaration. In a test build `EXTENDED`, `ALONE`, `STEPS` and
-  `LIFTED` of `crates/adtb-lang/src/sampled.rs` compare each with what the whole gives.
+- An operator that only adds a declaration builds and checks that declaration and what names it,
+  and one that changes or removes a declaration builds the whole schema once. The model builds from
+  its last build where `Model::extended` of `crates/adtb-lang/src/evolve/model/extend.rs` allows it,
+  and whole elsewhere; what changed since is read off the maps two versions of it share
+  (`Shared::changed`), so no operator reports it. Hold an object in a `Shared` map and change it
+  only through one. The migration's end checks every declaration. In a test build `EXTENDED`,
+  `ALONE`, `STEPS`, `LIFTED` and `NAMED` of `crates/adtb-lang/src/sampled.rs` compare what is held
+  or built from the last build with what the whole gives.
 - A refusal only the rules over normal forms give is one only while every declaration types, so
   `errors_in` of `crates/adtb-lang/src/evolve/model/run.rs` asks the whole before it refuses.
 - Text an operator keeps, a body, a default or a check, is a `Term`: each name in it is held as
