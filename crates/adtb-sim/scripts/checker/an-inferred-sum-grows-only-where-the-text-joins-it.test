@@ -106,3 +106,13 @@ probe type
   from v in [Point] select if True then v else Wrap { in: v }
 ----
 Invalid { detail: "the anonymous sum of `Point` and `Wrap` holds itself in field `in` of `Wrap`" }
+
+probe type
+  [W { v: Some { value: Ann } }, W { v: if 1 == 1 then None else Some { value: Ann } }]
+----
+Invalid { detail: "the elements of a set have no common type" }
+
+probe type
+  from v in [A { x: Zed }] select { n: [v.x] == [v.x], l: [v, A { x: Ann }] }
+----
+Set { l: Set (A { x: Ann | Zed }), n: Bool }

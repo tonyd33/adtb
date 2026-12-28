@@ -51,12 +51,16 @@
 - An ad hoc statement that may build an anonymous sum is walked twice. `Checker::inferred` walks it
   first in an arena of its own that holds no term but variables, unites the sums its joins unite and
   drops the arena; the checker that builds the terms then takes each place's type from
-  `Sums::found` and never meets an open sum. The first walk refuses nothing but a sum that holds
+  `Sums::found`, which fails where a type still holds a sum being inferred. Such a sum is `Ty::Open`,
+  which has no fields to read: `Checker::opened` and `open_fields` take them from its class.
+  `in_relation` sets the sums aside while an expression of the schema is checked, whose places are
+  of another text. The first walk refuses nothing but a sum that holds
   itself or is too large and a text out of spend: an expression it cannot type is `Ty::unknown`, and
   the second refuses it. A form that joins two values calls `Checker::join` or `beside`; one that
-  does not is refused by the second walk. The first walk runs again only while a pattern names a
-  constructor that its sum had none of when the pattern was read and has now, once for each such
-  pattern at most.
+  does not is refused by the second walk. A type names its sum's class and is written out when
+  the walks are done, so a later join reaches a value read before it. Only a constructor the text
+  names and its class has not got yet leaves something untyped: the first walk then runs again if
+  the class has gained one since.
 - Where the spend runs out inside a function that returns no `Result`, return an answer no later
   step trusts and let the next charge refuse the text: the item or body then fails with that
   refusal whatever else it found.

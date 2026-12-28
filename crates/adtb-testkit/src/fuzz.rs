@@ -953,8 +953,7 @@ pub fn long_case(seed: u64) -> Case {
 
 /// Returns the ad hoc text of `seed` whose fixpoints infer anonymous sums: steps that widen a
 /// sum, binders that feed each other, fixpoints that seed others, and sums joined through the
-/// fields of records and through functions. No list it draws holds two records: joining their
-/// sums breaks the checker's invariant.
+/// fields of records and through functions.
 pub fn fixpoint_case(seed: u64) -> Case {
     let mut rng = Rng::new(seed);
     let mut fixes = Fixes {
@@ -1165,7 +1164,7 @@ impl Fixes {
     fn seed(&mut self, records: bool, depth: u32) -> String {
         match self.rng.below(6) {
             0 | 2 | 3 if depth > 0 => format!("({})", self.fix(records, depth - 1)),
-            1 if !records => format!("[{}, {}]", self.elem(records), self.elem(records)),
+            1 => format!("[{}, {}]", self.elem(records), self.elem(records)),
             _ => format!("[{}]", self.elem(records)),
         }
     }

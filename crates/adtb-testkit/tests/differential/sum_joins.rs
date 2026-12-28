@@ -19,19 +19,46 @@ fn two [a] (x: a, y: a) -> a = y
 fn held [a] (x: a) -> { h: a } = { h: x }
 fn pair [a] (p: { x: a, y: a }) -> a = p.x
 fn applied (f: I64 -> I64) -> I64 = f(1)
+fn wrapd [a] (x: a) -> W { v: a } | N = W { v: x }
+fn unwrapd [a] (x: W { v: a } | N) -> Set a = match x | W { v } -> [v] | N -> []
+type Tint = { id: Key tints }
+relation tints : Tint key id generate sequence computed mark: I64 = held(7).h computed spot: I64 = { a: 7 }.a
+type Stock = { id: Key stocks, qty: I64, k: I64 }
+relation stocks : Stock key id generate sequence default qty = held(7).h default k = { a: 7 }.a
 ";
 
-const MIGRATION: &str = "module app
-add module app
-add type Item = { id: Key items, qty: I64 }
-add relation items : Item key id generate sequence
-define fn shape (n: I64) -> Q | P { n: I64 } = if n > 0 then P { n: n } else Q
-define fn deep (n: I64) -> A { x: P { n: I64 } | Q } | B = if n > 0 then A { x: P { n: n } } else B
-define fn two [a] (x: a, y: a) -> a = y
-define fn held [a] (x: a) -> { h: a } = { h: x }
-define fn pair [a] (p: { x: a, y: a }) -> a = p.x
-define fn applied (f: I64 -> I64) -> I64 = f(1)
-";
+/// Returns the migration that declares what [`SCHEMA`] does, the relations whose rows hold
+/// expressions after the functions those call.
+fn migration() -> String {
+    let declared = SCHEMA
+        .lines()
+        .skip(1)
+        .map(|line| match line.split_once(' ') {
+            Some(("fn", _)) => format!("define {line}\n"),
+            _ => format!("add {line}\n"),
+        });
+    format!(
+        "module app\nadd module app\n{}",
+        declared.collect::<String>()
+    )
+}
+
+/// Returns the types the texts are checked against.
+fn compiled() -> adtb_lang::check::Compiled {
+    let source =
+        adtb_lang::signature::replay([migration().as_str()]).expect("the migration replays");
+    let compiled = source.check().expect("the schema checks");
+    compiled.commit().expect("the schema settles")
+}
+
+/// Returns the type of the one item of `text`, or why it is refused.
+fn type_of(compiled: &adtb_lang::check::Compiled, text: &str) -> Result<String, Vec<String>> {
+    let items = parse_adhoc(text, Options::default()).ok();
+    let items = items.unwrap_or_else(|ds| panic!("`{text}` does not parse: {ds:?}"));
+    adtb_lang::check::check_adhoc(compiled, &items, &BTreeMap::new())
+        .map(|a| compiled.schema().show_ty(a.terms().ty(a.items()[0])))
+        .map_err(|ds| ds.into_iter().map(|d| d.message).collect())
+}
 
 /// Two values to join, and the sum that holds the constructors of both, its constructors in name
 /// order.
@@ -82,7 +109,7 @@ const fn shape(value: &'static str, ty: &'static str, atom: bool) -> Shape {
 }
 
 /// What a joined value stands in.
-const HOLDERS: [Shape; 7] = [
+const HOLDERS: [Shape; 8] = [
     shape("@", "@", false),
     shape("{ b: @ }", "{ b: @ }", false),
     shape("[@]", "Set @", true),
@@ -94,10 +121,11 @@ const HOLDERS: [Shape; 7] = [
         false,
     ),
     shape("{ b: @, c: Yes }", "{ b: @, c: Yes }", false),
+    shape("wrapd(@)", "N | W { v: @ }", false),
 ];
 
 /// The forms that join `L` and `R`, with the type of the result, `@` that of their join.
-const FORMS: [(&str, &str); 20] = [
+const FORMS: [(&str, &str); 22] = [
     ("[L, R]", "Set @"),
     ("[L, R, L]", "Set @"),
     ("[L] union [R]", "Set @"),
@@ -113,6 +141,8 @@ const FORMS: [(&str, &str); 20] = [
     ("[two(L, L), two(R, R)]", "Set @"),
     ("pair({ x: L, y: R })", "@"),
     ("[held(L), held(R)]", "Set { h: @ }"),
+    ("unwrapd(W { v: L }) union [R]", "Set @"),
+    ("[unwrapd(W { v: L }), [R]]", "Set (Set @)"),
     ("L == R", "Bool"),
     ("[{ e: L }] == [{ e: R }]", "Bool"),
     ("from l in [L], r in [R] from z in [l, r] select z", "Set @"),
@@ -213,6 +243,9 @@ const MATCHES: [&str; 2] = [
     "(match r.b | Point -> 1)",
 ];
 
+/// A read of `r.b` that takes its type from another.
+const READ: &str = "(if [r.b] == [r.b] then 1 else 2)";
+
 /// A join that adds `Line` to the sum of `r.b`, and its type.
 const JOIN: [&str; 2] = [
     "[r, { b: Line { w: 2 } }]",
@@ -275,16 +308,9 @@ const PLACES: [(&str, &str); 20] = [
 ];
 
 #[test]
-fn a_pattern_covers_the_whole_sum_in_every_place_before_and_after_the_join() {
-    let case = Case::of_text(
-        SCHEMA.to_owned(),
-        MIGRATION.to_owned(),
-        Vec::new(),
-        Vec::new(),
-    );
-    let source = adtb_lang::signature::replay([MIGRATION]).expect("the migration replays");
-    let compiled = source.check().expect("the schema checks");
-    let compiled = compiled.commit().expect("the schema settles");
+fn a_pattern_and_a_read_take_the_whole_sum_in_every_place_before_and_after_the_join() {
+    let case = Case::of_text(SCHEMA.to_owned(), migration(), Vec::new(), Vec::new());
+    let compiled = compiled();
     let [join, joined] = JOIN;
     let [every, omitting] = MATCHES;
     with_case(0, &case, |env| {
@@ -293,24 +319,18 @@ fn a_pattern_covers_the_whole_sum_in_every_place_before_and_after_the_join() {
                 let selected = place.replace('M', m).replace('J', join);
                 format!("from r in [{{ b: Point }}] {selected}")
             };
-            let checked = |text: &str| {
-                let items = parse_adhoc(text, Options::default()).ok();
-                let items = items.unwrap_or_else(|ds| panic!("`{text}` does not parse: {ds:?}"));
-                adtb_lang::check::check_adhoc(&compiled, &items, &BTreeMap::new())
-                    .map(|a| compiled.schema().show_ty(a.terms().ty(a.items()[0])))
-                    .map_err(|ds| ds.into_iter().map(|d| d.message).collect::<Vec<_>>())
-            };
-            let text = of(every);
             let want = format!("Set {}", atom(&ty.replace('J', joined)));
-            assert_eq!(checked(&text), Ok(want), "`{text}`");
-            let (got, want) = (engine_eval(env.db, &text), reference_eval(env.fx, &text));
-            assert!(
-                matches!(&want, Got::Rows(rows) if !rows.is_empty()) && got.agrees(&want, 0.0),
-                "`{text}` gives {got:?}, the reference {want:?}"
-            );
+            for text in [of(every), of(READ)] {
+                assert_eq!(type_of(&compiled, &text), Ok(want.clone()), "`{text}`");
+                let (got, want) = (engine_eval(env.db, &text), reference_eval(env.fx, &text));
+                assert!(
+                    matches!(&want, Got::Rows(rows) if !rows.is_empty()) && got.agrees(&want, 0.0),
+                    "`{text}` gives {got:?}, the reference {want:?}"
+                );
+            }
             let text = of(omitting);
             let refused = vec!["match does not cover `Line _`".to_owned()];
-            assert_eq!(checked(&text), Err(refused), "`{text}`");
+            assert_eq!(type_of(&compiled, &text), Err(refused), "`{text}`");
         }
     })
     .unwrap_or_else(|why| panic!("{why}"));
@@ -325,13 +345,11 @@ fn each_form_that_joins_two_sums_gives_one_holding_every_constructor_of_both() {
     };
     let case = Case::of_text(
         SCHEMA.to_owned(),
-        MIGRATION.to_owned(),
+        migration(),
         vec!["insert items from (from q in [1, 2] select { qty: q })".to_owned()],
         Vec::new(),
     );
-    let source = adtb_lang::signature::replay([MIGRATION]).expect("the migration replays");
-    let compiled = source.check().expect("the schema checks");
-    let compiled = compiled.commit().expect("the schema settles");
+    let compiled = compiled();
     let mut found = Vec::new();
     let mut agreed: BTreeMap<&str, usize> = BTreeMap::new();
     with_case(0, &case, |env| {
@@ -383,5 +401,54 @@ fn each_form_that_joins_two_sums_gives_one_holding_every_constructor_of_both() {
     }
     for holder in &HOLDERS {
         floor(holder.value, 2 * PAIRS.len() * FORMS.len());
+    }
+}
+
+/// Texts that build a sum where they read an expression a relation declares, each with its type
+/// and what the text and the expression both hold.
+const DECLARED: [(&str, &str, &str); 4] = [
+    (
+        "from t in tints select { a: held(Zed), m: t.mark }",
+        "Set { a: { h: Zed }, m: I64 }",
+        "held(",
+    ),
+    (
+        "from t in tints select { a: [Zed], m: t.spot }",
+        "Set { a: Set (Zed), m: I64 }",
+        "a: ",
+    ),
+    (
+        "transact insert stocks {} return held(Zed)",
+        "{ h: Zed }",
+        "held(",
+    ),
+    (
+        "transact insert stocks {} return { a: Zed }",
+        "{ a: Zed }",
+        "a: ",
+    ),
+];
+
+#[test]
+fn the_sums_of_a_text_are_its_own_wherever_it_stands_in_its_file() {
+    let compiled = compiled();
+    let migration = migration();
+    for (text, ty, shared) in DECLARED {
+        let at = text.find(shared).expect("the text holds it");
+        let mut met = 0;
+        for pad in 0..migration.len() {
+            let padded = format!("{}{text}", " ".repeat(pad));
+            assert_eq!(
+                type_of(&compiled, &padded),
+                Ok(ty.to_owned()),
+                "{pad}: `{text}`"
+            );
+            met += usize::from(
+                migration[..]
+                    .get(pad + at..)
+                    .is_some_and(|m| m.starts_with(shared)),
+            );
+        }
+        assert!(met > 0, "`{text}` stands at no offset of its expression");
     }
 }
