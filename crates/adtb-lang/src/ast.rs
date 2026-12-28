@@ -862,8 +862,10 @@ pub enum OperatorKind {
 impl OperatorKind {
     /// Returns whether the operator does nothing but add a declaration, an index or a grant, and
     /// none that a row may break, as a set a unique reaches may: its step moves no row, and every
-    /// other object is after it as it was.
-    pub fn only_adds(&self) -> bool {
+    /// other object is after it as it was. Holds only while no operator of a migration puts a row in a
+    /// relation variable the migration adds: the operator adding one with rows would give those that
+    /// share a key.
+    fn only_adds(&self) -> bool {
         matches!(
             self,
             Self::AddModule(_)
@@ -1113,6 +1115,15 @@ pub struct SchemaFile {
 pub struct MigrationFile {
     pub module: Ident,
     pub operators: Vec<Operator>,
+}
+
+impl MigrationFile {
+    /// Returns whether the step of operator `k` folds into the next one's: both only add, so no row
+    /// tells the schema between them.
+    pub fn folds(&self, k: usize) -> bool {
+        let pair = self.operators.get(k..k + 2);
+        pair.is_some_and(|pair| pair.iter().all(|op| op.kind.only_adds()))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -381,9 +381,7 @@ impl Model {
                     }
                     Err(Fail::Broken(why)) => return Err(why),
                 }
-                let next = m.operators.get(k + 1);
-                let folds = next.is_some_and(|next| next.kind.only_adds());
-                afters.push(model.left(op.kind.only_adds() && folds));
+                afters.push(model.left(m.folds(k)));
                 Ok(())
             })?;
         }

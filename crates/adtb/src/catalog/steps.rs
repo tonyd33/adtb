@@ -253,8 +253,7 @@ pub(super) fn stepped<'a>(
                 .as_ref()
                 .map_err(|ds| Error::Refused(ds.iter().map(|d| d.message.clone()).collect()))?;
             let mut out = Vec::new();
-            let next = file.operators.get(k + 1);
-            if op.kind.only_adds() && next.is_some_and(|next| next.kind.only_adds()) {
+            if file.folds(k) {
                 return Ok((op, out));
             }
             for step in steps {
