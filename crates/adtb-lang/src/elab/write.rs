@@ -640,6 +640,7 @@ impl Checker<'_> {
                     let body = body?;
                     joined = Some(match joined {
                         None => body.ty.clone(),
+                        Some(j) if self.sums.inferring() => j,
                         Some(j) => self
                             .join(&j, &body.ty, arm.body.span)?
                             .unwrap_or_else(|| expected.clone()),
@@ -780,6 +781,9 @@ impl Checker<'_> {
         from: bool,
         span: Span,
     ) -> R<Tm> {
+        if self.sums.inferring() {
+            return Ok(insert);
+        }
         let one_generator = match &source.kind {
             ExprKind::Comprehension(c) if from && c.group.is_none() => {
                 let gens: usize = c

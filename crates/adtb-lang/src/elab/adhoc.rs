@@ -275,9 +275,11 @@ impl Checker<'_> {
     /// Check one ad hoc item. Returns its term when it is a query, a write or a `transact` block,
     /// and its checked form when it is a command.
     pub(super) fn adhoc_item(&mut self, item: &AdhocItem) -> R<Checked> {
-        self.sums.begin(self.terms.len(), self.terms.var_count());
+        if self.builds_sums(item) {
+            self.sums = self.inferred(item)?;
+        }
         let checked = self.adhoc_item_open(item);
-        self.close_sums();
+        self.sums = sums::Sums::default();
         match (checked, limit::charge(Pass::Check, 0)) {
             (Err(d), _) if d.kind == DiagKind::Spent => Err(d),
             // What was checked past the allowance, or failed there, is not judged.
@@ -286,7 +288,7 @@ impl Checker<'_> {
         }
     }
 
-    fn adhoc_item_open(&mut self, item: &AdhocItem) -> R<Checked> {
+    pub(super) fn adhoc_item_open(&mut self, item: &AdhocItem) -> R<Checked> {
         match item {
             AdhocItem::Expr(e) => {
                 let o = self.statement(e)?;

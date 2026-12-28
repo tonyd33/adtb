@@ -72,7 +72,7 @@ fn ctor_names(schema: &Schema, t: &Ty) -> Vec<String> {
             .iter()
             .map(|c| c.name.clone())
             .collect(),
-        Ty::Sum { ctors, .. } => ctors.into_iter().map(|(name, _)| name).collect(),
+        Ty::Sum { ctors, .. } => ctors.iter().map(|c| c.0.clone()).collect(),
         t => panic!("{t:?} is not a sum"),
     }
 }

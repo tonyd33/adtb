@@ -55,6 +55,17 @@ impl<T> Scope<T> {
         self.placed = self.placed.min(opened);
     }
 
+    pub(crate) fn depth(&self) -> usize {
+        self.opened.len()
+    }
+
+    /// Close the scopes opened since [`Scope::depth`] was `depth`.
+    pub(crate) fn close_to(&mut self, depth: usize) {
+        for _ in depth..self.depth() {
+            self.pop();
+        }
+    }
+
     pub fn bind(&mut self, name: &str, value: T) {
         self.bound.push((name.to_string(), value));
         if self.bound.len() - self.placed > NEAR {

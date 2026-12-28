@@ -82,9 +82,12 @@ impl Checker<'_> {
         let locals: Vec<(String, Local)> = (self.scope.visible().into_iter())
             .map(|(n, l)| (n.to_owned(), l.clone()))
             .collect();
-        let enclosing: Vec<(String, Ty)> = (locals.iter())
-            .map(|(n, l)| (n.clone(), l.ty.clone()))
-            .collect();
+        let known = locals
+            .iter()
+            .map(|(n, l)| Some((n.clone(), self.so_far(&l.ty)?)));
+        let Some(enclosing) = known.collect::<Option<Vec<(String, Ty)>>>() else {
+            return Ok(self.untyped(Ty::unknown()));
+        };
         let block = AtBlock {
             instant,
             pins: v,
@@ -403,6 +406,10 @@ impl Checker<'_> {
                 ));
             }
             out.push((o.tm, k.desc, k.expr.span));
+        }
+        if self.sums.inferring() {
+            let x = self.fresh(body.select.ty.clone());
+            return Ok((x, out.into_iter().map(|(k, desc, _)| (k, desc)).collect()));
         }
         let selected = self.terms.kind(body.select.tm).as_var();
         let x = match selected {
@@ -847,7 +854,7 @@ impl Checker<'_> {
                             )
                         })?,
                     };
-                    if tys[i].as_ref().is_none_or(|t| !self.subtype(&next, t)) {
+                    if tys[i].as_ref().is_none_or(|t| self.widens(t, &next)) {
                         widened[i] += 1;
                         if widened[i] > 1 + self.widenings(&next) {
                             return Err(Diag::internal(
@@ -889,6 +896,10 @@ impl Checker<'_> {
         let mut bound = Vec::new();
         let r = (|| -> R<Out> {
             for (i, (n, e)) in binds.iter().enumerate() {
+                if self.sums.inferring() {
+                    // The loop above read every operand at the types solved.
+                    break;
+                }
                 let want = Ty::Set(Box::new(tys[i].clone().expect("solved")));
                 let o = self.check(e, &want)?;
                 if !self.row_origin(&o).within(origins[i]) {

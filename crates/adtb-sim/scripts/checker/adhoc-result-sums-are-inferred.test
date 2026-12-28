@@ -8,7 +8,7 @@ probe type
 ----
 Set (ByEmail { email: Text } | ByGoogle { gid: Text })
 
-error Invalid { detail: "the arms have no common type: A { x: Text } and A { x: I64 }" }
+error Invalid { detail: "the arms have no common type: (A { x: Text } | B).A and A { x: I64 }" }
   from i in identities select match i
              | EmailPass e -> A { x: e.email }
              | Google g    -> A { x: 1 }

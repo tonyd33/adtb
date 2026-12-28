@@ -79,7 +79,7 @@ impl Drop for Held {
 pub static BASE_SPEND: Limit = Limit::new(1400 << 10);
 
 /// The spend each token of a text adds to [`BASE_SPEND`]: a list of ten thousand records that
-/// each hold an anonymous sum spends 14 a token, a list of as many constructors 50, and a list
+/// each hold an anonymous sum spends 5 a token, a list of as many constructors 13, and a list
 /// joined with a relation 53.
 pub static SPEND_PER_TOKEN: Limit = Limit::new(64);
 

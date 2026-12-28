@@ -81,6 +81,7 @@
   "translate",
 ]
 "adtb-lang::elab" = [
+  "sums",
   "compiled",
   "adhoc",
   "bodies",
@@ -99,7 +100,6 @@
   "record",
   "rel",
   "row_body",
-  "sums",
   "txn",
 ]
 "adtb-lang::evolve" = [

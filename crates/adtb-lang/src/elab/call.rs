@@ -1,5 +1,6 @@
 use super::expr::{every_ctor, wants_expected};
 use super::placed::Placed;
+use super::sums::Slot;
 use super::*;
 use crate::ast::{CallArgs, Expr, ExprKind};
 use crate::kernel::{Agg, Prim};
@@ -13,6 +14,13 @@ pub(super) enum Callee {
     Unknown(Unbound),
 }
 
+/// The result type of the callee of a call, and the type expected of the call.
+#[derive(Clone, Copy)]
+pub(super) struct Wanted<'t> {
+    result: &'t Ty,
+    expected: Option<&'t Ty>,
+}
+
 impl Checker<'_> {
     /// Check arguments against parameter types over `n` type parameters of a callee. Each
     /// parameter takes, by its variance in `result`'s callee type, the join of the lower bounds
@@ -24,7 +32,7 @@ impl Checker<'_> {
         type_params: &[String],
         params: &[Ty],
         es: &[&Expr],
-        result: Option<(&Ty, &Ty)>,
+        result: Option<Wanted<'_>>,
         span: Span,
     ) -> R<(Vec<Placed>, Vec<Option<Ty>>)> {
         let mut mine = Vec::new();
@@ -41,7 +49,7 @@ impl Checker<'_> {
         type_params: &[String],
         params: &[Ty],
         es: &[&Expr],
-        result: Option<(&Ty, &Ty)>,
+        result: Option<Wanted<'_>>,
         span: Span,
         mine: &mut Vec<*const Expr>,
     ) -> R<(Vec<Placed>, Vec<Option<Ty>>)> {
@@ -73,7 +81,11 @@ impl Checker<'_> {
                     self.keep_part(e, o, mine);
                 }
             }
-            if let Some((res, exp)) = result {
+            if let Some(Wanted {
+                result: res,
+                expected: Some(exp),
+            }) = result
+            {
                 bound(self.schema, res, exp, Side::Upper, false, &mut bounds);
             }
         }
@@ -131,20 +143,7 @@ impl Checker<'_> {
         for (j, (b, name)) in bounds.iter().zip(type_params).enumerate() {
             let refused = |why: String| refused(j, why);
             let lower = lowers[j].take();
-            let mut upper: Option<Ty> = None;
-            for t in &b.upper {
-                let t = self.current(t);
-                upper = Some(match upper {
-                    None => t,
-                    Some(u) => schema::meet(self.schema, &u, &t).ok_or_else(|| {
-                        refused(format!(
-                            "no type is below both {} and {}",
-                            self.show(&u),
-                            self.show(&t)
-                        ))
-                    })?,
-                });
-            }
+            let upper = self.met(&b.upper, &refused, span)?;
             if let (Some(l), Some(u)) = (&lower, &upper)
                 && !self.subtype(l, u)
             {
@@ -154,7 +153,8 @@ impl Checker<'_> {
                     self.show(u)
                 )));
             }
-            let variance = result.and_then(|(res, _)| variance(self.schema, res, j as u32));
+            let occurs = result.and_then(|w| variance(self.schema, w.result, j as u32));
+            let variance = occurs.filter(|_| result.is_some_and(|w| w.expected.is_some()));
             if let (
                 Some(Variance {
                     co: true,
@@ -177,10 +177,18 @@ impl Checker<'_> {
                     co: false,
                     contra: true,
                 });
-            sol.push(if contra {
+            let solved = if contra {
                 upper.or(lower)
             } else {
                 lower.or(upper)
+            };
+            sol.push(match (solved, occurs) {
+                // The result holds it where only one type is taken.
+                (Some(t), Some(Variance { contra: true, .. })) => {
+                    Some(self.slot(Slot::Arg(span.start, j), &t, span)?)
+                }
+                (None, _) if self.sums.inferring() => Some(Ty::unknown()),
+                (solved, _) => solved,
             });
         }
         let mut tms = Vec::new();
@@ -188,6 +196,30 @@ impl Checker<'_> {
             tms.push(self.check_placed(e, &pty.subst(&solved(&sol)))?);
         }
         Ok((tms, sol))
+    }
+
+    /// Returns the meet of `bounds`, `None` of none.
+    fn met(
+        &mut self,
+        bounds: &[Ty],
+        refused: &impl Fn(String) -> Diag,
+        span: Span,
+    ) -> R<Option<Ty>> {
+        let mut met: Option<Ty> = None;
+        for t in bounds {
+            met = Some(match met {
+                None => t.clone(),
+                Some(u) if self.sums.inferring() => self.unite(&u, t, true, span)?,
+                Some(u) => schema::meet(self.schema, &u, t).ok_or_else(|| {
+                    refused(format!(
+                        "no type is below both {} and {}",
+                        self.show(&u),
+                        self.show(t)
+                    ))
+                })?,
+            });
+        }
+        Ok(met)
     }
 
     /// Bound each type parameter `pty` mentions by the parts of literal `e` that have a type
@@ -553,7 +585,10 @@ impl Checker<'_> {
             &names,
             &params,
             &es,
-            expected.map(|e| (&def.result, e)),
+            Some(Wanted {
+                result: &def.result,
+                expected,
+            }),
             span,
         )?;
         let mut type_args = Vec::new();

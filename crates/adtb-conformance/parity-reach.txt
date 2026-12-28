@@ -254,6 +254,7 @@ scripts/checker/an-anonymous-constructor-is-only-checked.test: in process only: 
 scripts/checker/an-identifier-is-ascii-and-starts-with-a-letter.test: in process only: no step has a wire form
 scripts/checker/an-index-field-through-a-value-level-constructor-names-its-path.test: in process only: no step has a wire form
 scripts/checker/an-index-path-names-a-constructor-of-a-sum-field.test: in process only: no step has a wire form
+scripts/checker/an-inferred-sum-grows-only-where-the-text-joins-it.test: in process only: no step has a wire form
 scripts/checker/an-insert-fills-a-generated-key.test: in process only: no step has a wire form
 scripts/checker/an-insert-gives-every-field-it-has-no-default-for.test: in process only: no step has a wire form
 scripts/checker/an-insert-into-a-constructor-relation-fills-its-header-key.test: in process only: no step has a wire form

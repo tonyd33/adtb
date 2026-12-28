@@ -572,6 +572,9 @@ impl<'a> IntoIterator for &'a Fields {
 pub struct SumClass(u32);
 
 impl SumClass {
+    /// The class of an expression of which nothing is known yet.
+    pub(crate) const UNKNOWN: SumClass = SumClass(u32::MAX);
+
     pub(crate) fn new(i: u32) -> SumClass {
         SumClass(i)
     }
@@ -584,21 +587,42 @@ impl SumClass {
 /// The constructors of an anonymous sum, in name order, each with its fields, with the order they
 /// were written in, which equality and hashing ignore.
 ///
-/// While a statement is checked, `class` names the sum its constructors belong to, and the
-/// constructors are those the class held when the type was formed; a checked term never holds
-/// one with a class.
+/// While the sums of a statement are inferred, `class` names the sum the constructors belong to;
+/// no term holds one with a class.
 #[derive(Clone, Default)]
 pub struct Ctors {
-    ctors: Vec<(String, Fields)>,
+    held: Arc<Held>,
     /// Where each constructor was first written.
     places: Arc<[Place]>,
     class: Option<SumClass>,
 }
 
+/// The constructors of an anonymous sum, which every copy of its type shares.
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
+struct Held {
+    ctors: Vec<(String, Fields)>,
+    /// How many nodes the constructors and the types of their fields have.
+    nodes: usize,
+    /// How many levels of types the fields hold in one another.
+    height: u32,
+}
+
+impl Held {
+    fn new(ctors: Vec<(String, Fields)>) -> Held {
+        let fields = || ctors.iter().flat_map(|(_, fs)| fs).map(|(_, t)| t);
+        let nodes = fields().map(Ty::nodes);
+        Held {
+            nodes: nodes.fold(ctors.len(), usize::saturating_add),
+            height: fields().map(|t| 1 + t.height()).max().unwrap_or(0),
+            ctors,
+        }
+    }
+}
+
 /// Where a text first writes a constructor of an anonymous sum: where the expression that gives it
 /// starts, and its turn among those a type or a function that expression names lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-struct Place {
+pub(crate) struct Place {
     start: u32,
     turn: u32,
 }
@@ -624,7 +648,7 @@ impl Ctors {
         Ctors::at_places(ctors.into_iter().map(|(at, c)| (place(at), c)), None)
     }
 
-    fn at_places(
+    pub(crate) fn at_places(
         ctors: impl IntoIterator<Item = (Place, (String, Fields))>,
         class: Option<SumClass>,
     ) -> Ctors {
@@ -632,7 +656,7 @@ impl Ctors {
         ctors.sort_by(|(_, (a, _)), (_, (b, _))| a.cmp(b));
         let (places, ctors): (Vec<Place>, _) = ctors.into_iter().unzip();
         Ctors {
-            ctors,
+            held: Arc::new(Held::new(ctors)),
             places: places.into(),
             class,
         }
@@ -664,22 +688,14 @@ impl Ctors {
         Ctors::at_places(out, self.class)
     }
 
-    /// Returns the constructors with `fields`, one for each in name order, in the same order.
-    #[must_use]
-    pub(crate) fn with_fields(mut self, fields: Vec<Fields>) -> Ctors {
-        for ((_, had), fields) in self.ctors.iter_mut().zip(fields) {
-            *had = fields;
-        }
-        self
-    }
-
-    fn placed(&self) -> impl Iterator<Item = (Place, (String, Fields))> {
-        self.places.iter().copied().zip(self.ctors.iter().cloned())
+    /// Returns the constructors, each with where it was first written.
+    pub(crate) fn placed(&self) -> impl Iterator<Item = (Place, (String, Fields))> {
+        self.places.iter().copied().zip(self.iter().cloned())
     }
 
     /// Returns the positions in name order of the constructors, in the order written.
     fn order(&self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.ctors.len()).collect();
+        let mut order: Vec<usize> = (0..self.len()).collect();
         order.sort_by_key(|at| self.places[*at]);
         order
     }
@@ -690,13 +706,13 @@ impl Ctors {
 
     /// Returns the fields of the constructor `name`.
     pub(crate) fn named(&self, name: &str) -> Option<&Fields> {
-        let at = (self.ctors).binary_search_by(|(c, _)| c.as_str().cmp(name));
-        at.ok().map(|at| &self.ctors[at].1)
+        let at = self.binary_search_by(|(c, _)| c.as_str().cmp(name));
+        at.ok().map(|at| &self[at].1)
     }
 
     /// Returns the constructors in the order written, each with its position in name order.
     pub fn written(&self) -> impl Iterator<Item = (usize, &(String, Fields))> {
-        (self.order().into_iter()).map(|at| (at, &self.ctors[at]))
+        (self.order().into_iter()).map(|at| (at, &self[at]))
     }
 
     /// Returns the constructors of sum `class`, in the same orders.
@@ -708,12 +724,9 @@ impl Ctors {
     /// Returns the constructors with each field type mapped by `f`, in the same orders.
     #[must_use]
     pub fn map(&self, mut f: impl FnMut(&Ty) -> Ty) -> Ctors {
+        let ctors = self.iter().map(|(c, fs)| (c.clone(), fs.map(&mut f)));
         Ctors {
-            ctors: self
-                .ctors
-                .iter()
-                .map(|(c, fs)| (c.clone(), fs.map(&mut f)))
-                .collect(),
+            held: Arc::new(Held::new(ctors.collect())),
             places: self.places.clone(),
             class: self.class,
         }
@@ -723,21 +736,32 @@ impl Ctors {
     /// type fails.
     pub fn try_map<E>(&self, mut f: impl FnMut(&Ty) -> Result<Ty, E>) -> Result<Ctors, E> {
         let ctors = self
-            .ctors
             .iter()
             .map(|(c, fs)| Ok((c.clone(), fs.try_map(&mut f)?)))
             .collect::<Result<_, E>>()?;
         Ok(Ctors {
-            ctors,
+            held: Arc::new(Held::new(ctors)),
             places: self.places.clone(),
             class: self.class,
         })
     }
 }
 
+impl Ctors {
+    /// Returns whether the two have the same constructors at the same fields.
+    fn same_held(&self, other: &Ctors) -> bool {
+        self.shares(other) || self.held == other.held
+    }
+
+    /// Returns whether the two are copies of one sum.
+    pub(crate) fn shares(&self, other: &Ctors) -> bool {
+        Arc::ptr_eq(&self.held, &other.held)
+    }
+}
+
 impl PartialEq for Ctors {
     fn eq(&self, other: &Ctors) -> bool {
-        self.ctors == other.ctors && self.class == other.class
+        self.same_held(other) && self.class == other.class
     }
 }
 
@@ -745,7 +769,7 @@ impl Eq for Ctors {}
 
 impl std::hash::Hash for Ctors {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.ctors.hash(state);
+        self.held.ctors.hash(state);
         self.class.hash(state);
     }
 }
@@ -753,7 +777,7 @@ impl std::hash::Hash for Ctors {
 impl std::fmt::Debug for Ctors {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         (f.debug_struct("Ctors"))
-            .field("ctors", &self.ctors)
+            .field("ctors", &self.held.ctors)
             .field("class", &self.class)
             .finish()
     }
@@ -763,16 +787,7 @@ impl std::ops::Deref for Ctors {
     type Target = [(String, Fields)];
 
     fn deref(&self) -> &[(String, Fields)] {
-        &self.ctors
-    }
-}
-
-impl IntoIterator for Ctors {
-    type Item = (String, Fields);
-    type IntoIter = std::vec::IntoIter<(String, Fields)>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.ctors.into_iter()
+        &self.held.ctors
     }
 }
 
@@ -793,7 +808,7 @@ impl<'a> IntoIterator for &'a Ctors {
     type IntoIter = std::slice::Iter<'a, (String, Fields)>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.ctors.iter()
+        self.iter()
     }
 }
 
@@ -829,6 +844,19 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// Returns the type of an expression of which nothing is known yet while the sums of a
+    /// statement are inferred.
+    pub(crate) fn unknown() -> Ty {
+        Ty::Sum {
+            ctors: Ctors::open([], Some(SumClass::UNKNOWN)),
+            sel: None,
+        }
+    }
+
+    pub(crate) fn is_unknown(&self) -> bool {
+        matches!(self, Ty::Sum { ctors, .. } if ctors.class() == Some(SumClass::UNKNOWN))
+    }
+
     /// Returns how an index element of the type keys its row, `None` when it has no key form.
     pub fn key_form(&self) -> Option<KeyForm> {
         match self {
@@ -861,26 +889,62 @@ impl Ty {
     /// Returns how many nodes the type's tree has, each constructor of an anonymous sum one of
     /// them.
     pub fn nodes(&self) -> usize {
-        let mut nodes = 1;
         match self {
-            Ty::Sum { ctors, .. } => nodes += ctors.len(),
+            Ty::Sum { ctors, .. } => return ctors.held.nodes.saturating_add(1),
             Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => return 1,
             Ty::Data { args, .. } if args.is_empty() => return 1,
             Ty::Set(t) => return 1 + t.nodes(),
             _ => {}
         }
-        nodes + self.children().into_iter().map(Ty::nodes).sum::<usize>()
+        let nodes = self.children().into_iter().map(Ty::nodes);
+        nodes.fold(1, usize::saturating_add)
     }
 
-    /// Call `f` on the class of each sum still being inferred the type holds.
-    pub(crate) fn each_class(&self, f: &mut impl FnMut(SumClass)) {
-        if let Ty::Sum { ctors, .. } = self
-            && let Some(c) = ctors.class()
-        {
-            f(c);
+    /// Returns how many nodes a copy of the type makes: those of its tree, an anonymous sum one,
+    /// whose constructors every copy shares.
+    pub(crate) fn copied_nodes(&self) -> usize {
+        match self {
+            Ty::Sum { .. } => 1,
+            _ => {
+                1 + (self.children().into_iter())
+                    .map(Ty::copied_nodes)
+                    .sum::<usize>()
+            }
         }
-        for t in self.children() {
-            t.each_class(f);
+    }
+
+    /// Returns the type with each type it holds directly mapped by `f`, failing as the first
+    /// failing one fails.
+    pub(crate) fn try_map<E>(&self, mut f: impl FnMut(&Ty) -> Result<Ty, E>) -> Result<Ty, E> {
+        let mut go = |t: &Ty| f(t).map(Box::new);
+        Ok(match self {
+            Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => self.clone(),
+            Ty::Data { def, args, ctors } => Ty::Data {
+                def: *def,
+                args: args.iter().map(f).collect::<Result<_, E>>()?,
+                ctors: ctors.clone(),
+            },
+            Ty::Set(t) => Ty::Set(go(t)?),
+            Ty::NonEmpty(t) => Ty::NonEmpty(go(t)?),
+            Ty::Group(k, t) => Ty::Group(go(k)?, go(t)?),
+            Ty::Tag(t) => Ty::Tag(go(t)?),
+            Ty::Record(fs) => Ty::Record(fs.try_map(f)?),
+            Ty::Sum { ctors, sel } => Ty::Sum {
+                ctors: ctors.try_map(f)?,
+                sel: sel.clone(),
+            },
+            Ty::Fn(a, b) => Ty::Fn(go(a)?, go(b)?),
+        })
+    }
+
+    /// Returns how many levels of types the type holds in one another.
+    pub(crate) fn height(&self) -> u32 {
+        match self {
+            Ty::Sum { ctors, .. } => ctors.held.height,
+            _ => (self.children().into_iter())
+                .map(|t| 1 + t.height())
+                .max()
+                .unwrap_or(0),
         }
     }
 
@@ -897,24 +961,6 @@ impl Ty {
                 .flat_map(|(_, fs)| fs.iter().map(|(_, f)| f))
                 .collect(),
         }
-    }
-
-    /// Returns whether the type's tree has at most `limit` nodes and `height` levels, visiting at
-    /// most `limit` nodes.
-    pub fn within(&self, limit: usize, height: u32) -> bool {
-        let mut left = limit;
-        let mut stack = vec![(self, 0)];
-        while let Some((t, level)) = stack.pop() {
-            if level > height {
-                return false;
-            }
-            let Some(rest) = left.checked_sub(1) else {
-                return false;
-            };
-            left = rest;
-            stack.extend(t.children().into_iter().map(|x| (x, level + 1)));
-        }
-        true
     }
 
     pub fn subst(&self, args: &[Ty]) -> Ty {
@@ -1067,12 +1113,25 @@ impl Ty {
                 .written_as(x)
         };
         match (self, other) {
+            (Ty::Sum { ctors: x, .. }, Ty::Sum { ctors: y, .. })
+                if x.shares(y) && x.places == y.places =>
+            {
+                self.clone()
+            }
             (Ty::Sum { ctors: x, sel }, Ty::Sum { ctors: y, .. })
                 if x.len() == y.len() && x.iter().zip(y).all(|((c, _), (d, _))| c == d) =>
             {
-                let first = x.first_written(y);
-                let both = (first.placed().zip(x.iter().zip(y)))
-                    .map(|((at, (c, fs)), (a, b))| (at, (c, fields(&fields(&fs, &a.1), &b.1))));
+                let places = x.places.iter().zip(y.places.iter());
+                let both = places
+                    .zip(x.iter().zip(y))
+                    .map(|((p, q), ((c, a), (_, b)))| {
+                        let (at, fs) = if q < p {
+                            (*q, fields(b, a))
+                        } else {
+                            (*p, fields(a, b))
+                        };
+                        (at, (c.clone(), fs))
+                    });
                 Ty::Sum {
                     ctors: Ctors::at_places(both, x.class),
                     sel: sel.clone(),
@@ -1118,66 +1177,13 @@ impl Ty {
     }
 }
 
-/// Returns the root of class `c` among `parents`.
-pub(crate) fn class_root(parents: &[SumClass], mut c: SumClass) -> SumClass {
-    while parents[c.index()] != c {
-        c = parents[c.index()];
-    }
-    c
-}
-
-/// Put each sum of `ty` still being inferred at the root of its class among `parents`.
-pub(crate) fn root_classes(ty: &mut Ty, parents: &[SumClass]) {
-    let below = |c: SumClass| parents[c.index()] != c;
-    if ty.mentions(&|t| matches!(t, Ty::Sum { ctors, .. } if ctors.class().is_some_and(below))) {
-        *ty = map_classes(ty, &|c| class_root(parents, c));
-    }
-}
-
-/// Returns whether `a` and `b` are equal but for the constructors of the forms of the sums
-/// still being inferred they hold, each pair of one class.
-pub(crate) fn forms_of_one_class(a: &Ty, b: &Ty) -> bool {
-    fn erased(ty: &Ty) -> Ty {
-        map_sums(ty, &mut |ctors, sel| match ctors.class() {
-            Some(c) => Ty::Sum {
-                ctors: Ctors::open([], Some(c)),
-                sel: None,
-            },
-            None => Ty::Sum {
-                ctors: ctors.map(erased),
-                sel: sel.clone(),
-            },
-        })
-    }
-    mentions_open(a) && erased(a) == erased(b)
-}
-
 /// Returns `ty` with each anonymous sum replaced by `sum` of its constructors and selection.
 pub(crate) fn map_sums(ty: &Ty, sum: &mut impl FnMut(&Ctors, &Option<CtorSet>) -> Ty) -> Ty {
-    let mut go = |t: &Ty| map_sums(t, sum);
-    match ty {
-        Ty::Sum { ctors, sel } => sum(ctors, sel),
-        Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => ty.clone(),
-        Ty::Data { def, args, ctors } => Ty::Data {
-            def: *def,
-            args: args.iter().map(go).collect(),
-            ctors: ctors.clone(),
-        },
-        Ty::Set(t) => Ty::Set(Box::new(go(t))),
-        Ty::NonEmpty(t) => Ty::NonEmpty(Box::new(go(t))),
-        Ty::Group(k, t) => Ty::Group(Box::new(go(k)), Box::new(go(t))),
-        Ty::Tag(t) => Ty::Tag(Box::new(go(t))),
-        Ty::Record(fs) => Ty::Record(fs.map(go)),
-        Ty::Fn(a, b) => Ty::Fn(Box::new(go(a)), Box::new(go(b))),
+    if let Ty::Sum { ctors, sel } = ty {
+        return sum(ctors, sel);
     }
-}
-
-/// Returns `ty` with the class `c` of each sum still being inferred replaced by `to` of it.
-fn map_classes(ty: &Ty, to: &impl Fn(SumClass) -> SumClass) -> Ty {
-    map_sums(ty, &mut |ctors, sel| Ty::Sum {
-        ctors: (ctors.map(|t| map_classes(t, to))).of_class(ctors.class().map(to)),
-        sel: sel.clone(),
-    })
+    let Ok(ty) = ty.try_map(|t| Ok::<_, std::convert::Infallible>(map_sums(t, sum)));
+    ty
 }
 
 /// Returns whether `ty` holds a sum still being inferred.

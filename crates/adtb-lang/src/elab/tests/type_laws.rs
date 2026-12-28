@@ -1,7 +1,6 @@
 use super::*;
-use crate::kernel::comparable;
 use crate::schema::{join, meet, subtype};
-use crate::types::{Base, Ctors, Fields, KeyCtors, LateSel, RelRef, SumClass};
+use crate::types::{Base, Ctors, Fields, KeyCtors, LateSel, RelRef};
 
 /// A declared type whose parameter occurs in no field.
 pub(super) const PHANTOM: &str = "type Phantom a = Ph\n";
@@ -270,31 +269,5 @@ fn a_key_of_a_selection_not_yet_resolved_has_no_meet() {
             &Ty::Set(Box::new(late))
         ),
         None
-    );
-}
-
-#[test]
-fn sums_still_being_inferred_compare_only_within_one_class() {
-    let s = schema("").expect("the running schema builds");
-    let sum = |name: &str, class| Ty::Sum {
-        ctors: Ctors::open(
-            [(name.to_string(), Fields::new([]))],
-            Some(SumClass::new(class)),
-        ),
-        sel: None,
-    };
-    assert_eq!(comparable(&s, &sum("Xa", 0), &sum("Yb", 1)), None);
-    assert_eq!(
-        comparable(&s, &sum("Xa", 0), &sum("Yb", 0)),
-        Some(Ty::Sum {
-            ctors: Ctors::open(
-                [
-                    ("Xa".to_string(), Fields::new([])),
-                    ("Yb".to_string(), Fields::new([])),
-                ],
-                Some(SumClass::new(0)),
-            ),
-            sel: None,
-        })
     );
 }

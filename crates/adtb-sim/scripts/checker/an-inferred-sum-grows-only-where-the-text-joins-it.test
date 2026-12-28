@@ -1,0 +1,108 @@
+# The sum an ad hoc text infers holds the constructors of every value joined with it, wherever
+# the text writes the join, and of no other. A value read before the join has a type its sum
+# holds once checked, so a match on it covers what it may then hold; a copied record's field and
+# a declared parameter join nothing.
+migrate
+  module app
+  add module app
+  define fn area (s: Point | Square { w: I64 }) -> I64 = match s | Point -> 0 | Square s -> s.w * s.w
+
+probe type
+  from v in [Point] select { n: { b: v }, l: [v, Line] }
+----
+Set { l: Set (Line | Point), n: { b: (Line | Point).Point } }
+
+probe type
+  from v in [Wrap { in: Point }] select { n: v.in, l: [v, Wrap { in: Line }] }
+----
+Set { l: Set (Wrap { in: Line | Point }), n: Line | Point }
+
+probe type
+  from r in [{ b: Point }] select { n: { r with b: Line }, l: [r, { b: Line }] }
+----
+Set { l: Set { b: Line | Point }, n: { b: Line | Point } }
+
+probe type
+  from r in [{ b: Point }] select { r with b: Line }
+----
+Invalid { detail: "expected Point, found Line" }
+
+probe type
+  from v in [Point] select { n: match v | Point -> 1, l: [v, Line], m: [{ b: v }, { b: v }] }
+----
+Set { l: Set (Line | Point), m: Set { b: (Line | Point).Point }, n: I64 }
+
+probe type
+  from r in [{ b: Point }] select { n: match r.b | Point -> 1, l: [r, { b: Line }] }
+----
+Invalid { detail: "match does not cover `Line`" }
+
+probe type
+  from r in [{ b: Point }] select { n: match r.b | Point -> 1 | Line -> 2, l: [r, { b: Line }] }
+----
+Set { l: Set { b: Line | Point }, n: I64 }
+
+probe type
+  from r in [{ b: Point }] where match r.b | Point -> True | Line -> False select [r, { b: Line }]
+----
+Set (Set { b: Line | Point })
+
+probe type
+  from r in [{ b: Point }] select { n: match r.b | Point -> 1 | Line -> 2 }
+----
+Invalid { detail: "`Line` is not a constructor of Point" }
+
+probe type
+  from v in [Point] select area(v)
+----
+Invalid { detail: "expected Point | Square { w: I64 }, found Point" }
+
+probe type
+  from v in [Point] select { n: area(v), l: [v, if True then Point else Line] }
+----
+Invalid { detail: "expected Point | Square { w: I64 }, found (Line | Point).Point" }
+
+probe type
+  [{ b: Point }, { b: Point { x: 1 } }]
+----
+Invalid { detail: "the elements of a set have no common type" }
+
+probe type
+  if True then { b: Point } else { c: Line }
+----
+Invalid { detail: "the branches of `if` have no common type: { b: Point } and { c: Line }" }
+
+probe type
+  [{ b: Wrap { in: Point } }, { b: Line { on: { b: Point } } }, { b: Wrap { in: Line { on: 1 } } }]
+----
+Set { b: Line { on: { b: Point } } | Wrap { in: Line { on: I64 } | Point } }
+
+probe type
+  from v in [Point] select { n: match v | Point -> 1 | Line -> 2, l: [v, Line] }
+----
+Invalid { detail: "`Line` is not among the constructors of (Line | Point).Point" }
+
+probe type
+  from v in [Point], l in [[v, Line]] select match v | Point -> 1 | Line -> 2
+----
+Invalid { detail: "`Line` is not among the constructors of (Line | Point).Point" }
+
+probe type
+  from r in [{ b: Point }], s in [{ c: Un }] select { a: match r.b | Point -> s | Line { w } -> w, b: match s.c | Un -> 1 | Deux { m } -> m, l: [r, { b: Line { w: { c: Deux { m: 4 } } } }] }
+----
+Set { a: { c: Deux { m: I64 } | Un }, b: I64, l: Set { b: Line { w: { c: Deux { m: I64 } | Un } } | Point } }
+
+probe type
+  if True then [Point] else [Line]
+----
+Set (Line | Point)
+
+probe type
+  fix s = [{ x: Point }] union (from v in s select { x: Line { r: 1 } }) in s
+----
+Set { x: Line { r: I64 } | Point }
+
+probe type
+  from v in [Point] select if True then v else Wrap { in: v }
+----
+Invalid { detail: "the anonymous sum of `Point` and `Wrap` holds itself in field `in` of `Wrap`" }

@@ -3,7 +3,8 @@
 - No text keeps a thread past its allowance. Compiling a new text runs under a `limit::Spend`
   sized by its tokens, and each pass charges what it does through `limit::charge` before it does
   it. One unit is one node of a type, a term or a scope that the pass visits or makes: a pass that
-  copies a type charges `Ty::nodes` of it, not one. `BASE_SPEND` states the bytes and the
+  visits a type charges `Ty::nodes` of it, not one, and a pass that only copies it
+  `Ty::copied_nodes`, since every copy of an anonymous sum shares its constructors. `BASE_SPEND` states the bytes and the
   instructions a unit takes at most; a pass whose unit takes more charges too little.
 - A text pays from its `limit::Purse`, made by `parse_new` of
   `crates/adtb/src/api/text.rs` alone, and only for what runs
@@ -38,7 +39,7 @@
   walks, and in its header the forms it does not see.
 - A recursion that may visit one term, expression or class again for each path to it charges at
   the one function every visit passes: `Checker::check` and `synth` through `sized`,
-  `result_origin`, `Checker::current` and `closed` through `pays_for`, `Normaliser::norm`,
+  `result_origin`, `Sums::closed`, `Checker::unite`, `Normaliser::norm`,
   `Flows::raw`, `ReadSet::occurrences`, in the planner `Planner::step`
   of `crates/adtb-exec/src/plan/lower/mod.rs`, whose nodes pay for the chains of the program too, and
   in the compiler of the program `Compiler::visit` of `crates/adtb-exec/src/exec/code.rs`. No lint finds one that
@@ -47,6 +48,15 @@
   end, and `every_chain_of_shared_calls_is_compiled_within_its_spend_or_refused_naming_the_pass` of
   `crates/adtb/src/tests/sharing.rs`. Give a new form that joins, repeats or shares its operands to `Growth` of
   `crates/adtb-testkit/src/fuzz.rs`, which the first draws.
+- An ad hoc statement that may build an anonymous sum is walked twice. `Checker::inferred` walks it
+  first in an arena of its own that holds no term but variables, unites the sums its joins unite and
+  drops the arena; the checker that builds the terms then takes each place's type from
+  `Sums::found` and never meets an open sum. The first walk refuses nothing but a sum that holds
+  itself or is too large and a text out of spend: an expression it cannot type is `Ty::unknown`, and
+  the second refuses it. A form that joins two values calls `Checker::join` or `beside`; one that
+  does not is refused by the second walk. The first walk runs again only while a pattern names a
+  constructor that its sum had none of when the pattern was read and has now, once for each such
+  pattern at most.
 - Where the spend runs out inside a function that returns no `Result`, return an answer no later
   step trusts and let the next charge refuse the text: the item or body then fails with that
   refusal whatever else it found.

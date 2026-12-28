@@ -304,6 +304,13 @@ impl Checker<'_> {
             }
             irs.push(ir);
         }
+        if self.sums.inferring() {
+            return Ok(Matched {
+                scrutinee: s,
+                sty,
+                arms: irs,
+            });
+        }
         if is_sum && !self.adhoc() {
             let rows: Vec<Vec<Pat>> = irs.iter().map(|a| vec![a.pat.clone()]).collect();
             self.wild_rule(rows, vec![sty.clone()])?;
@@ -367,6 +374,10 @@ impl Checker<'_> {
                 origin.join(self.row_origin(arm.body.as_ref().expect("checked")))
             })
         };
+        if self.sums.inferring() {
+            let o = self.untyped(ty);
+            return self.with_row_origin(o, rows);
+        }
         let xi = self.fresh(sty.clone());
         let selected: Vec<Option<Selected>> = irs
             .iter()
@@ -414,7 +425,22 @@ impl Checker<'_> {
         let mut bound: Vec<Vec<Bound>> = Vec::new();
         for p in patterns {
             let mut bs = Vec::new();
-            alts.push(self.pattern(p, sty, origin, &mut bs)?);
+            let pat = match self.pattern(p, sty, origin, &mut bs) {
+                Err(_) if self.sums.inferring() => {
+                    bs = rows::bound_names(p)
+                        .into_iter()
+                        .map(|name| Bound {
+                            name,
+                            ty: Ty::unknown(),
+                            origin: RowOrigin::BUILT,
+                            span: p.span,
+                        })
+                        .collect();
+                    Pat::wild(p.span)
+                }
+                pat => pat?,
+            };
+            alts.push(pat);
             bound.push(bs);
             let named = matches!(p.kind, PatternKind::Ctor { .. });
             if by_key && !named {
@@ -567,6 +593,11 @@ impl Checker<'_> {
                     ));
                 }
                 let name = ctor.as_ref().unwrap_or(&path.name);
+                let open = self.opened(ty);
+                if let Cow::Owned(t) = &open {
+                    self.awaits(t, &name.text, name.span);
+                }
+                let ty = open.as_ref();
                 let set = self.pattern_ctor(ty, path, ctor.as_ref(), p.span)?;
                 let def = match ty {
                     Ty::Data { def, .. } => Some(*def),
@@ -1042,12 +1073,9 @@ impl Checker<'_> {
                         args: args.clone(),
                         ctors: None,
                     };
-                    self.check(e, &whole)
+                    self.beside(e, &whole)
                 }
-                _ => {
-                    let t = t.clone();
-                    self.check(e, &t)
-                }
+                _ => self.beside(e, t),
             },
             _ => self.synth(e),
         }

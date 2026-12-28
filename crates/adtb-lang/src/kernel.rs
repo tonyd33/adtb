@@ -31,8 +31,6 @@ pub use access::Form;
 pub use build::Build;
 pub use ends::{Kept, Write};
 pub use frees::{Frees, Vars};
-#[cfg(test)]
-pub(crate) use prim_ty::comparable;
 pub(crate) use prim_ty::{Bounds, fixed_operands, prim_ty};
 pub(crate) use sets::{TmMap, TmSet};
 
@@ -263,13 +261,6 @@ pub struct IndexFieldAt<O> {
     pub of: O,
     pub index: usize,
     pub field: usize,
-}
-
-/// What an arena holds a type for.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Typed {
-    Term(Tm),
-    Var(Var),
 }
 
 #[derive(Clone, Debug, PartialEq, Hash)]
@@ -540,9 +531,9 @@ struct Renaming {
 
 /// How many terms and variables an arena holds.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Extent {
-    pub(crate) terms: usize,
-    pub(crate) vars: usize,
+struct Extent {
+    terms: usize,
+    vars: usize,
 }
 
 /// An arena of typed kernel terms. A term may be shared by several parents.
@@ -609,22 +600,6 @@ impl Terms {
             .flat_map(|l| l.transport_fields.iter())
     }
 
-    /// Returns the position in `nodes` of term `tm` and in `vars` of variable `var`, both added
-    /// here.
-    fn own(&self, tm: usize, var: usize) -> Extent {
-        Extent {
-            terms: tm
-                .checked_sub(self.offset.terms)
-                .expect("only the terms an arena adds itself change"),
-            vars: self.own_var(var),
-        }
-    }
-
-    fn own_var(&self, var: usize) -> usize {
-        var.checked_sub(self.offset.vars)
-            .expect("only the variables an arena adds itself change")
-    }
-
     /// Returns whether the field access `t` copies its row's field through `with`.
     #[must_use]
     pub fn is_transport(&self, t: Tm) -> bool {
@@ -650,57 +625,6 @@ impl Terms {
     #[cfg(any(test, feature = "testing"))]
     pub fn add_ill_typed(&mut self, kind: Kind, ty: Ty) -> Tm {
         self.add(kind, ty)
-    }
-
-    /// Returns the type of `at`, then each type argument it applies when it is a call.
-    pub(crate) fn types_of(&self, at: Typed) -> impl Iterator<Item = &Ty> {
-        let (ty, args): (&Ty, &[Ty]) = match at {
-            Typed::Var(x) => (&self.var_info(x).ty, &[]),
-            Typed::Term(t) => match self.kind(t) {
-                Kind::Call { type_args, .. } => (self.ty(t), type_args),
-                _ => (self.ty(t), &[]),
-            },
-        };
-        std::iter::once(ty).chain(args)
-    }
-
-    /// Change by `f` each type [`Terms::types_of`] gives of `at`, which this arena added.
-    pub(crate) fn map_types_of(&mut self, at: Typed, f: impl Fn(&mut Ty)) {
-        match at {
-            Typed::Var(x) => {
-                let at = self.own_var(x.0 as usize);
-                f(&mut self.vars[at].ty);
-            }
-            Typed::Term(t) => {
-                let at = self.own(t.0 as usize, self.offset.vars).terms;
-                let node = &mut self.nodes[at];
-                f(&mut node.ty);
-                if let Kind::Call { type_args, .. } = &mut node.kind {
-                    type_args.iter_mut().for_each(&f);
-                }
-            }
-        }
-    }
-
-    pub(crate) fn set_var_type(&mut self, x: Var, ty: Ty) {
-        let at = self.own_var(x.0 as usize);
-        self.vars[at].ty = ty;
-    }
-
-    /// Replace the kind and type of each term from `tm` on, in order, and the type of each
-    /// variable from `var` on.
-    pub(crate) fn retype(&mut self, tm: usize, var: usize, nodes: Vec<(Kind, Ty)>, vars: Vec<Ty>) {
-        let Extent {
-            terms: tm,
-            vars: var,
-        } = self.own(tm, var);
-        for (node, (kind, ty)) in self.nodes[tm..].iter_mut().zip(nodes) {
-            node.kind = kind;
-            node.ty = ty;
-        }
-        for (info, ty) in self.vars[var..].iter_mut().zip(vars) {
-            info.ty = ty;
-        }
     }
 
     pub fn len(&self) -> usize {

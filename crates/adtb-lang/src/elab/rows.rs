@@ -243,6 +243,13 @@ fn depends(e: &Expr, env: &BTreeMap<String, RowOrigin>) -> R<bool> {
     Ok(found)
 }
 
+/// Returns the names `p` binds.
+pub(super) fn bound_names(p: &Pattern) -> Vec<String> {
+    let mut names = BTreeMap::new();
+    pattern_origins(p, RowOrigin::BUILT, &mut names);
+    names.into_keys().collect()
+}
+
 fn pattern_origins(p: &Pattern, origin: RowOrigin, env: &mut BTreeMap<String, RowOrigin>) {
     match &p.kind {
         PatternKind::Bind(name) => {

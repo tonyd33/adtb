@@ -1,4 +1,7 @@
+use std::borrow::Cow;
+
 use super::*;
+use crate::schema::{sum_sel, sum_selected};
 
 impl Checker<'_> {
     /// `r.S` as a set of rows.
@@ -23,10 +26,19 @@ impl Checker<'_> {
     }
 
     pub(super) fn elem_ty(&self, ty: &Ty) -> Option<Ty> {
+        if ty.is_unknown() {
+            return Some(ty.clone());
+        }
         elem(ty).cloned()
     }
 
     pub(super) fn fields_of(&self, ty: &Ty) -> Vec<(String, Ty)> {
+        if let (Ty::Sum { ctors, sel }, Cow::Owned(Ty::Sum { ctors: all, .. })) =
+            (ty, self.opened(ty))
+        {
+            let sel = sum_sel(&all, &sum_selected(ctors, sel));
+            return schema::fields(self.schema, &Ty::Sum { ctors: all, sel });
+        }
         schema::fields(self.schema, ty)
     }
 
@@ -55,6 +67,9 @@ impl Checker<'_> {
 
     /// Returns whether ordering by `keys`, each over `x`, gives distinct values to distinct elements.
     pub(super) fn determinate(&self, x: Var, elem: &Ty, rows: Option<RelId>, keys: &[Tm]) -> bool {
+        if self.sums.inferring() {
+            return true;
+        }
         let is_x = |t: Tm| self.terms.kind(t).as_var() == Some(x);
         if matches!(elem, Ty::Key { .. }) {
             return keys.iter().any(|&k| is_x(k));

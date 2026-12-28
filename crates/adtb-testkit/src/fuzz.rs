@@ -995,6 +995,8 @@ pub enum Growth {
     Fixpoints,
     /// A constructor holding the value before twice, the first value widened by another such value.
     Pairs,
+    /// A generator over two new constructors of one sum, each holding the value before.
+    Layers,
     /// A call of a generic function that holds its argument twice.
     Calls,
     /// A field more of the record whose fields a fixpoint rotates.
@@ -1013,14 +1015,15 @@ pub enum Growth {
 
 impl Growth {
     /// Each growth whose work outgrows its text, with the most links a text of it has.
-    pub const REFUSED: [(Growth, usize); 10] = [
+    pub const REFUSED: [(Growth, usize); 11] = [
         (Growth::Reads, 12),
         (Growth::Wide, 6),
-        (Growth::Ring, 48),
+        (Growth::Ring, 72),
         (Growth::Fixpoints, 8),
         (Growth::Pairs, 16),
+        (Growth::Layers, 16),
         (Growth::Calls, 20),
-        (Growth::Fields, 40),
+        (Growth::Fields, 72),
         (Growth::Constructors, 640),
         (Growth::Copies, 640),
         (Growth::Functions, 24),
@@ -1083,6 +1086,13 @@ impl Growth {
                     "transact\n  let a0 = Zed\n  let b0 = Yes\n{}  let both = [a0, Big {{ held: b{links} }}]\n  return count(x for x in both)\n",
                     each(&pair).concat()
                 )
+            }
+            Growth::Layers => {
+                let layer = |i| {
+                    let next = i + 1;
+                    format!(" from x{next} in [L{i} {{ x: x{i} }}, R{i} {{ x: x{i} }}]")
+                };
+                format!("from x0 in [Zed]{} select x{links}", each(&layer).concat())
             }
             Growth::Calls => format!(
                 "count(x for x in [{}1{}])",

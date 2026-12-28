@@ -396,6 +396,13 @@ fn diag(span: Span, msg: impl Into<String>) -> Diag {
     Diag::new(span, msg)
 }
 
+/// The most levels the type of an expression may have, within any thread's default stack.
+const MAX_TYPE_HEIGHT: u32 = 64;
+
+fn too_large(span: Span) -> Diag {
+    diag(span, "the type of this expression is too large")
+}
+
 impl<'a> Checker<'a> {
     /// Returns a checker of ad hoc text against `schema`.
     pub fn of_adhoc(schema: &'a Schema, vis: Visible) -> Self {
@@ -490,7 +497,7 @@ impl<'a> Checker<'a> {
         SlotBuild::new(
             Build::new(self.schema, &mut self.terms)
                 .charging()
-                .classes(self.sums.parents()),
+                .typing(self.sums.inferring()),
         )
     }
 

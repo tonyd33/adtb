@@ -1,4 +1,5 @@
 use super::placed::Placed;
+use super::sums::Slot;
 use super::write::Site;
 use super::*;
 use crate::ast::{Expr, RecordExpr};
@@ -55,7 +56,8 @@ impl Checker<'_> {
                         Some((_, t)) => (self.check_placed(e, t)?, t.clone()),
                         None => {
                             let o = self.synth(e)?;
-                            (self.placed_as_is(o.tm), o.ty)
+                            let ty = self.slot(Slot::Field(name.span.start), &o.ty, name.span)?;
+                            (self.place(o, &ty, e.span)?, ty)
                         }
                     };
                     out.push((name.text.clone(), o.0));
@@ -81,7 +83,13 @@ impl Checker<'_> {
                     let (name, fty) = (name.clone(), fty.clone());
                     match fs.iter().find(|(n, _)| n.text == name) {
                         Some((_, e)) => {
-                            let o = self.check_placed(e, &fty)?;
+                            // A copy joins nothing with the field it replaces.
+                            let o = if self.sums.inferring() {
+                                let o = self.synth(e)?;
+                                self.placed_as_is(o.tm)
+                            } else {
+                                self.check_placed(e, &fty)?
+                            };
                             out.push((name.clone(), o));
                         }
                         None => {
@@ -193,7 +201,7 @@ impl Checker<'_> {
                         [(def, c)] => (Target::Decl(*def, known_args(*def)), *c),
                         [] if self.adhoc() && path.module.is_none() => {
                             self.anonymous_ctor(path.name.span);
-                            return self.anon_ctor(name, record, span);
+                            return self.anon_ctor(&path.name, record, span);
                         }
                         [] => {
                             return Err(diag(
@@ -244,7 +252,9 @@ impl Checker<'_> {
         self.build_ctor(target, c, record, span, site)
     }
 
-    fn anon_ctor(&mut self, name: &str, record: Option<&RecordExpr>, span: Span) -> R<Out> {
+    fn anon_ctor(&mut self, name: &ast::Ident, record: Option<&RecordExpr>, span: Span) -> R<Out> {
+        let at = Slot::Ctor(name.span.start);
+        let name = name.text.as_str();
         let fields = match record {
             None => Vec::new(),
             Some(RecordExpr::Fields(fs, _)) => fs.clone(),
@@ -255,15 +265,27 @@ impl Checker<'_> {
                 ));
             }
         };
-        let mut tms = Vec::new();
-        let mut tys = Vec::new();
+        let mut given = Vec::new();
         for (n, e) in &fields {
-            let o = self.synth(e)?;
-            tys.push((n.text.clone(), o.ty.clone()));
-            tms.push((n.text.clone(), self.place(o.clone(), &o.ty, e.span)?));
+            given.push((&n.text, self.synth(e)?, e.span));
         }
-        let ty = self.open_sum(name, Fields::new(tys), span);
-        let tm = self.b().ctor(0, tms, ty);
+        let tys = given.iter().map(|(n, o, _)| ((*n).clone(), o.ty.clone()));
+        let ty = self.anon_sum(name, Fields::new(tys), at, span)?;
+        if self.sums.inferring() {
+            return Ok(self.untyped(ty));
+        }
+        let Ty::Sum { ctors, .. } = &ty else {
+            unreachable!("an anonymous constructor has the type of a sum")
+        };
+        let c = (ctors.iter().position(|(c, _)| c == name)).expect("the sum has the constructor");
+        let slots = ctors[c].1.clone();
+        let mut tms = Vec::new();
+        for (n, o, at) in given {
+            let slot = slots.iter().find(|(f, _)| f == n);
+            let (_, slot) = slot.expect("a constructor's type has each field it is built with");
+            tms.push((n.clone(), self.place(o, slot, at)?));
+        }
+        let tm = self.b().ctor(c as u32, tms, ty);
         Ok(self.out(tm))
     }
 

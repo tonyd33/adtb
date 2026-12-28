@@ -150,7 +150,7 @@ const DELTAS: &str =
 /// Each witness and its refusal, or each it may take first at one allowance or another.
 const WITNESSES: [(Witness, &[&str]); 11] = [
     (Witness::Links(nested_fixes), &[CHECKING, READING]),
-    (Witness::Links(grown_sum), &[CHECKING]),
+    (Witness::Links(grown_sum), &[CHECKING, NORMALISING]),
     (Witness::Links(probed_sums), &[PLANNING]),
     (
         Witness::Adhoc(Chain::Sum, "from r in raws select d{n}(r.n)"),

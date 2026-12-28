@@ -39,6 +39,8 @@ mod migration_searches;
 mod migrations;
 #[path = "differential/schemas.rs"]
 mod schemas;
+#[path = "differential/sum_joins.rs"]
+mod sum_joins;
 #[path = "differential/violations.rs"]
 mod violations;
 

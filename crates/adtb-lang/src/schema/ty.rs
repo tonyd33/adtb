@@ -109,11 +109,10 @@ fn same_fields(schema: &Schema, a: &Fields, b: &Fields) -> bool {
 
 /// Returns whether two anonymous sums have the same constructors with equivalent fields.
 fn same_ctors(schema: &Schema, a: &Ctors, b: &Ctors) -> bool {
-    a.class() == b.class()
-        && a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .all(|((c, fs), (d, gs))| c == d && same_fields(schema, fs, gs))
+    let same = |((c, fs), (d, gs)): (&(String, Fields), &(String, Fields))| {
+        c == d && same_fields(schema, fs, gs)
+    };
+    a.shares(b) || a.len() == b.len() && a.iter().zip(b).all(same)
 }
 
 /// `a <: b`.
@@ -150,7 +149,7 @@ pub fn subtype(schema: &Schema, a: &Ty, b: &Ty) -> bool {
         (Ty::Record(x), Ty::Record(y)) => same_fields(schema, x, y),
         (Ty::Tag(x), Ty::Tag(y)) => equiv(schema, x, y),
         (Ty::Sum { ctors: x, sel: s1 }, Ty::Sum { ctors: y, sel: s2 }) => {
-            (one_class(x, y) || same_ctors(schema, x, y)) && {
+            same_ctors(schema, x, y) && {
                 let want: BTreeSet<&str> = sum_selected(y, s2).into_iter().collect();
                 sum_selected(x, s1).iter().all(|c| want.contains(c))
             }
@@ -232,7 +231,7 @@ fn least_above(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
             Some(Ty::Set(Box::new(least_above(schema, x, y)?)))
         }
         (Ty::Sum { ctors: x, sel: s1 }, Ty::Sum { ctors: y, sel: s2 })
-            if one_class(x, y) || same_ctors(schema, x, y) =>
+            if same_ctors(schema, x, y) =>
         {
             let ctors = x.first_written(y);
             let mut names = sum_selected(x, s1);
@@ -244,12 +243,6 @@ fn least_above(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
         }
         _ => None,
     }
-}
-
-/// Returns whether `a` and `b` are forms of one sum the checker is inferring, which agree on
-/// every constructor both hold.
-fn one_class(a: &Ctors, b: &Ctors) -> bool {
-    a.class().is_some() && a.class() == b.class()
 }
 
 /// Returns the greatest lower bound of `a` and `b`, where one exists. Returns `None` when
@@ -330,7 +323,7 @@ pub(crate) fn meet(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
             Some(Ty::NonEmpty(Box::new(meet(schema, x, y)?)))
         }
         (Ty::Sum { ctors: x, sel: s1 }, Ty::Sum { ctors: y, sel: s2 })
-            if one_class(x, y) || same_ctors(schema, x, y) =>
+            if same_ctors(schema, x, y) =>
         {
             let ctors = x.first_written(y);
             let theirs = sum_selected(y, s2);

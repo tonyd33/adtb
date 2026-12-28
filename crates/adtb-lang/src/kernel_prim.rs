@@ -1,6 +1,6 @@
 use super::{Const, Kind, Prim, Terms, Tm};
 use crate::schema::{Schema, TypeDefKind, ctor, join, key_value_ty, subtype};
-use crate::types::{Base, Bound, Ty, TypeId, forms_of_one_class};
+use crate::types::{Base, Bound, Ty, TypeId};
 
 /// The bounds of the type parameters the types of a body may name, by position; `Unknown` where
 /// the body is not known, as when one node is checked alone.
@@ -173,7 +173,7 @@ impl Signature<'_> {
             Prim::Eq | Prim::Ne | Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge => {
                 let [a, b] = self.arity()?;
                 let decimals = is_decimal(a) && is_decimal(b);
-                let joined = comparable(self.schema, a, b);
+                let joined = join(self.schema, a, b);
                 self.admits(decimals || joined.is_some(), &[a, b])?;
                 if let Some(j) = &joined {
                     expect(!j.mentions_fn(), || format!("`{p:?}` compares functions"))?;
@@ -387,7 +387,7 @@ impl Signature<'_> {
         match p {
             Prim::Span => {
                 let [a, b] = self.arity()?;
-                let t = comparable(self.schema, a, b).ok_or_else(|| self.refused(&[a, b]))?;
+                let t = join(self.schema, a, b).ok_or_else(|| self.refused(&[a, b]))?;
                 self.ordered(&t)?;
                 Ok(Ty::Data {
                     def: self.schema.prelude().span(),
@@ -660,12 +660,6 @@ fn data(def: TypeId) -> Ty {
 
 fn expect(holds: bool, what: impl FnOnce() -> String) -> Result<(), String> {
     if holds { Ok(()) } else { Err(what()) }
-}
-
-/// Returns the join of `a` and `b`, or `a` when the two are forms of the same sums still being
-/// inferred.
-pub(crate) fn comparable(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
-    join(schema, a, b).or_else(|| forms_of_one_class(a, b).then(|| a.clone()))
 }
 
 fn show_all(schema: &Schema, tys: &[&Ty]) -> String {

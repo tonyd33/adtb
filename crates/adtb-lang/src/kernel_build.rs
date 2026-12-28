@@ -5,9 +5,7 @@ use super::{
 use crate::kernel::CaseArm;
 use crate::schema::{Generator, Schema, elem, held_field, restrict};
 use crate::span::Span;
-use crate::types::{
-    Base, CtorSet, Fields, FnId, KeyCtors, RelId, RelRef, SumClass, Ty, root_classes,
-};
+use crate::types::{Base, CtorSet, Fields, FnId, KeyCtors, RelId, RelRef, Ty};
 
 /// Build kernel terms into one arena, typing each node from its children where its kind's rule
 /// fixes the type and at a given type where the rule leaves it open. Sort record and constructor
@@ -23,7 +21,8 @@ pub struct Build<'a> {
     schema: &'a Schema,
     terms: &'a mut Terms,
     charging: bool,
-    classes: &'a [SumClass],
+    /// Whether no term is built, only its type.
+    typing: bool,
 }
 
 impl<'a> Build<'a> {
@@ -32,46 +31,34 @@ impl<'a> Build<'a> {
             schema,
             terms,
             charging: false,
-            classes: &[],
+            typing: false,
         }
     }
 
-    /// Give each built node's sums still being inferred the class each of `parents` leads to.
-    pub(crate) fn classes(mut self, parents: &'a [SumClass]) -> Self {
-        self.classes = parents;
+    /// Build in place of each term but a variable and an empty set, when `typing`, an
+    /// `Unreachable` of its type, or of `unknown` where its children give it none.
+    pub(crate) fn typing(mut self, typing: bool) -> Self {
+        self.typing = typing;
         self
     }
 
-    /// Take the size of each built node's type from the spend of the text being compiled.
+    /// Take what a copy of each built node's type makes from the spend of the text being compiled.
     pub(crate) fn charging(mut self) -> Self {
         self.charging = true;
         self
     }
 
-    fn put(&mut self, mut kind: Kind, mut ty: Ty) -> Tm {
-        if !self.classes.is_empty() {
-            root_classes(&mut ty, self.classes);
-            if let Kind::Call { type_args, .. } = &mut kind {
-                for t in type_args {
-                    root_classes(t, self.classes);
-                }
-            }
-            let named = match &kind {
-                Kind::Var(x) => vec![*x],
-                k => k.bound().concat(),
-            };
-            for x in named {
-                let mut t = self.terms.var_info(x).ty.clone();
-                root_classes(&mut t, self.classes);
-                self.terms.set_var_type(x, t);
-            }
+    fn put(&mut self, mut kind: Kind, ty: Ty) -> Tm {
+        if self.typing && !matches!(kind, Kind::Var(_) | Kind::EmptySet) {
+            kind = Kind::Unreachable;
         }
         if self.charging {
             // The checker meets a refusal at its next charge, which names this pass.
-            crate::limit::charge(crate::limit::Pass::Check, ty.nodes()).ok();
+            crate::limit::charge(crate::limit::Pass::Check, ty.copied_nodes()).ok();
         }
         let t = self.terms.add(kind, ty);
         if cfg!(any(debug_assertions, feature = "testing"))
+            && !self.typing
             && let Err(reason) = super::valid::node(self.schema, self.terms, t)
         {
             self.terms.break_at(t, reason);
@@ -89,6 +76,9 @@ impl<'a> Build<'a> {
 
     /// Returns `kind` built at `Unit`, the arena recording it as broken for `reason`.
     fn untypable(&mut self, kind: Kind, reason: String) -> Tm {
+        if self.typing {
+            return self.put(kind, Ty::unknown());
+        }
         let t = self.terms.add(kind, Ty::Unit);
         self.terms.break_at(t, reason);
         t

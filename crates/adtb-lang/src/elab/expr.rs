@@ -1,3 +1,4 @@
+use super::sums::Slot;
 use super::*;
 use crate::ast::{BinOp, Expr, ExprKind, Lit, UnOp};
 use crate::kernel::{Const, Prim};
@@ -24,6 +25,15 @@ pub(super) fn wants_expected(e: &Expr) -> bool {
         ExprKind::Unary(UnOp::Neg, x) => is_literal(x),
         _ => false,
     }
+}
+
+/// Returns whether `e`, which takes its type from what is expected of it, holds values that a join
+/// may give a sum.
+fn takes_a_sum(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        ExprKind::Ctor { .. } | ExprKind::Record(_) | ExprKind::Set(_)
+    )
 }
 
 pub(super) fn every_ctor(ty: &Ty) -> Ty {
@@ -137,9 +147,6 @@ fn admits_late_key(schema: &Schema, a: &Ty, b: &Ty) -> bool {
     }
 }
 
-/// The most levels the type of an expression may have, within any thread's default stack.
-const MAX_TYPE_HEIGHT: u32 = 64;
-
 /// The two operands of an operator.
 pub(super) struct Operands {
     pub(super) left: Out,
@@ -149,8 +156,8 @@ pub(super) struct Operands {
 impl Checker<'_> {
     fn sized(&self, out: Out, span: Span) -> R<Out> {
         limit::charge(Pass::Check, out.ty.nodes()).map_err(|s| s.at(span))?;
-        if !out.ty.within(usize::MAX, MAX_TYPE_HEIGHT) {
-            return Err(diag(span, "the type of this expression is too large"));
+        if out.ty.height() > MAX_TYPE_HEIGHT {
+            return Err(too_large(span));
         }
         if let Some(why) = fn_inside_value(&out.ty) {
             return Err(diag(span, why));
@@ -160,6 +167,12 @@ impl Checker<'_> {
 
     /// Check `e` against `expected`.
     pub fn check(&mut self, e: &Expr, expected: &Ty) -> R<Out> {
+        let scopes = self.scope.depth();
+        let out = self.checked(e, expected);
+        self.or_untyped(out, scopes, || expected.clone())
+    }
+
+    fn checked(&mut self, e: &Expr, expected: &Ty) -> R<Out> {
         #[cfg(test)]
         tests::step();
         if let Some(o) = self.solved_parts.remove(&std::ptr::from_ref(e))
@@ -218,13 +231,13 @@ impl Checker<'_> {
     }
 
     pub(super) fn subsume(&mut self, out: Out, expected: &Ty, span: Span) -> R<Out> {
-        let united = |c: &mut Self| -> R<bool> {
-            Ok(mentions_open(&out.ty)
-                && mentions_open(expected)
-                && c.join(&out.ty, expected, span)?.is_some()
-                && c.subtype(&out.ty, expected))
-        };
-        if !self.subtype(&out.ty, expected) && !united(self)? {
+        if self.sums.inferring() {
+            if mentions_open(&out.ty) && mentions_open(expected) {
+                self.unite(&out.ty, expected, false, span)?;
+            }
+            return Ok(out);
+        }
+        if !self.subtype(&out.ty, expected) {
             return Err(diag(
                 span,
                 format!(
@@ -253,9 +266,9 @@ impl Checker<'_> {
     pub fn synth(&mut self, e: &Expr) -> R<Out> {
         #[cfg(test)]
         tests::step();
-        let mut out = self.synthesized(e)?;
-        out.ty = self.current(&out.ty);
-        self.sized(out, e.span)
+        let scopes = self.scope.depth();
+        let out = self.synthesized(e).and_then(|o| self.sized(o, e.span));
+        self.or_untyped(out, scopes, Ty::unknown)
     }
 
     fn synthesized(&mut self, e: &Expr) -> R<Out> {
@@ -697,8 +710,25 @@ impl Checker<'_> {
     fn against(&mut self, e: &Expr, other: &Ty) -> R<Out> {
         match other {
             Ty::Sum { .. } if self.adhoc() => self.synth(e),
-            t => self.check(e, &every_ctor(t)),
+            t => self.beside(e, &every_ctor(t)),
         }
+    }
+
+    /// Check `e` against `ty`, the type of a value it is joined with, at the constructors the join
+    /// gives each anonymous sum.
+    pub(super) fn beside(&mut self, e: &Expr, ty: &Ty) -> R<Out> {
+        let at = Slot::Beside(e.span.start);
+        let out = if self.sums.inferring() && takes_a_sum(e) {
+            self.synth(e)?
+        } else {
+            let ty = self.slot(at, ty, e.span)?;
+            self.check(e, &ty)?
+        };
+        if self.sums.inferring() {
+            let joined = self.unite(ty, &out.ty, false, e.span)?;
+            self.slot(at, &joined, e.span)?;
+        }
+        Ok(out)
     }
 
     fn union_pair(&mut self, a: &Expr, b: &Expr) -> R<Operands> {
@@ -748,6 +778,7 @@ impl Checker<'_> {
                     (Ty::Set(_) | Ty::NonEmpty(_), Ty::Set(_) | Ty::NonEmpty(_)) => {
                         self.join(&x.ty, &y.ty, span)?
                     }
+                    _ if self.sums.inferring() => self.join(&x.ty, &y.ty, span)?,
                     _ => {
                         return Err(diag(span, "`union` combines two sets"));
                     }
@@ -1091,6 +1122,7 @@ impl Checker<'_> {
                 "`.C` selects constructors of a set; a single value is examined by `match`",
             ));
         };
+        let elem = self.opened(&elem).into_owned();
         let set = match &elem {
             Ty::Data { def, ctors, .. } => {
                 let s = self
@@ -1113,6 +1145,7 @@ impl Checker<'_> {
             Ty::Sum { ctors, sel: have } => {
                 let mut out = Vec::new();
                 for n in sel.idents() {
+                    self.awaits(&elem, &n.text, n.span);
                     let i = ctors
                         .iter()
                         .position(|(c, _)| *c == n.text)
@@ -1369,8 +1402,11 @@ impl Checker<'_> {
             }
         };
         let set_ty = Ty::Set(Box::new(elem));
-        limit::charge(Pass::Check, outs.len().saturating_mul(set_ty.nodes()))
-            .map_err(|s| s.at(span))?;
+        limit::charge(
+            Pass::Check,
+            outs.len().saturating_mul(set_ty.copied_nodes()),
+        )
+        .map_err(|s| s.at(span))?;
         let provenance = outs
             .iter()
             .map(|o| o.provenance)
