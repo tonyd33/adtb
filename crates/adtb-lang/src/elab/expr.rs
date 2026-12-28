@@ -1019,16 +1019,10 @@ impl Checker<'_> {
             if let Ty::Data { def, ctors, .. } = &o.ty {
                 self.field_named(f.span, *def, ctors.as_deref(), &f.text, false);
             }
-            let provenance = match o.provenance {
-                Provenance::Snapshot
-                    if matches!(fty, Ty::Key { .. }) && self.snapshot_value(&o) =>
-                {
-                    Provenance::Reference
-                }
-                p @ (Provenance::Proposed | Provenance::Deleted) => p,
-                Provenance::Snapshot | Provenance::Reference | Provenance::Built => {
-                    Provenance::Built
-                }
+            let provenance = if matches!(fty, Ty::Key { .. }) && self.snapshot_value(&o) {
+                Provenance::Reference
+            } else {
+                Provenance::Built
             };
             return Ok(Out {
                 tm: self.field_term(o.tm, &f.text, &fty, o.provenance),

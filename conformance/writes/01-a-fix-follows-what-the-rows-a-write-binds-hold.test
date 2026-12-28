@@ -1,0 +1,234 @@
+# A fix ranges over the rows a write of its block binds, over their keys and over any value read from them, as over the rows of a relation.
+schema
+  module test
+  type U = { id: Key us, boss: Option (Key us), n: I64 }
+  relation us : U key id generate sequence
+  type M = { id: Key ms, who: Key us, n: I64 }
+  relation ms : M key id generate sequence
+run
+  insert us from [U { id: us.key(1), boss: None, n: 1 },
+                  U { id: us.key(2), boss: Some { value: us.key(1) }, n: 2 },
+                  U { id: us.key(3), boss: Some { value: us.key(2) }, n: 3 },
+                  U { id: us.key(4), boss: None, n: 4 }]
+  insert ms from [M { id: ms.key(1), who: us.key(2), n: 1 }]
+run
+  transact
+    let w = update m in ms set M { m with n: 5 }
+    return (fix f = (from x in w select x.who) union (from k in f, u in us where u.boss == Some { value: k } select key u) in f)
+----
+us.key(2)
+us.key(3)
+run
+  transact
+    let w = update m in ms set M { m with n: 5 }
+    return (fix f = (from k in f, u in us where u.boss == Some { value: k } select key u) union (from x in w select x.who) in f)
+----
+us.key(2)
+us.key(3)
+run
+  transact
+    let w = update m in ms set M { m with n: 5 }
+    return (fix f = (from x in w select match x | M { who } -> who) union (from k in f, u in us where u.boss == Some { value: k } select key u) in f)
+----
+us.key(2)
+us.key(3)
+run
+  transact
+    let w = update m in ms set M { m with n: 5 }
+    return (fix f = (from x in w select x.who) union (from k in f, u in us where u.boss == Some { value: k } select u.id) in from k in f select k.n)
+----
+2
+3
+run
+  transact
+    let w = update m in ms set M { m with n: 5 }
+    return (fix f = (from x in w select x.n) union (from n in f where n < 7 select n + 1) in f)
+----
+5
+6
+7
+run
+  transact
+    let w = update m in ms set M { m with n: 5 }
+    return (fix f = (from x in w select key x) union (from k in f, m in ms where key m == k select m.id) in f)
+----
+ms.key(1)
+run
+  transact
+    let w = update m in ms set M { m with n: 5 }
+    return (fix f = (from x in w select match x.n | 5 -> x | _ -> x) union (from y in f where y.n > 9 select y) in f)
+----
+M { id: ms.key(1), who: us.key(2), n: 5 }
+run
+  transact
+    let w = update m in ms set M { m with n: 5 }
+    return (fix f = (from x in w select [x]) union (from y in f where count(z for z in y) > 1 select y) in f)
+----
+[M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = update m in ms set M { m with n: 5 }
+    return (fix f = (from x in w group x by x.n into g select g) union (from y in f where count(z for z in y) > 1 select y) in f)
+----
+[M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = update m in ms set M { m with n: 5 }
+    return (fix f = (from x in w group x.who by x.n into g from k in g select k) union (from k in f, u in us where u.boss == Some { value: k } select key u) in f)
+----
+us.key(2)
+us.key(3)
+run
+  transact
+    let w = insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }] unless conflict on key else update old set M { old with n: 5 }
+    return (fix f = (from x in w select x.who) union (from k in f, u in us where u.boss == Some { value: k } select key u) in f)
+----
+us.key(2)
+us.key(3)
+run
+  transact
+    let w = insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }] unless conflict on key else update old set M { old with n: 5 }
+    return (fix f = (from k in f, u in us where u.boss == Some { value: k } select key u) union (from x in w select x.who) in f)
+----
+us.key(2)
+us.key(3)
+run
+  transact
+    let w = insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }] unless conflict on key else update old set M { old with n: 5 }
+    return (fix f = (from x in w select match x | M { who } -> who) union (from k in f, u in us where u.boss == Some { value: k } select key u) in f)
+----
+us.key(2)
+us.key(3)
+run
+  transact
+    let w = insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }] unless conflict on key else update old set M { old with n: 5 }
+    return (fix f = (from x in w select x.who) union (from k in f, u in us where u.boss == Some { value: k } select u.id) in from k in f select k.n)
+----
+2
+3
+run
+  transact
+    let w = insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }] unless conflict on key else update old set M { old with n: 5 }
+    return (fix f = (from x in w select x.n) union (from n in f where n < 7 select n + 1) in f)
+----
+5
+6
+7
+run
+  transact
+    let w = insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }] unless conflict on key else update old set M { old with n: 5 }
+    return (fix f = (from x in w select key x) union (from k in f, m in ms where key m == k select m.id) in f)
+----
+ms.key(1)
+run
+  transact
+    let w = insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }] unless conflict on key else update old set M { old with n: 5 }
+    return (fix f = (from x in w select match x.n | 5 -> x | _ -> x) union (from y in f where y.n > 9 select y) in f)
+----
+M { id: ms.key(1), who: us.key(2), n: 5 }
+run
+  transact
+    let w = insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }] unless conflict on key else update old set M { old with n: 5 }
+    return (fix f = (from x in w select [x]) union (from y in f where count(z for z in y) > 1 select y) in f)
+----
+[M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }] unless conflict on key else update old set M { old with n: 5 }
+    return (fix f = (from x in w group x by x.n into g select g) union (from y in f where count(z for z in y) > 1 select y) in f)
+----
+[M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }] unless conflict on key else update old set M { old with n: 5 }
+    return (fix f = (from x in w group x.who by x.n into g from k in g select k) union (from k in f, u in us where u.boss == Some { value: k } select key u) in f)
+----
+us.key(2)
+us.key(3)
+run
+  transact
+    let w = delete m in ms
+    return (fix f = (from x in w select x.who) union (from k in f, u in us where u.boss == Some { value: k } select key u) in f)
+----
+us.key(2)
+us.key(3)
+run
+  insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = delete m in ms
+    return (fix f = (from k in f, u in us where u.boss == Some { value: k } select key u) union (from x in w select x.who) in f)
+----
+us.key(2)
+us.key(3)
+run
+  insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = delete m in ms
+    return (fix f = (from x in w select match x | M { who } -> who) union (from k in f, u in us where u.boss == Some { value: k } select key u) in f)
+----
+us.key(2)
+us.key(3)
+run
+  insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = delete m in ms
+    return (fix f = (from x in w select x.who) union (from k in f, u in us where u.boss == Some { value: k } select u.id) in from k in f select k.n)
+----
+2
+3
+run
+  insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = delete m in ms
+    return (fix f = (from x in w select x.n) union (from n in f where n < 7 select n + 1) in f)
+----
+5
+6
+7
+run
+  insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = delete m in ms
+    return (fix f = (from x in w select key x) union (from k in f, m in ms where key m == k select m.id) in f)
+----
+ms.key(1)
+run
+  insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = delete m in ms
+    return (fix f = (from x in w select match x.n | 5 -> x | _ -> x) union (from y in f where y.n > 9 select y) in f)
+----
+M { id: ms.key(1), who: us.key(2), n: 5 }
+run
+  insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = delete m in ms
+    return (fix f = (from x in w select [x]) union (from y in f where count(z for z in y) > 1 select y) in f)
+----
+[M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = delete m in ms
+    return (fix f = (from x in w group x by x.n into g select g) union (from y in f where count(z for z in y) > 1 select y) in f)
+----
+[M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }]
+run
+  transact
+    let w = delete m in ms
+    return (fix f = (from x in w group x.who by x.n into g from k in g select k) union (from k in f, u in us where u.boss == Some { value: k } select key u) in f)
+----
+us.key(2)
+us.key(3)
+run
+  insert ms from [M { id: ms.key(1), who: us.key(2), n: 5 }]

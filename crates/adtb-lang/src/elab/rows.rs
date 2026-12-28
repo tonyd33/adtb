@@ -152,8 +152,11 @@ impl Checker<'_> {
             ExprKind::Match(_, _) if !depends(e, env)? => {
                 self.synth(e).map(|o| self.row_origin(&o))
             }
-            ExprKind::Match(Some(source), arms) => {
-                let source = self.result_origin(source, env)?;
+            ExprKind::Match(source, arms) => {
+                let source = match source {
+                    Some(source) => self.result_origin(source, env)?,
+                    None => RowOrigin::BUILT,
+                };
                 let mut result = RowOrigin::Empty;
                 for arm in arms {
                     let mut env = copied(env, arm.body.span)?;
@@ -197,7 +200,6 @@ impl Checker<'_> {
             | ExprKind::Unary(..)
             | ExprKind::Binary(..)
             | ExprKind::KeyCall(..)
-            | ExprKind::Match(None, _)
             | ExprKind::Lambda(..)
             | ExprKind::Exists(..)
             | ExprKind::Reject(_)
@@ -211,21 +213,17 @@ impl Checker<'_> {
         c: &Comprehension,
         outer: &BTreeMap<String, RowOrigin>,
     ) -> R<RowOrigin> {
-        if c.group.is_some() {
-            return Ok(RowOrigin::BUILT);
-        }
         let mut env = copied(outer, c.select.span)?;
         let mut binders = BTreeSet::new();
-        let mut empty = false;
-        for clause in &c.clauses {
-            if let Clause::From(gens) = clause {
-                for g in gens {
-                    let origin = self.result_origin(&g.source, &env)?;
-                    empty |= origin == RowOrigin::Empty;
-                    env.insert(g.binder.text.clone(), origin);
-                    binders.insert(g.binder.text.clone());
-                }
-            }
+        let (group, after) = match &c.group {
+            Some((group, after)) => (Some(group), after.as_slice()),
+            None => (None, &[][..]),
+        };
+        let mut empty = self.generator_origins(&c.clauses, &mut env, &mut binders)?;
+        if let Some(g) = group {
+            let value = self.result_origin(&g.value, &env)?.provenance();
+            env.insert(g.into.text.clone(), RowOrigin::Unknown(value));
+            empty = self.generator_origins(after, &mut env, &mut binders)?;
         }
         if empty {
             return Ok(RowOrigin::Empty);
@@ -234,8 +232,33 @@ impl Checker<'_> {
             ExprKind::Name(q) if q.module.is_none() && binders.contains(&q.name.text) => {
                 Ok(env[&q.name.text])
             }
-            _ => Ok(RowOrigin::BUILT),
+            _ => {
+                let select = self.result_origin(&c.select, &env)?;
+                Ok(RowOrigin::Unknown(select.provenance()))
+            }
         }
+    }
+
+    /// Add to `env` and `binders` each name `clauses` bind, with its origin in `env`. Returns
+    /// whether one of them ranges over nothing.
+    fn generator_origins(
+        &mut self,
+        clauses: &[Clause],
+        env: &mut BTreeMap<String, RowOrigin>,
+        binders: &mut BTreeSet<String>,
+    ) -> R<bool> {
+        let mut empty = false;
+        for clause in clauses {
+            if let Clause::From(gens) = clause {
+                for g in gens {
+                    let origin = self.result_origin(&g.source, env)?;
+                    empty |= origin == RowOrigin::Empty;
+                    env.insert(g.binder.text.clone(), origin);
+                    binders.insert(g.binder.text.clone());
+                }
+            }
+        }
+        Ok(empty)
     }
 }
 
