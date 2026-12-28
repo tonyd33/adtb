@@ -24,7 +24,9 @@
   stored version and charge nothing; `check_new` and `new_program` charge.
 - The plans of a registration the file holds, made again, charge no text, but each callable is
   planned within the whole allowance of the registration's text: past it the calls of that one are
-  refused with the limit, and neither the open nor another call is.
+  refused with the limit, and neither the open nor another call is. A registration with no header,
+  which no file holds, is planned so too, and where checking it runs out its uses are refused and
+  not the open: a migration may have made it dearer than when the program was written.
 - What checking an ad hoc text leaves in its purse goes with it, and each run of it plans its own
   terms from a copy.
 - A loop that goes on until nothing changes charges at each turn. It also ends by a measure of its

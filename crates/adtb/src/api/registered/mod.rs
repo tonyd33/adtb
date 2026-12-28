@@ -242,9 +242,29 @@ pub(super) struct Checked {
     /// What pays for planning its callables as the open that registers it does: what checking a
     /// new text left of its allowance.
     payer: Payer,
+    /// Why it has no callables: checking them spent past the allowance of its text.
+    refused: Option<Spent>,
 }
 
 impl Checked {
+    /// Returns registration `r`, which has no header, over `over`, every use of it refused with
+    /// `spent`.
+    fn refused(over: &Over<'_>, r: &Registration, spent: Spent) -> Checked {
+        Checked {
+            name: r.name.clone(),
+            compiled: over.compiled.clone(),
+            text: r.text.clone(),
+            entries: Vec::new(),
+            source_reads: Reads::default(),
+            header: None,
+            version: over.source.version(),
+            held: crate::write::HeldSlots::default(),
+            pasts: Vec::new(),
+            payer: Payer::again(&r.text),
+            refused: Some(spent),
+        }
+    }
+
     fn schema(&self) -> &Arc<CommittedSchema> {
         self.compiled.shared_schema()
     }
@@ -632,7 +652,12 @@ pub(super) fn register(
             ))));
         }
         let payer = payer(r, stored).map_err(refused)?;
-        let checked = registration(over, r, &payer, stored, now, s, &mut pins).map_err(refused)?;
+        let checked = registration(over, r, &payer, stored, now, s, &mut pins);
+        // The budget refuses the uses of a registration with no header and never the open.
+        let checked = match (checked, payer.spent()) {
+            (Err(_), Some(spent)) if r.header.is_none() => Checked::refused(over, r, spent),
+            (checked, _) => checked.map_err(refused)?,
+        };
         out.push(Checked { payer, ..checked });
     }
     Ok(out)
@@ -1124,8 +1149,9 @@ impl<R: Runtime> Database<R> {
     /// Returns the registration `name` the database was opened with, binding to it and renewing
     /// its lease when it is a bundle.
     ///
-    /// Fail with `Retired`, `BundleSuperseded` or `BundleExpired` for a bundle that is, and with
-    /// `UnknownBundle` for a name no registration of this open has.
+    /// Fail with `Retired`, `BundleSuperseded` or `BundleExpired` for a bundle that is, with
+    /// `UnknownBundle` for a name no registration of this open has, and with `Invalid` for a
+    /// registration with no header that did not check within its allowance.
     pub fn registered(&self, name: &str) -> Result<Registered<R>, Error> {
         let e = &self.engine.call()?;
         e.bind(name)?;
@@ -1134,11 +1160,12 @@ impl<R: Runtime> Database<R> {
             e.db.admit_database()
                 .map_err(|err| e.write_error(TxnId::NONE, err))?;
         }
-        found.ok_or_else(|| {
+        let unknown = || {
             Error::rejected(RejectReason::UnknownBundle {
                 bundle: name.to_owned(),
             })
-        })
+        };
+        found.ok_or_else(unknown)?.accepted()
     }
 }
 
@@ -1500,6 +1527,15 @@ impl<R: Runtime> Registered<R> {
                 engine: handle.downgrade(),
                 checked: c.clone(),
             })
+    }
+
+    /// Returns this registration, failing with `Invalid` when checking it spent past the allowance
+    /// of its text.
+    pub(super) fn accepted(self) -> Result<Registered<R>, Error> {
+        match self.checked.refused {
+            Some(spent) => Err(Error::invalid(spent)),
+            None => Ok(self),
+        }
     }
 
     /// Returns the callable of `ordinal`.

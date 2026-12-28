@@ -178,7 +178,7 @@ impl<R: Runtime> RoleAuthority<R> {
             }));
         }
         let due = e.admit(bundle, "")?;
-        let registered = registered.ok_or_else(|| unknown(bundle))?;
+        let registered = registered.ok_or_else(|| unknown(bundle))?.accepted()?;
         if let Some(r) = &row {
             session.live.bound(r.id);
         }

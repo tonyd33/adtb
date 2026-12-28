@@ -120,6 +120,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Paid<'_, Registration>) -> Result<Che
         header: r.header().cloned(),
         version: over.source.version(),
         payer: Payer::again(&r.text),
+        refused: None,
         held: crate::write::HeldSlots::default(),
         pasts: past.programs(),
     })

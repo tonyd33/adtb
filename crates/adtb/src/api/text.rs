@@ -5,7 +5,7 @@ use adtb_lang::ast::{AdhocItem, Command as AstCommand, Ident, QName};
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
-use adtb_lang::limit::{self, Account, Purse};
+use adtb_lang::limit::{self, Account, Purse, Spent};
 use adtb_lang::norm::{AdhocParts, NormalProgram};
 use adtb_lang::parse::{self, Options, parse_adhoc};
 use adtb_lang::permission::{self, ReadNeeds, Requirements};
@@ -260,6 +260,11 @@ impl Payer {
 
     pub(super) fn is_new(&self) -> bool {
         self.0.is_some()
+    }
+
+    /// Returns the refusal of a new text once a pass spent past what was left, `None` before.
+    pub(super) fn spent(&self) -> Option<Spent> {
+        self.0.as_ref().and_then(Purse::spent)
     }
 
     /// Returns the whole allowance of `text`, which the database holds, to bound a pass over it

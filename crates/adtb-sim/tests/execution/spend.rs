@@ -250,11 +250,12 @@ query deep () -> Set I64 =
 query all () -> Set I64 = from s in steps select s.id
 ";
 
-/// Contract: an open refuses a registration it is first given whose plans spend past the
-/// allowance, and no registration the file holds: a query of one is then refused by the limit at
-/// each call, beside others that run, until it plans within the allowance again.
+/// Contract: an open refuses a bundle it is first given whose plans spend past the
+/// allowance, and none the file holds: a query of one is then refused by the limit at each call,
+/// beside others that run, until it plans within the allowance
+/// again.
 #[test]
-fn plans_past_the_allowance_refuse_a_new_registration_and_only_the_calls_of_an_accepted_one() {
+fn plans_past_the_allowance_refuse_a_new_bundle_and_only_the_calls_of_one_the_file_holds() {
     let spent = || Error::Rejected {
         reason: RejectReason::Invalid {
             detail: "the text spends past this build's limits planning it".to_owned(),
@@ -268,7 +269,6 @@ fn plans_past_the_allowance_refuse_a_new_registration_and_only_the_calls_of_an_a
     let source = Source::default().migrate(&first.expect("it parses"), STEPS);
     let hash = adtb::version_hash(&source.expect("it applies")).expect("the log resolves");
     let bundle = bundled(&adtb_testkit::hex(&hash));
-    let bare = Registration::new("bare", PLANNED);
     let low = || (BASE_SPEND.hold(LOW), SPEND_PER_TOKEN.hold(0));
     adtb_testkit::process::once(1, |rt| {
         let with = |registered: &[&Registration]| {
@@ -286,16 +286,14 @@ fn plans_past_the_allowance_refuse_a_new_registration_and_only_the_calls_of_an_a
         with(&[]).expect("it opens").close().expect("it closes");
         {
             let _low = low();
-            for r in [&bundle, &bare] {
-                match with(&[r]).map(drop) {
-                    Err(OpenError::RegistrationRefused { bundle, reason }) => {
-                        assert_eq!((r.name(), spent()), (bundle.as_str(), reason));
-                    }
-                    got => panic!("{} opens as {got:?}", r.name()),
+            match with(&[&bundle]).map(drop) {
+                Err(OpenError::RegistrationRefused { bundle, reason }) => {
+                    assert_eq!(("web-1.0", spent()), (bundle.as_str(), reason));
                 }
+                got => panic!("a new bundle opens as {got:?}"),
             }
         }
-        let db = with(&[&bundle, &bare]).expect("both plan within the shipped allowance");
+        let db = with(&[&bundle]).expect("it plans within the shipped allowance");
         assert_eq!(Ok(()), call(&db, "deep"));
         db.close().expect("it closes");
         {
@@ -311,6 +309,91 @@ fn plans_past_the_allowance_refuse_a_new_registration_and_only_the_calls_of_an_a
         assert_eq!(Ok(()), call(&db, "deep"));
         db.close().expect("it closes");
     });
+}
+
+/// More reads for the first query of [`PLANNED`], so that one constructor more plans it far dearer.
+const READS_MORE: &str = "  from e in steps where e.id == d.next
+  from f in steps where f.id == e.next
+  select f.id";
+
+/// An allowance within which those queries plan over three constructors, and only the last over
+/// four.
+const PLANS: usize = 1 << 13;
+
+/// An allowance within which [`GROWN`] applies and those queries do not check.
+const CHECKS: usize = 1 << 7;
+
+/// The migration after [`STEPS`], which makes each read of `steps` read a constructor more.
+const GROWN: &str = "module app\nadd constructor Step.Side\n";
+
+/// Contract: a registration with no header whose plans or check are past the allowance once a
+/// migration has applied keeps no database from opening at an open that applies it, and none open under `apply
+/// migrations`: its calls past the allowance are refused by the limit, and all else runs.
+#[test]
+fn a_registration_with_no_header_past_its_allowance_is_refused_alone_at_an_open_and_an_apply() {
+    let scratch = adtb_testkit::scratch::Scratch::new("spend-fixtures", "bare");
+    let path = scratch.path().join("0002-grown.adt");
+    std::fs::write(&path, GROWN).expect("the migration is written");
+    let refused = |pass: &str| Error::Rejected {
+        reason: RejectReason::Invalid {
+            detail: format!("the text spends past this build's limits {pass} it"),
+        },
+    };
+    let bare = PLANNED.replace("  select d.id", READS_MORE);
+    let _per_token = SPEND_PER_TOKEN.hold(0);
+    // The allowance of the open at the first version and of what follows, with how the two queries
+    // end once the file is at the later version.
+    let ends = [
+        (PLANS, PLANS, [Err(refused("planning")), Ok(())]),
+        (
+            BASE_SPEND.shipped(),
+            CHECKS,
+            [(); 2].map(|()| Err(refused("checking"))),
+        ),
+    ];
+    for (first, allowed, ends) in ends {
+        adtb_testkit::process::once(1, |rt| {
+            let with = |file: &str, log: &[&str]| {
+                let options = OpenOptions {
+                    registrations: vec![Registration::new("bare", bare.clone())],
+                    ..open::options(1)
+                };
+                let log = Log::new(log.iter().copied());
+                open::open(&rt, file, &log, &options).expect("it opens")
+            };
+            let text = |db: &Database<SimRuntime>, text: &str| {
+                let got = db.query_text(text, &[], &CallOptions::default());
+                got.map(drop)
+            };
+            let calls = |db: &Database<SimRuntime>| {
+                [1, 2].map(|q| {
+                    let bare = db.registered("bare")?;
+                    bare.call(q, &[], &CallOptions::default()).map(drop)
+                })
+            };
+            for file in ["opened.adt", "applied.adt"] {
+                with(file, &[STEPS]).close().expect("it closes");
+            }
+            let base = BASE_SPEND.hold(first);
+            let applied = with("applied.adt", &[STEPS]);
+            assert_eq!([Ok(()), Ok(())], calls(&applied), "at the first version");
+            let before = applied.registered("bare").expect("it is served");
+            drop(base);
+            let _base = BASE_SPEND.hold(allowed);
+            let apply = format!("apply migrations \"{}\"", path.display());
+            assert_eq!(Ok(()), text(&applied, &apply));
+            let opened = with("opened.adt", &[STEPS, GROWN]);
+            for (what, db) in [("apply", &applied), ("open", &opened)] {
+                assert_eq!(ends, calls(db), "after an {what} within {allowed}");
+                assert_eq!(Ok(()), text(db, "insert steps.Up { id: 1, next: 1 }"));
+            }
+            let held = before.call(1, &[], &CallOptions::default()).map(drop);
+            assert_eq!(ends[0], held, "through a handle bound before the apply");
+            for db in [applied, opened] {
+                db.close().expect("it closes");
+            }
+        });
+    }
 }
 
 /// Contract: a log whose text of a migration is not the file's own, though it gives the version the

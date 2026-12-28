@@ -215,6 +215,11 @@ impl Purse {
             .expect("no panic while a purse is read or set")
     }
 
+    /// Returns the refusal of the text once a pass spent past what was left, `None` before.
+    pub fn spent(&self) -> Option<Spent> {
+        self.left().and_then(|l| l.units.err().map(Spent))
+    }
+
     /// Run `f`, charging it to the text.
     pub fn pay<T>(&self, f: impl FnOnce() -> T) -> T {
         let left = *self.left();

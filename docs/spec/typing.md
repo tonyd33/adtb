@@ -41,7 +41,10 @@ backup is restored, or `verify` checks a stored constraint. The plan of
 each query and transaction of a stored bundle, made again, is still
 bounded by the budget of the bundle's text: past it the calls of that
 one are rejected with `Invalid` and the same detail, and every other
-call of the bundle runs.
+call of the bundle runs. A registration with no header is bounded so at
+every open, and one that does not check within its budget is rejected
+with that detail wherever the program binds or calls it: the budget
+refuses neither an open nor a migration for it.
 
 Rulings: engine/limits/observed/refusal-only, engine/limits/refusal-class/invalid, engine/limits/stored-open/free
 

@@ -117,9 +117,9 @@ impl Planned {
 }
 
 impl Checked {
-    /// Returns what pays for its plans when the file did not hold it before this open.
+    /// Returns what pays for its plans when it is a bundle the file did not hold before this open.
     fn unaccepted(&self) -> Option<&Payer> {
-        self.payer.is_new().then_some(&self.payer)
+        (self.header.is_some() && self.payer.is_new()).then_some(&self.payer)
     }
 
     /// Returns the failure of a call of callable `at` that finds nothing held for it.
@@ -515,6 +515,10 @@ impl<R: Runtime> Engine<R> {
         call: &str,
     ) -> Result<Arc<Checked>, write::Error> {
         let served = self.registered.lock(&self.rt);
+        let named = served.iter().find(|c| c.name == checked.name);
+        if let Some(spent) = named.and_then(|c| c.refused) {
+            return Err(write::Error::Spent(spent));
+        }
         let rows = checked.entries.iter().map(|e| &e.row);
         let same = |c: &&Arc<Checked>| {
             c.name == checked.name && c.entries.iter().map(|e| &e.row).eq(rows.clone())
