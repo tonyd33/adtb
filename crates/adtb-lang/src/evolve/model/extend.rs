@@ -15,11 +15,12 @@ use crate::types::{KeyCtors, RelRef, Ty};
 pub(super) struct LastBuild(Mutex<Option<Arc<Last>>>);
 
 #[derive(Debug)]
-struct Last {
-    /// The model, with no last build of its own.
-    of: Model,
+pub(super) struct Last {
+    /// What the build is of, with no last build of its own.
+    of: Declared,
+    modules: BTreeSet<String>,
     ahead: Vec<Ahead>,
-    built: Built,
+    pub(super) built: Built,
 }
 
 impl Clone for LastBuild {
@@ -29,29 +30,97 @@ impl Clone for LastBuild {
 }
 
 impl LastBuild {
-    fn get(&self) -> Option<Arc<Last>> {
+    pub(super) fn get(&self) -> Option<Arc<Last>> {
         self.0
             .lock()
             .expect("no holder of the last build panics")
             .clone()
     }
 
-    /// Hold `built`, the build of `of`'s declarations.
+    /// Hold `built`, the build of `of`'s declarations, or none when one of them is held as text.
     pub(super) fn hold(&self, of: &Model, ahead: &[Ahead], built: &Built) {
-        let last = Last {
-            of: Model {
+        let last = of.held.is_empty().then(|| Last {
+            of: Declared {
                 last: LastBuild::default(),
-                naming: Arc::default(),
-                ..of.clone()
+                ..of.declared()
             },
+            modules: of.modules.clone(),
             ahead: ahead.to_vec(),
             built: built.clone(),
-        };
-        *self.0.lock().expect("no holder of the last build panics") = Some(Arc::new(last));
+        });
+        *self.0.lock().expect("no holder of the last build panics") = last.map(Arc::new);
+    }
+}
+
+/// The declarations of a model, their objects and their last build: all a source holds of its model,
+/// the rest being the source's own.
+#[derive(Clone, Debug)]
+pub(in crate::evolve) struct Declared {
+    decls: Vec<Arc<Decl>>,
+    types: Shared<TypeM>,
+    ctors: Shared<CtorM>,
+    fields: Shared<FieldM>,
+    relations: Shared<RelM>,
+    sets: Shared<SetM>,
+    functions: Shared<Body>,
+    denials: Shared<Body>,
+    stores: Shared<StoreM>,
+    rules: Arc<BTreeMap<ObjectKey, u64>>,
+    last: LastBuild,
+}
+
+impl Declared {
+    /// Returns the model of these declarations, the rest of it `outside`'s.
+    pub(super) fn model(self, outside: Model) -> Model {
+        let Declared {
+            decls,
+            types,
+            ctors,
+            fields,
+            relations,
+            sets,
+            functions,
+            denials,
+            stores,
+            rules,
+            last,
+        } = self;
+        Model {
+            decls,
+            types,
+            ctors,
+            fields,
+            relations,
+            sets,
+            functions,
+            denials,
+            stores,
+            rules,
+            last,
+            ..outside
+        }
     }
 }
 
 impl Model {
+    /// Returns the declarations with their last build.
+    pub(super) fn declared(&self) -> Declared {
+        let m = self.clone();
+        Declared {
+            decls: m.decls,
+            types: m.types,
+            ctors: m.ctors,
+            fields: m.fields,
+            relations: m.relations,
+            sets: m.sets,
+            functions: m.functions,
+            denials: m.denials,
+            stores: m.stores,
+            rules: m.rules,
+            last: m.last,
+        }
+    }
+
     /// Returns the positions of the declarations that `before` does not hold as they are, `None`
     /// when `before` holds an object that is gone.
     pub(super) fn touched(&self, before: &Model) -> Option<BTreeSet<usize>> {
@@ -84,10 +153,9 @@ impl Model {
     /// Returns, by its file, each declaration `last` built that is not as it was, `None` when one
     /// is gone, or changed otherwise than [`crate::schema::Schema::extended`] allows.
     fn since(&self, last: &Last) -> Option<BTreeMap<FileId, SourceDecl>> {
-        let was = &last.of;
-        let same = self.modules == was.modules
+        let was = &last.of.clone().model(Model::default());
+        let same = self.modules == last.modules
             && self.held.is_empty()
-            && was.held.is_empty()
             && self.restating.is_empty()
             && self.decls.len() >= was.decls.len()
             && self.decls.iter().zip(&was.decls).all(|(a, b)| a == b);

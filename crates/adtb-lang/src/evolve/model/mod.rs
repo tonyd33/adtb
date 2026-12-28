@@ -58,6 +58,7 @@ mod undo;
 
 pub(super) use apply::Migrated;
 use decl::{cat_ctor, cat_field, cat_rel, cat_type};
+pub(super) use extend::Declared;
 use naming::Holder;
 pub(super) use revert::{Replay, logged_file, replay};
 pub(in crate::evolve) use term::Term;

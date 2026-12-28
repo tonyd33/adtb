@@ -215,7 +215,7 @@ impl Migrated {
 
     /// Returns the model [`super::lift::source`] gives of the source the migration leaves, `None` when only
     /// lifting every declaration tells it.
-    pub(in crate::evolve) fn lifted(&self) -> Option<Arc<Model>> {
+    pub(in crate::evolve) fn lifted(&self) -> Option<Arc<Declared>> {
         self.model.lifted_after(&self.start).map(Arc::new)
     }
 

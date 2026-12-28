@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::defaults::Defaults;
+use super::extend::Declared;
 use super::indexes::{Clauses, Elem, Part};
 use super::run::rule_keys;
 use super::slots::{Found, implied_key, type_slots};
@@ -18,28 +19,27 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
     let Some(held) = &src.lifted else {
         return lifted(src);
     };
-    let held = Model {
-        decls: held.decls.clone(),
-        types: held.types.clone(),
-        ctors: held.ctors.clone(),
-        fields: held.fields.clone(),
-        relations: held.relations.clone(),
-        sets: held.sets.clone(),
-        functions: held.functions.clone(),
-        denials: held.denials.clone(),
-        stores: held.stores.clone(),
-        rules: held.rules.clone(),
-        last: held.last.clone(),
-        ..outside(src)
-    };
+    let held = Declared::clone(held).model(outside(src));
     compared!(LIFTED, {
-        let shown = |m: &Model| {
-            let maps = (&m.types, &m.ctors, &m.fields, &m.relations, &m.sets);
-            let maps = (maps, (&m.functions, &m.denials, &m.stores, &m.rules));
-            format!("{:?} {maps:?}", m.decls)
-        };
         let whole = lifted(src).expect("a source that holds its model lifts");
+        let shown = |m: &Model| {
+            let unbuilt = Model {
+                last: extend::LastBuild::default(),
+                ..m.clone()
+            };
+            format!("{:?}", unbuilt.declared())
+        };
         assert_eq!(shown(&whole), shown(&held), "every declaration lifted");
+        let (built, _) = whole.whole(&[], &[]).expect("a source that lifts builds");
+        let last = held
+            .last
+            .get()
+            .expect("a source that holds its model holds its build");
+        let last = &last.built;
+        assert!(
+            (&last.schema, &last.files, &last.texts) == (&built.schema, &built.files, &built.texts),
+            "a build of every declaration"
+        );
     });
     Ok(held)
 }
@@ -111,7 +111,7 @@ fn lifted(src: &Source) -> Result<Model, String> {
 impl Model {
     /// Returns the model [`source()`] gives of the source this model is, from `start`, one it gave, by
     /// lifting what changed since. Returns `None` when an object of `start` is gone or was renamed.
-    pub(super) fn lifted_after(&self, start: &Model) -> Option<Model> {
+    pub(super) fn lifted_after(&self, start: &Model) -> Option<Declared> {
         let touched = self.touched(start)?;
         let held = self.decls.iter().zip(&start.decls).all(|(a, b)| a == b);
         let mut again = touched.iter().take_while(|&&i| i < start.decls.len());
@@ -132,7 +132,7 @@ impl Model {
         let rules = rule_keys(built.schema(), &built.files, &|_| true)?;
         m.rules = Arc::new(rules);
         m.last.hold(&m, &[], &built);
-        Some(m)
+        Some(m.declared())
     }
 }
 
