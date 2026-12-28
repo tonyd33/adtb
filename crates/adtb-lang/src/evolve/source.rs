@@ -71,7 +71,7 @@ impl Source {
 
     /// Returns the module files of the declarations, file `i` holding declaration `i`.
     pub fn files(&self) -> Result<Vec<schema::File>, Vec<FileDiag>> {
-        self.parsed.files(&self.decls)
+        self.parsed.files(&self.decls, self.decls.len())
     }
 
     /// The text of file `file` of [`Source::files`], module header included.

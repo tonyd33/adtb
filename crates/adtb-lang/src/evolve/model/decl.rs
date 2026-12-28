@@ -139,6 +139,8 @@ impl Model {
             Err(_) => run.late(Late::Decl(item)),
         };
         self.enable(item, &built, at);
+        // Hold the build of the declarations with this one, which the next operator extends.
+        self.built(&[], &run.ahead(self)).ok();
         Ok(self.added(item, decl))
     }
 

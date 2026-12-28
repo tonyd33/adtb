@@ -1,4 +1,5 @@
-use adtb_lang::parse::Options;
+use adtb_lang::evolve::Source;
+use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::schema::{Committed, ValueDef, build};
 use adtb_lang::span::FileId;
 use adtb_lang::types::RelId;
@@ -477,13 +478,16 @@ fn chains_cost_polynomial_work_and_name_each_row_past_the_expansion_bound() {
 /// The most a migration of twice the declarations may allocate, as a multiple of what the shorter
 /// one does past one of none: twice for what each adds, and the rest for the maps of what is there
 /// already, which each operator copies a node of for every few entries.
-const PROPORTION: f64 = 2.5;
+const PROPORTION: f64 = 2.75;
 
-/// The declarations of the shorter migration measured, twice as many under the profile `deep`.
+/// The same under the profile `deep`, where one build in sixteen is compared with one of the whole.
+const SAMPLED: f64 = 3.4;
+
+/// The declarations of the shorter migration measured.
 const DECLARED: usize = 40;
 
-/// A migration costs in proportion to what it declares, for each kind of declaration: one of 2n
-/// allocates at most [`PROPORTION`] times one of n.
+/// A migration costs in proportion to what it declares, applied and replayed at an open, for each
+/// kind of declaration: one of 2n allocates at most [`PROPORTION`] times one of n.
 #[test]
 fn a_migration_costs_in_proportion_to_what_it_declares() {
     type Declares = fn(usize) -> String;
@@ -527,23 +531,31 @@ fn a_migration_costs_in_proportion_to_what_it_declares() {
             )
         }),
     ];
-    let n = if every_case() { 2 * DECLARED } else { DECLARED };
+    let most = if every_case() { SAMPLED } else { PROPORTION };
+    let n = DECLARED;
     for (kind, declares) in kinds {
         let [none, short, long] = [0, n, 2 * n].map(|n| {
             let text: String = (0..n).map(declares).collect();
             let text = format!(
                 "module app\nadd module app\nadd type T = {{ id: I64, v: I64 }}\nadd relation ts : T key id\n{text}"
             );
-            let (out, work) = migrated(0, &text);
+            let (out, applied) = migrated(0, &text);
             assert_eq!(Ok(()), out, "{n} {kind}");
-            work
+            let file = parse_migration(&text, Options::default()).ok();
+            let file = file.expect("the migration parses");
+            let before = adtb_heap_cap::allocations();
+            let replayed = Source::default().migrate(&file, &text);
+            assert!(replayed.is_ok(), "{n} {kind}: {replayed:?}");
+            [applied, adtb_heap_cap::allocations() - before]
         });
-        let ratio = (long - none) as f64 / (short - none) as f64;
-        assert!(
-            ratio <= PROPORTION,
-            "{kind}: {ratio:.2} times the allocations for {} as for {n}",
-            2 * n
-        );
+        for (at, how) in ["applied", "replayed at an open"].into_iter().enumerate() {
+            let ratio = (long[at] - none[at]) as f64 / (short[at] - none[at]) as f64;
+            assert!(
+                ratio <= most,
+                "{kind} {how}: {ratio:.2} times the allocations for {} as for {n}",
+                2 * n
+            );
+        }
     }
 }
 

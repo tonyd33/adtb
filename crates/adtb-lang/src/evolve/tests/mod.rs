@@ -10,6 +10,7 @@ mod revert;
 
 mod laws;
 
+mod alone;
 mod blame;
 
 mod memo;

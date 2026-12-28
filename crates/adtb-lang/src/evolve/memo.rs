@@ -66,7 +66,7 @@ impl BuildInputs {
     /// Returns the files of the declarations and of each module that holds nothing, parsed
     /// through `parsed`.
     pub(super) fn files(&self, parsed: &ParsedMemo) -> Result<Vec<File>, Vec<FileDiag>> {
-        let mut files = parsed.files(&self.decls)?;
+        let mut files = parsed.files(&self.decls, self.decls.len())?;
         for m in &self.modules {
             if !files.iter().any(|(_, f)| f.module.text == *m) {
                 let empty = parse_schema(&header(m), Options::default())
@@ -184,19 +184,20 @@ fn same_as_uncached(inputs: &BuildInputs, hit: &Prebuilt) {
 #[derive(Clone, Debug, Default)]
 pub(super) struct ParsedMemo(Shared<HashMap<String, Arc<ast::SchemaFile>>>);
 
-/// The most files one parse memo holds, or as many as twice those last asked of it at once.
+/// The most files one parse memo holds, or four for each declaration of the source it serves: a
+/// migration adding one writes it as its text does and as the model prints it.
 const PARSED_BOUND: usize = 256;
 
 impl ParsedMemo {
-    /// Returns the parse of module file `text`, one of `asked`, as `parse_schema` with elisions
-    /// gives it.
-    fn parsed(&self, text: &str, asked: usize) -> Result<Arc<ast::SchemaFile>, Vec<Diag>> {
+    /// Returns the parse of module file `text`, one of a source of `of` declarations, as
+    /// `parse_schema` with elisions gives it.
+    fn parsed(&self, text: &str, of: usize) -> Result<Arc<ast::SchemaFile>, Vec<Diag>> {
         if let Some(f) = self.0.entries().get(text) {
             return Ok(f.clone());
         }
         let f = Arc::new(parse_schema(text, Options { elisions: true }).ok()?);
         let mut entries = self.0.entries();
-        if entries.len() >= PARSED_BOUND.max(2 * asked) {
+        if entries.len() >= PARSED_BOUND.max(4 * of) {
             entries.clear();
         }
         entries.insert(text.to_owned(), f.clone());
@@ -204,12 +205,16 @@ impl ParsedMemo {
     }
 
     /// Returns the file of each declaration as `parse_schema` with elisions gives it, file `i` holding
-    /// declaration `i`.
-    pub(super) fn files(&self, decls: &[SourceDecl]) -> Result<Vec<File>, Vec<FileDiag>> {
+    /// declaration `i`, for a source of `of`.
+    pub(super) fn files(
+        &self,
+        decls: &[SourceDecl],
+        of: usize,
+    ) -> Result<Vec<File>, Vec<FileDiag>> {
         let mut out = Vec::with_capacity(decls.len());
         let mut errs = Vec::new();
         for (i, d) in decls.iter().enumerate() {
-            match self.parsed(&d.file_text(), decls.len()) {
+            match self.parsed(&d.file_text(), of) {
                 Ok(f) => out.push((FileId::at(i), f)),
                 Err(ds) => errs.extend(ds.into_iter().map(|diag| FileDiag {
                     file: FileId::at(i),

@@ -129,21 +129,29 @@ impl Model {
         }
         added.extend_from_slice(more);
         let landed = landed(&last.ahead, ahead)?;
-        let parsed = self.parsed.files(&added).ok()?.into_iter().enumerate();
+        let parsed = self
+            .parsed
+            .files(&added, self.decls.len())
+            .ok()?
+            .into_iter()
+            .enumerate();
         let new: Vec<File> = parsed
             .map(|(k, (_, f))| (FileId::at(first + k), f))
             .collect();
         let sets = (new.iter()).any(|(_, f)| matches!(f.decls[..], [ast::Decl::Set(_)]));
         let selects = sets || ahead.is_empty() && !last.ahead.is_empty();
-        let moved = was.schema.naming(&|t| match t {
-            Ty::Key {
-                rel: RelRef::Ahead(by),
-                ..
-            } => landed.contains(by),
-            Ty::Key { ctors, .. } => selects && matches!(ctors, KeyCtors::Late(_)),
-            _ => false,
+        let moves = selects || !landed.is_empty();
+        let moved = moves.then(|| {
+            was.schema.naming(&|t| match t {
+                Ty::Key {
+                    rel: RelRef::Ahead(by),
+                    ..
+                } => landed.contains(by),
+                Ty::Key { ctors, .. } => selects && matches!(ctors, KeyCtors::Late(_)),
+                _ => false,
+            })
         });
-        for file in moved {
+        for file in moved.into_iter().flatten() {
             again.insert(file, self.printed_at(file.get() as usize).ok()?);
         }
         let states = self.schema_states();
@@ -165,7 +173,10 @@ impl Model {
         let gone = objects(&was.schema, &was.files, None, &|f| given.contains(&f));
         for (file, f) in self
             .parsed
-            .files(&again.values().cloned().collect::<Vec<_>>())
+            .files(
+                &again.values().cloned().collect::<Vec<_>>(),
+                self.decls.len(),
+            )
             .ok()?
         {
             let (&at, d) = again.iter().nth(file.get() as usize)?;
@@ -227,7 +238,7 @@ impl Model {
 /// its last, a schema expects none.
 fn landed(was: &[Ahead], now: &[Ahead]) -> Option<BTreeSet<Adder>> {
     let mut landed = BTreeSet::new();
-    if was.is_empty() && now.iter().all(Ahead::waits)
+    if was.is_empty() && now.iter().all(|a| a.waits() || a.lands())
         || now.is_empty() && was.iter().all(Ahead::lands)
     {
         return Some(landed);
