@@ -900,8 +900,8 @@ impl Schema {
             | Ty::Base(_)
             | Ty::Param(_)
             | Ty::Unit
-            | Ty::Change
-            | Ty::Open(_) => {}
+            | Ty::Change => {}
+            Ty::Open(open) => open.escaped(),
         }
     }
 

@@ -186,7 +186,8 @@ impl IdWalk<'_> {
             },
             Ty::Fn(a, b) => Shape::Fn(Box::new(self.shape(a)), Box::new(self.shape(b))),
             Ty::Unit => Shape::Unit,
-            Ty::Change | Ty::Open(_) => Shape::Change,
+            Ty::Change => Shape::Change,
+            Ty::Open(open) => open.escaped(),
         }
     }
 

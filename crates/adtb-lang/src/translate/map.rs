@@ -60,6 +60,8 @@ pub enum Loss {
         name: String,
         id: Option<u64>,
     },
+    /// The type holds a sum still being inferred, which no checked term has.
+    Inferred,
 }
 
 /// The kind of object a catalog id names.
@@ -235,7 +237,8 @@ impl<'a> Map<'a> {
 
     fn ty_at(&self, ty: &Ty, pinned: Narrow) -> Result<Ty, Loss> {
         Ok(match ty {
-            Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change | Ty::Open(_) => ty.clone(),
+            Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => ty.clone(),
+            Ty::Open(_) => return Err(Loss::Inferred),
             Ty::Data { def, args, ctors } => Ty::Data {
                 def: self.def(*def).ok_or(Loss::Type(*def))?,
                 args: args
@@ -459,8 +462,8 @@ impl<'a> Map<'a> {
             | Ty::Param(_)
             | Ty::Unit
             | Ty::Change
-            | Ty::Open(_)
             | Ty::Fn(..) => Ok(()),
+            Ty::Open(_) => Err(Loss::Inferred),
             Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => inner(t),
             Ty::Group(k, t) => {
                 inner(k)?;

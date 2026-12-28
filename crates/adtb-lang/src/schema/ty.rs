@@ -25,7 +25,8 @@ fn mentions_param(ty: &Ty, i: u32) -> bool {
         Ty::Sum { ctors, .. } => ctors
             .iter()
             .any(|(_, fs)| fs.iter().any(|(_, t)| mentions_param(t, i))),
-        Ty::Base(_) | Ty::Key { .. } | Ty::Unit | Ty::Change | Ty::Open(_) => false,
+        Ty::Base(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => false,
+        Ty::Open(open) => open.escaped(),
     }
 }
 

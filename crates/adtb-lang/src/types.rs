@@ -596,6 +596,17 @@ pub struct OpenSum {
     pub(crate) equal: bool,
 }
 
+impl OpenSum {
+    /// Stop at a sum still being inferred where only types of declarations and checked terms come.
+    ///
+    /// # Panics
+    ///
+    /// Always: the types the inference gives out hold none, each refused as it is given.
+    pub(crate) fn escaped(&self) -> ! {
+        unreachable!("{self:?} is outside the inference of its statement")
+    }
+}
+
 /// The constructors of an anonymous sum, in name order, each with its fields, with the order they
 /// were written in, which equality and hashing ignore.
 #[derive(Clone, Default)]
@@ -1002,8 +1013,8 @@ impl Ty {
             | Ty::Base(_)
             | Ty::Param(_)
             | Ty::Unit
-            | Ty::Change
-            | Ty::Open(_) => None,
+            | Ty::Change => None,
+            Ty::Open(open) => open.escaped(),
             Ty::Data { args, .. } => args.iter().find_map(Ty::late_key),
             Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => t.late_key(),
             Ty::Group(a, b) | Ty::Fn(a, b) => a.late_key().or_else(|| b.late_key()),

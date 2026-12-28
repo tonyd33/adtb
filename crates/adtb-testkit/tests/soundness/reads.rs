@@ -169,7 +169,8 @@ fn declared(ty: &Ty, out: &mut BTreeSet<TypeId>) {
             .iter()
             .flat_map(|(_, fs)| fs)
             .for_each(|(_, t)| declared(t, out)),
-        Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change | Ty::Open(_) => {}
+        Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => {}
+        Ty::Open(open) => panic!("{open:?} is the type of no checked term"),
     }
 }
 

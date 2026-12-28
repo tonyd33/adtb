@@ -266,7 +266,8 @@ impl Positions {
             Ty::Key {
                 rel: RelRef::Ahead(_),
                 ..
-            } => return None,
+            }
+            | Ty::Open(_) => return None,
             Ty::Set(x) => Ty::Set(boxed(x)?),
             Ty::NonEmpty(x) => Ty::NonEmpty(boxed(x)?),
             Ty::Tag(x) => Ty::Tag(boxed(x)?),
@@ -277,7 +278,7 @@ impl Positions {
                 ctors: ctors.try_map(|t| self.ty(t).ok_or(())).ok()?,
                 sel: sel.clone(),
             },
-            Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change | Ty::Open(_) => t.clone(),
+            Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => t.clone(),
         })
     }
 }

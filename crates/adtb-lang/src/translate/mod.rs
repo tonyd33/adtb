@@ -19,7 +19,7 @@ use crate::norm::{self, NormalProgram, NormalQuery};
 use crate::permission::ReadNeeds;
 use crate::reads::{Charge, ReadSet};
 use crate::schema::{AheadRelation, Committed, FieldRef, Schema, Stage};
-use crate::span::FileDiag;
+use crate::span::{Diag, FileDiag, Span};
 use crate::types::*;
 
 mod forms;
@@ -490,6 +490,10 @@ impl<'a> Pinned<'a> {
                 None,
                 format!("it reaches `{name}`, which the current version lacks"),
             ),
+            Loss::Inferred => Failed::Broken(Diag::internal(
+                Span::default(),
+                format!("it {what} a sum still being inferred"),
+            )),
             Loss::Unlinked(name) => refused(
                 None,
                 format!("it reaches `{name}`, which the fill's migration adds after the fill"),
@@ -764,7 +768,7 @@ impl<'a> Pinned<'a> {
     }
 }
 
-fn failed(operator: Option<String>, f: Failed<Vec<crate::span::Diag>>) -> Failed<Untranslatable> {
+fn failed(operator: Option<String>, f: Failed<Vec<Diag>>) -> Failed<Untranslatable> {
     f.map_refused(|ds| Untranslatable {
         operator,
         reason: ds

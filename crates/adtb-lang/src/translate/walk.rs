@@ -314,7 +314,6 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Ty::Param(_)
             | Ty::Unit
             | Ty::Change
-            | Ty::Open(_)
             | Ty::Key { .. }
             | Ty::Set(_)
             | Ty::NonEmpty(_)
@@ -323,6 +322,11 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Ty::Record(_)
             | Ty::Sum { .. }
             | Ty::Fn(..) => None,
+            Ty::Open(_) => {
+                return Err(self
+                    .p
+                    .lost(&super::map::Loss::Inferred, "reaches a value of"));
+            }
         };
         let ty = match self.ty_probed(&info.ty)? {
             Ty::Data { def, args, .. } => Ty::Data {
@@ -349,7 +353,6 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Ty::Param(_)
             | Ty::Unit
             | Ty::Change
-            | Ty::Open(_)
             | Ty::Key { .. }
             | Ty::Set(_)
             | Ty::NonEmpty(_)
@@ -358,6 +361,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Ty::Record(_)
             | Ty::Sum { .. }
             | Ty::Fn(..)) => t,
+            Ty::Open(open) => open.escaped(),
         };
         let x = out.var(&info.name.clone(), ty);
         self.vars.insert(old, x);
