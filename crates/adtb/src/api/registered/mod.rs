@@ -13,7 +13,7 @@ use adtb_lang::capability::RootKind;
 use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, Ids, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
-use adtb_lang::limit::{Account, Purse, Spent};
+use adtb_lang::limit::{Account, Spent};
 use adtb_lang::norm::{NormalProgram, NormalQuery, QueryParts};
 use adtb_lang::parse::{Options, parse_bundle, parse_bundle_body, parse_migration};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, ReadNeeds, Requirement, Requirements};
@@ -46,7 +46,7 @@ use super::settings::Settings;
 use super::stated::{self, Hashes, PinSites, Placing};
 use super::stop::Stops;
 use super::text::{DynRows, Normal, Prepared, rows};
-use super::text::{messages, parse_new};
+use super::text::{Paid, Payer, messages, parse_new};
 use super::txn::{AdHocTransaction, Committed, Evaluated, TxnCallOptions};
 use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
 
@@ -89,21 +89,22 @@ impl Registration {
     pub fn bundle(text: impl Into<String>) -> Result<Registration, Error> {
         let text = text.into();
         let new = parse_new(&text, std::iter::empty(), parse_bundle).map_err(Error::invalid)?;
-        Registration::of(new.parsed(), text)
+        new.pay(|file| Registration::of(file, &text))
+            .unwrap_or_else(|ds| Err(Error::invalid(messages(ds))))
     }
 
     /// Returns the registration of the stored bundle file `text`, of any length.
     pub(super) fn stored(text: String) -> Result<Registration, Error> {
-        Registration::of(&parse_bundle(&text, Options::default()).ok(), text)
+        let file = parse_bundle(&text, Options::default()).ok();
+        Registration::of(&file.map_err(|ds| Error::invalid(messages(&ds)))?, &text)
     }
 
-    /// Returns the registration of the bundle file `text`, parsed as `parsed`.
-    fn of(parsed: &Result<BundleFile, Vec<Diag>>, text: String) -> Result<Registration, Error> {
-        let file = parsed.as_ref().map_err(|ds| Error::invalid(messages(ds)))?;
-        let header = Header::of(&file.header, &text)?;
+    /// Returns the registration of the bundle file `text`, parsed as `file`.
+    fn of(file: &BundleFile, text: &str) -> Result<Registration, Error> {
+        let header = Header::of(&file.header, text)?;
         Ok(Registration {
             name: header.name.clone(),
-            text,
+            text: text.to_owned(),
             header: Some((header, PinSites::of(&file.header))),
         })
     }
@@ -121,15 +122,15 @@ impl Registration {
     }
 
     /// Returns the imports and items of the registration's text.
-    fn body(&self) -> Result<(Vec<Import>, Vec<BundleItem>), Error> {
+    fn body(r: &Paid<'_, Registration>) -> Result<(Vec<Import>, Vec<BundleItem>), Error> {
         let failed = |ds: Vec<Diag>| Error::invalid(messages(&ds));
-        if self.header.is_some() {
-            let file = parse_bundle(&self.text, Options::default())
+        if r.header.is_some() {
+            let file = parse_bundle(&r.text, Options::default())
                 .ok()
                 .map_err(failed)?;
             Ok((file.imports, file.items))
         } else {
-            parse_bundle_body(&self.text, Options::default())
+            parse_bundle_body(&r.text, Options::default())
                 .ok()
                 .map_err(failed)
         }
@@ -627,43 +628,47 @@ pub(super) fn register(
                 r.name
             ))));
         }
-        // A bundle the file holds is read again, and no text pays for it.
-        let purse = if stored.holds(r) {
-            Purse::none()
-        } else {
-            purse(r).map_err(refused)?
-        };
-        out.push(registration(over, r, &purse, stored, now, s, &mut pins).map_err(refused)?);
+        let payer = payer(r, stored).map_err(refused)?;
+        out.push(registration(over, r, &payer, stored, now, s, &mut pins).map_err(refused)?);
     }
     Ok(out)
 }
 
-/// Returns the allowance of new registration `r`, refusing a text [`parse_new`] refuses.
-pub(super) fn purse(r: &Registration) -> Result<Purse, Error> {
-    let new = parse_new(&r.text, std::iter::empty(), parse_bundle).map_err(Error::invalid)?;
-    Ok(new.into_purse())
+/// Returns what pays for registration `r`: nothing when `stored` holds it, else its allowance,
+/// refusing a text [`parse_new`] refuses.
+fn payer(r: &Registration, stored: &Stored) -> Result<Payer, Error> {
+    if stored.holds(r) {
+        return Ok(Payer::Held);
+    }
+    payer_of_new(r)
 }
 
-/// Check and normalise registration `r` as [`register`] does, `purse` paying for what its text
+/// Returns the allowance of new registration `r`, refusing a text [`parse_new`] refuses.
+pub(super) fn payer_of_new(r: &Registration) -> Result<Payer, Error> {
+    let new = parse_new(&r.text, std::iter::empty(), parse_bundle).map_err(Error::invalid)?;
+    Ok(new.into_payer())
+}
+
+/// Check and normalise registration `r` as [`register`] does, `payer` paying for what its text
 /// states.
 pub(super) fn registration(
     over: &Over<'_>,
     r: &Registration,
-    purse: &Purse,
+    payer: &Payer,
     stored: &Stored,
     now: i64,
     s: &Settings,
     pins: &mut Pins,
 ) -> Result<Checked, Error> {
     let Some((h, at)) = &r.header else {
-        let c = purse.pay(|| checked(over, r))?;
+        let c = payer.pay(r, |r| checked(over, &r))?;
         pinned_within(&c, over)?;
         return Ok(c);
     };
     let at_pin = pinned(over, h, *at, &r.text, pins)?;
-    let mut c = purse.pay(|| match &at_pin {
-        Some(pin) => checked(&pin.over(), r),
-        None => checked(over, r),
+    let mut c = payer.pay(r, |r| match &at_pin {
+        Some(pin) => checked(&pin.over(), &r),
+        None => checked(over, &r),
     })?;
     let (_, calls) = c.bundle().expect("a bundle's registration has a header");
     bundle::admitted(stored, h, &calls)?;
@@ -687,8 +692,10 @@ pub(super) fn registration(
                 )),
             });
         }
-        let served = purse
-            .pay(|| translations(&c, &pin.source, over.compiled, over.source))
+        let served = payer
+            .pay(&c, |c| {
+                translations(&c, &pin.source, over.compiled, over.source)
+            })
             .map_err(|e| {
                 e.map_or_else(
                     |b| Error::internal(*b),
@@ -745,11 +752,13 @@ fn pinned_within(c: &Checked, over: &Over<'_>) -> Result<(), Error> {
 }
 
 /// Refuse an open whose bundles pin a version before the file's and would read a constructor
-/// enabled since. A bundle that does not check at its pin is left for registration to refuse.
+/// enabled since. A bundle that does not check at its pin within its allowance is left for
+/// registration to refuse.
 pub(super) fn downgrade(
     catalog: &Catalog,
     hash: &Hashes,
     regs: &[Registration],
+    stored: &Stored,
 ) -> Result<(), OpenError> {
     let held = catalog.held_keys();
     let now = Over::new(catalog.source(), catalog.compiled(), hash, &held);
@@ -761,7 +770,8 @@ pub(super) fn downgrade(
         let Ok(Some(pin)) = pinned(&now, h, *at, &r.text, &mut Pins::default()) else {
             continue;
         };
-        let Ok(c) = checked(&pin.over(), r) else {
+        let checked = payer(r, stored).and_then(|p| p.pay(r, |r| checked(&pin.over(), &r)));
+        let Ok(c) = checked else {
             continue;
         };
         if let Ok(Some(catalog::Stale::Enabled(ctor))) = stale(&now, &c) {
@@ -1083,8 +1093,8 @@ pub(super) fn reread(over: &Over<'_>, text: &str) -> Result<Checked, Error> {
         .as_ref()
         .expect("a bundle's registration has a header");
     match pinned(over, h, *at, &r.text, &mut Pins::default())? {
-        Some(pin) => checked(&pin.over(), &r),
-        None => checked(over, &r),
+        Some(pin) => Payer::Held.pay(&r, |r| checked(&pin.over(), &r)),
+        None => Payer::Held.pay(&r, |r| checked(over, &r)),
     }
 }
 

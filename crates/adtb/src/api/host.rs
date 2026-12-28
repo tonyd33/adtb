@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
-use adtb_lang::ast::{FnBody, OperatorKind};
+use adtb_lang::ast::{FnBody, MigrationFile, OperatorKind};
 use adtb_lang::kernel::{Kind, Terms, Tm};
 use adtb_lang::norm::{NormalProgram, Root, RootBody};
 use adtb_lang::parse::parse_migration;
@@ -185,16 +185,16 @@ fn redefined(pending: &[&str], name: &str, version: &str) -> bool {
         let Ok(new) = parse_new(text, std::iter::empty(), parse_migration) else {
             return true;
         };
-        let Ok(file) = new.parsed() else {
-            return false;
+        let redefines = |file: &MigrationFile| {
+            file.operators.iter().any(|op| match &op.kind {
+                OperatorKind::RedefineFn(f) => matches!(
+                    &f.body,
+                    FnBody::Host { name: n, version: v, .. } if n == name && v == version
+                ),
+                _ => false,
+            })
         };
-        file.operators.iter().any(|op| match &op.kind {
-            OperatorKind::RedefineFn(f) => matches!(
-                &f.body,
-                FnBody::Host { name: n, version: v, .. } if n == name && v == version
-            ),
-            _ => false,
-        })
+        new.pay(redefines).unwrap_or(false)
     })
 }
 

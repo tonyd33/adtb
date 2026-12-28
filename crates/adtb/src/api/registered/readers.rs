@@ -7,7 +7,7 @@ use super::super::bundle::Stored;
 use super::super::error::Error;
 use super::super::stated::Hashes;
 use super::check::checked;
-use super::{Live, Over, Pins, Registration, catalog_error, definer, pinned};
+use super::{Live, Over, Pins, Registration, catalog_error, definer, payer, pinned};
 
 /// Register as a reader of `catalog` each bundle of `regs` that `live` names, at the version it
 /// pins, its owner as `stored` records it. Returns those bundles.
@@ -32,9 +32,16 @@ pub(in crate::api) fn readers(
         };
         let held = catalog.held_keys();
         let now = Over::new(catalog.source(), &compiled, hash, &held);
+        let payer = payer(r, stored).map_err(refused)?;
         let (c, source) = match pinned(&now, h, *at, &r.text, &mut pins).map_err(refused)? {
-            Some(pin) => (checked(&pin.over(), r), pin.source.clone()),
-            None => (checked(&now, r), catalog.source().clone()),
+            Some(pin) => (
+                payer.pay(r, |r| checked(&pin.over(), &r)),
+                pin.source.clone(),
+            ),
+            None => (
+                payer.pay(r, |r| checked(&now, &r)),
+                catalog.source().clone(),
+            ),
         };
         let c = c.map_err(refused)?;
         let reader = c.reader().expect("a bundle's registration has a header");

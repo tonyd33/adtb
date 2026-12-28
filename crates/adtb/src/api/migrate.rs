@@ -17,7 +17,7 @@ use adtb_store::storage::{Opening, Pageless, Pager, Quarantine};
 use super::cause::{Broken, Failure, corrupt};
 use super::server::migration_commit_row;
 use super::stop::Stops;
-use super::text::parse_new;
+use super::text::{New, parse_new};
 use super::{Engine, Error, FatalReason, Log, OpenError, Opened, TxnId, diverged, registered};
 
 /// Apply the migrations of `log` beyond the file's own, each as its own schema change, stopping
@@ -44,8 +44,7 @@ pub(super) fn migrate<R: Runtime>(
             .then(|| parse_new(text, decls, parse_migration))
             .transpose()
             .map_err(|why| refused(Error::schema_refused(String::new(), vec![("", why)])))?;
-        let mut account =
-            new.map_or_else(Account::of_stored, |new| Account::of_new(new.into_purse()));
+        let mut account = new.map_or_else(Account::of_stored, New::into_account);
         registered::recheck(catalog, text, live, &deployed, &mut account).map_err(refused)?;
         let applied = if account.is_new() {
             let principal = super::server::owner_principal(catalog.schema()).map_err(refused)?;

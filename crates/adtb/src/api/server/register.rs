@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-use adtb_lang::limit::Purse;
-
 use crate::api::entered::Enters;
 use crate::catalog::Origin;
 use crate::exec::Grant;
@@ -11,8 +9,7 @@ use crate::write::Txn;
 use super::super::bundle::{self, BundleWriter, Claim, Registrant, Stored};
 use super::super::error::RejectReason;
 use super::super::registered::{self, Checked, Over, Owed, Registration};
-use super::super::text::DynRows;
-use super::super::text::Prepared;
+use super::super::text::{DynRows, Payer, Prepared};
 use super::super::{Engine, Entered, Error, OWNER_ID, OWNER_ROLE};
 use super::store;
 use super::tables::{self, Tables};
@@ -68,8 +65,8 @@ impl<R: Runtime> Entered<'_, R> {
     ) -> Result<DynRows, Error> {
         let e = self;
         let stored = e.deployed.read(&e.rt);
-        let purse = registered::purse(bundle)?;
-        let (checked, claim) = decide(e, by, bundle, &purse, &stored)?;
+        let payer = registered::payer_of_new(bundle)?;
+        let (checked, claim) = decide(e, by, bundle, &payer, &stored)?;
         let family = &claim.row.header.family;
         let family_owner = stored.deployed.families.get(family).copied();
         drop(stored);
@@ -119,9 +116,9 @@ impl<R: Runtime> Entered<'_, R> {
                     .or_else(|| deployed.call_id(c.name(), name))
             };
             // A transaction that runs again plans again, under the same rest.
-            let planned = purse
-                .for_a_run()
-                .pay(|| e.replan_in(tx, &[&*checked], Owed::Both, &call_id, &mut write));
+            let planned = payer.for_a_run().pay(&*checked, |c| {
+                e.replan_in(tx, &[&*c], Owed::Both, &call_id, &mut write)
+            });
             let planned = planned.map_err(|err| e.write_error(id, err))?;
             let header = &claim.row.header;
             t.audit_register(e, changes, by_name, &header.name, header.pins)?;
@@ -194,7 +191,7 @@ fn decide<R: Runtime>(
     e: &Engine<R>,
     by: Registrant<'_>,
     bundle: &Registration,
-    purse: &Purse,
+    payer: &Payer,
     stored: &Stored,
 ) -> Result<(Checked, Claim), Error> {
     if bundle.header().is_none() {
@@ -209,7 +206,7 @@ fn decide<R: Runtime>(
     let checked = registered::registration(
         &over,
         bundle,
-        purse,
+        payer,
         stored,
         now,
         &s,

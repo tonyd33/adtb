@@ -8,6 +8,7 @@ use adtb_lang::evolve::Failed;
 use adtb_lang::parse::parse_bundle;
 use adtb_lang::schema::{self, Schema, TypeDefKind, ctor};
 use adtb_lang::signature::{self, CallKind, ReplayError};
+use adtb_lang::span::Diag;
 use adtb_lang::translate::OfLog;
 use adtb_lang::types::{Fields, KeyCtors, RelRef, Ty, TypeId};
 use adtb_wire::wire::{DEPTH, Type, levels};
@@ -46,11 +47,8 @@ pub fn wire_type(schema: &Schema, ty: &Ty) -> Option<Type> {
 /// a hash and an edition this engine does not implement.
 pub fn bundle_descriptor(log: &[&str], bundle: &str) -> Result<String, String> {
     let new = parse_new(bundle, std::iter::empty(), parse_bundle)?;
-    let header = &new
-        .parsed()
-        .as_ref()
-        .map_err(|ds| joined(ds.iter().map(|d| d.message.as_str())))?
-        .header;
+    let unparsed = |ds: &[Diag]| joined(ds.iter().map(|d| d.message.as_str()));
+    let header = &new.pay(|file| file.header.clone()).map_err(unparsed)?;
     edition(&header.edition)?;
     let pins = header.pins.number;
     let at = usize::try_from(pins)
@@ -69,8 +67,8 @@ pub fn bundle_descriptor(log: &[&str], bundle: &str) -> Result<String, String> {
         None => None,
     };
     let of = OfLog::new(&source);
-    let checked = (new.purse()).pay(|| signature::bundle(&source, bundle, &of));
-    let checked = checked.map_err(failed_text)?;
+    let checked = new.pay(|_| signature::bundle(&source, bundle, &of));
+    let checked = checked.map_err(unparsed)?.map_err(failed_text)?;
     let schema: &Schema = &checked.schema;
     let mut calls = Vec::new();
     for c in &checked.calls {

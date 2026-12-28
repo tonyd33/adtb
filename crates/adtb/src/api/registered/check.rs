@@ -19,13 +19,13 @@ use super::super::bundle::CallRow;
 use super::super::cause::Broken;
 use super::super::error::{Error, FatalReason};
 use super::super::reads::Reads;
-use super::super::text::{deep_result, messages};
+use super::super::text::{Paid, deep_result, messages};
 use super::past::Past;
 use super::{Callable, Checked, Entry, EntryText, Over, Registration};
 
 /// Check and normalise registration `r` over `over`.
-pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Error> {
-    let (imports, items) = r.body()?;
+pub(super) fn checked(over: &Over<'_>, r: &Paid<'_, Registration>) -> Result<Checked, Error> {
+    let (imports, items) = Registration::body(r)?;
     let vis = signature::visible(over.compiled.schema(), &imports).map_err(Error::invalid)?;
     let fns: Vec<&FnDecl> = items
         .iter()

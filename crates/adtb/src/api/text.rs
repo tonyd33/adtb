@@ -5,7 +5,7 @@ use adtb_lang::ast::{AdhocItem, Command as AstCommand, Ident, QName};
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
-use adtb_lang::limit::{self, Purse};
+use adtb_lang::limit::{self, Account, Purse};
 use adtb_lang::norm::{AdhocParts, NormalProgram};
 use adtb_lang::parse::{self, Options, parse_adhoc};
 use adtb_lang::permission::{self, ReadNeeds, Requirements};
@@ -198,25 +198,72 @@ pub(super) enum TextError {
     Other(Error),
 }
 
-/// New text parsed, and the allowance each pass over what it states pays from.
+/// New text parsed, which lends what it states only to a pass its allowance pays for.
 pub(super) struct New<T> {
     parsed: Result<T, Vec<Diag>>,
     purse: Purse,
 }
 
 impl<T> New<T> {
-    /// Returns the parsed text, or the diagnostics of a text that does not parse.
-    pub(super) fn parsed(&self) -> &Result<T, Vec<Diag>> {
-        &self.parsed
+    /// Return what `pass` makes of the parsed text, charged to it, or the diagnostics of a text
+    /// that does not parse.
+    pub(super) fn pay<U>(&self, pass: impl FnOnce(&T) -> U) -> Result<U, &[Diag]> {
+        let parsed = self.parsed.as_ref().map_err(Vec::as_slice)?;
+        Ok(self.purse.pay(|| pass(parsed)))
     }
 
-    pub(super) fn purse(&self) -> &Purse {
-        &self.purse
+    /// Returns the account every pass over what the text states and the database holds pays from.
+    pub(super) fn into_account<'a>(self) -> Account<'a> {
+        Account::of_new(self.purse)
     }
 
-    pub(super) fn into_purse(self) -> Purse {
-        self.purse
+    pub(super) fn into_payer(self) -> Payer {
+        Payer::New(self.purse)
     }
+}
+
+/// What pays for compiling a text.
+#[derive(Debug)]
+pub(super) enum Payer {
+    /// The allowance of a new text.
+    New(Purse),
+    /// Nothing: the database holds the text.
+    Held,
+}
+
+/// A text lent to a pass that compiles it, while what pays for the text pays.
+#[derive(Debug)]
+pub(super) struct Paid<'t, T>(&'t T);
+
+impl<T> std::ops::Deref for Paid<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.0
+    }
+}
+
+impl Payer {
+    /// Return what `pass` makes of `text`, charged to it.
+    pub(super) fn pay<T, U>(&self, text: &T, pass: impl FnOnce(Paid<'_, T>) -> U) -> U {
+        match self {
+            Payer::New(purse) => purse.pay(|| pass(Paid(text))),
+            Payer::Held => pass(Paid(text)),
+        }
+    }
+
+    /// Returns what pays for a run of the text that may run again, holding what this one does.
+    pub(super) fn for_a_run(&self) -> Payer {
+        match self {
+            Payer::New(purse) => Payer::New(purse.for_a_run()),
+            Payer::Held => Payer::Held,
+        }
+    }
+}
+
+/// Returns the allowance of a text of `tokens` tokens.
+fn allowed(tokens: usize) -> Purse {
+    Purse::of_tokens(tokens)
 }
 
 /// Returns new text `text` parsed by `parse`, with the allowance of the tokens of `text` and of
@@ -237,7 +284,7 @@ pub(super) fn parse_new<'w, T>(
     let tokens = parsed.tokens() + with.map(limit::tokens).sum::<usize>();
     Ok(New {
         parsed: parsed.ok(),
-        purse: Purse::of_tokens(tokens),
+        purse: allowed(tokens),
     })
 }
 

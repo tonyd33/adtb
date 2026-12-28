@@ -1243,7 +1243,7 @@ impl<R: Runtime> Engine<R> {
         let opened = micros(pager.wall());
         let regs = &commanded(&options.registrations, &stored, opened, &settings)?;
         let hashes = opened_hashes(&catalog, regs)?;
-        registered::downgrade(&catalog, &hashes, regs)?;
+        registered::downgrade(&catalog, &hashes, regs, &stored)?;
         let live = stored.readers(opened, &settings);
         let headers: Vec<&bundle::Header> = regs.iter().filter_map(Registration::header).collect();
         if writable {
