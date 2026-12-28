@@ -66,32 +66,22 @@ impl<T: Clone> Shared<T> {
             .map(|(&id, x)| (id, Arc::make_mut(x)))
     }
 
-    /// Returns whether `other` holds object `id` as this map does.
-    pub(super) fn same(&self, other: &Shared<T>, id: u64) -> bool {
-        let (a, b) = (self.0.get(&id), other.0.get(&id));
-        a.zip(b).is_some_and(|(a, b)| Arc::ptr_eq(a, b))
-    }
-
-    /// Returns the id of each object this map holds and `before` does not hold as it is, then of
-    /// each `before` holds and this map does not.
-    pub(super) fn changed(&self, before: &Shared<T>) -> Vec<u64> {
+    /// Returns the id of each object this map holds and `before` does not hold as it is, `None` when
+    /// `before` holds one this map does not.
+    pub(super) fn changed(&self, before: &Shared<T>) -> Option<Vec<u64>> {
         if Arc::ptr_eq(&self.0, &before.0) {
-            return Vec::new();
+            return Some(Vec::new());
         }
         let mut was = before.0.iter().peekable();
-        let (mut out, mut gone) = (Vec::new(), Vec::new());
+        let mut out = Vec::new();
         for (id, x) in self.0.iter() {
-            while let Some((lost, _)) = was.next_if(|(w, _)| *w < id) {
-                gone.push(*lost);
-            }
-            let held = was.next_if(|(w, _)| *w == id);
-            if !held.is_some_and(|(_, w)| Arc::ptr_eq(w, x)) {
-                out.push(*id);
+            match was.next_if(|(w, _)| *w <= id) {
+                Some((w, _)) if w < id => return None,
+                Some((_, w)) if Arc::ptr_eq(w, x) => {}
+                _ => out.push(*id),
             }
         }
-        gone.extend(was.map(|(id, _)| *id));
-        out.append(&mut gone);
-        out
+        was.next().is_none().then_some(out)
     }
 }
 

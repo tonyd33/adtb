@@ -282,10 +282,10 @@ impl Model {
         let c = self.fresh(Space::Shared);
         let from = run.copied(ctor_extent(run.text(), name, fields.is_some()));
         if from.is_some() {
-            self.naming.declare_in(name.span.range(), run.module());
+            Arc::make_mut(&mut self.naming).declare_in(name.span.range(), run.module());
         }
         let copied = from.is_some();
-        self.naming.hold(Holder::Ctor(c), from);
+        Arc::make_mut(&mut self.naming).hold(Holder::Ctor(c), from);
         let written = |s: crate::span::Span| {
             Term::verbatim(&run.text()[s.range()], copied.then_some(s.start as usize))
         };

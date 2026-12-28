@@ -109,7 +109,7 @@ impl Model {
                 }
                 let (resolved, clauses) = self.hold(run, kind, name, decl.text);
                 let held = self.decls.last().expect("the held declaration").item;
-                self.naming.hold(Holder::Decl(held), from);
+                Arc::make_mut(&mut self.naming).hold(Holder::Decl(held), from);
                 return Ok((resolved, clauses));
             }
         };
@@ -133,7 +133,7 @@ impl Model {
         .decl(self, d)
         .map_err(Fail::Broken)?;
         let item = self.decls.last().expect("the added declaration").item;
-        self.naming.hold(Holder::Decl(item), from);
+        Arc::make_mut(&mut self.naming).hold(Holder::Decl(item), from);
         let decl = match built.canonical(at)? {
             Ok(decl) => decl,
             Err(_) => run.late(Late::Decl(item)),

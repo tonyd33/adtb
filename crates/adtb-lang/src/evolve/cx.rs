@@ -51,7 +51,7 @@ impl Cx<'_> {
         let m = self.module_of(q);
         schema
             .module_named(&m)
-            .and_then(|mid| schema.module(mid).types.get(&q.name.text).copied())
+            .and_then(|mid| schema.module(mid).types.get(&*q.name.text).copied())
             .map_or_else(
                 || {
                     self.err_at(

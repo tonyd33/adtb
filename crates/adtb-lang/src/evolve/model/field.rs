@@ -1,5 +1,5 @@
 use super::op::{Fail, Res, broken, refuse_at, unchecked};
-use super::run::{Built, Decls, Late, Run, checked_in_migration};
+use super::run::{Built, Late, Run, checked_in_migration};
 use super::*;
 use crate::ast::{self, Fill};
 use crate::canon::{Names, canonical_term};
@@ -103,7 +103,7 @@ impl Model {
     /// Returns field `name` of `ctor` of type declaration `file` as `built` parses it, the
     /// header's when `ctor` is `None`.
     pub(super) fn field_written(
-        built: &impl Decls,
+        built: &Built,
         file: FileId,
         ctor: Option<&str>,
         name: &str,
@@ -253,7 +253,7 @@ impl Model {
             );
         }
         let id = self.fresh(Space::Field);
-        self.naming.hold(Holder::Field(id), [from]);
+        Arc::make_mut(&mut self.naming).hold(Holder::Field(id), [from]);
         let owner = ctor.unwrap_or(t);
         self.fields.insert(
             id,

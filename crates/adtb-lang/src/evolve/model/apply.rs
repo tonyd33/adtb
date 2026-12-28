@@ -306,7 +306,7 @@ impl Model {
         model.version += 1;
         model.lifted.clear();
         model.expecting(m);
-        model.naming = naming::Naming::default();
+        model.naming = Arc::default();
         let mut ops = Vec::new();
         let mut inputs = Vec::new();
         let mut maps = Vec::new();
@@ -357,7 +357,7 @@ impl Model {
                         if let Resolved::AddRelation { relation, .. } = r.op {
                             next.mark(by, Added::As(relation));
                             next.hold_added(by, relation);
-                            next.naming.added(by, relation);
+                            Arc::make_mut(&mut next.naming).added(by, relation);
                         }
                         next.keep(&model, kept);
                         next.rebind(&model);
@@ -391,9 +391,10 @@ impl Model {
                     Err(Fail::Broken(why)) => return Err(why),
                 }
                 let next = m.operators.get(k + 1);
-                let copies = std::mem::take(&mut model.naming);
-                let mut after = model.clone();
-                model.naming = copies;
+                let mut after = Model {
+                    naming: Arc::default(),
+                    ..model.clone()
+                };
                 if op.kind.only_adds() && next.is_some_and(|next| next.kind.only_adds()) {
                     after.last = extend::LastBuild::default();
                 }
@@ -450,7 +451,7 @@ impl Model {
         }
         let names = (naming && checks).then(|| {
             model.name_late(run.is_new_text());
-            let copied = std::mem::take(&mut model.naming).into_names()?;
+            let copied = Arc::unwrap_or_clone(std::mem::take(&mut model.naming)).into_names()?;
             let mut names = run.take_noted();
             names.extend(copied);
             Ok(names)
@@ -794,8 +795,9 @@ impl Model {
                 from,
                 name,
             } => {
-                self.naming.hold(Holder::Decl(Item::Fn(function)), [from]);
-                self.naming.declare_in(name, run.module());
+                let naming = Arc::make_mut(&mut self.naming);
+                naming.hold(Holder::Decl(Item::Fn(function)), [from]);
+                naming.declare_in(name, run.module());
                 plain(self.redefine_fn(run, function, rest)?)
             }
             Op::Drop(item) => plain(self.drop(run, item)?),
@@ -1162,7 +1164,7 @@ fn rekey_leaves_no_old_reference(
         return Ok(());
     };
     let Some(&crate::schema::ValueDef::Relation(rel)) =
-        schema.module(mid).values.get(&relation.name.text)
+        schema.module(mid).values.get(&*relation.name.text)
     else {
         return Ok(());
     };

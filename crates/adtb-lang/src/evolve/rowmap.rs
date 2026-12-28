@@ -199,7 +199,7 @@ impl After {
         #[cfg(any(test, feature = "testing"))]
         if crate::sampled::STEPS.due() {
             assert_eq!(
-                self.source().schema(),
+                crate::limit::uncharged(|| self.source().schema()),
                 schema,
                 "a step's schema is its source's"
             );

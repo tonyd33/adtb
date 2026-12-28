@@ -81,8 +81,8 @@ pub struct ModuleDef {
     pub name: String,
     /// Whether the engine declares the module: the prelude, `catalog` or `sys`.
     pub engine: bool,
-    pub types: BTreeMap<String, TypeId>,
-    pub values: BTreeMap<String, ValueDef>,
+    pub types: BTreeMap<Arc<str>, TypeId>,
+    pub values: BTreeMap<Arc<str>, ValueDef>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

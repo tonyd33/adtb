@@ -145,7 +145,7 @@ pub(super) struct Model {
     /// be read.
     arms_written: BTreeMap<u64, Result<Option<String>, String>>,
     /// The names of the text of the migration being applied that its operators copied.
-    naming: naming::Naming,
+    naming: Arc<naming::Naming>,
     parsed: super::memo::ParsedMemo,
     /// The last build of declarations each object of which had its id, or took it by it.
     last: extend::LastBuild,

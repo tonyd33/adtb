@@ -51,39 +51,28 @@ impl Ahead {
         }
     }
 
-    /// Returns whether it is named `name`.
-    pub(crate) fn names(&self, name: &ast::Ident) -> bool {
-        *self.relation == *name.text
-    }
-
     /// Returns what adds it.
     pub(crate) fn by(&self) -> Adder {
         self.by
     }
 
-    /// Returns whether its operator has not added it.
-    pub(crate) fn is_pending(&self) -> bool {
+    /// Returns whether its operator has not begun to add it.
+    pub(crate) fn waits(&self) -> bool {
         self.state == AheadState::Pending
     }
 
-    /// Returns whether its operator has added it.
-    pub(crate) fn is_added(&self) -> bool {
-        self.state == AheadState::Declared
+    /// Returns whether its operator adds it or has.
+    pub(crate) fn lands(&self) -> bool {
+        matches!(
+            self.state,
+            AheadState::Declared | AheadState::UnlessDeclared
+        )
     }
 
-    /// Returns whether `now` is this entry once its operator adds it, where this one waits for it:
-    /// false for an entry either way added, `None` when the two differ otherwise.
-    pub(crate) fn lands_as(&self, now: &Ahead) -> Option<bool> {
-        let of = |a: &Ahead| Ahead {
-            state: AheadState::Declared,
-            ..a.clone()
-        };
-        let added = |s| matches!(s, AheadState::Declared | AheadState::UnlessDeclared);
-        match (of(self) == of(now), self.state, now.state) {
-            (true, AheadState::Pending, s) if added(s) => Some(true),
-            (true, was, s) if added(was) && added(s) => Some(false),
-            _ => None,
-        }
+    /// Returns whether `other` is this entry, whether or not its operator has added it.
+    pub(crate) fn is(&self, other: &Ahead) -> bool {
+        let of = |a: &Ahead| (a.by, a.kind, a.typed, a.module.clone(), a.relation.clone());
+        of(self) == of(other)
     }
 
     /// Returns the type or function `name` of module `module`, which the operator `by` would

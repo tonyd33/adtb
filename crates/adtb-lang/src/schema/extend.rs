@@ -40,35 +40,18 @@ impl Schema {
 }
 
 impl Schema {
-    /// Returns the files of the declarations that name a selection of
-    /// constructors only the migration's end, or a named set added before it, resolves.
-    pub(crate) fn selecting_late(&self) -> Vec<FileId> {
-        let late = |t: &Ty| {
-            let late = |t: &Ty| {
-                matches!(
-                    t,
-                    Ty::Key {
-                        ctors: KeyCtors::Late(_),
-                        ..
-                    }
-                )
-            };
-            t.mentions(&late)
-        };
+    /// Returns the files of the declarations a type written in which `wanted` is true of, or of a
+    /// type it holds.
+    pub(crate) fn naming(&self, wanted: &dyn Fn(&Ty) -> bool) -> Vec<FileId> {
+        let names = |t: &Ty| t.mentions(&wanted);
         let signed =
-            |ps: &[(String, Ty)], result: &Ty| ps.iter().any(|(_, t)| late(t)) || late(result);
-        let types = self
-            .types
-            .iter()
-            .filter(|t| t.field_refs().any(|(_, f)| late(&f.ty)));
-        let functions = self
-            .functions
-            .iter()
-            .filter(|f| signed(&f.params, &f.result));
-        let aggregates =
-            (self.aggregates.iter()).filter(|a| signed(&a.params, &a.result) || late(&a.state));
-        let ranged = |r: &RelationDef| late(&r.elem) || r.computed.iter().any(|c| late(&c.ty));
+            |ps: &[(String, Ty)], result: &Ty| ps.iter().any(|(_, t)| names(t)) || names(result);
+        let types = (self.types.iter()).filter(|t| t.field_refs().any(|(_, f)| names(&f.ty)));
+        let ranged = |r: &RelationDef| names(&r.elem) || r.computed.iter().any(|c| names(&c.ty));
         let relations = self.relations.iter().filter(|r| ranged(r));
+        let functions = (self.functions.iter()).filter(|f| signed(&f.params, &f.result));
+        let aggregates =
+            (self.aggregates.iter()).filter(|a| signed(&a.params, &a.result) || names(&a.state));
         (types.map(|t| t.file))
             .chain(relations.map(|r| r.file))
             .chain(functions.map(|f| f.file))
@@ -97,10 +80,10 @@ impl<'a> Builder<'a> {
         d: &mut Declared<'a>,
     ) {
         let value =
-            |b: &Self, name: &ast::Ident| b.schema.module(module).values.get(&name.text).copied();
+            |b: &Self, name: &ast::Ident| b.schema.module(module).values.get(&*name.text).copied();
         match decl {
             ast::Decl::Type(t) => {
-                if let Some(&id) = self.schema.module(module).types.get(&t.name.text) {
+                if let Some(&id) = self.schema.module(module).types.get(&*t.name.text) {
                     d.types.push(DeclaredAs {
                         file,
                         module,

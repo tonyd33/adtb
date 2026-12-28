@@ -529,7 +529,7 @@ pub fn decl_refs(schema: &Schema, module: ModuleId, d: &Decl) -> Vec<(Span, Ref)
     };
     match d {
         Decl::Type(t) => {
-            let def = schema.module(module).types.get(&t.name.text).copied();
+            let def = schema.module(module).types.get(&*t.name.text).copied();
             let mut fields: Vec<&ast::FieldType> = t.header.iter().flatten().collect();
             match &t.body {
                 TypeBody::New(base, _) => tys(&mut std::iter::once(base), &mut refs),

@@ -221,7 +221,8 @@ impl Source {
             Some(compiled) => {
                 #[cfg(any(test, feature = "testing"))]
                 if crate::sampled::STEPS.due() {
-                    let own = next.schema().expect("a source whose model checks builds");
+                    let own = limit::uncharged(|| next.schema());
+                    let own = own.expect("a source whose model checks builds");
                     assert!(
                         own == *compiled.schema(),
                         "a model checks its source's schema"

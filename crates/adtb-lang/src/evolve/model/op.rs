@@ -1,5 +1,6 @@
 use super::run::Run;
 use super::*;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
 
@@ -493,18 +494,18 @@ impl Model {
     }
 
     /// Returns the name a declaration is found by: a set's as `relation.set`.
-    pub(super) fn decl_name(&self, item: Item) -> String {
+    pub(super) fn decl_name(&self, item: Item) -> Cow<'_, str> {
         match item {
-            Item::Type(t) => self.types[&t].name.clone(),
-            Item::Relation(r) => self.relations[&r].name.clone(),
+            Item::Type(t) => self.types[&t].name.as_str().into(),
+            Item::Relation(r) => self.relations[&r].name.as_str().into(),
             Item::Set(s) => {
                 let set = &self.sets[&s];
-                format!("{}.{}", self.relations[&set.relation].name, set.name)
+                format!("{}.{}", self.relations[&set.relation].name, set.name).into()
             }
-            Item::Fn(f) | Item::Aggregate(f) => self.functions[&f].name.clone(),
-            Item::Constraint(c) | Item::Check(c) => self.denials[&c].name.clone(),
-            Item::Store(v) => self.store_name(v).to_string(),
-            Item::Held(_, k) => self.held[&k].name.clone(),
+            Item::Fn(f) | Item::Aggregate(f) => self.functions[&f].name.as_str().into(),
+            Item::Constraint(c) | Item::Check(c) => self.denials[&c].name.as_str().into(),
+            Item::Store(v) => self.store_name(v).into(),
+            Item::Held(_, k) => self.held[&k].name.as_str().into(),
         }
     }
 

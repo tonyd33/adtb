@@ -237,7 +237,7 @@ impl Model {
         });
         let among = among.unwrap_or_else(|| (0..self.decls.len()).collect());
         let (placed, printed) = self.copies(among, made.iter().chain(pending));
-        let mut naming = std::mem::take(&mut self.naming);
+        let mut naming = Arc::unwrap_or_clone(std::mem::take(&mut self.naming));
         let at = |from: &Range<usize>| {
             let (_, file) = placed.iter().find(|(f, _)| f == from)?;
             Some(self.decls[file.get() as usize].item)
@@ -260,7 +260,7 @@ impl Model {
                 new_text,
             );
         }
-        self.naming = naming;
+        self.naming = Arc::new(naming);
     }
 
     /// Name the copies still unnamed in the declarations the migration leaves.
@@ -275,7 +275,7 @@ impl Model {
                 .iter()
                 .map(|PendingCopy { from: f, .. }| f),
         );
-        let mut naming = std::mem::take(&mut self.naming);
+        let mut naming = Arc::unwrap_or_clone(std::mem::take(&mut self.naming));
         match self.built(&[], &[]) {
             Ok((built, _)) => {
                 self.name_pending(&mut naming, &built, &placed, &printed, &[], true, new_text);
@@ -289,7 +289,7 @@ impl Model {
                 )
             })),
         }
-        self.naming = naming;
+        self.naming = Arc::new(naming);
     }
 
     /// Name each pending copy of `naming` whose declaration `built` resolves every name of, or
@@ -368,8 +368,9 @@ impl Model {
     /// Name arm `key`, which `built` holds at `range` of file `file`, when an operator of the
     /// migration wrote it.
     pub(super) fn name_arm(&mut self, built: &Built, key: u64, file: FileId, range: Range<usize>) {
-        if let Some(from) = self.naming.arms.remove(&key) {
-            (self.naming.names).copy(&built.names(file), range, from.start);
+        let naming = Arc::make_mut(&mut self.naming);
+        if let Some(from) = naming.arms.remove(&key) {
+            naming.names.copy(&built.names(file), range, from.start);
         }
     }
 }

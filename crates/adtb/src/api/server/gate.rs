@@ -624,7 +624,7 @@ fn commanded(schema: &Schema, items: &[AdhocItem]) -> Vec<RelId> {
         else {
             continue;
         };
-        let denoted = |module: &ModuleDef| match module.values.get(&name.name.text) {
+        let denoted = |module: &ModuleDef| match module.values.get(&*name.name.text) {
             Some(ValueDef::Relation(r)) if !module.engine => Some(*r),
             _ => None,
         };

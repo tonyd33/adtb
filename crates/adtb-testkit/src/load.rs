@@ -231,7 +231,7 @@ fn qualified(schema: &Schema, rel: RelId) -> String {
 pub fn relation_of(to: &Schema, from: &Schema, rel: RelId) -> RelId {
     let def = from.relation(rel);
     to.module_named(&from.module(def.module).name)
-        .and_then(|m| match to.module(m).values.get(&def.name) {
+        .and_then(|m| match to.module(m).values.get(&*def.name) {
             Some(&ValueDef::Relation(t)) => Some(t),
             _ => None,
         })
@@ -261,7 +261,7 @@ pub fn staged_source(source: &Source, from: &Schema) -> Source {
         }
         let rel =
             to.module_named(&module.name)
-                .and_then(|m| match to.module(m).values.get(&def.name) {
+                .and_then(|m| match to.module(m).values.get(&*def.name) {
                     Some(&ValueDef::Relation(t)) => Some(t),
                     _ => None,
                 });

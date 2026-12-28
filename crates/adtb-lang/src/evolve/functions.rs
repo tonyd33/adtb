@@ -39,7 +39,7 @@ impl Source {
             for d in &f.decls {
                 let (id, name, result, det, code) = match d {
                     Decl::Fn(fd) => {
-                        let Some(&ValueDef::Function(fid)) = values.get(&fd.name.text) else {
+                        let Some(&ValueDef::Function(fid)) = values.get(&*fd.name.text) else {
                             continue;
                         };
                         let code = match &fd.body {
@@ -65,7 +65,7 @@ impl Source {
                         )
                     }
                     Decl::Aggregate(a) => {
-                        let Some(&ValueDef::Aggregate(i)) = values.get(&a.name.text) else {
+                        let Some(&ValueDef::Aggregate(i)) = values.get(&*a.name.text) else {
                             continue;
                         };
                         let (body, canonical) =

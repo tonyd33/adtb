@@ -1173,56 +1173,6 @@ impl RelM {
             .any(|h| h.names_gone_set() || h.objects().into_iter().any(|o| !live(o)))
     }
 
-    /// Returns whether each key, generator, unique, index, computed field and default holds the
-    /// id it does in `was`.
-    pub(super) fn same_ids(&self, was: &RelM) -> bool {
-        let ids = |r: &RelM| {
-            let of = |c: &ClauseM| match c {
-                ClauseM::Key { id, generate, .. } => [*id, generate.as_ref().and_then(|g| g.1)],
-                ClauseM::Index(x) => [x.id(), None],
-                ClauseM::Computed { id, .. } => [*id, None],
-                ClauseM::Volatile => [None, None],
-            };
-            r.clauses.list.iter().map(of).collect::<Vec<_>>()
-        };
-        ids(self) == ids(was) && self.defaults.same_ids(&was.defaults)
-    }
-
-    /// Returns whether every declaration naming the relation variable resolves as it did when it
-    /// was `was`: under the same name, over the same type, by the same key, each computed field
-    /// that is left named as it was.
-    pub(super) fn reads_alike(&self, was: &RelM) -> bool {
-        let key = |r: &RelM| {
-            let key = r.clauses.list.iter().find_map(|c| match c {
-                ClauseM::Key {
-                    fields, generate, ..
-                } => Some((fields.clone(), generate.clone())),
-                _ => None,
-            });
-            key.unwrap_or_default()
-        };
-        let named = |r: &RelM, of: u64| {
-            r.clauses.list.iter().find_map(|c| match c {
-                ClauseM::Computed { id, name, .. } if *id == Some(of) => Some(name.clone()),
-                _ => None,
-            })
-        };
-        let kept = |c: &ClauseM| match c {
-            ClauseM::Computed {
-                id: Some(id), name, ..
-            } => named(self, *id).is_none_or(|n| n == *name),
-            _ => true,
-        };
-        let alike = |a: &Term, b: &Term| a.written_alike(b) && a.objects().eq(b.objects());
-        let ((fields, generate), (held, generated)) = (key(self), key(was));
-        self.name == was.name
-            && alike(&self.ty, &was.ty)
-            && generate == generated
-            && fields.len() == held.len()
-            && fields.iter().zip(&held).all(|(a, b)| alike(a, b))
-            && was.clauses.list.iter().all(kept)
-    }
-
     /// Returns whether a key, generator, unique, index or computed field has no id.
     pub(super) fn lacks_id(&self) -> bool {
         self.clauses.list.iter().any(|c| match c {
@@ -1475,12 +1425,15 @@ impl Model {
                 .find_map(|id| prior.index_text(r, id))
                 .unwrap_or_else(|| self.clause_text(rel, &rel.clauses[at]))
         };
-        let as_was = |r: u64| {
-            let t = self.relation_type(r);
-            self.relations.same(&prior.relations, r)
-                && t.is_some_and(|t| self.types.same(&prior.types, t))
+        // Only a relation variable or a type that changed can make two clauses one.
+        let changed: BTreeSet<Item> = match self.touched(prior) {
+            Some(touched) => touched.into_iter().map(|i| self.decls[i].item).collect(),
+            None => self.decls.iter().map(|d| d.item).collect(),
         };
-        let changed = |r: &u64| !self.images.is_empty() || !as_was(*r);
+        let types = changed
+            .iter()
+            .any(|x| matches!(x, Item::Type(t) if prior.types.contains_key(t)));
+        let changed = |r: &u64| types || changed.contains(&Item::Relation(*r));
         for (&r, rel) in self.relations.iter().filter(|(r, _)| changed(r)) {
             for (at, h) in rel.indexes() {
                 let Some(NamedApart { first: f, other: g }) =

@@ -289,7 +289,7 @@ impl Inverting<'_> {
             )]
         })?;
         let module = m.decls[i].module.clone();
-        let name = m.decl_name(item);
+        let name = m.decl_name(item).into_owned();
         let text = self.decl(i)?;
         let of = self.of();
         match item {
@@ -314,7 +314,7 @@ impl Inverting<'_> {
                         out.push(Inverse::Restore {
                             module: d.module.clone(),
                             kind: OpKind::Set,
-                            name: m.decl_name(d.item),
+                            name: m.decl_name(d.item).into_owned(),
                             text: self.decl(j)?,
                             of: of.clone(),
                         });
@@ -545,7 +545,7 @@ impl Cx<'_> {
                         let item = at.before_m.decls[i].item;
                         Ok(PutBack {
                             kind: OpKind::of(item),
-                            name: at.before_m.decl_name(item),
+                            name: at.before_m.decl_name(item).into_owned(),
                             text: at.decl(i)?,
                         })
                     })

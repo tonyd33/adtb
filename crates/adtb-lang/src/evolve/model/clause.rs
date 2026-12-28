@@ -2,13 +2,14 @@ use super::field::Applied;
 use super::indexes::{DropName, DropPart, Held, NewIndex, Part};
 use super::lift::Lifting;
 use super::op::{Fail, Res, broken, refuse, refuse_at, refuse_diag};
-use super::run::{Built, Decls, Late, Run, unbuilt};
+use super::run::{Built, Late, Run, unbuilt};
 use super::*;
 use crate::ast::{self, Expr, RelationClause};
 use crate::canon::{Names, canonical_term};
 use crate::check;
 use crate::evolve::{Clause, Resolved, ResolvedField};
 use crate::lex::{Tok, lex};
+use crate::parse::{Options, parse_schema};
 use crate::schema::{self, KeyKind, ObjectKey, Owner, Place};
 use crate::span::{FileId, Span};
 use crate::types::RelId;
@@ -106,13 +107,9 @@ impl Model {
         Ok(Some((built, file)))
     }
 
-    /// Returns the clause of the relation declaration of `file` in `built` at `k`.
-    pub(super) fn clause_written(
-        built: &impl Decls,
-        file: FileId,
-        k: usize,
-    ) -> Res<RelationClause> {
-        match built.decl(file) {
+    /// Returns clause `k` of `decl`, the declaration of a relation variable the model printed.
+    pub(super) fn clause_written(decl: Option<&ast::Decl>, k: usize) -> Res<RelationClause> {
+        match decl {
             Some(ast::Decl::Relation(rd)) => match rd.clauses.get(k) {
                 Some(c) => Ok(c.clone()),
                 None => broken("a relation the model printed lacks a clause"),
@@ -206,7 +203,7 @@ impl Model {
     pub(super) fn index_canonical(&self, built: &Built, r: u64, k: usize) -> Option<String> {
         let file = FileId::at(self.decl_at(Item::Relation(r))?);
         let (RelationClause::Unique(fs, _, _) | RelationClause::Index { fields: fs, .. }) =
-            Self::clause_written(built, file, k).ok()?
+            Self::clause_written(built.decl(file), k).ok()?
         else {
             return None;
         };
@@ -428,7 +425,7 @@ impl Model {
         r: u64,
         k: usize,
     ) -> Res<(u64, String)> {
-        let RelationClause::Computed(n, _, e) = Self::clause_written(built, file, k)? else {
+        let RelationClause::Computed(n, _, e) = Self::clause_written(built.decl(file), k)? else {
             return broken("a computed field the model printed as another clause");
         };
         self.clause_typed(run, r, k, Some(built))?;
@@ -459,7 +456,8 @@ impl Model {
             .clauses
             .iter()
             .position(|c| matches!(c, ClauseM::Computed { id: Some(x), .. } if *x == computed))?;
-        let Ok(RelationClause::Computed(n, _, e)) = Self::clause_written(built, file, k) else {
+        let Ok(RelationClause::Computed(n, _, e)) = Self::clause_written(built.decl(file), k)
+        else {
             return None;
         };
         canonical_term(built.text(file), n.span.to(e.span), &built.names(file)).ok()
@@ -603,7 +601,10 @@ impl Model {
         let (span, ds) = match built {
             Some(b) => {
                 let ds = b.unbound(|f| f == file)?.into_iter();
-                (written_span(b, file, k)?, ds.map(|d| d.diag).collect())
+                (
+                    written_span(b.decl(file), b.text(file), k)?,
+                    ds.map(|d| d.diag).collect(),
+                )
             }
             None => {
                 let Err(ds) = self.built(&[], &run.ahead(self)) else {
@@ -614,7 +615,12 @@ impl Model {
                     .filter(|d| d.file == file)
                     .map(|d| d.diag)
                     .collect::<Vec<_>>();
-                (written_span(&self.parsed(), file, k)?, ds)
+                let d = self.printed_at(i).map_err(Fail::Broken)?;
+                let parsed = parse_schema(&d.file_text(), Options { elisions: true })
+                    .ok()
+                    .ok();
+                let decl = parsed.as_ref().and_then(|f| f.decls.first());
+                (written_span(decl, &d.file_text(), k)?, ds)
             }
         };
         match ds
@@ -627,20 +633,16 @@ impl Model {
     }
 }
 
-/// Returns the span of the text an operator writes in clause `k` of the relation declaration of
-/// `file`: a default's value, or a computed field from its name through its expression.
-fn written_span(decls: &impl Decls, file: FileId, k: usize) -> Res<Span> {
-    match Model::clause_written(decls, file, k)? {
+/// Returns the span of the text an operator writes in clause `k` of `decl`, the declaration of a
+/// relation variable in the file of `text`: a default's value, or a computed field from its name through its expression.
+fn written_span(decl: Option<&ast::Decl>, text: &str, k: usize) -> Res<Span> {
+    match Model::clause_written(decl, k)? {
         RelationClause::Default { field, value, .. } => {
             let end = match &value {
                 ast::DefaultValue::Generate(g) => g.span.end,
                 ast::DefaultValue::Expr(e) => e.span.end,
             };
-            Ok(after_eq(
-                decls.text(file),
-                field.span.end as usize,
-                end as usize,
-            ))
+            Ok(after_eq(text, field.span.end as usize, end as usize))
         }
         RelationClause::Computed(n, _, e) => Ok(n.span.to(e.span)),
         _ => broken("a default or computed field the model printed as another clause"),

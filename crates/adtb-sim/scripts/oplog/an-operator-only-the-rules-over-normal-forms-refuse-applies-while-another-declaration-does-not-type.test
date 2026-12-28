@@ -1,0 +1,37 @@
+# A constraint reading a volatile relation is refused at the operator adding it while every
+# declaration types. While an earlier operator leaves another that does not, it applies: the
+# migration commits when it drops the constraint and mends the other, and the log holding it opens
+# again; one that keeps the constraint is refused.
+seed 1
+
+migrate
+  module app
+  add module app
+  add type A = X { n: I64 } | Y
+  add type T = { id: I64, a: A }
+  add relation ts : T key id
+  define fn f (a: A) -> I64 = match a | X x -> x.n | Y -> 0
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constraint c = from t in ts where count(s for s in sys::sessions) == 0 select t", detail: "a constraint must not read a volatile relation" } } }
+  module app
+  add constraint c = from t in ts where count(s for s in sys::sessions) == 0 select t
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "redefine fn f (a: A) -> I64 = 1", detail: "a constraint must not read a volatile relation" } } }
+  module app
+  add constructor A.W { k: I64 }
+  add constraint c = from t in ts where count(s for s in sys::sessions) == 0 select t
+  redefine fn f (a: A) -> I64 = 1
+
+migrate
+  module app
+  add constructor A.W { k: I64 }
+  add constraint c = from t in ts where count(s for s in sys::sessions) == 0 select t
+  drop constraint c
+  redefine fn f (a: A) -> I64 = 1
+
+reopen
+
+query
+  from f in catalog::functions.Language where f.name == "f" select f.body
+----
+"1"

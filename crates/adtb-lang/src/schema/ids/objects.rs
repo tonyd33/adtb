@@ -258,12 +258,12 @@ pub(crate) fn objects(
             match d {
                 Decl::Type(t) => o.type_objects(mid, m, t),
                 Decl::Relation(r) => {
-                    if let Some(&ValueDef::Relation(rel)) = values.get(&r.name.name.text) {
+                    if let Some(&ValueDef::Relation(rel)) = values.get(&*r.name.name.text) {
                         o.relation_objects(m, rel, r);
                     }
                 }
                 Decl::Set(s) => {
-                    if let Some(&ValueDef::Relation(rel)) = values.get(&s.relation.text) {
+                    if let Some(&ValueDef::Relation(rel)) = values.get(&*s.relation.text) {
                         o.named(
                             Slot::Set(rel, s.name.text.clone()),
                             KeyKind::Set,
@@ -273,7 +273,7 @@ pub(crate) fn objects(
                     }
                 }
                 Decl::Fn(f) => {
-                    if let Some(&ValueDef::Function(id)) = values.get(&f.name.text) {
+                    if let Some(&ValueDef::Function(id)) = values.get(&*f.name.text) {
                         o.named(
                             Slot::Function(id),
                             KeyKind::Function,
@@ -283,7 +283,7 @@ pub(crate) fn objects(
                     }
                 }
                 Decl::Aggregate(a) => {
-                    if let Some(&ValueDef::Aggregate(i)) = values.get(&a.name.text) {
+                    if let Some(&ValueDef::Aggregate(i)) = values.get(&*a.name.text) {
                         o.named(
                             Slot::Aggregate(i as usize),
                             KeyKind::Function,
@@ -293,7 +293,7 @@ pub(crate) fn objects(
                     }
                 }
                 Decl::Constraint(c) => {
-                    if let Some(&ValueDef::Constraint(i)) = values.get(&c.name.text) {
+                    if let Some(&ValueDef::Constraint(i)) = values.get(&*c.name.text) {
                         o.named(
                             Slot::Constraint(i as usize),
                             KeyKind::Constraint,
@@ -303,7 +303,7 @@ pub(crate) fn objects(
                     }
                 }
                 Decl::Check(c) => {
-                    if let Some(&ValueDef::Check(i)) = values.get(&c.name.text) {
+                    if let Some(&ValueDef::Check(i)) = values.get(&*c.name.text) {
                         o.named(
                             Slot::Check(i as usize),
                             KeyKind::Constraint,
@@ -314,7 +314,7 @@ pub(crate) fn objects(
                 }
                 Decl::Store(s) => {
                     if let Ok(vn) = s.function()
-                        && let Some(&ValueDef::Function(f)) = values.get(&vn.text)
+                        && let Some(&ValueDef::Function(f)) = values.get(&*vn.text)
                     {
                         o.view_objects(files, m, f, s);
                     }
@@ -331,7 +331,7 @@ impl Objects<'_> {
         let def = if t.name.text == PRINCIPAL {
             Some(schema.principal)
         } else {
-            schema.module(mid).types.get(&t.name.text).copied()
+            schema.module(mid).types.get(&*t.name.text).copied()
         };
         let Some(def) = def else { return };
         let td = schema.ty(def);

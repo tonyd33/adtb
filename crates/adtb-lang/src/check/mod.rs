@@ -52,16 +52,17 @@ pub(crate) fn checked_as<S: AsSchema>(
 
 /// Returns why the bodies file `file` of `schema` declares do not check, as [`judge_schema`] gives
 /// it: a body the rules over normal forms refuse is refused only where every body of the schema
-/// types.
+/// types. Charge the text what checking those bodies and what they name does, and the whole schema
+/// where one is refused.
 pub(crate) fn judge_file(schema: &Schema, file: FileId) -> Vec<Diag> {
     let judged = Judged::Here;
-    let alone = checked_over(schema, judged, EngineIndexes::Checked, Some(file)).is_ok();
+    let alone = || checked_over(schema, judged, EngineIndexes::Checked, Some(file)).is_ok();
     let whole = || {
         let of = judge_schema(schema, judged).err().unwrap_or_default();
         let of = of.into_iter().filter(|d| d.file == file);
         of.map(|d| d.diag).collect::<Vec<_>>()
     };
-    if !alone {
+    if !crate::limit::charged_if(alone) {
         return whole();
     }
     #[cfg(any(test, feature = "testing"))]

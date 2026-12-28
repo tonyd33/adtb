@@ -294,7 +294,7 @@ impl<'a> Builder<'a> {
 
     fn declare_value(&mut self, file: FileId, module: ModuleId, name: &ast::Ident, v: ValueDef) {
         let m = Arc::make_mut(&mut self.schema.defs_mut().modules[module.0 as usize]);
-        if m.values.insert(name.text.clone(), v).is_some() {
+        if m.values.insert(name.text.as_str().into(), v).is_some() {
             let msg = format!("`{}` is declared twice in module `{}`", name.text, m.name);
             self.err(file, name.span, msg);
         }
@@ -582,29 +582,22 @@ impl<'a> Builder<'a> {
     /// one field typed `Key r` of its own relation.
     fn check_key_cycles(&mut self) {
         let s = &self.schema;
-        if s.relations.len() == self.before.relations {
-            return;
-        }
-        let held: Vec<Vec<(usize, &str)>> = s
-            .relations
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                let mut out = Vec::new();
-                for k in &r.key {
-                    if let Some(f) = s.ty(r.elem_def).field_named(0, k)
-                        && (r.key.len() > 1 || !s.self_key(RelId(i as u32), k))
-                    {
-                        key_targets(&f.ty.subst(r.elem_args()), k, &mut out);
-                    }
+        let held = |i: usize| {
+            let r = &s.relations[i];
+            let mut out = Vec::new();
+            for k in &r.key {
+                if let Some(f) = s.ty(r.elem_def).field_named(0, k)
+                    && (r.key.len() > 1 || !s.self_key(RelId(i as u32), k))
+                {
+                    key_targets(&f.ty.subst(r.elem_args()), k, &mut out);
                 }
-                out
-            })
-            .collect();
+            }
+            out
+        };
         let mut errs = Vec::new();
         for (i, r) in s.relations.iter().enumerate().skip(self.before.relations) {
             let mut path = Vec::new();
-            if cycle(&held, i, i, &mut vec![false; held.len()], &mut path) {
+            if cycle(&held, i, i, &mut BTreeSet::new(), &mut path) {
                 let steps: Vec<String> = path
                     .iter()
                     .map(|&(j, k, t)| {
@@ -700,9 +693,7 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        if self.schema.relations.len() > self.before.relations {
-            self.check_self_keyed(&mut errs);
-        }
+        self.check_self_keyed(&mut errs);
         for (f, s, m) in errs {
             self.err(f, s, m);
         }
@@ -710,10 +701,13 @@ impl<'a> Builder<'a> {
 
     /// Refuse each relation over the element type of another whose key is its own `Key`.
     fn check_self_keyed(&self, errs: &mut Vec<(FileId, Span, String)>) {
+        let new = &self.schema.relations[self.before.relations..];
+        let over: BTreeSet<TypeId> = new.iter().map(|r| r.elem_def).collect();
         let mut owner: HashMap<TypeId, RelId> = HashMap::new();
         for (i, r) in self.schema.relations.iter().enumerate() {
             let id = RelId(i as u32);
-            if let [k] = r.key.as_slice()
+            if over.contains(&r.elem_def)
+                && let [k] = r.key.as_slice()
                 && self.schema.self_key(id, k)
             {
                 owner.insert(r.elem_def, id);
@@ -969,7 +963,7 @@ impl<'a> Builder<'a> {
             });
         } else if Arc::make_mut(&mut self.schema.defs_mut().modules[module.0 as usize])
             .types
-            .insert(t.name.text.clone(), id)
+            .insert(t.name.text.as_str().into(), id)
             .is_some()
         {
             self.err(
@@ -1033,18 +1027,18 @@ fn key_targets<'a>(ty: &Ty, k: &'a str, out: &mut Vec<(usize, &'a str)>) {
     }
 }
 
-/// Returns whether a path of key fields leads from relation `at` to `to`, left in `path` as each
+/// Returns whether a path of key fields, `held` giving those of a relation, leads from relation `at` to `to`, left in `path` as each
 /// relation, its key field and the relation that field references.
 fn cycle<'a>(
-    held: &[Vec<(usize, &'a str)>],
+    held: &dyn Fn(usize) -> Vec<(usize, &'a str)>,
     to: usize,
     at: usize,
-    seen: &mut [bool],
+    seen: &mut BTreeSet<usize>,
     path: &mut Vec<(usize, &'a str, usize)>,
 ) -> bool {
-    for &(t, k) in &held[at] {
+    for (t, k) in held(at) {
         path.push((at, k, t));
-        if t == to || !std::mem::replace(&mut seen[t], true) && cycle(held, to, t, seen, path) {
+        if t == to || seen.insert(t) && cycle(held, to, t, seen, path) {
             return true;
         }
         path.pop();

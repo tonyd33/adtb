@@ -146,7 +146,7 @@ impl Visible {
             .module(m)
             .types
             .keys()
-            .filter_map(move |n| Some((n.as_str(), self.type_in(schema, m, n)?)))
+            .filter_map(move |n| Some((&**n, self.type_in(schema, m, n)?)))
     }
 
     pub fn first(&self) -> ModuleId {

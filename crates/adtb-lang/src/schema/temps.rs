@@ -103,7 +103,7 @@ impl Schema {
             }));
             Arc::make_mut(&mut defs.modules[module.0 as usize])
                 .values
-                .insert(t.name.clone(), ValueDef::Relation(rel));
+                .insert(t.name.as_str().into(), ValueDef::Relation(rel));
             out.temps.insert(rel, TempRelId::fresh());
             declared.push(rel);
         }

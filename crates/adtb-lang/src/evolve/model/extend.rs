@@ -3,13 +3,12 @@
 use std::sync::{Arc, Mutex};
 
 use super::run::Built;
-use super::shared::Shared;
 use super::*;
 use crate::evolve::SourceDecl;
 use crate::evolve::memo::Prebuilt;
-use crate::ids::Slot;
 use crate::schema::{Ahead, File, objects};
 use crate::span::FileId;
+use crate::types::{KeyCtors, RelRef, Ty};
 
 /// The last build of a model's declarations each object of which had its id before it or took it
 /// by it, shared by the model and its clones until one of them builds again.
@@ -43,6 +42,7 @@ impl LastBuild {
         let last = Last {
             of: Model {
                 last: LastBuild::default(),
+                naming: Arc::default(),
                 ..of.clone()
             },
             ahead: ahead.to_vec(),
@@ -60,54 +60,26 @@ impl LastBuild {
     }
 }
 
-/// What a model's declarations are, compared with a build of them earlier.
-struct Since {
-    /// The files whose declarations the build holds and that resolve to other objects now.
-    again: BTreeMap<FileId, SourceDecl>,
-    /// The first declaration the build does not hold.
-    first: usize,
-}
-
-impl Since {
-    fn is_empty(&self) -> bool {
-        self.again.is_empty()
-    }
-}
-
 impl Model {
     /// Returns the positions of the declarations that `before` does not hold as they are, `None`
     /// when `before` holds an object that is gone.
     pub(super) fn touched(&self, before: &Model) -> Option<BTreeSet<usize>> {
-        fn ids<T: Clone>(
-            now: &Shared<T>,
-            was: &Shared<T>,
-            items: &mut BTreeSet<Item>,
-            item: impl Fn(u64) -> Item,
-        ) -> Option<()> {
-            for id in now.changed(was) {
-                now.get(&id)?;
-                items.insert(item(id));
-            }
-            Some(())
-        }
+        let of: [(_, fn(u64) -> Item); 6] = [
+            (self.types.changed(&before.types)?, Item::Type),
+            (self.relations.changed(&before.relations)?, Item::Relation),
+            (self.sets.changed(&before.sets)?, Item::Set),
+            (self.stores.changed(&before.stores)?, Item::Store),
+            (self.functions.changed(&before.functions)?, Item::Fn),
+            (self.denials.changed(&before.denials)?, Item::Constraint),
+        ];
         let mut items = BTreeSet::new();
-        ids(&self.types, &before.types, &mut items, Item::Type)?;
-        ids(&self.ctors, &before.ctors, &mut items, |c| {
-            Item::Type(self.ctors[&c].ty)
-        })?;
-        for f in self.fields.changed(&before.fields) {
-            items.insert(Item::Type(self.field_type(f)?));
+        for (ids, item) in of {
+            items.extend(ids.into_iter().map(item));
         }
-        ids(
-            &self.relations,
-            &before.relations,
-            &mut items,
-            Item::Relation,
-        )?;
-        ids(&self.sets, &before.sets, &mut items, Item::Set)?;
-        ids(&self.stores, &before.stores, &mut items, Item::Store)?;
-        ids(&self.functions, &before.functions, &mut items, Item::Fn)?;
-        ids(&self.denials, &before.denials, &mut items, Item::Constraint)?;
+        let ctors = self.ctors.changed(&before.ctors)?.into_iter();
+        items.extend(ctors.map(|c| Item::Type(self.ctors[&c].ty)));
+        let fields = self.fields.changed(&before.fields)?.into_iter();
+        items.extend(fields.filter_map(|f| self.field_type(f)).map(Item::Type));
         let held = |d: &Decl| match d.item {
             Item::Aggregate(f) => items.contains(&Item::Fn(f)),
             Item::Check(c) => items.contains(&Item::Constraint(c)),
@@ -117,52 +89,27 @@ impl Model {
         Some(at.filter(|(_, d)| held(d)).map(|(i, _)| i).collect())
     }
 
-    /// Returns what the declarations are since `last` built, `None` when they are not those it
-    /// built, some changed as [`Schema::extended`] allows, and others after them.
-    fn since(&self, last: &Last) -> Option<Since> {
-        let (was, first) = (&last.of, last.of.decls.len());
+    /// Returns, by its file, each declaration `last` built that is not as it was, `None` when one
+    /// is gone, or changed otherwise than [`Schema::extended`] allows.
+    fn since(&self, last: &Last) -> Option<BTreeMap<FileId, SourceDecl>> {
+        let was = &last.of;
         let same = self.modules == was.modules
             && self.held.is_empty()
             && was.held.is_empty()
             && self.restating.is_empty()
-            && self.decls.len() >= first
+            && self.decls.len() >= was.decls.len()
             && self.decls.iter().zip(&was.decls).all(|(a, b)| a == b);
         same.then_some(())?;
         let mut again = BTreeMap::new();
-        for i in self.touched(was)?.into_iter().filter(|&i| i < first) {
-            let text = self.text(i)?;
-            let written = last.built.text(FileId::at(i));
-            let written = written.split_once('\n').map(|(_, d)| d);
-            let alike = match self.decls[i].item {
-                Item::Relation(r) => {
-                    let was = was.relations.get(&r);
-                    was.is_none_or(|was| self.relations[&r].same_ids(was))
-                        && written == Some(&text.text)
-                }
-                Item::Store(v) => {
-                    let was = was.stores.get(&v);
-                    was.is_none_or(|was| self.stores[&v].ids == was.ids)
-                        && written == Some(&text.text)
-                }
-                _ => written == Some(&text.text),
-            };
-            if alike {
-                continue;
-            }
-            let Item::Relation(r) = self.decls[i].item else {
+        for i in self.touched(was)?.range(..was.decls.len()) {
+            let (file, d) = (FileId::at(*i), self.printed_at(*i).ok()?);
+            if matches!(self.decls[*i].item, Item::Relation(_)) {
+                again.insert(file, d);
+            } else if last.built.text(file) != d.file_text() {
                 return None;
-            };
-            self.relations[&r]
-                .reads_alike(was.relations.get(&r)?)
-                .then_some(())?;
-            again.insert(FileId::at(i), text);
+            }
         }
-        Some(Since { again, first })
-    }
-
-    fn text(&self, i: usize) -> Option<SourceDecl> {
-        let text = self.printed_at(i).ok()?;
-        Some(text)
+        Some(again)
     }
 
     /// Build as [`Model::built`] does from the last build. Returns `None` when there is none, when
@@ -174,56 +121,64 @@ impl Model {
         ahead: &[Ahead],
     ) -> Option<(Built, BTreeMap<Space, u64>)> {
         let last = self.last.get()?;
-        let Since { mut again, first } = self.since(&last)?;
+        let (was, first) = (&last.built, last.of.decls.len());
+        let mut again = self.since(&last)?;
         let mut added = Vec::new();
         for i in first..self.decls.len() {
-            added.push(self.text(i)?);
+            added.push(self.printed_at(i).ok()?);
         }
         added.extend_from_slice(more);
-        let parsed = |d: &SourceDecl| {
-            let mut fs = self.parsed.files(std::slice::from_ref(d)).ok()?;
-            fs.pop().map(|(_, f)| f)
-        };
-        let mut new: Vec<File> = Vec::new();
-        for (k, d) in added.iter().enumerate() {
-            new.push((FileId::at(first + k), parsed(d)?));
-        }
-        let ends = ahead.is_empty() && last.ahead.iter().all(Ahead::is_added);
-        let mut moved = match ends {
-            true => BTreeSet::new(),
-            false => last.of.awaiting(&last.ahead, ahead, &new)?,
-        };
-        if ends || (new.iter()).any(|(_, f)| matches!(f.decls[..], [ast::Decl::Set(_)])) {
-            moved.extend(last.built.schema.selecting_late());
-        }
-        for file in moved.into_iter().filter(|f| (f.get() as usize) < first) {
-            again.insert(file, self.text(file.get() as usize)?);
+        let landed = landed(&last.ahead, ahead)?;
+        let parsed = self.parsed.files(&added).ok()?.into_iter().enumerate();
+        let new: Vec<File> = parsed
+            .map(|(k, (_, f))| (FileId::at(first + k), f))
+            .collect();
+        let sets = (new.iter()).any(|(_, f)| matches!(f.decls[..], [ast::Decl::Set(_)]));
+        let selects = sets || ahead.is_empty() && !last.ahead.is_empty();
+        let moved = was.schema.naming(&|t| match t {
+            Ty::Key {
+                rel: RelRef::Ahead(by),
+                ..
+            } => landed.contains(by),
+            Ty::Key { ctors, .. } => selects && matches!(ctors, KeyCtors::Late(_)),
+            _ => false,
+        });
+        for file in moved {
+            again.insert(file, self.printed_at(file.get() as usize).ok()?);
         }
         let states = self.schema_states();
-        if again.is_empty() && added.is_empty() && last.ahead.len() == ahead.len() {
-            let mut built = last.built.clone();
+        if again.is_empty()
+            && added.is_empty()
+            && landed.is_empty()
+            && last.ahead.len() == ahead.len()
+        {
+            let mut built = was.clone();
             built.schema = built.schema.with_states(&states);
             built.given = Some(BTreeSet::new());
             return Some((built, self.next.clone()));
         }
-        let was = &last.built;
         let modules = &was.files[..first];
         let holds = |d: &SourceDecl| modules.iter().any(|(_, f)| f.module.text == d.module);
         added.iter().all(holds).then_some(())?;
-        let mut files = (*was.files).clone();
-        let mut texts = (*was.texts).clone();
-        let mut changed = Vec::new();
-        for (&file, d) in &again {
-            let at = file.get() as usize;
-            files[at].1 = parsed(d)?;
-            texts[at] = d.file_text().into();
-            changed.push(files[at].clone());
+        let (mut files, mut texts) = ((*was.files).clone(), (*was.texts).clone());
+        let mut given: BTreeSet<FileId> = again.keys().copied().collect();
+        let gone = objects(&was.schema, &was.files, None, &|f| given.contains(&f));
+        for (file, f) in self
+            .parsed
+            .files(&again.values().cloned().collect::<Vec<_>>())
+            .ok()?
+        {
+            let (&at, d) = again.iter().nth(file.get() as usize)?;
+            let held = &mut files[at.get() as usize].1;
+            if !reads_alike(held, &f) {
+                return None;
+            }
+            (*held, texts[at.get() as usize]) = (f, d.file_text().into());
         }
+        let changed: Vec<File> = (given.iter().map(|f| files[f.get() as usize].clone())).collect();
         texts.extend(added.iter().map(|d| Arc::from(d.file_text())));
         files.splice(first..first, new.iter().cloned());
         let schema = was.schema.extended(&changed, &new, ahead)?;
-        let mut given: BTreeSet<FileId> = again.keys().copied().collect();
-        let gone = objects(&was.schema, &was.files, None, &|f| given.contains(&f));
         given.extend(new.iter().map(|(f, _)| *f));
         let mut built = Built {
             schema,
@@ -233,51 +188,11 @@ impl Model {
         };
         let mut next = self.next.clone();
         let within = |f: FileId| given.contains(&f);
-        let assigned = self.assigned(&built, &within, &self.rules, &mut next);
-        let mut placed: Vec<(Slot, Option<u64>)> =
-            gone.iter().map(|o| (o.slot().clone(), None)).collect();
-        placed.extend(assigned);
+        let mut placed: Vec<_> = gone.iter().map(|o| (o.slot().clone(), None)).collect();
+        placed.extend(self.assigned(&built, &within, &self.rules, &mut next));
         let ids = built.schema.ids().placed(&placed);
         built.schema = built.schema.labelled(ids, &states);
         Some((built, next))
-    }
-
-    /// Returns the files of the declarations of this model, one built, whose types name a relation variable that `was` lists
-    /// as one a later operator adds and `now` as one `new` adds, `None` when the two differ
-    /// otherwise.
-    fn awaiting(&self, was: &[Ahead], now: &[Ahead], new: &[File]) -> Option<BTreeSet<FileId>> {
-        if was.is_empty() && now.iter().all(Ahead::is_pending) {
-            return Some(BTreeSet::new());
-        }
-        (was.len() == now.len()).then_some(())?;
-        let mut items = BTreeSet::new();
-        for (was, now) in was.iter().zip(now).filter(|(was, now)| was != now) {
-            if !was.lands_as(now)? {
-                continue;
-            }
-            let adds =
-                |d: &ast::Decl| matches!(d, ast::Decl::Relation(r) if now.names(&r.name.name));
-            (new.iter().flat_map(|(_, f)| &f.decls))
-                .any(adds)
-                .then_some(())?;
-            let waits = |t: &Term| t.waits_for(now.by());
-            let types = self.types.iter().filter(|(_, t)| t.any(&waits));
-            items.extend(types.map(|(&t, _)| Item::Type(t)));
-            let fields = self.fields.iter().filter(|(_, f)| f.any(&waits));
-            for (&f, _) in fields {
-                items.insert(Item::Type(self.field_type(f)?));
-            }
-            let relations = self.relations.iter().filter(|(_, r)| r.any(&waits));
-            items.extend(relations.map(|(&r, _)| Item::Relation(r)));
-            let functions = self.functions.iter().filter(|(_, b)| b.any(&waits));
-            items.extend(functions.flat_map(|(&f, _)| [Item::Fn(f), Item::Aggregate(f)]));
-        }
-        let at = self.decls.iter().enumerate();
-        Some(
-            (at.filter(|(_, d)| items.contains(&d.item)))
-                .map(|(i, _)| FileId::at(i))
-                .collect(),
-        )
     }
 
     /// Panic unless `built` and `next` are what a build of every declaration gives.
@@ -305,4 +220,45 @@ impl Model {
             "the build extending the last one, right, differs from one of every declaration with {ahead:?} added later: {differs:#?}"
         );
     }
+}
+
+/// Returns what adds each relation variable `was` lists as one a later operator adds and `now` as
+/// one added, `None` when the two differ otherwise. Before a migration's first operator and after
+/// its last, a schema expects none.
+fn landed(was: &[Ahead], now: &[Ahead]) -> Option<BTreeSet<Adder>> {
+    let mut landed = BTreeSet::new();
+    if was.is_empty() && now.iter().all(Ahead::waits)
+        || now.is_empty() && was.iter().all(Ahead::lands)
+    {
+        return Some(landed);
+    }
+    (was.len() == now.len()).then_some(())?;
+    for (was, now) in was.iter().zip(now).filter(|(was, now)| was != now) {
+        (was.is(now) && now.lands()).then_some(())?;
+        landed.extend(was.waits().then(|| now.by()));
+    }
+    Some(landed)
+}
+
+/// Returns whether every declaration naming what `was` declares resolves alike when it declares
+/// `now`: the same text, or a relation variable of the same name, element type and key, with each
+/// computed field it had.
+fn reads_alike(was: &ast::SchemaFile, now: &ast::SchemaFile) -> bool {
+    let ([ast::Decl::Relation(was)], [ast::Decl::Relation(now)]) = (&was.decls[..], &now.decls[..])
+    else {
+        return true;
+    };
+    let key = |r: &ast::RelationDecl| {
+        let key = (r.clauses.iter()).find(|c| matches!(c, ast::RelationClause::Key(..)));
+        key.cloned()
+    };
+    let computed = |r: &ast::RelationDecl| -> BTreeSet<String> {
+        let name = |c: &ast::RelationClause| match c {
+            ast::RelationClause::Computed(n, ..) => Some(n.text.clone()),
+            _ => None,
+        };
+        r.clauses.iter().filter_map(name).collect()
+    };
+    (&was.name, &was.ty, key(was)) == (&now.name, &now.ty, key(now))
+        && computed(was).is_subset(&computed(now))
 }

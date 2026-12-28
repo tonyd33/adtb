@@ -42,7 +42,8 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
                 (&m.functions, &m.denials, &m.stores, &m.rules)
             )
         };
-        let whole = lifted(src).expect("a source that holds its model lifts");
+        let whole =
+            crate::limit::uncharged(|| lifted(src)).expect("a source that holds its model lifts");
         assert_eq!(
             shown(&whole),
             shown(&held),
@@ -127,7 +128,7 @@ impl Model {
         (held && again.all(kept)).then_some(())?;
         let (built, _) = self.built(&[], &[]).ok()?;
         let mut m = Model {
-            naming: naming::Naming::default(),
+            naming: Arc::default(),
             last: extend::LastBuild::default(),
             ..self.clone()
         };
@@ -246,7 +247,7 @@ impl<'a> Lifting<'a> {
         }
         for s in outside {
             if let Some(from) = term::fine_at(self.fine, &s.range(), true) {
-                m.naming.declare(from, self.names, s.range());
+                Arc::make_mut(&mut m.naming).declare(from, self.names, s.range());
             }
         }
         let found = Found::new(self.schema, self.file);

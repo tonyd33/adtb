@@ -427,9 +427,9 @@ const EXPANSION: u64 = 16;
 const LINKS: u32 = 10;
 
 /// The most a migration of a chain of twice the links may allocate past the refused one of no
-/// links, as a multiple of the shorter chain's: four times for a check of every declaration as
-/// each is added, and the depth of the maps they are looked up in.
-const WORK_RATIO: usize = 5;
+/// links, as a multiple of the shorter chain's: twice for what each declaration adds, and the rest
+/// for a row that nests one level more for each link and the maps of what is there already.
+const WORK_RATIO: usize = 3;
 
 /// Admitting a schema costs work polynomial in its declarations however often its types nest one
 /// another, for chains of fixed-width keys, variable-width keys and records alike: past a chain
@@ -470,6 +470,79 @@ fn chains_cost_polynomial_work_and_name_each_row_past_the_expansion_bound() {
         assert!(
             twice <= WORK_RATIO * n,
             "{chain:?}: {n} allocations past no links at {short} links, {twice} at twice as many"
+        );
+    }
+}
+
+/// The most a migration of twice the declarations may allocate, as a multiple of what the shorter
+/// one does past one of none: twice for what each adds, and the rest for the maps of what is there
+/// already, which each operator copies a node of for every few entries.
+const PROPORTION: f64 = 2.5;
+
+/// The declarations of the shorter migration measured, twice as many under the profile `deep`.
+const DECLARED: usize = 40;
+
+/// A migration costs in proportion to what it declares, for each kind of declaration: one of 2n
+/// allocates at most [`PROPORTION`] times one of n.
+#[test]
+fn a_migration_costs_in_proportion_to_what_it_declares() {
+    type Declares = fn(usize) -> String;
+    let kinds: [(&str, Declares); 9] = [
+        ("types", |i| {
+            format!("add type T{i} = {{ id: I64, v: I64 }}\n")
+        }),
+        ("relations", |i| format!("add relation r{i} : T key id\n")),
+        (
+            "types that relations declared after them are keyed by",
+            |i| {
+                format!(
+                    "add type T{i} = {{ id: Key r{i}, v: I64 }}\nadd relation r{i} : T{i} key id generate sequence\n"
+                )
+            },
+        ),
+        ("types keyed by the relation before", |i| {
+            let key = i
+                .checked_sub(1)
+                .map_or("I64".to_owned(), |p| format!("Key r{p}"));
+            format!("add type T{i} = {{ id: I64, p: {key} }}\nadd relation r{i} : T{i} key id\n")
+        }),
+        ("functions", |i| {
+            format!("define fn g{i} (x: I64) -> I64 = x + {i}\n")
+        }),
+        ("functions calling one", |i| {
+            let calls = if i == 0 { "x" } else { "g0(x)" };
+            format!("define fn g{i} (x: I64) -> I64 = {calls} + {i}\n")
+        }),
+        ("constraints of one relation", |i| {
+            format!("add constraint c{i} = from t in ts where t.v == {i} select t\n")
+        }),
+        ("constraints of a relation each", |i| {
+            format!(
+                "add relation r{i} : T key id\nadd constraint c{i} = from t in r{i} where t.v == 1 select t\n"
+            )
+        }),
+        ("indexes and stored views", |i| {
+            format!(
+                "add relation r{i} : T key id\nadd index (v) in r{i}\ndefine fn g{i} () -> Set T = from t in r{i} select t\nstore g{i}\n"
+            )
+        }),
+    ];
+    let n = if every_case() { 2 * DECLARED } else { DECLARED };
+    for (kind, declares) in kinds {
+        let [none, short, long] = [0, n, 2 * n].map(|n| {
+            let text: String = (0..n).map(declares).collect();
+            let text = format!(
+                "module app\nadd module app\nadd type T = {{ id: I64, v: I64 }}\nadd relation ts : T key id\n{text}"
+            );
+            let (out, work) = migrated(0, &text);
+            assert_eq!(Ok(()), out, "{n} {kind}");
+            work
+        });
+        let ratio = (long - none) as f64 / (short - none) as f64;
+        assert!(
+            ratio <= PROPORTION,
+            "{kind}: {ratio:.2} times the allocations for {} as for {n}",
+            2 * n
         );
     }
 }
