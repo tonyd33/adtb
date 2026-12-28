@@ -2,11 +2,14 @@
 //! draws one key for each element of that set, whatever comprehensions, unions, branches, calls
 //! and groups the source is made of and however many of their bindings give one element. Two
 //! inserts from one set draw apart, as an upsert's else branch does for each row it is run for,
-//! and a row its `let` names keeps its key. The
+//! and a row its `let` names keeps its key. With `rejects into` an insert fills a row for each
+//! record of its source, told apart by its position, but for those it rejects. The
 //! expected rows are worked out here, over lists of pairs, by neither the front end nor an
 //! interpreter.
 
 use std::collections::BTreeSet;
+
+use adtb_testkit::scratch::Scratch;
 
 use super::*;
 
@@ -18,6 +21,8 @@ type P = { id: Key ps, a: I64, b: I64 }
 relation ps : P key id generate sequence
 type T { id: Key ts } = L { a: I64 } | R { a: I64, b: I64 }
 relation ts : T key id generate uuidv7
+type F = { a: I64, b: I64 }
+relation rj : RejectedRow key (load, line)
 type N = { id: Key ns, p: Key ps, by: I64 }
 relation ns : N key id generate sequence
 fn halves (s: Set U) -> Set { a: I64, b: I64 } = from x in s select { a: x.g, b: 2 }
@@ -248,11 +253,79 @@ struct Insert {
     each: bool,
     /// The query of the rows it inserts.
     rows: &'static str,
+    /// The records of the file it reads, if any, which its text names `FILE`.
+    file: Vec<Pair>,
+    /// The position of each record it rejects.
+    rejected: Vec<i64>,
+}
+
+/// Returns an insert of the rows a query makes of the records of a file or of `us`, with
+/// `rejects into` or without.
+fn loaded(d: &mut Draw) -> Insert {
+    let x = d.name();
+    let rejects = d.rng.below(4) > 0;
+    let file: Vec<Pair> = if d.rng.below(4) == 0 {
+        Vec::new()
+    } else {
+        (0..3 + d.rng.below(5))
+            .map(|_| (1 + d.rng.below(2) as i64, 1 + d.rng.below(3) as i64))
+            .collect()
+    };
+    let (source, records) = if file.is_empty() {
+        let pairs = US.iter().map(|&(_, g, h)| (g, h)).collect();
+        (format!("us select {{ a: {x}.g, b: {x}.h }}"), pairs)
+    } else {
+        let (a, b) = (d.of_pair(&x), d.of_pair(&x));
+        let pairs = file.iter().map(|p| ((a.of)(p), (b.of)(p))).collect();
+        let source = format!(
+            "read_csv(FILE, F) select {{ a: {}, b: {} }}",
+            a.text, b.text
+        );
+        (source, pairs)
+    };
+    let mut records: Vec<Pair> = records;
+    let no = 1 + d.rng.below(4) as i64;
+    let mut rejected = Vec::new();
+    let mut from = format!("from {x} in {source}");
+    if rejects && !file.is_empty() {
+        from = from.replace(
+            "select ",
+            &format!("select match {x}.a + {x}.b == {no} | True -> reject \"no\" | False -> "),
+        );
+        let kept = |i: usize| file[i].0 + file[i].1 != no;
+        rejected = (0..file.len())
+            .filter(|&i| !kept(i))
+            .map(|i| i as i64 + 1)
+            .collect();
+        let all = records.into_iter().enumerate();
+        records = all.filter(|(i, _)| kept(*i)).map(|(_, r)| r).collect();
+    }
+    let into = if rejects { "rejects into rj" } else { "" };
+    let form = d.rng.below(3);
+    let text = match form {
+        0 => format!("insert ps from ({from}) {into}"),
+        1 => format!("insert ps from ({from}) unless conflict on key else skip {into}"),
+        _ => format!(
+            "transact let q = insert ps from ({from}) {into} return count({x} for {x} in q)"
+        ),
+    };
+    Insert {
+        text,
+        gives: records.into_iter().map(|(a, b)| (2, a, b)).collect(),
+        returns: form == 2,
+        each: rejects,
+        rows: ROWS,
+        file,
+        rejected,
+    }
 }
 
 fn insert(d: &mut Draw) -> Insert {
     let depth = d.rng.below(3) as u32;
-    let kind = d.rng.below(7);
+    let kind = d.rng.below(9);
+    if kind > 6 {
+        return loaded(d);
+    }
     if kind == 5 {
         let (s, x) = (d.source(depth), d.name());
         let from = format!("insert ps from (from {x} in s select {{ a: {x}.a, b: {x}.b }})");
@@ -270,6 +343,8 @@ fn insert(d: &mut Draw) -> Insert {
             returns: true,
             each: false,
             rows: NAMED_ROWS,
+            file: Vec::new(),
+            rejected: Vec::new(),
         };
     }
     if kind == 6 {
@@ -285,6 +360,8 @@ fn insert(d: &mut Draw) -> Insert {
             returns: false,
             each: true,
             rows: ROWS,
+            file: Vec::new(),
+            rejected: Vec::new(),
         };
     }
     if kind == 0 {
@@ -301,6 +378,8 @@ fn insert(d: &mut Draw) -> Insert {
             returns: false,
             each: false,
             rows: SUM_ROWS,
+            file: Vec::new(),
+            rejected: Vec::new(),
         };
     }
     if kind == 1 {
@@ -315,6 +394,8 @@ fn insert(d: &mut Draw) -> Insert {
             returns: true,
             each: false,
             rows: ROWS,
+            file: Vec::new(),
+            rejected: Vec::new(),
         };
     }
     let s = d.comprehension(depth);
@@ -336,6 +417,8 @@ fn insert(d: &mut Draw) -> Insert {
         returns: kind == 3,
         each: false,
         rows: ROWS,
+        file: Vec::new(),
+        rejected: Vec::new(),
     }
 }
 
@@ -398,6 +481,8 @@ fn an_insert_draws_a_key_for_each_record_given() {
     let added: Vec<String> = decls.map(|l| format!("{} {l}", verb(l))).collect();
     let migration = format!("module app\nadd module app\n{}\n", added.join("\n"));
     let (mut merged, mut kept, mut named, mut ran_else) = (0, 0, 0, 0);
+    let (mut apart, mut refused) = (0, 0);
+    let dir = Scratch::new("differential", "inserts");
     let mut wrong = Vec::new();
     for seed in seeds_of(SEEDS) {
         let mut d = Draw {
@@ -412,47 +497,69 @@ fn an_insert_draws_a_key_for_each_record_given() {
         process(&mut Sim::new(seed, Config::default()), |rt| {
             let db = open(rt, std::slice::from_ref(&migration));
             write(&db, &load);
-            for i in &inserts {
+            for (n, i) in inserts.iter().enumerate() {
+                let path = dir.join(format!("{seed}-{n}.csv"));
+                let path = path.to_str().expect("a scratch path is text");
+                let lines = i.file.iter().map(|(a, b)| format!("{a},{b}\n"));
+                let csv = format!("a,b\n{}", lines.collect::<String>());
+                if !i.file.is_empty() {
+                    std::fs::write(path, &csv).expect("the file is written");
+                    fx.files.put(path, csv);
+                }
+                let text = &i.text.replace("FILE", &format!("{path:?}"));
                 let mut expected = i.gives.clone();
                 expected.sort_unstable();
                 if !i.each {
                     expected.dedup();
                 }
                 named += usize::from(i.rows == NAMED_ROWS);
-                ran_else += usize::from(i.each);
+                ran_else += usize::from(i.text.contains("else insert"));
+                let distinct = i.gives.iter().collect::<BTreeSet<_>>().len();
+                apart += usize::from(i.each && !i.file.is_empty() && distinct < i.gives.len());
+                refused += usize::from(!i.rejected.is_empty());
                 if expected.len() < i.gives.len() {
                     merged += 1;
                 } else {
                     kept += 1;
                 }
-                let result = fx.ok(&i.text);
+                let result = fx.ok(text);
                 if i.returns {
                     let returned = Value::Int(expected.len() as i64);
-                    let engine = engine_eval(&db, &i.text);
+                    let engine = engine_eval(&db, text);
                     if result != returned
                         || !matches!(&engine, Got::Rows(r) if *r == [returned.clone()])
                     {
                         wrong.push(format!(
-                            "seed {seed}: `{}` returns {result:?} on the reference and {engine:?} on the engine, not {returned:?}",
-                            i.text
+                            "seed {seed}: `{text}` returns {result:?} on the reference and {engine:?} on the engine, not {returned:?}"
                         ));
                     }
                 } else {
-                    write(&db, std::slice::from_ref(&i.text));
+                    write(&db, std::slice::from_ref(text));
                 }
                 for (side, got) in [
                     ("reference", reference_eval(&fx, i.rows)),
                     ("engine", engine_eval(&db, i.rows)),
                 ] {
-                    let got = records(got, &i.text);
+                    let got = records(got, text);
                     if got != expected {
                         wrong.push(format!(
-                            "seed {seed}: `{}`: the {side} holds {got:?}, not {expected:?}",
-                            i.text
+                            "seed {seed}: `{text}`: the {side} holds {got:?}, not {expected:?}"
                         ));
                     }
                 }
-                let clear = "(delete n in ns, delete p in ps, delete t in ts)";
+                let line = "from r in rj select r.line";
+                let lines = Got::Rows(i.rejected.iter().map(|&n| Value::Int(n)).collect());
+                for (side, got) in [
+                    ("reference", reference_eval(&fx, line)),
+                    ("engine", engine_eval(&db, line)),
+                ] {
+                    if !got.agrees(&lines, 0.0) {
+                        wrong.push(format!(
+                            "seed {seed}: `{text}`: the {side} rejects {got:?}, not {lines:?}"
+                        ));
+                    }
+                }
+                let clear = "(delete n in ns, delete p in ps, delete t in ts, delete r in rj)";
                 fx.ok(clear);
                 write(&db, &[clear.into()]);
             }
@@ -461,7 +568,8 @@ fn an_insert_draws_a_key_for_each_record_given() {
     }
     println!(
         "{merged} inserts gave a record twice, {kept} none; {named} blocks named their rows, \
-         {ran_else} else branches drew"
+         {ran_else} else branches drew; {apart} files with `rejects into` gave a record twice, \
+         {refused} held a record rejected"
     );
     assert!(
         wrong.is_empty(),
@@ -471,6 +579,8 @@ fn an_insert_draws_a_key_for_each_record_given() {
     );
     assert!(merged >= 20, "{merged} inserts gave a record twice");
     assert!(kept >= 10, "{kept} inserts gave no record twice");
+    assert!(apart >= 4, "{apart} files gave a record twice");
+    assert!(refused >= 4, "{refused} files held a record rejected");
     assert!(named >= 4, "{named} blocks named the rows of two inserts");
     assert!(
         ran_else >= 4,

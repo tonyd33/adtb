@@ -270,7 +270,8 @@ A file source is a set too ([interop.md §3.1](interop.md#31-reading-files-as-re
 so equal rows of a file are one record. The rows a program stages in a
 load are each inserted ([embedding.md §9.2](embedding.md#92-commit)).
 An insert with `rejects into` fills the rows of each source record on
-its own (§2.5).
+its own, equal to another or not: its position tells a record of a file
+from the others (§2.5).
 
 Inserting into the sum takes constructor values, so the constructor of
 each row is data computed by the query. A record without a constructor

@@ -121,6 +121,8 @@ pub(super) struct Stmt<'a, R: Runtime> {
     /// The values the runs of its item keep, and the item's position.
     kept: Option<(Arc<Kept>, usize)>,
     load: Cell<Option<i64>>,
+    /// The position of the record of a file its rows are computed for, while each is on its own.
+    pub(super) record: Cell<Option<i64>>,
     pub undo: RefCell<UndoLog>,
     plans: RefCell<HashMap<PlanKey, Arc<exec::Program>>>,
     planning: Planning<'a>,
@@ -248,6 +250,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             changes: RefCell::new(super::compacting::StmtRows::of(db)),
             rows_in,
             load: Cell::default(),
+            record: Cell::default(),
             plans: RefCell::default(),
             planning: match text.items.origin() {
                 super::Origin::AdHoc(_) => Planning::Fresh,
@@ -347,6 +350,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             grant,
             store: db.store(tx),
             load: Cell::default(),
+            record: Cell::default(),
             plans: RefCell::default(),
             planning: Planning::Fresh,
             purse: None,
@@ -743,7 +747,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         };
         let mut draw = |occ: u32, p: &Val, row: Option<&Val>| {
             let of = occurrences[&occ];
-            let p = of.drawn_by(p, row)?;
+            let p = of.drawn_by(p, row, self.record.get())?;
             let key = (a, p.clone());
             if let Some(v) = self.drawn.borrow().get(&key) {
                 return Ok(v.clone());

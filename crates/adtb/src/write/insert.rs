@@ -142,7 +142,8 @@ impl<R: Runtime> Stmt<'_, R> {
 
     /// Returns the rows `body` computes for each record of the file scan `scan`, bound to `x`. A
     /// record that does not convert, or whose computation reaches `reject`, goes to `rejected`,
-    /// or rejects the statement with `BadInput` naming it when there is none.
+    /// or rejects the statement with `BadInput` naming it when there is none. Fill the rows of each
+    /// record on its own, equal to another's or not, when a record may go to `rejected`.
     fn file_records(
         &self,
         scan: Var,
@@ -153,16 +154,21 @@ impl<R: Runtime> Stmt<'_, R> {
     ) -> Result<Held<BTreeSet<Val>>, Error> {
         let records = self.scan_records(scan)?;
         let mut out: Held<BTreeSet<Val>> = self.grant().held();
-        for r in records {
+        for (i, r) in (0..).zip(records) {
             let reason = match r.row {
-                Ok(p) => match self.set(body, &bind(env, x, p)) {
-                    Ok(vs) => {
-                        out.append(vs);
-                        continue;
+                Ok(p) => {
+                    self.record.set(rejected.is_some().then_some(i));
+                    let rows = self.set(body, &bind(env, x, p));
+                    self.record.set(None);
+                    match rows {
+                        Ok(vs) => {
+                            out.append(vs);
+                            continue;
+                        }
+                        Err(Error::Exec(exec::Error::Rejected { detail, .. })) => detail,
+                        Err(e) => return Err(e),
                     }
-                    Err(Error::Exec(exec::Error::Rejected { detail, .. })) => detail,
-                    Err(e) => return Err(e),
-                },
+                }
                 Err(reason) => reason,
             };
             match &mut rejected {

@@ -224,21 +224,30 @@ fn fill_in<E>(v: Val, row: Option<&Val>, draw: &mut Draw<'_, E>) -> Result<Val, 
 }
 
 impl Occurrence {
-    /// Returns what tells the value `p` stands for in `row` from any other: `p`, over its scope
-    /// and, where it draws by row, the row.
+    /// Returns what tells the value `p` stands for in `row` from any other: `p`, over its scope,
+    /// where it draws by row, the row, and the position of the `record` it is filled for, where
+    /// each record of a source is filled on its own.
     ///
     /// Fail with `Broken::DrawnOutsideRow` when it draws by row and `row` is `None`.
-    pub(super) fn drawn_by(&self, p: &Val, row: Option<&Val>) -> Result<Val, Broken> {
-        match p {
-            Val::Placeholder { occurrence, scope } if self.by_row => {
-                let row = row.ok_or(Broken::DrawnOutsideRow(*occurrence))?;
-                Ok(Val::Placeholder {
-                    occurrence: *occurrence,
-                    scope: scope.iter().chain([row]).cloned().collect(),
-                })
-            }
-            _ => Ok(p.clone()),
-        }
+    pub(super) fn drawn_by(
+        &self,
+        p: &Val,
+        row: Option<&Val>,
+        record: Option<i64>,
+    ) -> Result<Val, Broken> {
+        let Val::Placeholder { occurrence, scope } = p else {
+            return Ok(p.clone());
+        };
+        let row = match row {
+            Some(row) if self.by_row => Some(row),
+            None if self.by_row => return Err(Broken::DrawnOutsideRow(*occurrence)),
+            _ => None,
+        };
+        let scope = scope.iter().chain(row).cloned();
+        Ok(Val::Placeholder {
+            occurrence: *occurrence,
+            scope: scope.chain(record.map(Val::Int)).collect(),
+        })
     }
 }
 
