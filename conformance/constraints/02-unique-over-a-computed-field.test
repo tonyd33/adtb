@@ -1,0 +1,23 @@
+# A unique over a computed field admits one row for each value its expression gives.
+schema
+  module test
+  type Shape { id: I64 } = Circle { r: I64 } | Rect { w: I64, h: I64 }
+  relation shapes : Shape key id
+    computed area: I64 = match self
+      | Circle c -> 3 * c.r * c.r
+      | Rect r -> r.w * r.h
+    unique (area)
+    index (area, id)
+run
+  insert shapes from [Circle { id: 1, r: 2 }, Rect { id: 2, w: 2, h: 5 }]
+error Violated
+  insert shapes.Rect { id: 3, w: 3, h: 4 }
+error Violated
+  update s in shapes.Rect where s.id == 2 set Rect { s with w: 4, h: 3 }
+run
+  insert shapes.Rect { id: 3, w: 3, h: 5 }
+query rowsort
+  from s in shapes where s.area == 12 or s.area == 15 select s.id
+----
+1
+3

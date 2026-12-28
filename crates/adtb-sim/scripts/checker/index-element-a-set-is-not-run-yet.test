@@ -24,3 +24,8 @@ schema refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaR
   type Item0 = { id: I64, n: I64 }
   relation items0 : Item0 key id
     index ([{ a: n }])
+schema refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "", detail: "index element `items0` of `items0` is a set: an index with an entry for each element of a set does not run in this engine yet" } } }
+  module test
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    index (items0)

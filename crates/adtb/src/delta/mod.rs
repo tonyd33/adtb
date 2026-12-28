@@ -8,8 +8,6 @@ use adtb_lang::norm::{NormalProgram, Written};
 use adtb_lang::schema::{Committed, IndexDef, Schema};
 use adtb_lang::types::{CtorSet, DenialIdx, RelId, RelRef, Ty};
 
-use adtb_lang::ast::{ExprKind, QName};
-
 use crate::exec::{self, Describe};
 use crate::plan::{self, Catalog, Facts, IndexId, Plan};
 use crate::plan::{Node, Unnamed};
@@ -1521,14 +1519,10 @@ pub(crate) fn unchanged(schema: &Schema, terms: &mut Terms, t: Tm) -> Tm {
     })
 }
 
-/// Returns the fields an index's clause names, or `None` if one of its expressions is not a
-/// field.
+/// Returns the stored fields an index's clause names, or `None` if one of its elements is no
+/// stored field.
 fn indexed_fields(def: &IndexDef) -> Option<Vec<String>> {
-    def.fields
-        .iter()
-        .map(|e| match &e.kind {
-            ExprKind::Name(QName { module: None, name }) => Some(name.text.clone()),
-            _ => None,
-        })
+    (0..def.fields.len())
+        .map(|k| def.stored_field(k).map(str::to_owned))
         .collect()
 }

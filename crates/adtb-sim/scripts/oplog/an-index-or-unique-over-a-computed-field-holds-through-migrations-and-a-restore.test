@@ -1,0 +1,151 @@
+# An index, unique or interval index over a computed field, stated with its relation or added over
+# rows, is maintained and read by, carried by a rename of the field the expression reads, dropped by
+# a revert and refused to go without. A pinned bundle, a reopen, a dump and a restore keep it.
+migrate
+  module app
+  add module app
+  add type T = { id: Key ts, n: I64, s: Text }
+  add relation ts : T key id generate sequence
+    computed dbl: I64 = self.n * 2
+    computed low: Text = lower(self.s)
+    computed near: Span I64 = span(self.n, self.n + 10)
+    index (dbl)
+    unique (low)
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import app
+
+  query lowered (s: Text) -> Set I64 =
+    from t in ts where t.low == s select t.dbl
+  txn put (n: I64, s: Text) -> Key ts =
+    transact
+      let t = insert ts { n: n, s: s }
+      return key t
+
+reopen
+
+run
+  insert ts from [T { id: ts.key(1), n: 1, s: "A" }, T { id: ts.key(2), n: 20, s: "b" }]
+
+error Violated { constraint: "app::ts.unique(low)", report: 2 rows, redacted: 0 }
+  insert ts { n: 3, s: "a" }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop computed ts.near", detail: "no `near` in scope" } } }
+  module app
+  add unique (dbl, near) in ts
+  drop computed ts.near
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import app
+
+  query lowered (s: Text) -> Set I64 =
+    from t in ts where t.low == s select t.dbl
+  txn put (n: I64, s: Text) -> Key ts =
+    transact
+      let t = insert ts { n: n, s: s }
+      return key t
+
+migrate
+  module app
+  add unique (dbl, s) in ts
+  add interval index (near) in ts
+  rename field T.n to m
+
+query rowsort
+  from x in catalog::indexes where x.relation.name == "ts" select x
+----
+Index { id: indexes.key(1024), relation: relations.key(1026), kind: PrimaryKey, clause: "key id", dropped: None }
+Index { id: indexes.key(1025), relation: relations.key(1026), kind: Plain, clause: "index (dbl)", dropped: None }
+Index { id: indexes.key(1026), relation: relations.key(1026), kind: Unique, clause: "unique (low)", dropped: None }
+Index { id: indexes.key(1027), relation: relations.key(1026), kind: Unique, clause: "unique (dbl, s)", dropped: None }
+Index { id: indexes.key(1028), relation: relations.key(1026), kind: Interval, clause: "interval index (near)", dropped: None }
+
+query rowsort
+  from t in ts where t.dbl == 40 select t.s
+----
+"b"
+
+query rowsort
+  from t in ts where overlaps(t.near, span(5, 8)) select t.s
+----
+"A"
+
+probe plan
+  explain from t in ts where t.low == "b" select t.s
+----
+Set total
+  reads ts.T, ts (#1.0)
+  Pipeline
+    One row
+    Probe ts (#1.0)
+      T ->
+        Chain
+          Filter
+          Emit
+
+call web-1.0 1
+  "b"
+----
+40
+
+call web-1.0 2 committed
+  7
+  "c"
+----
+ts.key(67)
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop computed ts.dbl", detail: "no `dbl` in scope\nno `dbl` in scope" } } }
+  module app
+  drop computed ts.dbl
+
+reopen
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop computed ts.low", detail: "no `low` in scope" } } }
+  module app
+  drop computed ts.low
+
+reopen
+
+error Violated { constraint: "app::ts.unique(low)", report: 2 rows, redacted: 0 }
+  update t in ts where t.m == 7 set T { t with s: "B" }
+
+run
+  dump to "d"
+
+restore d to copy.adt
+----
+
+query rowsort
+  from t in ts where t.dbl == 14 select t.s
+----
+"c"
+
+error Violated { constraint: "app::ts.unique(low)", report: 2 rows, redacted: 0 }
+  insert ts { m: 3, s: "a" }
+
+migrate
+  module app
+  revert 0002
+
+query rowsort
+  from x in catalog::indexes where x.relation.name == "ts" select { clause: x.clause, dropped: x.dropped }
+----
+{ clause: "index (dbl)", dropped: None }
+{ clause: "interval index (near)", dropped: Some { value: migrations.key(3) } }
+{ clause: "key id", dropped: None }
+{ clause: "unique (dbl, s)", dropped: Some { value: migrations.key(3) } }
+{ clause: "unique (low)", dropped: None }
+
+query rowsort
+  from t in ts where t.dbl == 14 select { n: t.n, s: t.s }
+----
+{ n: 7, s: "c" }
+
+migrate
+  module app
+  drop index (dbl) in ts
+  drop computed ts.dbl
+
+command
+  verify
+----

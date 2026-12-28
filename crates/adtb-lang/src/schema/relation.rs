@@ -133,6 +133,8 @@ impl Builder<'_> {
             file,
         };
         let def = cx.schema.ty(elem_def);
+        let holds = |f: &str| def.ctor_refs().any(|c| def.field(Some(c), f).is_some());
+        let stored = |e: &ast::Expr| bare(e, holds);
         let mut key: Option<Vec<String>> = None;
         let mut generate = None;
         let mut indexes = Vec::new();
@@ -184,6 +186,7 @@ impl Builder<'_> {
                     let (scope, written) = scope_of(&mut cx, s);
                     indexes.push(IndexDef {
                         fields: fields.clone(),
+                        stored: fields.iter().map(stored).collect(),
                         texts: texts.clone(),
                         scope,
                         written,
@@ -200,6 +203,7 @@ impl Builder<'_> {
                     let (scope, written) = scope_of(&mut cx, s);
                     indexes.push(IndexDef {
                         fields: fields.clone(),
+                        stored: fields.iter().map(stored).collect(),
                         texts: texts.clone(),
                         scope,
                         written,
@@ -226,9 +230,7 @@ impl Builder<'_> {
                     let ty = cx
                         .resolve_type(&scope, ty, FnTypes::Refused(FN_FIELD))
                         .unwrap_or(Ty::Unit);
-                    if (0..def.ctors().len() as u32)
-                        .any(|i| def.field_named(i, &name.text).is_some())
-                    {
+                    if holds(&name.text) {
                         cx.err(
                             name.span,
                             format!("`{}` already has a field `{}`", def.name, name.text),
@@ -342,8 +344,10 @@ impl Builder<'_> {
                     (None, None)
                 }
             };
+            let held = |f: &str| held_field(&self.schema, row, f).is_some();
             out.push(IndexDef {
                 fields: fields.clone(),
+                stored: fields.iter().map(|e| bare(e, held)).collect(),
                 texts: texts.clone(),
                 scope,
                 written,
@@ -386,6 +390,11 @@ impl Builder<'_> {
         }
         Ok(set.into_iter().collect())
     }
+}
+
+/// Returns whether index element `e` is the bare name of a field `held` admits.
+fn bare(e: &ast::Expr, held: impl Fn(&str) -> bool) -> bool {
+    matches!(&e.kind, ast::ExprKind::Name(q) if q.module.is_none() && held(&q.name.text))
 }
 
 /// The parts of a builder a relation's clauses use while its element type is borrowed.

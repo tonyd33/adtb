@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use super::ids::{HeapId, IndexId};
-use adtb_lang::ast::{ExprKind, QName};
 use adtb_lang::schema::{IndexDef, Schema};
 use adtb_lang::types::{CtorSet, RelId};
 
@@ -42,7 +41,7 @@ pub enum Element {
     /// A field every constructor of the index has.
     Field(String),
     /// Element `element` of the relation's declared index `index`: a path into a value-level sum
-    /// field, or an expression of the row.
+    /// field, a computed field, or another expression of the row.
     Derived { index: usize, element: usize },
 }
 
@@ -185,12 +184,10 @@ fn viewed_relation(
 
 /// Returns the key elements of `def`, the declared index `i` of its relation.
 pub fn declared_elements(i: usize, def: &IndexDef) -> Vec<Element> {
-    def.fields
-        .iter()
-        .enumerate()
-        .map(|(k, e)| match &e.kind {
-            ExprKind::Name(QName { module: None, name }) => Element::Field(name.text.clone()),
-            _ => Element::Derived {
+    (0..def.fields.len())
+        .map(|k| match def.stored_field(k) {
+            Some(f) => Element::Field(f.to_owned()),
+            None => Element::Derived {
                 index: i,
                 element: k,
             },

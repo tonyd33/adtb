@@ -327,8 +327,8 @@ enum Indexed {
     View(FnId),
 }
 
-/// The canonical source text of each declared index element that is not a field path, by
-/// relation variable or stored view, index position and element position.
+/// The canonical source text of each declared index element, by relation variable or stored view,
+/// index position and element position.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ElementTexts(BTreeMap<IndexFieldAt<Indexed>, String>);
 
@@ -360,7 +360,13 @@ impl ElementTexts {
         });
         for (owner, i, def, file, name) in relations.chain(views) {
             for (j, e) in def.fields.iter().enumerate() {
-                if field_path(e).is_some() {
+                let at = IndexFieldAt {
+                    of: owner,
+                    index: i,
+                    field: j,
+                };
+                if let Some(path) = field_path(e) {
+                    texts.insert(at, path);
                     continue;
                 }
                 let names = names.get_or_insert_with(|| {
@@ -376,14 +382,7 @@ impl ElementTexts {
                 let text = files.entry(file).or_insert_with(|| source.file_text(file));
                 let canonical = canonical_term(text, e.span, names)
                     .map_err(|u| super::Error::from(super::Broken::Unnamed(u)))?;
-                texts.insert(
-                    IndexFieldAt {
-                        of: owner,
-                        index: i,
-                        field: j,
-                    },
-                    canonical,
-                );
+                texts.insert(at, canonical);
             }
         }
         Ok(ElementTexts(texts))
@@ -398,7 +397,7 @@ impl ElementTexts {
         self.0
             .get(&IndexFieldAt { of: owner, index: i, field: j })
             .unwrap_or_else(|| {
-                panic!("every declared index element that is not a field path has a canonical text, and element {j} of index {i} of {owner:?} has none")
+                panic!("every declared index element has a canonical text, and element {j} of index {i} of {owner:?} has none")
             })
             .clone()
     }
@@ -461,10 +460,8 @@ fn view_indexes(schema: &Schema, texts: &ElementTexts) -> Vec<IndexRowOf> {
                     view.name
                 )
             };
-            let fields: Vec<String> = (def.fields.iter().enumerate())
-                .map(|(j, e)| {
-                    field_path(e).unwrap_or_else(|| texts.of_index(Indexed::View(f), i, j))
-                })
+            let fields: Vec<String> = (0..def.fields.len())
+                .map(|j| texts.of_index(Indexed::View(f), i, j))
                 .collect();
             let clause = written_clause(def, &fields, |p| match (*p, td) {
                 (ScopePart::Ctor(c), Some(td)) => td.ctors()[c as usize].name.clone(),
@@ -521,12 +518,7 @@ fn indexes_of(
     }
     for ((r, i), id) in ids.index_ids() {
         let def = &schema.relation(r).indexes[i];
-        let fields: Vec<String> = def
-            .fields
-            .iter()
-            .enumerate()
-            .map(|(j, e)| field_path(e).unwrap_or_else(|| texts.get(r, i, j)))
-            .collect();
+        let fields: Vec<String> = (0..def.fields.len()).map(|j| texts.get(r, i, j)).collect();
         let elements = declared_elements(i, def);
         let spec = IndexSpec {
             id,

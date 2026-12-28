@@ -270,6 +270,8 @@ pub enum ScopePart {
 #[derive(Clone, Debug, PartialEq)]
 pub struct IndexDef {
     pub fields: Vec<ast::Expr>,
+    /// Whether each of `fields` is the bare name of a stored field.
+    stored: Vec<bool>,
     texts: Vec<String>,
     pub scope: Option<CtorSet>,
     written: Option<Vec<ScopePart>>,
@@ -281,6 +283,15 @@ impl IndexDef {
     /// Returns what the `in` scope names, sorted; `None` without `in`.
     pub fn written(&self) -> Option<&[ScopePart]> {
         self.written.as_deref()
+    }
+
+    /// Returns the stored field element `k` is; `None` when it is a computed field, a path or
+    /// another expression.
+    pub fn stored_field(&self, k: usize) -> Option<&str> {
+        match &self.fields.get(k)?.kind {
+            ast::ExprKind::Name(q) if self.stored[k] => Some(&q.name.text),
+            _ => None,
+        }
     }
 
     /// Returns the tokens of field `k`, joined by spaces.
@@ -1354,10 +1365,7 @@ impl Schema {
         r.indexes
             .iter()
             .position(|ix| {
-                let leads = matches!(
-                    ix.fields.first().map(|e| &e.kind),
-                    Some(ast::ExprKind::Name(ast::QName { module: None, name })) if name.text == field
-                );
+                let leads = ix.stored_field(0) == Some(field);
                 let covers = ix
                     .scope
                     .as_ref()
