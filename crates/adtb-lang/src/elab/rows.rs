@@ -77,9 +77,9 @@ impl Checker<'_> {
     ) -> R<Vec<RowOrigin>> {
         let mut origins = vec![RowOrigin::Empty; binds.len()];
         loop {
-            limit::charge(Pass::Check, outer.len() + binds.len())
-                .map_err(|s| s.at(binds.first().map_or(Span::default(), |(n, _)| n.span)))?;
-            let mut env = outer.clone();
+            let at = binds.first().map_or(Span::default(), |(n, _)| n.span);
+            limit::charge(Pass::Check, binds.len()).map_err(|s| s.at(at))?;
+            let mut env = copied(outer, at)?;
             for ((name, _), origin) in binds.iter().zip(&origins) {
                 env.insert(name.text.clone(), *origin);
             }
@@ -96,7 +96,7 @@ impl Checker<'_> {
     }
 
     fn result_origin(&mut self, e: &Expr, env: &BTreeMap<String, RowOrigin>) -> R<RowOrigin> {
-        limit::charge(Pass::Check, 1 + env.len()).map_err(|s| s.at(e.span))?;
+        limit::charge(Pass::Check, 1).map_err(|s| s.at(e.span))?;
         match &e.kind {
             ExprKind::Name(q) => {
                 if q.module.is_none()
@@ -126,18 +126,20 @@ impl Checker<'_> {
             }
             ExprKind::Fix(binds, body) => {
                 let origins = self.fix_origins(binds, env)?;
-                let mut env = env.clone();
+                let mut env = copied(env, e.span)?;
                 for ((name, _), origin) in binds.iter().zip(origins) {
                     env.insert(name.text.clone(), origin);
                 }
                 self.result_origin(body, &env)
             }
-            ExprKind::Match(_, _) if !depends(e, env) => self.synth(e).map(|o| self.row_origin(&o)),
+            ExprKind::Match(_, _) if !depends(e, env)? => {
+                self.synth(e).map(|o| self.row_origin(&o))
+            }
             ExprKind::Match(Some(source), arms) => {
                 let source = self.result_origin(source, env)?;
                 let mut result = RowOrigin::Empty;
                 for arm in arms {
-                    let mut env = env.clone();
+                    let mut env = copied(env, arm.body.span)?;
                     for p in &arm.patterns {
                         pattern_origins(p, source, &mut env);
                     }
@@ -145,7 +147,7 @@ impl Checker<'_> {
                 }
                 Ok(result)
             }
-            ExprKind::Call { callee, .. } if depends(e, env) => {
+            ExprKind::Call { callee, .. } if depends(e, env)? => {
                 if callee.module.is_none()
                     && (env.contains_key(&callee.name.text)
                         || self.scope.lookup(&callee.name.text).is_some())
@@ -164,7 +166,7 @@ impl Checker<'_> {
             | ExprKind::Field(..)
             | ExprKind::Backlink(..)
             | ExprKind::At { .. } => {
-                if depends(e, env) {
+                if depends(e, env)? {
                     Ok(RowOrigin::BUILT)
                 } else {
                     self.synth(e).map(|o| self.row_origin(&o))
@@ -195,7 +197,7 @@ impl Checker<'_> {
         if c.group.is_some() {
             return Ok(RowOrigin::BUILT);
         }
-        let mut env = outer.clone();
+        let mut env = copied(outer, c.select.span)?;
         let mut binders = BTreeSet::new();
         let mut empty = false;
         for clause in &c.clauses {
@@ -220,9 +222,16 @@ impl Checker<'_> {
     }
 }
 
-fn depends(e: &Expr, env: &BTreeMap<String, RowOrigin>) -> bool {
-    let mut found = false;
+/// Returns a copy of `env`, charged to the text at `at`.
+fn copied(env: &BTreeMap<String, RowOrigin>, at: Span) -> R<BTreeMap<String, RowOrigin>> {
+    limit::charge(Pass::Check, env.len()).map_err(|s| s.at(at))?;
+    Ok(env.clone())
+}
+
+fn depends(e: &Expr, env: &BTreeMap<String, RowOrigin>) -> R<bool> {
+    let (mut found, mut nodes) = (false, 0);
     crate::visit::each_expr(e, &mut |x| {
+        nodes += 1;
         if let ExprKind::Name(q) = &x.kind
             && q.module.is_none()
             && env.contains_key(&q.name.text)
@@ -230,7 +239,8 @@ fn depends(e: &Expr, env: &BTreeMap<String, RowOrigin>) -> bool {
             found = true;
         }
     });
-    found
+    limit::charge(Pass::Check, nodes).map_err(|s| s.at(e.span))?;
+    Ok(found)
 }
 
 fn pattern_origins(p: &Pattern, origin: RowOrigin, env: &mut BTreeMap<String, RowOrigin>) {
