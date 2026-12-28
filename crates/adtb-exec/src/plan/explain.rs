@@ -145,60 +145,55 @@ impl Node {
     /// Returns the plan document whose root is this node, `extra` holding further members of
     /// the top-level object, each a name and a JSON value.
     pub fn document(&self, extra: &[(&str, String)]) -> String {
-        let mut members = vec![
-            ("format".to_string(), FORMAT.to_string()),
-            ("release".to_string(), json_text(env!("CARGO_PKG_VERSION"))),
-            ("root".to_string(), self.json()),
-        ];
-        members.extend(extra.iter().map(|(n, v)| ((*n).to_string(), v.clone())));
-        object(&members)
+        let mut out = String::new();
+        object(&mut out, |o| {
+            write!(o.member("format"), "{FORMAT}").expect("a String takes every write");
+            json_at(env!("CARGO_PKG_VERSION"), o.member("release"));
+            self.json_at(o.member("root"));
+            for (name, value) in extra {
+                o.member(name).push_str(value);
+            }
+        });
+        out
     }
 
-    fn json(&self) -> String {
-        let mut members = vec![
-            ("kind".to_string(), json_text(&self.kind)),
-            ("detail".to_string(), json_text(&self.detail)),
-            (
-                "estimate".to_string(),
-                self.estimate.map_or_else(|| "null".to_string(), number),
-            ),
-            (
-                "children".to_string(),
-                array(self.children.iter().map(Node::json)),
-            ),
-        ];
-        if !self.arms.is_empty() {
-            let arms = self.arms.iter().map(|a| {
-                let mut members = ctor_member(a.ctor);
-                members.push(("name".to_string(), json_text(&a.name)));
-                members.push(("child".to_string(), a.child.json()));
-                object(&members)
+    /// Write this node to the end of `out`, so that a node is written once whatever holds it.
+    fn json_at(&self, out: &mut String) {
+        object(out, |o| {
+            json_at(&self.kind, o.member("kind"));
+            json_at(&self.detail, o.member("detail"));
+            let estimate = self.estimate.map_or_else(|| "null".to_string(), number);
+            o.member("estimate").push_str(&estimate);
+            array(o.member("children"), &self.children, Node::json_at);
+            if !self.arms.is_empty() {
+                array(o.member("arms"), &self.arms, |a, out| {
+                    object(out, |o| {
+                        o.ctor(a.ctor);
+                        json_at(&a.name, o.member("name"));
+                        a.child.json_at(o.member("child"));
+                    });
+                });
+            }
+            array(o.member("pruned"), &self.pruned, |p, out| {
+                object(out, |o| {
+                    o.ctor(p.ctor);
+                    json_at(&p.name, o.member("name"));
+                    json_at(stage(p.at_start), o.member("stage"));
+                });
             });
-            members.push(("arms".to_string(), array(arms)));
-        }
-        let pruned = self.pruned.iter().map(|p| {
-            let mut members = ctor_member(p.ctor);
-            members.push(("name".to_string(), json_text(&p.name)));
-            members.push(("stage".to_string(), json_text(stage(p.at_start))));
-            object(&members)
+            if !self.reads.is_empty() {
+                array(o.member("reads"), &self.reads, |r, out| json_at(r, out));
+            }
+            if let Some(a) = &self.actual {
+                object(o.member("actual"), |o| {
+                    for (name, n) in [("rows", a.rows), ("loops", a.loops), ("time_us", a.time_us)]
+                    {
+                        o.member(name).push_str(&n.to_string());
+                    }
+                    json_at(&a.storage, o.member("storage"));
+                });
+            }
         });
-        members.push(("pruned".to_string(), array(pruned)));
-        if !self.reads.is_empty() {
-            let reads = self.reads.iter().map(|r| json_text(r));
-            members.push(("reads".to_string(), array(reads)));
-        }
-        if let Some(a) = &self.actual {
-            members.push((
-                "actual".to_string(),
-                object(&[
-                    ("rows".to_string(), a.rows.to_string()),
-                    ("loops".to_string(), a.loops.to_string()),
-                    ("time_us".to_string(), a.time_us.to_string()),
-                    ("storage".to_string(), json_text(&a.storage)),
-                ]),
-            ));
-        }
-        object(&members)
     }
 }
 
@@ -266,7 +261,14 @@ fn stage(at_start: bool) -> &'static str {
 
 /// Returns `t` as a JSON string.
 pub fn json_text(t: &str) -> String {
-    let mut out = String::from("\"");
+    let mut out = String::new();
+    json_at(t, &mut out);
+    out
+}
+
+/// Write `t` as a JSON string to the end of `out`.
+fn json_at(t: &str, out: &mut String) {
+    out.push('"');
     for c in t.chars() {
         match c {
             '"' => out.push_str("\\\""),
@@ -281,27 +283,51 @@ pub fn json_text(t: &str) -> String {
         }
     }
     out.push('"');
-    out
 }
 
-/// Returns the JSON object of `members`, each a name and a JSON value.
-fn object(members: &[(String, String)]) -> String {
-    let ms: Vec<String> = members
-        .iter()
-        .map(|(n, v)| format!("{}: {v}", json_text(n)))
-        .collect();
-    format!("{{{}}}", ms.join(", "))
+/// A JSON object being written.
+struct Object<'o> {
+    out: &'o mut String,
+    empty: bool,
 }
 
-fn array(xs: impl Iterator<Item = String>) -> String {
-    format!("[{}]", xs.collect::<Vec<_>>().join(", "))
+impl Object<'_> {
+    /// Begin the member `name`. Returns where its value is written.
+    fn member(&mut self, name: &str) -> &mut String {
+        if !self.empty {
+            self.out.push_str(", ");
+        }
+        self.empty = false;
+        json_at(name, self.out);
+        self.out.push_str(": ");
+        self.out
+    }
+
+    /// Write the `ctor` member of a constructor with catalog id `id`, none without one.
+    fn ctor(&mut self, id: Option<CatCtorId>) {
+        if let Some(c) = id {
+            self.member("ctor").push_str(&c.raw().to_string());
+        }
+    }
 }
 
-/// Returns the `ctor` member of a constructor with catalog id `id`, none without one.
-fn ctor_member(id: Option<CatCtorId>) -> Vec<(String, String)> {
-    id.map(|c| ("ctor".to_string(), c.raw().to_string()))
-        .into_iter()
-        .collect()
+/// Write to the end of `out` the JSON object whose members `members` writes.
+fn object(out: &mut String, members: impl FnOnce(&mut Object<'_>)) {
+    out.push('{');
+    members(&mut Object { out, empty: true });
+    out.push('}');
+}
+
+/// Write to the end of `out` the JSON array of `items`, each as `item` writes it.
+fn array<T>(out: &mut String, items: &[T], item: impl Fn(&T, &mut String)) {
+    out.push('[');
+    for (i, x) in items.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        item(x, out);
+    }
+    out.push(']');
 }
 
 /// Returns the catalog id and the name of constructor `c` of a value of type `ty`, no id for
