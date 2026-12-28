@@ -10,6 +10,24 @@ use crate::ast::{self, MigrationFile};
 use crate::ids::{FIRST_LOG_ID, Obj, Space};
 use crate::schema::{Adder, AheadKind, ObjectKey};
 
+/// Implement [`Written`] for each type, calling `$f` on each term `$held`, a pattern of one of it,
+/// binds: one listing for both walks.
+macro_rules! written {
+    ($($of:ty: $held:pat, $f:ident => $each:block)*) => {
+        $(impl Written for $of {
+            fn terms(&self, $f: &mut dyn FnMut(&Term)) {
+                let $held = self;
+                $each
+            }
+
+            fn terms_mut(&mut self, $f: &mut dyn FnMut(&mut Term)) {
+                let $held = self;
+                $each
+            }
+        })*
+    };
+}
+
 mod admin;
 mod apply;
 mod arms;
@@ -772,56 +790,26 @@ trait Written {
     fn terms_mut(&mut self, f: &mut dyn FnMut(&mut Term));
 }
 
-/// Implement [`Written`] for each type, `$x` one of it, by the iterators over its terms.
-macro_rules! written {
-    ($($of:ty: $x:ident => $terms:expr, $terms_mut:expr;)*) => {
-        $(impl Written for $of {
-            fn terms(&self, f: &mut dyn FnMut(&Term)) {
-                let $x = self;
-                $terms.for_each(f);
-            }
-
-            fn terms_mut(&mut self, f: &mut dyn FnMut(&mut Term)) {
-                let $x = self;
-                $terms_mut.for_each(f);
-            }
-        })*
-    };
-}
-
 written! {
-    FieldM: x => [&x.ty].into_iter().chain(&x.action), [&mut x.ty].into_iter().chain(&mut x.action);
-    SetM: x => x.members.iter(), x.members.iter_mut();
-    Body: x => [&x.rest].into_iter(), [&mut x.rest].into_iter();
-    StoreM: x => [&x.rest].into_iter(), [&mut x.rest].into_iter();
-}
-
-impl Written for TypeM {
-    fn terms(&self, f: &mut dyn FnMut(&Term)) {
-        if let TypeBody::New { base, domain, .. } = &self.body {
+    TypeM: TypeM { body, .. }, f => {
+        if let TypeBody::New { base, domain, .. } = body {
             f(base);
-            domain.iter().for_each(f);
+            if let Some(t) = domain {
+                f(t);
+            }
         }
     }
-
-    fn terms_mut(&mut self, f: &mut dyn FnMut(&mut Term)) {
-        if let TypeBody::New { base, domain, .. } = &mut self.body {
-            f(base);
-            domain.iter_mut().for_each(f);
+    FieldM: FieldM { ty, action, .. }, f => {
+        f(ty);
+        if let Some(t) = action {
+            f(t);
         }
     }
-}
-
-impl Written for RelM {
-    fn terms(&self, f: &mut dyn FnMut(&Term)) {
-        f(&self.ty);
-        self.clause_terms(f);
-        self.defaults.values().for_each(f);
+    SetM: SetM { members, .. }, f => {
+        for t in members {
+            f(t);
+        }
     }
-
-    fn terms_mut(&mut self, f: &mut dyn FnMut(&mut Term)) {
-        f(&mut self.ty);
-        self.clause_terms_mut(f);
-        self.defaults.each_value_mut(f);
-    }
+    Body: Body { rest, .. }, f => { f(rest); }
+    StoreM: StoreM { rest, .. }, f => { f(rest); }
 }

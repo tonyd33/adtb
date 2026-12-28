@@ -856,6 +856,35 @@ impl Clauses {
     }
 }
 
+written! {
+    RelM: RelM { ty, clauses: Clauses { list, held }, defaults: defaults::Defaults(values), .. }, f => {
+        f(ty);
+        for c in list {
+            match c {
+                ClauseM::Key { fields, .. } => {
+                    for t in fields {
+                        f(t);
+                    }
+                }
+                ClauseM::Computed { ty, expr, .. } => {
+                    f(ty);
+                    f(expr);
+                }
+                ClauseM::Index(_) | ClauseM::Volatile => {}
+            }
+        }
+        for Held { elems, .. } in held {
+            for Elem { term, .. } in elems {
+                f(term);
+            }
+        }
+        for default in values {
+            let (_, defaults::Held { value, .. }) = default;
+            f(value);
+        }
+    }
+}
+
 impl RelM {
     /// Returns each unique and index with the position of its clause, in clause order.
     pub(super) fn indexes(&self) -> impl Iterator<Item = (usize, &Held)> + '_ {
@@ -1143,28 +1172,6 @@ impl RelM {
     pub(super) fn scope_to(&mut self, at: usize, parts: Vec<Part>) {
         self.clauses
             .with_held(at, |h| h.scope = ScopeIds::Parts(parts));
-    }
-
-    /// Call `f` on each term of each clause.
-    ///
-    /// Preconditions:
-    /// - `f` changes only what the names it holds resolve to, never the term's pieces.
-    pub(super) fn clause_terms_mut(&mut self, f: &mut dyn FnMut(&mut Term)) {
-        self.clauses.each_term_mut(&mut |t| f(t));
-    }
-
-    /// Call `f` on each term of each clause.
-    pub(super) fn clause_terms(&self, f: &mut dyn FnMut(&Term)) {
-        for c in &self.clauses.list {
-            match c {
-                ClauseM::Key { fields, .. } => fields.iter().for_each(&mut *f),
-                ClauseM::Computed { ty, expr, .. } => [ty, expr].into_iter().for_each(&mut *f),
-                ClauseM::Index(_) | ClauseM::Volatile => {}
-            }
-        }
-        for e in self.clauses.held.iter().flat_map(|h| &h.elems) {
-            f(&e.term);
-        }
     }
 
     /// Returns whether a scope names an object not `live`, or one the migration dropped.

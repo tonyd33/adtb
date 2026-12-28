@@ -17,14 +17,14 @@ use crate::span::FileId;
 
 /// The defaults of a relation variable, one for each field it fills, by the field's id.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Defaults(BTreeMap<u64, Held>);
+pub(super) struct Defaults(pub(super) BTreeMap<u64, Held>);
 
 /// The default of one field: its id, its value and the names of the migration's text the
 /// constructor and field names of its clause copy.
 #[derive(Clone, Debug)]
-struct Held {
+pub(super) struct Held {
     id: u64,
-    value: Term,
+    pub(super) value: Term,
     from: ClauseNames,
 }
 
@@ -80,13 +80,6 @@ impl Defaults {
     /// Returns the value of each default.
     pub(super) fn values(&self) -> impl Iterator<Item = &Term> {
         self.0.values().map(|h| &h.value)
-    }
-
-    /// Call `f` on the value of each default.
-    pub(super) fn each_value_mut(&mut self, f: &mut dyn FnMut(&mut Term)) {
-        for h in self.0.values_mut() {
-            f(&mut h.value);
-        }
     }
 }
 
