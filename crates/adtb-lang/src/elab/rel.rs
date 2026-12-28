@@ -1,7 +1,4 @@
-use std::borrow::Cow;
-
 use super::*;
-use crate::schema::{sum_sel, sum_selected};
 
 impl Checker<'_> {
     /// `r.S` as a set of rows.
@@ -33,13 +30,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn fields_of(&self, ty: &Ty) -> Vec<(String, Ty)> {
-        if let (Ty::Sum { ctors, sel }, Cow::Owned(Ty::Sum { ctors: all, .. })) =
-            (ty, self.opened(ty))
-        {
-            let sel = sum_sel(&all, &sum_selected(ctors, sel));
-            return schema::fields(self.schema, &Ty::Sum { ctors: all, sel });
-        }
-        schema::fields(self.schema, ty)
+        (self.open_fields(ty)).unwrap_or_else(|| schema::fields(self.schema, ty))
     }
 
     /// The relation whose single key field is a `Key` of itself declared in `def`, with that field.

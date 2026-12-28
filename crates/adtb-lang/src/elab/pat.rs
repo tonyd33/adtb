@@ -593,11 +593,9 @@ impl Checker<'_> {
                     ));
                 }
                 let name = ctor.as_ref().unwrap_or(&path.name);
-                let open = self.opened(ty);
-                if let Cow::Owned(t) = &open {
-                    self.awaits(t, &name.text, name.span);
-                }
-                let ty = open.as_ref();
+                self.awaits(ty, &name.text, name.span);
+                let (matched, opened) = (ty, self.opened(ty));
+                let ty = opened.as_ref();
                 let set = self.pattern_ctor(ty, path, ctor.as_ref(), p.span)?;
                 let def = match ty {
                     Ty::Data { def, .. } => Some(*def),
@@ -608,7 +606,7 @@ impl Checker<'_> {
                 } else {
                     self.anonymous_ctor(name.span);
                 }
-                let row = restrict(self.schema, ty, set.clone());
+                let row = self.row_of(matched, ty, set.clone());
                 let cols: Vec<(String, Ty)> = if set.len() == 1 {
                     self.ctor_cols(ty, set[0])
                 } else {

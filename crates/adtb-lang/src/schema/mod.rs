@@ -900,7 +900,8 @@ impl Schema {
             | Ty::Base(_)
             | Ty::Param(_)
             | Ty::Unit
-            | Ty::Change => {}
+            | Ty::Change
+            | Ty::Open(_) => {}
         }
     }
 
@@ -1054,6 +1055,7 @@ impl Schema {
             Ty::Fn(a, b) => format!("{} -> {}", atom(a), self.shown(b, params, qualified)),
             Ty::Unit => "()".to_string(),
             Ty::Change => "a write".to_string(),
+            Ty::Open(open) => open.names.join(" | "),
         }
     }
 }
@@ -1101,7 +1103,8 @@ impl Order<'_> {
             | Ty::Sum { .. }
             | Ty::Fn(..)
             | Ty::Unit
-            | Ty::Change => None,
+            | Ty::Change
+            | Ty::Open(_) => None,
         }
     }
 

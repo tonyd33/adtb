@@ -229,7 +229,8 @@ fn node<B: Build>(b: &mut B, schema: &Schema, ty: &Ty) -> Option<B::Out> {
         }
         | Ty::Group(..)
         | Ty::Fn(..)
-        | Ty::Change => return None,
+        | Ty::Change
+        | Ty::Open(_) => return None,
     })
 }
 

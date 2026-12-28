@@ -174,7 +174,7 @@ impl Schema {
             Ty::Sum { ctors, .. } => ctors
                 .iter()
                 .find_map(|(_, fs)| fs.iter().find_map(|(_, t)| inner(t))),
-            Ty::Tag(_) | Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => None,
+            Ty::Tag(_) | Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change | Ty::Open(_) => None,
         }
     }
 }

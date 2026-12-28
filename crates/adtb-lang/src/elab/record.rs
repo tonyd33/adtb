@@ -156,7 +156,7 @@ impl Checker<'_> {
                     .ty(*def)
                     .ctor_index(name)
                     .map(|c| (Target::Decl(*def, Some(args.clone())), c)),
-                Some(Ty::Sum { ctors, sel }) if ctors.class().is_none() => ctors
+                Some(Ty::Sum { ctors, sel }) => ctors
                     .iter()
                     .position(|(c, _)| c == name)
                     .filter(|i| sel.as_ref().is_none_or(|s| s.contains(&(*i as u32))))

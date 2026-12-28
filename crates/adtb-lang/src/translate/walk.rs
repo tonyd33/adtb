@@ -314,6 +314,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Ty::Param(_)
             | Ty::Unit
             | Ty::Change
+            | Ty::Open(_)
             | Ty::Key { .. }
             | Ty::Set(_)
             | Ty::NonEmpty(_)
@@ -348,6 +349,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Ty::Param(_)
             | Ty::Unit
             | Ty::Change
+            | Ty::Open(_)
             | Ty::Key { .. }
             | Ty::Set(_)
             | Ty::NonEmpty(_)

@@ -277,7 +277,7 @@ impl Positions {
                 ctors: ctors.try_map(|t| self.ty(t).ok_or(())).ok()?,
                 sel: sel.clone(),
             },
-            Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => t.clone(),
+            Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change | Ty::Open(_) => t.clone(),
         })
     }
 }

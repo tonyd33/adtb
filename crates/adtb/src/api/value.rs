@@ -164,7 +164,7 @@ fn check<'v>(schema: &Schema, ty: &Ty, value: &'v Val, work: &mut Vec<Work<'v>>)
             work.extend(values.iter().map(|v| Work::Check(*elem.clone(), v)));
             true
         }
-        Ty::Param(_) | Ty::Group(..) | Ty::Fn(..) | Ty::Change => false,
+        Ty::Param(_) | Ty::Group(..) | Ty::Fn(..) | Ty::Change | Ty::Open(_) => false,
     }
 }
 

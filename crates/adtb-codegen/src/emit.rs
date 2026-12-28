@@ -193,7 +193,7 @@ impl<'s> Module<'s> {
                 }
                 _ => return Err(self.no_host(ty)),
             },
-            Ty::Group(..) | Ty::Fn(..) | Ty::Change => {
+            Ty::Group(..) | Ty::Fn(..) | Ty::Change | Ty::Open(_) => {
                 return Err(self.no_host(ty));
             }
         })

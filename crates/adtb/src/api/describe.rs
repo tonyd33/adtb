@@ -410,7 +410,8 @@ fn argument(schema: &Schema, ty: &Ty) -> Option<Node> {
         }
         | Ty::Group(..)
         | Ty::Fn(..)
-        | Ty::Change => return None,
+        | Ty::Change
+        | Ty::Open(_) => return None,
     })
 }
 

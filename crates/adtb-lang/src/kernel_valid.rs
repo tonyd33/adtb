@@ -487,6 +487,7 @@ impl Validator<'_> {
     fn well_formed(&self, ty: &Ty) -> Checked {
         match ty {
             Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => Ok(()),
+            Ty::Open(_) => Err("a node's type holds a sum still being inferred".to_string()),
             Ty::Data { def, args, ctors } => {
                 let d = self.schema.ty(*def);
                 expect(args.len() == d.params.len(), || {

@@ -867,7 +867,8 @@ pub(super) fn declared(schema: &Schema, ty: &Ty) -> bool {
         }
         | Ty::Param(_)
         | Ty::Fn(..)
-        | Ty::Change => false,
+        | Ty::Change
+        | Ty::Open(_) => false,
     }
 }
 

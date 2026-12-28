@@ -169,7 +169,7 @@ fn declared(ty: &Ty, out: &mut BTreeSet<TypeId>) {
             .iter()
             .flat_map(|(_, fs)| fs)
             .for_each(|(_, t)| declared(t, out)),
-        Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => {}
+        Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change | Ty::Open(_) => {}
     }
 }
 

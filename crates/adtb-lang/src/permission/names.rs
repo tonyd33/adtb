@@ -111,7 +111,8 @@ impl Nameable {
             | Ty::Base(_)
             | Ty::Param(_)
             | Ty::Unit
-            | Ty::Change => {}
+            | Ty::Change
+            | Ty::Open(_) => {}
         }
     }
 
@@ -147,7 +148,7 @@ impl Nameable {
             Ty::Sum { ctors, .. } => ctors
                 .iter()
                 .all(|(_, fields)| fields.iter().all(|(_, t)| self.may_type(schema, t))),
-            Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => true,
+            Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change | Ty::Open(_) => true,
         }
     }
 }

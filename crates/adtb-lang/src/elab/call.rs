@@ -66,7 +66,7 @@ impl Checker<'_> {
                     self.literal_parts(e, pty, &mut literals, &mut deferred, mine)?;
                 } else {
                     let o = self.synth(e)?;
-                    bound(self.schema, pty, &o.ty, Side::Lower, false, &mut bounds);
+                    self.bound(pty, &o.ty, Side::Lower, false, &mut bounds);
                     self.keep_part(e, o, mine);
                 }
             }
@@ -77,7 +77,7 @@ impl Checker<'_> {
                 let open = (0..n).any(|j| unbounded[j] && mentions(pty, j as u32));
                 if open && !self.solved_parts.contains_key(&std::ptr::from_ref(*e)) {
                     let o = self.synth(e)?;
-                    bound(self.schema, pty, &o.ty, Side::Lower, true, &mut bounds);
+                    self.bound(pty, &o.ty, Side::Lower, true, &mut bounds);
                     self.keep_part(e, o, mine);
                 }
             }
@@ -86,7 +86,7 @@ impl Checker<'_> {
                 expected: Some(exp),
             }) = result
             {
-                bound(self.schema, res, exp, Side::Upper, false, &mut bounds);
+                self.bound(res, exp, Side::Upper, false, &mut bounds);
             }
         }
         let refused = |j: usize, why: String| {
@@ -222,6 +222,79 @@ impl Checker<'_> {
         Ok(met)
     }
 
+    /// Add to `bounds` what matching `actual` on `side` of `pattern` gives each type parameter.
+    /// `literal` takes the fields of records and sums as covariant.
+    fn bound(&self, pattern: &Ty, actual: &Ty, side: Side, literal: bool, bounds: &mut [Bounds]) {
+        let both = |p: &Ty, a: &Ty, bounds: &mut [Bounds]| {
+            if literal {
+                self.bound(p, a, side, literal, bounds);
+            } else {
+                self.bound(p, a, Side::Lower, literal, bounds);
+                self.bound(p, a, Side::Upper, literal, bounds);
+            }
+        };
+        if let Ty::Param(i) = pattern {
+            let Some(b) = bounds.get_mut(*i as usize) else {
+                return;
+            };
+            match side {
+                Side::Lower => b.lower.push(actual.clone()),
+                Side::Upper => b.upper.push(actual.clone()),
+            }
+            return;
+        }
+        match (pattern, self.opened(actual).as_ref()) {
+            (
+                Ty::Data {
+                    def: d1, args: a1, ..
+                },
+                Ty::Data {
+                    def: d2, args: a2, ..
+                },
+            ) if d1 == d2 => {
+                for (i, (p, a)) in a1.iter().zip(a2).enumerate() {
+                    if occurs_in_field(self.schema, *d1, i as u32) {
+                        self.bound(p, a, side, literal, bounds);
+                    }
+                }
+            }
+            (Ty::Set(p) | Ty::NonEmpty(p), Ty::Set(a) | Ty::NonEmpty(a)) => {
+                self.bound(p, a, side, literal, bounds);
+            }
+            (Ty::Tag(p), Ty::Tag(a)) => {
+                self.bound(p, a, Side::Lower, false, bounds);
+                self.bound(p, a, Side::Upper, false, bounds);
+            }
+            (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => {
+                self.bound(p1, p2, side.flipped(), false, bounds);
+                self.bound(r1, r2, side, false, bounds);
+            }
+            (Ty::Group(k1, v1), Ty::Group(k2, v2)) => {
+                self.bound(k1, k2, side, literal, bounds);
+                self.bound(v1, v2, side, literal, bounds);
+            }
+            (Ty::Record(fs), Ty::Record(gs)) => {
+                for (n, p) in fs {
+                    if let Some((_, a)) = gs.iter().find(|(m, _)| m == n) {
+                        both(p, a, bounds);
+                    }
+                }
+            }
+            (Ty::Sum { ctors: cs, .. }, Ty::Sum { ctors: ds, .. }) => {
+                for (c, fs) in cs {
+                    if let Some((_, gs)) = ds.iter().find(|(d, _)| d == c) {
+                        for (n, p) in fs {
+                            if let Some((_, a)) = gs.iter().find(|(m, _)| m == n) {
+                                both(p, a, bounds);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Bound each type parameter `pty` mentions by the parts of literal `e` that have a type
     /// without an expected one, and add to `deferred` each constructor at a bare parameter that
     /// has none. `literals` holds one bound per type parameter.
@@ -239,7 +312,7 @@ impl Checker<'_> {
         }
         if !wants_expected(e) || self.synthesizes(e) {
             let o = self.synth(e)?;
-            bound(self.schema, pty, &o.ty, Side::Lower, true, literals);
+            self.bound(pty, &o.ty, Side::Lower, true, literals);
             self.keep_part(e, o, mine);
             return Ok(());
         }
@@ -676,85 +749,6 @@ impl Side {
             Side::Lower => Side::Upper,
             Side::Upper => Side::Lower,
         }
-    }
-}
-
-/// Add to `bounds` what matching `actual` on `side` of `pattern` gives each type parameter.
-/// `literal` takes the fields of records and sums as covariant.
-fn bound(
-    schema: &Schema,
-    pattern: &Ty,
-    actual: &Ty,
-    side: Side,
-    literal: bool,
-    bounds: &mut [Bounds],
-) {
-    let both = |p: &Ty, a: &Ty, bounds: &mut [Bounds]| {
-        if literal {
-            bound(schema, p, a, side, literal, bounds);
-        } else {
-            bound(schema, p, a, Side::Lower, literal, bounds);
-            bound(schema, p, a, Side::Upper, literal, bounds);
-        }
-    };
-    match (pattern, actual) {
-        (Ty::Param(i), t) => {
-            let Some(b) = bounds.get_mut(*i as usize) else {
-                return;
-            };
-            match side {
-                Side::Lower => b.lower.push(t.clone()),
-                Side::Upper => b.upper.push(t.clone()),
-            }
-        }
-        (
-            Ty::Data {
-                def: d1, args: a1, ..
-            },
-            Ty::Data {
-                def: d2, args: a2, ..
-            },
-        ) if d1 == d2 => {
-            for (i, (p, a)) in a1.iter().zip(a2).enumerate() {
-                if occurs_in_field(schema, *d1, i as u32) {
-                    bound(schema, p, a, side, literal, bounds);
-                }
-            }
-        }
-        (Ty::Set(p) | Ty::NonEmpty(p), Ty::Set(a) | Ty::NonEmpty(a)) => {
-            bound(schema, p, a, side, literal, bounds);
-        }
-        (Ty::Tag(p), Ty::Tag(a)) => {
-            bound(schema, p, a, Side::Lower, false, bounds);
-            bound(schema, p, a, Side::Upper, false, bounds);
-        }
-        (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => {
-            bound(schema, p1, p2, side.flipped(), false, bounds);
-            bound(schema, r1, r2, side, false, bounds);
-        }
-        (Ty::Group(k1, v1), Ty::Group(k2, v2)) => {
-            bound(schema, k1, k2, side, literal, bounds);
-            bound(schema, v1, v2, side, literal, bounds);
-        }
-        (Ty::Record(fs), Ty::Record(gs)) => {
-            for (n, p) in fs {
-                if let Some((_, a)) = gs.iter().find(|(m, _)| m == n) {
-                    both(p, a, bounds);
-                }
-            }
-        }
-        (Ty::Sum { ctors: cs, .. }, Ty::Sum { ctors: ds, .. }) => {
-            for (c, fs) in cs {
-                if let Some((_, gs)) = ds.iter().find(|(d, _)| d == c) {
-                    for (n, p) in fs {
-                        if let Some((_, a)) = gs.iter().find(|(m, _)| m == n) {
-                            both(p, a, bounds);
-                        }
-                    }
-                }
-            }
-        }
-        _ => {}
     }
 }
 

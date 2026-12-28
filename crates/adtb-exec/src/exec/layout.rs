@@ -280,7 +280,7 @@ pub fn batch_type(schema: &Schema, ty: &Ty) -> Option<batch::Type> {
         Ty::Record(fs) => batch::Type::Record(all(&fs)?),
         Ty::Unit => batch::Type::Record(Vec::new()),
         Ty::Set(e) | Ty::NonEmpty(e) => batch::Type::List(Box::new(batch_type(schema, &e)?)),
-        Ty::Fn(..) | Ty::Param(_) | Ty::Group(..) | Ty::Change => return None,
+        Ty::Fn(..) | Ty::Param(_) | Ty::Group(..) | Ty::Change | Ty::Open(_) => return None,
         t if is_record(schema, &t) => batch::Type::Record(all(&stored_ctors(schema, &t)[0].1)?),
         t => batch::Type::Sum(
             stored_ctors(schema, &t)

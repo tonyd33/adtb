@@ -207,7 +207,7 @@ impl Form {
                 elem: Box::new(Form::of(schema, t)),
                 nonempty: true,
             },
-            Ty::Param(_) | Ty::Group(..) | Ty::Fn(..) | Ty::Change => Form::Opaque,
+            Ty::Param(_) | Ty::Group(..) | Ty::Fn(..) | Ty::Change | Ty::Open(_) => Form::Opaque,
         }
     }
 

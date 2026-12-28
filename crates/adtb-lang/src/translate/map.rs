@@ -235,7 +235,7 @@ impl<'a> Map<'a> {
 
     fn ty_at(&self, ty: &Ty, pinned: Narrow) -> Result<Ty, Loss> {
         Ok(match ty {
-            Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => ty.clone(),
+            Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change | Ty::Open(_) => ty.clone(),
             Ty::Data { def, args, ctors } => Ty::Data {
                 def: self.def(*def).ok_or(Loss::Type(*def))?,
                 args: args
@@ -459,6 +459,7 @@ impl<'a> Map<'a> {
             | Ty::Param(_)
             | Ty::Unit
             | Ty::Change
+            | Ty::Open(_)
             | Ty::Fn(..) => Ok(()),
             Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => inner(t),
             Ty::Group(k, t) => {

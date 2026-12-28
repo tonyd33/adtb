@@ -1122,7 +1122,8 @@ impl Checker<'_> {
                 "`.C` selects constructors of a set; a single value is examined by `match`",
             ));
         };
-        let elem = self.opened(&elem).into_owned();
+        let whole = elem;
+        let elem = self.opened(&whole).into_owned();
         let set = match &elem {
             Ty::Data { def, ctors, .. } => {
                 let s = self
@@ -1145,7 +1146,7 @@ impl Checker<'_> {
             Ty::Sum { ctors, sel: have } => {
                 let mut out = Vec::new();
                 for n in sel.idents() {
-                    self.awaits(&elem, &n.text, n.span);
+                    self.awaits(&whole, &n.text, n.span);
                     let i = ctors
                         .iter()
                         .position(|(c, _)| *c == n.text)
@@ -1174,7 +1175,7 @@ impl Checker<'_> {
                 ));
             }
         };
-        let narrowed = restrict(self.schema, &elem, set.clone());
+        let narrowed = self.row_of(&whole, &elem, set.clone());
         let out = Out::of(self.b().restrict(o.tm, set), Ty::Set(Box::new(narrowed)));
         Ok(self.with_row_origin(out, self.row_origin(&o)))
     }
