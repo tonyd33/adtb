@@ -1325,17 +1325,12 @@ impl Compiler<'_> {
         b.union(state, deleted, ty)
     }
 
-    /// Returns `body` with `cond` guarding what its leading conditions guard.
+    /// Returns `body` with `cond` guarding what its leading total conditions guard.
     fn guard_inside(&mut self, body: Tm, cond: Tm, ty: &Ty) -> Tm {
-        if let Some((c, a, b)) = self.terms.kind(body).as_if()
-            && self.terms.kind(b).is_empty_set()
-        {
-            let a = self.guard_inside(a, cond, ty);
-            let body_ty = self.ty(body);
-            self.b().if_(c, a, b, body_ty)
-        } else {
-            self.guard(&[cond], body, ty)
-        }
+        let (mut conds, inner) = self.peel(body);
+        let partial = conds.iter().position(|c| !self.total.total(self.terms, *c));
+        conds.insert(partial.unwrap_or(conds.len()), cond);
+        self.guard(&conds, inner, ty)
     }
 
     /// Returns why the shapes of `t` are outside the bound: a `min` or `max` with no index on

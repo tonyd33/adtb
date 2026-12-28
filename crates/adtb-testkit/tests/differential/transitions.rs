@@ -76,6 +76,9 @@ fn drawn(rng: &mut Rng, branch: Branch) -> Drawn {
             if rng.below(2) == 0 {
                 conds.push(format!("c.n {} p.n", op(rng)));
             }
+            if rng.below(3) == 0 {
+                conds.push(faults);
+            }
             if rng.below(4) == 0 {
                 gens.push(format!("a in {}", scope(rng)));
                 conds.push(format!("a.{f} == c.{f}"));
@@ -84,9 +87,11 @@ fn drawn(rng: &mut Rng, branch: Branch) -> Drawn {
         Branch::Exists => {
             let s = scope(rng);
             conds.push(format!("exists c in {changed}({s}) where c.g == p.{f}"));
-            if rng.below(2) == 0 {
-                conds.push(format!("p.n {} 1", op(rng)));
-            }
+            conds.push(match rng.below(3) {
+                0 => format!("p.n {} 1", op(rng)),
+                1 => faults,
+                _ => "p.id > 0".to_owned(),
+            });
         }
         Branch::OneRow | Branch::Faulting => {
             gens.push(format!("a in {}", if of(r) == "ts" { "ts" } else { "us" }));

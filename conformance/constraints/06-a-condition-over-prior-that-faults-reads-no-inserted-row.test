@@ -1,0 +1,21 @@
+# A condition that may fault is evaluated over the rows of prior(R) alone, never over a row the
+# statement inserts.
+schema
+  module test
+  type A = { id: I64, g: I64, n: I64 }
+  relation accts : A key id index (g)
+  constraint c =
+    from i in inserted(accts), p in prior(accts)
+    where i.g == p.g and 6 / p.n > 5
+    select p.id
+run
+  insert accts { id: 1, g: 1, n: 2 }
+run
+  insert accts { id: 2, g: 1, n: 0 }
+error Faulted { fault: DivisionByZero }
+  insert accts { id: 3, g: 1, n: 5 }
+query rowsort
+  from a in accts select a
+----
+A { id: 1, g: 1, n: 2 }
+A { id: 2, g: 1, n: 0 }
