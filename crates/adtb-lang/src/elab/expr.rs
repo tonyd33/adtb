@@ -1025,7 +1025,7 @@ impl Checker<'_> {
                 {
                     Provenance::Reference
                 }
-                Provenance::Proposed => Provenance::Proposed,
+                p @ (Provenance::Proposed | Provenance::Deleted) => p,
                 Provenance::Snapshot | Provenance::Reference | Provenance::Built => {
                     Provenance::Built
                 }

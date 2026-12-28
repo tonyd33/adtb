@@ -558,3 +558,14 @@ error Faulted
   insert pagers { id: pagers.key(1), owner: users.key(99), seen: 1 }
 run
   insert pagers { id: pagers.key(1), owner: users.key(1), seen: 1 }
+# A reference field of a row a delete names.
+run
+  insert phones from [Phone { id: phones.key(95), owner: users.key(1), seen: 0 }]
+run
+  transact
+    let ps = delete p in phones where p.id == phones.key(95)
+    insert results from (from q in ps select Res { id: results.key(95), v: { a: q.owner.name, b: 1 }.b })
+query
+  from r in results where r.id == results.key(95) select r.v
+----
+1

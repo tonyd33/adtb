@@ -159,6 +159,9 @@ enum Provenance {
     Snapshot,
     /// Rows a write proposes, or a value built from them.
     Proposed,
+    /// Rows a delete names, as the snapshot holds them, or a value built from them. No other write
+    /// ranges over them.
+    Deleted,
     /// A reference field's value read from a row of the snapshot, which names a row.
     Reference,
     /// Any other value.
@@ -171,6 +174,7 @@ impl Provenance {
         match (self, other) {
             (a, b) if a == b => a,
             (Self::Proposed, _) | (_, Self::Proposed) => Self::Proposed,
+            (Self::Deleted, _) | (_, Self::Deleted) => Self::Deleted,
             _ => Self::Built,
         }
     }

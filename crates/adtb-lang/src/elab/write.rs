@@ -118,6 +118,17 @@ pub(super) enum LetKind {
     Bang(Tm),
 }
 
+impl LetKind {
+    /// Returns where the rows the name binds came from: a delete binds rows as they were before the
+    /// statement, any other write the rows as it leaves them.
+    pub(super) fn provenance(&self) -> Provenance {
+        match self {
+            LetKind::Delete { .. } => Provenance::Deleted,
+            LetKind::Insert { .. } | LetKind::Bang(_) => Provenance::Proposed,
+        }
+    }
+}
+
 const ONCE: &str = "`key (insert ...)` is allowed only where it is evaluated once per statement: not under a comprehension, a lambda, a match arm, an `if` branch or the right operand of `and` or `or`, nor in an `update ... in`, a `delete ... in` or an upsert's else branch";
 
 /// Refuse a nested `key (insert ...)` anywhere in `e`.
@@ -997,7 +1008,7 @@ impl Checker<'_> {
     fn ranged(&mut self, source: &Expr, what: &str) -> R<Ranged> {
         once(source, self.once)?;
         let o = self.synth(source)?;
-        if o.provenance == Provenance::Proposed {
+        if matches!(o.provenance, Provenance::Proposed | Provenance::Deleted) {
             return Err(diag(
                 source.span,
                 format!(

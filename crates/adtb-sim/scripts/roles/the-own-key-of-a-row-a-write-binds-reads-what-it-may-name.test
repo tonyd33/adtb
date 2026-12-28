@@ -1,0 +1,69 @@
+# The own key of a row a write binds: a delete binds rows as the snapshot held them, so a path or a
+# match through the key of one reads the constructors its type names, and a role that reads those
+# alone runs it. An update, an insert or an upsert binds rows the snapshot may hold under another
+# constructor or lack, so the same path reads every constructor and that role is refused.
+seed 812
+migrate
+  module app
+  add module app
+  add type O { id: Key os, amt: I64 } = Web | Shop | Gift
+  add relation os : O key id generate sequence
+  add type S = { k: I64, n: I64 }
+  add relation ss : S key k
+role web
+grant
+  grant adhoc to web
+  grant read catalog::types to web
+  grant read catalog::constructors to web
+  grant read catalog::ctor_states to web
+  grant read catalog::value_states to web
+  grant read catalog::fields to web
+  grant read catalog::relations to web
+  grant read catalog::named_sets to web
+  grant read catalog::set_members to web
+  grant read catalog::indexes to web
+  grant read catalog::index_ctors to web
+  grant read catalog::constraints to web
+  grant read catalog::functions to web
+  grant read catalog::defaults to web
+  grant read catalog::computed to web
+  grant read catalog::grants to web
+migrate
+  module app
+  grant read os.Web (id, amt) to web
+  grant insert os to web
+  grant update os to web
+  grant delete os to web
+  grant insert ss to web
+
+run
+  insert app::os from [Web { id: app::os.key(1), amt: 1 }, Web { id: app::os.key(2), amt: 2 }, Gift { id: app::os.key(3), amt: 3 }]
+as web run
+  transact
+    let w = delete o in os.Web where o.amt == 1
+    insert ss from (from x in w select { k: 1, n: x.id.amt })
+as web run
+  transact
+    let w = delete o in os.Web where o.amt == 2
+    insert ss from (from x in w select { k: 2, n: match x.id | Web a -> a.amt | Shop _ -> 0 | Gift _ -> 0 })
+as web error Denied { detail: "role `web` reads os.Shop and lacks read" }
+  transact
+    let w = update o in os.Web set Web { o with amt: 4 }
+    insert ss from (from x in w select { k: 4, n: x.id.amt })
+as web error Denied { detail: "role `web` reads os.Shop and lacks read" }
+  transact
+    let w = insert os.Web from [{ id: os.key(5), amt: 5 }]
+    insert ss from (from x in w select { k: 5, n: x.id.amt })
+as web error Denied { detail: "role `web` reads os.Shop and lacks read" }
+  transact
+    let w = insert os.Web from [{ id: os.key(6), amt: 6 }] unless conflict on key else update old set old
+    insert ss from (from x in w select { k: 6, n: x.id.amt })
+as web error Invalid { detail: "`update x in R` ranges over rows of the snapshot, and these are rows a write proposes" }
+  transact
+    let w = delete o in os.Web where o.amt == 1
+    update x in w set x
+query rowsort
+  from s in app::ss select s
+----
+S { k: 1, n: 1 }
+S { k: 2, n: 2 }

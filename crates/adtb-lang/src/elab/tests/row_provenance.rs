@@ -28,6 +28,7 @@ fn unused_deref_cases(provenance: Provenance) -> &'static [&'static str] {
             "A computed field of the one row a write proposes.",
             "A match binder of the row an upsert proposes.",
         ],
+        Provenance::Deleted => &["A reference field of a row a delete names."],
         Provenance::Built => &[
             "A key built by r.key.",
             "A reference field of a constructor literal.",
@@ -65,6 +66,7 @@ fn every_provenance_has_unused_deref_cases_and_every_case_a_provenance() {
         Provenance::Snapshot,
         Provenance::Reference,
         Provenance::Proposed,
+        Provenance::Deleted,
         Provenance::Built,
     ] {
         let cases = unused_deref_cases(provenance);

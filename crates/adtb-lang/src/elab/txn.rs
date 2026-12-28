@@ -113,7 +113,7 @@ impl Checker<'_> {
                     let nested = self.hoist.pop().expect("pushed");
                     let LetParts { kind, ty, rel } = parts?;
                     self.scope.push();
-                    let v = self.bind(&name.text, ty.clone(), Some(rel), Provenance::Proposed);
+                    let v = self.bind(&name.text, ty.clone(), Some(rel), kind.provenance());
                     pending.push(Pending::LetWrite {
                         v,
                         kind,
