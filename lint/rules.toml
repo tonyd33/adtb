@@ -967,3 +967,26 @@ exclude = ["**/tests.rs", "**/tests/**"]
 kind = "zero"
 why = "A loop that goes on until nothing changes holds the thread that compiles a text for as long as the text keeps it going, and any role that may send ad hoc text can send one that never settles."
 fix = "Charge the text's spend at each turn through `limit::charge`, and end the loop where that fails and by a measure that rises at each turn. Name in the query's `ends` only a loop whose turns are bounded by the size of what it walks; a charge on the branch that ends the loop, a recursion or a helper that loops in its place does not count."
+
+[[rule]]
+query = "type-equality.tql"
+include = [
+  "crates/adtb-lang/src/**/*.rs",
+  "crates/adtb-exec/src/**/*.rs",
+  "crates/adtb-reference/src/**/*.rs",
+  "crates/adtb/src/**/*.rs",
+]
+exclude = [
+  "crates/adtb-lang/src/evolve/**",
+  "crates/adtb-lang/src/schema/ty.rs",
+  "crates/adtb-lang/src/types.rs",
+  "**/tests.rs",
+  "**/tests/**",
+  "**/testing/**",
+  "**/test_world/**",
+]
+
+[rule.rows.type_equality]
+kind = "ratchet"
+why = "Inlining, an arm of a match or a constructor set narrows a type, so a pass that decides by comparing one with another decides otherwise for the same text."
+fix = "State the fact in the kernel's term where the checker knows it and read it there, as `nonempty` of an aggregate; ask `subtype` or `join` whether a value fits. The comparison under another name or in a helper does not count."

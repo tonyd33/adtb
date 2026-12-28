@@ -440,6 +440,14 @@
 "crates/adtb/src/write/verify.rs" = 5
 "crates/adtb/src/write/violation.rs" = 3
 
+[type_equality]
+"crates/adtb-exec/src/plan/lower/movable.rs" = 1
+"crates/adtb-exec/src/plan/lower/probe.rs" = 3
+"crates/adtb-exec/src/plan/validate.rs" = 1
+"crates/adtb-lang/src/elab/mod.rs" = 1
+"crates/adtb-lang/src/elab/query.rs" = 1
+"crates/adtb-lang/src/schema/build.rs" = 1
+
 [unchecked_impls]
 "crates/adtb-heap/src/heap/undo.rs" = 1
 "crates/adtb/src/catalog/mod.rs" = 1

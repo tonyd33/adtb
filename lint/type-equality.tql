@@ -1,0 +1,44 @@
+-- type_equality: a comparison of two types for equality, by `==` or `!=`, by a call of `eq`, `ne`
+-- or `alike`, or by `erase` on either side. An operand is a type when it is a name or a field
+-- ending in `ty`, a field `result` or `elem`, or a call of a function whose name ends in `ty` or
+-- is `erase`. A comparison with a type written in place, as `*ty == Ty::Unit`, or with `bool_ty()`,
+-- tests for that type and does not count, nor does a site in test code, as `TestGate` finds it.
+-- Not seen: a type bound to another name, a comparison in a macro's arguments, a pattern, and a
+-- function that wraps one.
+--
+-- The sites it allows: the planner compares types with every constructor set erased, the checker
+-- compares the types of declared fields and those of two terms it compares whole, and the schema
+-- compares the types of declared fields.
+
+import TestGate (tested);
+
+typed = r"(^|[^\w])((\w+_)?ty|erase)\s*(\([^()]*(\([^()]*(\([^()]*\)[^()]*)*\)[^()]*)*\))?\s*$";
+part = r"\.\s*(result|elem)\s*$";
+written = r"^[\s*&(]*(\w+\s*::\s*)*Ty\s*::|\bbool_ty\(\)$";
+
+is_type n = (text n ~ typed) `or` (text n ~ part);
+
+operators = do {
+  b <- descendants_of_kind :binary_expression;
+  l <- pure b | #left;
+  r <- pure b | #right;
+  guard $ has (#operator | keep (\o -> text o ~ r"^[!=]=$")) b;
+  guard $ (is_type l) `or` (is_type r);
+  guard $ not ((text l ~ written) `or` (text r ~ written));
+  guard $ not (tested b);
+  return b;
+};
+
+calls = do {
+  c <- descendants_of_kind :call_expression;
+  f <- pure c | #function | keep (is_kind :field_expression);
+  guard $ has (#field | keep (\n -> text n ~ r"^(eq|ne|alike)$")) f;
+  guard $ has (#value | keep is_type) f;
+  guard $ not (tested c);
+  return c;
+};
+
+main = do {
+  n <- operators `alt` calls;
+  return ("type_equality", range n);
+};

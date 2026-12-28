@@ -143,6 +143,8 @@ For a fresh clone, host prerequisites and optional editor setup, read
   and whole reason. Two ratchet rows count structure to
   remove: `From` impls in `adtb` of adtb-store types, which carry a storage error without naming
   what failed, and `match` or `matches!` on adtb-lang's kernel `Kind` outside the kernel module.
+  The ratchet row `type_equality` counts comparisons of two types for equality outside the type
+  module: inlining and constructor sets narrow a type, so a pass reads a fact the kernel states.
   The workspace denies `unreachable_pub`, so a `pub` item is reachable from outside its crate;
   the ratchet row `pub_expects` counts each `expect` or `allow` of it, per file.
 

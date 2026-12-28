@@ -812,6 +812,14 @@ fn a_loop_whose_header_does_not_end_it_is_a_site_unless_each_turn_charges() {
 }
 
 #[test]
+fn a_comparison_of_two_types_is_a_site_and_one_with_a_written_type_is_not() {
+    assert_eq!(
+        sites_of("type-equality.tql", "type_equality", "type_equality.rs.txt"),
+        lines_of("type_equality.rs.txt", &[1, 2, 3, 4, 5, 5])
+    );
+}
+
+#[test]
 fn a_rank_made_by_path_or_value_or_under_a_rename_is_a_site() {
     assert_eq!(
         sites_of("rank-mints.tql", "rank_mints", "rank_mints.rs.txt"),

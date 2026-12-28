@@ -1,0 +1,9 @@
+fn agg() { let wrap = ty != body_ty && option_arg(s, ty).is_some(); }
+fn fold() { Fold { optional: *ty != def.result } }
+fn direct() { let direct = ty == body; }
+fn planned() { if erase(&self.ty(a)) != erase(&self.ty(b)) {} }
+fn called() { let same = self.ty(a).eq(self.ty(b)) || g.ty.alike(&f.ty); }
+fn paths() { if types::Ty::Unit == *ty || *self.terms.ty(t) == Ty::Change {} }
+fn others() { if x.len() == y.len() && empty == full {} }
+#[cfg(test)]
+fn tested() { assert!(a.ty == b.ty); }
