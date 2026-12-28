@@ -1,0 +1,43 @@
+# A unique or index stated while the declarations do not build is recorded as they give it once they
+# do. One whose names resolve in no version that holds it is refused naming the operator that states
+# it, where a later operator drops its relation variable.
+migrate
+  module app
+  add module app
+  add type K = K1 | K2
+  add type T { id: I64 } = A { k: K, v: I64 } | B
+  add relation ts : T key id index (id)
+  add relation us : T key id
+  define fn twice (x: I64) -> I64 = x + x
+  add type S = N1 { v: I64 } | N2
+  add type W { id: I64 } = X { s: S } | Y
+  add relation ws : W key id index (id)
+
+migrate
+  module app
+  add index (zz) in us
+  split constructor T.A into A1 { x: I64 } | A2 { x: I64 } by match | A { k: K1, v } -> A1 { x: v } | A { k: K2, v } -> A2 { x: v } unique (twice(x)) in A1 index (x) in A2
+  drop relation us
+
+query rowsort
+  from c in catalog::migration_clauses where c.migration == catalog::migrations.key(2) select c.body
+----
+Replacement { index: 1030, kind: Unique, fields: Term("app::twice ( x )") }
+Replacement { index: 1031, kind: Plain, fields: Term("x") }
+
+reopen
+
+error Violated { constraint: "app::ts.unique#1030", report: 2 rows, redacted: 0 }
+  insert ts.A1 from [{ id: 1, x: 2 }, { id: 2, x: 2 }]
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add index (s.N1.v) in ws.Y", detail: "a name it writes resolves in none of the versions that keep what it states" } } }
+  module app
+  add index (s.N1.v) in ws.Y
+  drop relation ws
+
+reopen
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "split constructor W.X into X1 { s: S } | X2 { s: S } by match | X x if x.id > 1 -> X1 { s: x.s } | X x -> X2 { s: x.s } unique (s.N1.v) in Y", detail: "a name it writes resolves in none of the versions that keep what it states" } } }
+  module app
+  split constructor W.X into X1 { s: S } | X2 { s: S } by match | X x if x.id > 1 -> X1 { s: x.s } | X x -> X2 { s: x.s } unique (s.N1.v) in Y
+  drop relation ws

@@ -118,13 +118,6 @@ impl Model {
         }
     }
 
-    /// Returns the canonical form of `span` of `file` in `built`, empty with a note that it
-    /// names what only the migration's end resolves.
-    pub(super) fn canonical_at(built: &Built, run: &mut Run, file: FileId, span: Span) -> String {
-        canonical_term(built.text(file), span, &built.names(file))
-            .unwrap_or_else(|_| run.late(Late::Unresolved))
-    }
-
     /// Add a unique or index over elements `elems` to the relation variable `on` names.
     pub(super) fn add_index(
         &mut self,

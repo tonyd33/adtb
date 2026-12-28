@@ -224,9 +224,6 @@ impl Model {
         let after = self.rebuilt(run, t, &rels)?;
         let armed = self.arm_clauses(run, after.as_ref().map_err(Vec::as_slice), edits.written)?;
         let after = after.ok();
-        if after.is_none() && !replaced_at.is_empty() {
-            run.late(Late::Unresolved);
-        }
         let file = FileId::at(self.decl_at(Item::Type(t)).expect("the type"));
         let text = routing.as_ref().map(|x| x.text.clone());
         let resolved = match (op, ends, text) {
@@ -263,15 +260,16 @@ impl Model {
             }
             _ => return broken("a structural operator's resolved form it does not state"),
         };
-        let clauses = match (op, &after) {
-            (Structural::Split, Some(after)) => {
+        let clauses = match op {
+            Structural::Split => {
+                let after = after.as_ref();
                 self.split_resolved(run, after, armed, r.given, edits.first, replaced_at)?
             }
-            (Structural::Merge | Structural::Nest, _) => (image.named().iter())
+            Structural::Merge | Structural::Nest => (image.named().iter())
                 .map(|&ctor| Clause::Member { ctor })
                 .chain(armed)
                 .collect(),
-            _ => armed,
+            Structural::Unnest => armed,
         };
         self.settle_ids(run);
         self.carry_grants(carried.plan, &image, &carried.decided);

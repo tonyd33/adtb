@@ -1067,7 +1067,9 @@ scope, within the scope of a unique or index the relation variable
 holds, nor to an object the migration dropped that one of them names;
 when there is none it is refused as having no such unique or index. A
 migration that drops a named set or a function a unique or index still
-names at its end is refused, naming the unique or index.
+names at its end is refused, naming the unique or index. An operator
+that states a unique or index is refused, though a later one drops it,
+when a path its elements write resolves in no version between the two.
 
 `unique` may range over deterministic expressions of the row's fields
 as well as fields: `add unique (lower(email)) in identities.EmailPass`

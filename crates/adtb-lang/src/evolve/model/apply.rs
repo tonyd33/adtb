@@ -398,7 +398,7 @@ impl Model {
             }
         }
         let late = run.take_late();
-        let mut unresolved = late.iter().any(|(_, l)| matches!(l, Late::Unresolved));
+        let mut unresolved = Vec::new();
         let resolved = late.is_empty() || model.resolve_late(&late, &mut ops, &mut unresolved)?;
         let compiled = resolved.then(|| model.compiled()).flatten();
         let checks = compiled.is_some() || resolved && model.checks();
@@ -416,8 +416,12 @@ impl Model {
                 }
             }
         }
-        if checks && unresolved {
-            return Err("a clause naming what only the migration's end resolves".into());
+        if checks {
+            for k in unresolved {
+                if ops[k].is_ok() {
+                    ops[k] = Err(Refused::at(m.operators[k].span, UNRESOLVED.into()));
+                }
+            }
         }
         if checks && ops.iter().all(Result::is_ok) {
             Arc::make_mut(&mut model.log).push(LogM {
@@ -519,34 +523,30 @@ impl Model {
 
     /// Returns what `built`, the build at the migration's end, gives unique or index `index` of
     /// relation variable `relation`, or what the first build after it gave the clause when an
-    /// operator removed it since.
-    fn gave(&self, built: &Built, relation: u64, index: u64) -> Result<Gave, String> {
+    /// operator removed it since, `None` when none did.
+    fn gave(&self, built: &Built, relation: u64, index: u64) -> Option<Gave> {
         let held = self
             .relations
             .get(&relation)
             .and_then(|x| x.index_position(index));
         match held {
-            Some(at) => Ok(Gave::new(
+            Some(at) => Some(Gave::new(
                 self.index_canonical(built, relation, at),
                 self.index_scope(relation, at),
             )),
-            None => self
-                .gave_clauses
-                .get(&Space::Index.obj(index))
-                .cloned()
-                .ok_or_else(|| unbuilt_gone("a unique or index")),
+            None => self.gave_clauses.get(&Space::Index.obj(index)).cloned(),
         }
     }
 
     /// Lift again each declaration of `late` from the declarations as the migration leaves them,
     /// and give the operator that wrote it, or a field of it, the canonical form it has there.
-    /// Returns false when the declarations do not build or a late name does not resolve. Set
-    /// `unresolved` when an arm has no canonical form.
+    /// Returns false when the declarations do not build or a held one does not resolve. Add to
+    /// `unresolved` each operator that wrote what no build gives a canonical form.
     fn resolve_late(
         &mut self,
         late: &[(usize, Late)],
         ops: &mut [Result<ResolvedOp, Refused>],
-        unresolved: &mut bool,
+        unresolved: &mut Vec<usize>,
     ) -> Result<bool, String> {
         let Ok(built) = self.build_adopting(&[], &[]) else {
             return Ok(false);
@@ -620,7 +620,7 @@ impl Model {
                     match (held, self.gave_computed.get(&computed)) {
                         (true, _) => self.computed_canonical(&built, relation, computed),
                         (false, Some(canonical)) => canonical.clone(),
-                        (false, None) => return Err(unbuilt_gone("a computed field")),
+                        (false, None) => None,
                     }
                 }
                 Late::Ctors {
@@ -645,7 +645,7 @@ impl Model {
                         Some(Ok(Some(arm))) => arm.clone(),
                         Some(Err(e)) => return Err(e.clone()),
                         _ => {
-                            *unresolved = true;
+                            unresolved.push(k);
                             continue;
                         }
                     };
@@ -667,18 +667,28 @@ impl Model {
                     continue;
                 }
                 Late::Index { relation, index } => {
-                    let gave = self.gave(&built, relation, index)?;
+                    let gave = self.gave(&built, relation, index).map(Gave::into_parts);
                     let Some(Ok(op)) = ops.get_mut(k) else {
                         continue;
                     };
-                    let (canonical, clauses) = gave.into_parts();
-                    op.clauses = clauses;
-                    canonical
+                    let (canonical, clauses) = gave.unwrap_or_default();
+                    match (replacement(op, index), canonical) {
+                        (Some(fields), Some(canonical)) => {
+                            *fields = canonical;
+                            continue;
+                        }
+                        (Some(_), None) => None,
+                        (None, canonical) => {
+                            op.clauses = clauses;
+                            canonical
+                        }
+                    }
                 }
-                Late::Unresolved => continue,
+                Late::Unresolved => None,
             };
             let Some(canonical) = canonical else {
-                return Ok(false);
+                unresolved.push(k);
+                continue;
             };
             if let Some(Ok(op)) = ops.get_mut(k) {
                 set_decl(&mut op.op, canonical);
@@ -1025,11 +1035,20 @@ fn set_decl(op: &mut Resolved, decl: String) {
     }
 }
 
-/// Returns why the model does not resolve `what` an operator wrote while the declarations did not
-/// build, which a later operator removed before any build gave it an id.
-fn unbuilt_gone(what: &str) -> String {
-    format!("{what} written while the declarations did not build was removed before any build")
+/// Returns the elements of the replacement `op`, a split, states as index `index`, if it does.
+fn replacement(op: &mut ResolvedOp, index: u64) -> Option<&mut String> {
+    op.clauses.iter_mut().find_map(|c| match c {
+        Clause::Replacement {
+            index: i, fields, ..
+        } if *i == index => Some(fields),
+        _ => None,
+    })
 }
+
+/// The refusal of an operator for what it wrote while the declarations did not build, which a later
+/// operator removed before they did.
+const UNRESOLVED: &str =
+    "a name it writes resolves in none of the versions that keep what it states";
 
 /// Returns why a step moving rows by `maps` into the declarations `after` holds fails: they do
 /// not build while it moves rows.

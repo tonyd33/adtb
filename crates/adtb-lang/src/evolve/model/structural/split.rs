@@ -10,14 +10,14 @@ use crate::evolve::RowFn;
 use crate::evolve::carry::Structural;
 use crate::evolve::model::admin::canonical;
 use crate::evolve::model::clause::scope_objects;
-use crate::evolve::model::indexes::{Held, NewIndex, Part};
+use crate::evolve::model::indexes::{NewIndex, Part};
 use crate::evolve::model::op::{Fail, Res, broken, refuse, refuse_at, refuse_first};
 use crate::evolve::model::reselect::{Mode, RelationName};
-use crate::evolve::model::run::{Built, Run, checked_in_migration};
+use crate::evolve::model::run::{Built, Late, Run, checked_in_migration};
 use crate::evolve::model::*;
 use crate::evolve::{Clause, Cx};
 use crate::schema::Schema;
-use crate::span::{FileDiag, FileId};
+use crate::span::FileDiag;
 use crate::types::{KeyCtors, RelRef, Ty, TypeId};
 
 /// A model without the declarations that do not check.
@@ -334,11 +334,12 @@ impl Model {
     }
 
     /// Returns the clauses of a split's resolved form, in the order `given` states them: each
-    /// replacement with its index, as `after` the split writes it, and each of `arms`.
+    /// replacement with its index, as `after` the split writes it, or as the declarations give it
+    /// once they first build, and each of `arms`.
     pub(super) fn split_resolved(
         &mut self,
         run: &mut Run,
-        after: &Built,
+        after: Option<&Built>,
         arms: Vec<Clause>,
         given: &[SplitClause],
         first: Option<u64>,
@@ -357,45 +358,26 @@ impl Model {
                 SplitClause::Index { interval: true, .. } => crate::evolve::IndexKind::Interval,
                 SplitClause::Index { .. } => crate::evolve::IndexKind::Plain,
             };
-            let (Some(r), Some(at)) = (first, replaced.next()) else {
+            // A logged split may state a clause no relation variable takes.
+            let Some(relation) = first else { continue };
+            let at = replaced.next();
+            let Some(index) = at.and_then(|at| self.relations[&relation].index_at(at)?.id()) else {
                 return broken("a split's replacement without a new index");
             };
-            let Some(index) = self.relations[&r].index_at(at).and_then(Held::id) else {
-                return broken("a split's replacement without a new index");
-            };
+            let fields = after
+                .zip(at)
+                .and_then(|(b, at)| self.index_canonical(b, relation, at));
+            let fields = fields.unwrap_or_else(|| {
+                self.unbuilt_clauses.insert(Space::Index.obj(index));
+                run.late(Late::Index { relation, index })
+            });
             out.push(Clause::Replacement {
                 index,
                 kind,
-                fields: self.elems_canonical(after, run, first, at)?,
+                fields,
             });
         }
         Ok(out)
-    }
-
-    /// Returns the canonical form of the elements of clause `at` of relation variable `r` as
-    /// `built` declares it.
-    fn elems_canonical(
-        &self,
-        built: &Built,
-        run: &mut Run,
-        r: Option<u64>,
-        at: usize,
-    ) -> Res<String> {
-        let Some(r) = r else {
-            return broken("a split's replacement with no relation variable");
-        };
-        let file = FileId::at(self.decl_at(Item::Relation(r)).expect("the relation"));
-        let Some(ast::Decl::Relation(rd)) = built.decl(file) else {
-            return broken("a relation the model printed does not parse");
-        };
-        let Some(
-            ast::RelationClause::Unique(fields, ..) | ast::RelationClause::Index { fields, .. },
-        ) = rd.clauses.get(at)
-        else {
-            return broken("a replacement the model printed as another clause");
-        };
-        let span = fields[0].span.to(fields[fields.len() - 1].span);
-        Ok(Self::canonical_at(built, run, file, span))
     }
 }
 

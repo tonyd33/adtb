@@ -145,7 +145,7 @@ pub(super) enum Late {
     Default { relation: u64, default: u64 },
     /// A computed field it added, by its relation variable and id.
     Computed { relation: u64, computed: u64 },
-    /// A clause it added or changed, whose resolved form the model does not give late.
+    /// A clause it added or changed naming what the declarations after it do not hold.
     Unresolved,
     /// A declaration it added while the declarations did not build, by its key in
     /// [`Model::held`].
@@ -156,7 +156,7 @@ pub(super) enum Late {
     /// The constructors it made while the declarations did not build, from the name of `first`
     /// through the record of `last` when `record`.
     Ctors { first: u64, last: u64, record: bool },
-    /// A unique or index it added while the declarations did not build, by its relation
+    /// A unique or index it added or stated while the declarations did not build, by its relation
     /// variable and id.
     Index { relation: u64, index: u64 },
 }
