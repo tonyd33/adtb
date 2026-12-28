@@ -347,6 +347,7 @@ pub enum OpenError {
     HostFnMismatch { name: String },
     DowngradeRefused { cause: String },
     PastLimits { object: String },
+    NotAdmitted { detail: String },
     Io(std::io::Error),
 }
 
@@ -891,7 +892,8 @@ impl std::error::Error for OpenError {
             | OpenError::HostFnMissing { .. }
             | OpenError::HostFnMismatch { .. }
             | OpenError::DowngradeRefused { .. }
-            | OpenError::PastLimits { .. } => None,
+            | OpenError::PastLimits { .. }
+            | OpenError::NotAdmitted { .. } => None,
         }
     }
 }
@@ -932,6 +934,10 @@ impl fmt::Display for OpenError {
             OpenError::PastLimits { object } => {
                 write!(f, "{object} expands past this build's limits")
             }
+            OpenError::NotAdmitted { detail } => write!(
+                f,
+                "{detail}\nthe file is sound: a log ending with a migration that drops or restates the constraint opens it"
+            ),
             OpenError::Io(e) => write!(f, "{e}"),
         }
     }

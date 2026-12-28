@@ -881,7 +881,8 @@ qualified name in `Text` fields (`identities.Google`,
 An embedded open that fails returns an `OpenError` of the in-process
 API instead ([embedding.md](embedding.md#21-open)), among them
 `HostFnMissing` and `HostFnMismatch` for a host function that is not
-supplied or does not match its declaration; a migration or
+supplied or does not match its declaration, and `NotAdmitted` for a
+stored constraint this build does not admit; a migration or
 registration refused inside the open carries its `Error`.
 
 ### 4.2 Reasons

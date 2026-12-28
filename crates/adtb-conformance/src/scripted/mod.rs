@@ -31,7 +31,7 @@
 //! - `migrate [at V] [refused VALUE]`: the body's migrations, each starting at a `module` line,
 //!   appended to the log, after its first V - 1 when `at V`, and the file reopened with it;
 //!   `at V` with no body reopens the file with the first V - 1.
-//! - `migrate stored`: as `migrate`, the open applying the body's migrations as a restore
+//! - `migrate stored [refused VALUE]`: as `migrate`, the open applying the body's migrations as a restore
 //!   replays a dump's log, as stored text, never judged as new text.
 //! - `reopen [refused VALUE]`: the file reopened with the same log.
 //! - `close [REFUSAL]`: the database closed, failing with REFUSAL as a `commit`'s, or

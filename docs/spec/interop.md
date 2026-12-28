@@ -902,6 +902,14 @@ a statement would report
 and the file is not usable. No reader ever sees a state the
 constraints have not checked.
 
+The constraints judged for admission
+([constraints.md §5](constraints.md#5-admission)) are those the log ends
+with, not one it adds and later drops. A dump whose log ends with a
+constraint this build does not admit is no damaged dump: its restore
+fails with `Rejected { reason: Invalid {..} }` naming the constraint and
+why, and writes nothing. The database it was dumped from is opened with
+a migration that drops or restates the constraint, and dumped again.
+
 ### 6.4 Damage and edits
 
 A plaintext dump's checksums detect accidental damage, not deliberate

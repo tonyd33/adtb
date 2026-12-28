@@ -344,7 +344,9 @@ impl Catalog {
                 Broken::Admission(delta::Broken::Compile(b))
             }),
         })?;
-        if why.is_empty() {
+        // A stored log may add a constraint and drop it later: the schema it ends with is judged
+        // where the database opens over it.
+        if why.is_empty() || !account.is_new() {
             return Ok(normal);
         }
         Err(Error::Refused(

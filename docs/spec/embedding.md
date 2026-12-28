@@ -200,6 +200,7 @@ pub enum OpenError {
     HostFnMismatch { name: String },
     DowngradeRefused { cause: String },
     PastLimits { object: String },
+    NotAdmitted { detail: String },
     Io(std::io::Error),
 }
 ```
@@ -216,6 +217,15 @@ create options state that this build does not write
 ([catalog.md](catalog.md#104-format-and-session-settings)).
 Opening charges a stored body nothing of the budget of compiling a
 text ([typing.md](typing.md)).
+
+`NotAdmitted` is returned for a file whose schema holds a constraint an
+earlier build admitted and this one does not
+([constraints.md §5](constraints.md#5-admission)). `detail` names each
+such constraint and why it is not admitted. The file is sound and is
+left as it was. An open whose log goes on, after the file's own, with
+migrations that drop or restate each such constraint applies them and
+succeeds; a tool that opens the file with its own log alone, `adtb
+serve` and `adtb migrate` among them, fails with the same error.
 
 `FormatTooNew` is returned by a release older than the one that last
 finalized the file's format ([catalog.md](catalog.md#122-upgrades-and-downgrade));

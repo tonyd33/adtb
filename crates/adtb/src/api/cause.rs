@@ -360,11 +360,15 @@ pub(super) fn unsettled(e: storage::BackupError) -> OpenError {
 }
 
 /// Returns the refusal of a file that `cause` makes: [`OpenError::PastLimits`] for a stored body
-/// past this build's limits, and [`OpenError::Io`] for a page or a block of the log the device
+/// past this build's limits, [`OpenError::NotAdmitted`] for a stored constraint this build does not
+/// admit, and [`OpenError::Io`] for a page or a block of the log the device
 /// refused to read and for a spill file that failed.
 pub(super) fn corrupt(cause: impl Into<Corruption>) -> OpenError {
     match cause.into() {
         Corruption::Catalog(catalog::Error::PastLimits(object)) => OpenError::PastLimits { object },
+        cause @ Corruption::Write(write::Error::Refused(_)) => OpenError::NotAdmitted {
+            detail: cause.to_string(),
+        },
         Corruption::Catalog(catalog::Error::FormatTooOld(format))
         | Corruption::Storage(storage::OpenError::FormatTooOld(format)) => {
             OpenError::FormatTooOld { format }

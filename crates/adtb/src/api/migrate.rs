@@ -344,9 +344,9 @@ fn lifted(e: OpenError) -> Error {
         OpenError::HostFnMissing { name } => Error::Fatal {
             reason: FatalReason::MissingFunction { function: name },
         },
-        e @ (OpenError::HostFnMismatch { .. } | OpenError::DowngradeRefused { .. }) => {
-            Error::invalid(e.to_string())
-        }
+        e @ (OpenError::HostFnMismatch { .. }
+        | OpenError::DowngradeRefused { .. }
+        | OpenError::NotAdmitted { .. }) => Error::invalid(e.to_string()),
         e @ (OpenError::Locked { .. }
         | OpenError::AlreadyOpen
         | OpenError::NotFound

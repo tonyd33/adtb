@@ -181,10 +181,10 @@ fn refused(rest: &str) -> Option<Option<String>> {
 }
 
 fn migrate(rest: &str) -> Option<Head> {
-    if rest == "stored" {
+    if let Some(rest) = rest.strip_prefix("stored") {
         return Some(Head::Migrate {
             at: None,
-            refused: None,
+            refused: refused(rest.trim_start())?,
             stored: true,
         });
     }

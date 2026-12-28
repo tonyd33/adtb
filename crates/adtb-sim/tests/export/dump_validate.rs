@@ -12,6 +12,8 @@ use adtb::{
     ArchiveTarget, CallOptions, Database, Error, FatalReason, Fault, Log, OpenOptions,
     RejectReason, RestorePoint, Value, restore_in,
 };
+use adtb_lang::evolve::Source;
+use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::schema::Schema;
 use adtb_lang::textual::{print_document, read_document};
 use adtb_lang::types::RelId;
@@ -37,6 +39,7 @@ add constraint named = from u in users where u.name == "" select u
 add constraint kept = from e in deleted(shapes) select e
 add constraint mixed =
   from u in users where u.name == "x" or exists d in deleted(users) where d.id == u.id select u
+add constraint grows = from n in inserted(users), p in prior(users) where key n == key p and n.name <= p.name select n
 add constraint even = from s in shapes.Square where 6 / s.side > 6 select s
 "#;
 const ROWS: &str = r#"transact
@@ -302,6 +305,62 @@ fn a_dump_violating_any_constraint_form_is_refused_with_its_violation_and_leaves
     for (label, added, expected) in cases {
         assert_eq!(expected, refused(&edited(&added)), "{label}");
     }
+}
+
+/// Returns the hash of the version the one migration `text` leaves.
+fn hash_of(text: &str) -> String {
+    let parsed = parse_migration(text, Options::default());
+    let source = Source::new(Vec::new())
+        .unwrap()
+        .migrate(&parsed.ok().unwrap(), text)
+        .unwrap();
+    let hash = adtb::version_hash(&source).unwrap();
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The dump is the one a build that admitted the constraint writes: it differs from that of an
+/// admitted constraint in the text of the two parts stating it, the length of the migration and
+/// the hash of the version.
+#[test]
+fn a_restore_of_a_log_ending_with_a_constraint_no_longer_admitted_names_it_not_damage() {
+    let mut sim = Sim::with_files(8, Config::default(), dumped());
+    process::run(&mut sim, |rt| {
+        let (mut manifest, mut entries) = read_dump(&rt, DUMP, None).unwrap();
+        let (admitted, stored) = ("from n in inserted(users), p", "from n in users, p");
+        let app = APP.replace(admitted, stored);
+        let hash = hash_of(&app);
+        let held = std::mem::replace(&mut manifest.envelope.schema_hash, hash.clone());
+        let mut stating = Vec::new();
+        for (name, bytes) in &mut entries {
+            let Ok(text) = std::str::from_utf8(bytes) else {
+                continue;
+            };
+            if text.contains(admitted) {
+                stating.push(name.clone());
+            }
+            let text = text.replace(admitted, stored).replace(&held, &hash);
+            let [was, is] = [APP, &app].map(|m| format!("migration 1 {}\n", m.len()));
+            *bytes = text.replace(&was, &is).into_bytes();
+        }
+        assert_eq!(["ids", "log"], *stating);
+        let entries: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
+        write_dump(
+            &rt,
+            None,
+            EDITED,
+            manifest.envelope,
+            manifest.snapshot,
+            &entries,
+            None,
+        )
+        .unwrap();
+    });
+    assert_eq!(
+        RejectReason::Invalid {
+            detail: "the dumped log does not open: constraint app::grows is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::users)`: range over `inserted(app::users)` for the rows a statement changes\nthe file is sound: a log ending with a migration that drops or restates the constraint opens it".to_owned(),
+        },
+        refused(&sim.files())
+    );
 }
 
 #[test]

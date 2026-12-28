@@ -1028,7 +1028,8 @@ fn unopened(aside: &str, e: OpenError) -> Error {
         | OpenError::RegistrationRefused { .. }
         | OpenError::HostFnMismatch { .. }
         | OpenError::DowngradeRefused { .. }
-        | OpenError::PastLimits { .. }) => {
+        | OpenError::PastLimits { .. }
+        | OpenError::NotAdmitted { .. }) => {
             Error::invalid(format!("the dumped log does not open: {e}"))
         }
     }

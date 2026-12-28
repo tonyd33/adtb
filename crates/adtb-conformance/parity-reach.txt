@@ -474,6 +474,7 @@ scripts/checker/wildcards-do-not-match-a-sum.test: in process only: no step has 
 scripts/checker/with-copies-only-what-the-old-value-has.test: in process only: no step has a wire form
 scripts/checker/writes-are-checked.test: in process only: no step has a wire form
 scripts/commands/every-command-in-a-transaction-invalid.test: up to line 19: after a stop by key step
+scripts/dump/a-constraint-whose-query-faults-over-a-stored-row-is-a-finding-and-refuses-a-restore.test: up to line 14: after a Raw step
 scripts/dump/backup-copying-a-rotted-page-lists-it-and-its-proof-fails.test: up to line 5: after a Fault step
 scripts/dump/damaged-commit-log-fails-the-dump-that-meets-it.test: up to line 7: after a Fault step
 scripts/dump/damaged-heap-page-fails-dump-of-file-quarantined-whole.test: up to line 7: after a Mark step

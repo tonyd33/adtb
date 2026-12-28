@@ -1,0 +1,29 @@
+# A constraint whose query faults over the rows is a finding of verify stating the fault, and
+# refuses a restore with it, writing nothing. No statement leaves such a row: it is written past
+# every check.
+migrate
+  module app
+  add module app
+  add type R = { id: I64, n: I64 }
+  add relation rs : R key id
+  add constraint whole = from o in rs where 1 / o.n > 1 select o
+
+error Faulted { fault: DivisionByZero }
+  insert rs { id: 1, n: 0 }
+
+raw app::rs R
+  I64(1), I64(0)
+
+command rowsort
+  verify
+----
+Missing { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.014744Z, relation: relations.key(1026), ctor: constructors.key(1025), index: indexes.key(1024), where: "a page no fault names slot 1" }
+Violation { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.014744Z, constraint: constraints.key(1025), witness: "its query faults with DivisionByZero" }
+
+run
+  dump to "d"
+
+restore d to copy.adt error Faulted { fault: DivisionByZero }
+
+probe files copy
+----
