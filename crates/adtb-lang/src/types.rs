@@ -676,6 +676,9 @@ impl Ctors {
     /// the fields of the one that writes it there.
     #[must_use]
     pub(crate) fn first_written(&self, other: &Ctors) -> Ctors {
+        if self.shares(other) && self.places == other.places {
+            return self.clone();
+        }
         let mut out: Vec<(Place, (String, Fields))> = self.placed().collect();
         for (place, c) in other.placed() {
             match out.iter_mut().find(|(_, (name, _))| *name == c.0) {
