@@ -74,7 +74,7 @@ impl<R: Runtime> Database<R> {
         };
         let mut terms = Terms::extending(Arc::clone(text.terms));
         let mut occurrences = fresh::Occurrences::new();
-        let root = fresh::rewrite(text.schema, &mut terms, *root, &[], &mut occurrences);
+        let root = fresh::rewrite(text.schema, &mut terms, *root, &[], false, &mut occurrences);
         if !occurrences.is_empty()
             || !input::inputs(text.schema, &terms, root).is_empty()
             || matches!(terms.ty(root), adtb_lang::types::Ty::Change)

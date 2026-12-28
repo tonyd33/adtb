@@ -26,12 +26,13 @@ pub(super) struct Occurrence {
 /// A set of rows with omitted fields is the set of the records given: its placeholders in one
 /// field of its rows are one placeholder, over the variables bound around the set, so two rows
 /// given alike are one element until [`fill`] draws a value for each. The rows of a
-/// `rejects into` are filled for each record of their source.
+/// `rejects into`, and every row when `by_record`, are filled for each record of their source.
 pub(super) fn rewrite(
     schema: &Schema,
     terms: &mut Terms,
     t: Tm,
     outer: &[Var],
+    by_record: bool,
     out: &mut Occurrences,
 ) -> Tm {
     let mut walk = Walk {
@@ -43,7 +44,12 @@ pub(super) fn rewrite(
         sets: 0,
         out,
     };
-    walk.term(t, Within::Term)
+    let within = if by_record {
+        Within::Records
+    } else {
+        Within::Term
+    };
+    walk.term(t, within)
 }
 
 fn holds_fresh(terms: &Terms, t: Tm, memo: &mut HashMap<Tm, bool>) -> bool {

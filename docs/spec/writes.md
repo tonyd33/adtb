@@ -266,6 +266,9 @@ insert users from (
   from e in imports.Email select { name: e.addr ++ print(key e) })
 ```
 
+A file source is a set too ([interop.md §3.1](interop.md#31-reading-files-as-relations)),
+so equal rows of a file are one record. The rows a program stages in a
+load are each inserted ([embedding.md §9.2](embedding.md#92-commit)).
 An insert with `rejects into` fills the rows of each source record on
 its own (§2.5).
 

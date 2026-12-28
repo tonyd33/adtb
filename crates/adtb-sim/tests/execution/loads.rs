@@ -174,9 +174,10 @@ fn equal_rows_of_a_load_are_each_inserted() {
         let db = open::opened(&rt, open::FILE, &log(), &options(4));
         let mut load = db.load(&LoadOptions::default()).expect("a load");
         let same = vec![text("same")];
-        push(&mut load, "notes", &["body"], &[same.clone(), same]).expect("the push");
-        assert_eq!(2, load.commit().expect("commit").rows);
-        assert_eq!(vec!["2"], query(&db, "count(n for n in notes)"));
+        push(&mut load, "notes", &["body"], &[same.clone(), same.clone()]).expect("the push");
+        push(&mut load, "notes", &["body"], &[same]).expect("the push of a later batch");
+        assert_eq!(3, load.commit().expect("commit").rows);
+        assert_eq!(vec!["3"], query(&db, "count(n for n in notes)"));
     });
 }
 

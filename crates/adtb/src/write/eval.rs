@@ -194,7 +194,14 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         let schema = text.schema;
         let mut terms = Terms::extending(Arc::clone(text.terms));
         let mut fresh = Occurrences::new();
-        let root = fresh::rewrite(schema, &mut terms, root, &[], &mut fresh);
+        let root = fresh::rewrite(
+            schema,
+            &mut terms,
+            root,
+            &[],
+            text.items.by_record(),
+            &mut fresh,
+        );
         let (root, inputs) = input::rewrite(schema, &mut terms, root);
         let free = text
             .params

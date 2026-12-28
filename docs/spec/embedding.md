@@ -797,7 +797,9 @@ alike.
 Pushed rows land in staging unconstrained. Commit inserts every staged
 row of every appender of the load as one change set, checked
 set-at-a-time like any change set: uniqueness, references and every
-constraint ([interop.md](interop.md#4-loading)). If any check fails the
+constraint ([interop.md](interop.md#4-loading)). A staged row is a row:
+equal staged rows are each inserted, each with a key of its own where
+the relation generates it. If any check fails the
 load aborts with the violation report and nothing is inserted. Two
 staged rows with one key fail with `KeyViolation`, reported at commit;
 a key collision with, or a wait on, a row committed after the load's

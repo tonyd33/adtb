@@ -511,8 +511,9 @@ from. Each form below is stated against that desugaring.
   branches give them, then draws one value for each element and field.
   So a binding under the set is never counted, and a rewrite that ranges
   over the bindings of a source in place of its elements keeps the rows.
-  The rows a `Rejects` wraps are the exception: each record of its source
-  is filled on its own.
+  The rows a `Rejects` wraps, and those of the insert a bulk load
+  commits its staged rows by, are the exceptions: each record of the
+  source is filled on its own.
 
 ### 4.2 Forms
 

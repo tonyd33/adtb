@@ -374,6 +374,8 @@ pub(crate) struct Leave(RowsIn);
 #[derive(Clone, Copy, Debug)]
 enum RowsIn {
     Grant,
+    /// Hold them as `Unbounded` does, the staged rows of a bulk load.
+    Load,
     /// Hold the rows in a grant of no limit: a change set cannot spill the rows of a bulk load or a
     /// file scan's insert, and the engine's own statements answer to no caller's grant.
     Unbounded,
@@ -388,7 +390,12 @@ impl Leave {
     /// Returns the leave of a bulk load the admission gate admitted, its rows held outside its
     /// grant.
     pub(crate) fn loading() -> &'static Leave {
-        &Leave(RowsIn::Unbounded)
+        &Leave(RowsIn::Load)
+    }
+
+    /// Returns whether this is the leave of a bulk load.
+    fn loads(&self) -> bool {
+        matches!(self.0, RowsIn::Load)
     }
 
     /// Returns the leave of statements the engine runs itself, for no caller, their rows held
@@ -401,7 +408,7 @@ impl Leave {
     fn rows(&self, grant: &Arc<exec::Grant>) -> Arc<exec::Grant> {
         match self.0 {
             RowsIn::Grant => grant.clone(),
-            RowsIn::Unbounded => grant::unbounded(),
+            RowsIn::Load | RowsIn::Unbounded => grant::unbounded(),
         }
     }
 }
@@ -637,6 +644,7 @@ impl<R: Runtime> Database<R> {
                     &mut program,
                     *body,
                     &[*var],
+                    false,
                     &mut program_fresh,
                 );
                 (*r, (*var, body))
@@ -1002,6 +1010,10 @@ impl<R: Runtime> Database<R> {
         let (bounds, _peak) = self.granted(tx, bounds).map_err(|error| failed(0, error))?;
         let rows = (self.grant_of(tx, &bounds)).map_err(|error| failed(0, error))?;
         let rows = leave.rows(&rows);
+        let text = Text {
+            items: text.items.under(leave),
+            ..text
+        };
         let mut ran = Vec::with_capacity(text.items.len());
         let mut out = Vec::with_capacity(text.items.len());
         let mut wrote = Vec::new();

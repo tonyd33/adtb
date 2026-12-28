@@ -4,7 +4,7 @@ use adtb_lang::limit::Purse;
 
 use crate::plan::Pasts;
 
-use super::Origin;
+use super::{Leave, Origin};
 
 static AD_HOC: Origin = Origin::AdHoc(Purse::none());
 
@@ -16,6 +16,9 @@ pub(crate) struct Items<'a> {
     kind: RootKind,
     pasts: Pasts<'a>,
     origin: &'a Origin,
+    /// Whether their inserts fill each record of their source, and not each element of the set
+    /// of the records.
+    by_record: bool,
 }
 
 impl<'a> Items<'a> {
@@ -25,6 +28,7 @@ impl<'a> Items<'a> {
             kind,
             pasts: Pasts::default(),
             origin: &AD_HOC,
+            by_record: false,
         }
     }
 
@@ -41,6 +45,19 @@ impl<'a> Items<'a> {
     /// Returns these items with `pasts` the programs of the earlier versions they read.
     pub(crate) fn with_pasts(self, pasts: Pasts<'a>) -> Items<'a> {
         Items { pasts, ..self }
+    }
+
+    /// Returns these items, their inserts filling each record of their source when `leave` is a
+    /// bulk load's: a staged row is a row, equal to another or not.
+    pub(super) fn under(self, leave: &Leave) -> Items<'a> {
+        Items {
+            by_record: leave.loads(),
+            ..self
+        }
+    }
+
+    pub(super) fn by_record(self) -> bool {
+        self.by_record
     }
 
     /// Returns `items` in place of these, of the same kind and reading the same versions.
