@@ -5,7 +5,7 @@ use crate::ids::CatRelId;
 use std::sync::Arc;
 
 use crate::kernel::{
-    Agg, Apart, Build, CaseArm, Conflict, Form, Kind, Prim, StatedVersion, Terms, Tm, Var,
+    Agg, Apart, Build, CaseArm, Conflict, Form, Frees, Kind, Prim, StatedVersion, Terms, Tm, Var,
 };
 use crate::schema::{Committed, Schema, key_field_ty, subtype};
 use crate::types::*;
@@ -48,6 +48,10 @@ pub(super) struct Walk<'p, 'a> {
     src: &'p Arc<Terms>,
     vars: HashMap<Var, Var>,
     memo: HashMap<(Tm, Option<Site>), Tm>,
+    /// The terms walked that bind a variable.
+    binding: HashSet<Tm>,
+    /// The free variables of the terms built.
+    frees: Frees,
     /// The rows a fill reads, each a constructor value under construction.
     rows: HashMap<Var, Rc<Given>>,
     /// The `let`- or `fix`-bound variables an insert stores as a row, with the relation of the
@@ -97,6 +101,8 @@ impl<'p, 'a> Walk<'p, 'a> {
             src,
             vars: HashMap::new(),
             memo: HashMap::new(),
+            binding: HashSet::new(),
+            frees: Frees::default(),
             rows: HashMap::new(),
             stored: HashMap::new(),
             probed: HashSet::new(),
@@ -391,10 +397,27 @@ impl<'p, 'a> Walk<'p, 'a> {
                 let x = self.tm(out, t, None)?;
                 self.rebuilt(out, t, x, s)?
             }
-            _ => self.kind(out, t, site)?,
+            _ => {
+                let x = self.kind(out, t, site)?;
+                self.own_binders(out, t, x)
+            }
         };
         self.memo.insert((t, site), x);
         Ok(x)
+    }
+
+    /// Returns `x`, just built for `t`, when it is the first term built for `t`, and else a copy
+    /// of it that binds variables of its own: `t` stands at more than one site, and no two terms
+    /// bind one variable.
+    fn own_binders(&mut self, out: &mut Terms, t: Tm, x: Tm) -> Tm {
+        let binders = self.src.binders(t);
+        if binders.is_empty() || self.binding.insert(t) {
+            return x;
+        }
+        let own = (binders.iter().filter_map(|v| self.vars.get(v)))
+            .map(|&v| (v, out.var_like(v)))
+            .collect();
+        out.renamed(x, &own, &mut self.frees)
     }
 
     /// Returns whether `t`, at write site `site`, stores a value it does not build: no

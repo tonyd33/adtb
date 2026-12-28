@@ -1,0 +1,42 @@
+# A transaction that reads a field of the row it inserts, the field given by a match, is translated
+# across migrations that add a type, an index and a field and rename a type.
+seed 74
+log
+  module w
+  add module w
+  add type S = { k: I64, n: I64 }
+  add relation ss : S key k
+bundle web-1.0 pins 1 edition "2026-10"
+  import w
+  txn one (k: I64, o: Option I64) -> I64 =
+    transact
+      let w = insert ss { k: k, n: match o | None -> 3 | Some s -> s.value }
+      return w.n
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import w
+  txn one (k: I64, o: Option I64) -> I64 =
+    transact
+      let w = insert ss { k: k, n: match o | None -> 3 | Some s -> s.value }
+      return w.n
+migrate
+  module w
+  add type Q = { a: I64 }
+  module w
+  add index (n) in ss
+  module w
+  add field S.m: I64 fill match | S s -> s.n + 1
+  module w
+  rename type S to T
+
+call web-1.0 1 committed
+  1
+  Some { value: 7 }
+----
+7
+
+query rowsort
+  from s in w::ss select s
+----
+T { k: 1, n: 7, m: 8 }

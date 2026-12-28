@@ -1326,10 +1326,17 @@ fn law_bundles(log: &[String], to: &[String], case: &Case) -> Result<Vec<Pinned>
         let text = format!("{}{item}", header(&name));
         texts.push((name, text, Some((i, body))));
     }
-    for (j, write) in rewrites(schema).into_iter().enumerate() {
-        let item = format!("txn w () -> I64 =\n  transact\n    {write}\n    return 0\n");
+    for (j, write) in rewrites(schema, &case.load).into_iter().enumerate() {
+        let item = format!("txn w () -> I64 =\n  transact\n    {write}\n");
         if !translates(&item) {
             continue;
+        }
+        if item.contains("let w") {
+            LETS.fetch_add(1, Ordering::Relaxed);
+            // Its delete leaves a dead row, after which each vacuum plans every bundle again.
+            if profile::deep(1) == 1 {
+                continue;
+            }
         }
         let name = format!("put{j}-1.0");
         let text = format!("{}{item}", header(&name));
@@ -1376,9 +1383,10 @@ fn normal(
     Some((normal, reads))
 }
 
-/// Returns, for each constructor relation of module `app` in `schema`, an upsert of each of its
-/// rows as a value stating its every field, which leaves the row as it is.
-fn rewrites(schema: &adtb_lang::schema::Schema) -> Vec<String> {
+/// Returns, for each constructor relation of module `app` in `schema`, blocks that leave its rows
+/// as they are and return 0: an upsert of each row as a value stating its every field, and, when
+/// `load` inserts a row of it, that row deleted and inserted again by a `let`, as [`reinserted`].
+fn rewrites(schema: &adtb_lang::schema::Schema, load: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for r in &schema.relations {
         if schema.module(r.module).name != "app" {
@@ -1390,24 +1398,62 @@ fn rewrites(schema: &adtb_lang::schema::Schema) -> Vec<String> {
             adtb_lang::schema::TypeDefKind::Sum { record: true, .. }
         );
         for c in t.ctors() {
-            let fields: Vec<String> = t
+            let names: Vec<&str> = t
                 .header()
                 .iter()
                 .chain(&c.fields)
-                .map(|f| format!("{0}: x.{0}", f.name))
+                .map(|f| f.name.as_str())
                 .collect();
+            let fields: Vec<String> = names.iter().map(|f| format!("{f}: x.{f}")).collect();
             let rel = if record {
                 r.name.clone()
             } else {
                 format!("{}.{}", r.name, c.name)
             };
             out.push(format!(
-                "insert {rel} from (from x in {rel} select {{ {} }}) unless conflict on key else update old set new",
+                "insert {rel} from (from x in {rel} select {{ {} }}) unless conflict on key else update old set new
+    return 0",
                 fields.join(", ")
             ));
+            out.extend(load.iter().find_map(|w| reinserted(&rel, &names, w)));
         }
     }
     out
+}
+
+/// Returns the block that deletes the row `write` inserts into `rel` and inserts it again, each of
+/// its fields `names` but the key given by a match, and returns how many of the row's fields the
+/// row its `let` binds does not hold; `None` when `write` inserts into another relation.
+fn reinserted(rel: &str, names: &[&str], write: &str) -> Option<String> {
+    let row = write
+        .strip_prefix(&format!("insert {rel} {{ id: "))?
+        .strip_suffix(" }")?;
+    let mut starts: Vec<(usize, usize, &str)> = (names.iter().filter(|f| **f != "id"))
+        .map(|f| {
+            let field = format!(", {f}: ");
+            let at = (row.find(&field)).unwrap_or_else(|| panic!("`{write}` states no `{f}`"));
+            (at, at + field.len(), *f)
+        })
+        .collect();
+    starts.sort_unstable();
+    let ends = starts.iter().map(|s| s.0).chain([row.len()]);
+    let key = &row[..ends.clone().next().expect("a row ends")];
+    let fields: Vec<(&str, &str)> = (starts.iter().zip(ends.clone().skip(1)))
+        .map(|(&(_, from, f), to)| (f, &row[from..to]))
+        .collect();
+    let given: String = (fields.iter())
+        .map(|(f, v)| {
+            format!(", {f}: match max(1 for y in {rel}) | None -> {v} | Some s -> (if s.value > 0 then {v} else {v})")
+        })
+        .collect();
+    let lost: String = (fields.iter())
+        .map(|(f, _)| format!(" + count(1 for z in {rel} where z.id == {key} and z.{f} != w.{f})"))
+        .collect();
+    Some(format!(
+        "delete d in {rel} where d.id == {key}
+    let w = insert {rel} {{ id: {key}{given} }}
+    return 0{lost}"
+    ))
 }
 
 /// Returns each row of `rows`, its value debug printed, sorted.
@@ -1673,6 +1719,9 @@ fn carried(
     })
 }
 
+/// The transactions translated that read the row their `let` binds.
+static LETS: AtomicUsize = AtomicUsize::new(0);
+
 /// Returns where a transaction of `rewrites`, each writing rows again unchanged, changes the rows
 /// of the relations `names` on `db`.
 fn rewritten(db: &Database<SimRuntime>, rewrites: &[&Pinned], names: &[String]) -> Option<String> {
@@ -1681,8 +1730,17 @@ fn rewritten(db: &Database<SimRuntime>, rewrites: &[&Pinned], names: &[String]) 
             Ok(rows) => rows,
             Err(e) => return Some(format!("before a rewrite pinned before it, {e}")),
         };
-        if let Err(e) = called(db, &l.name) {
-            return Some(format!("a rewrite pinned before it fails: {e}"));
+        match called(db, &l.name) {
+            Ok(got) if got == ["Int(0)"] => {}
+            Ok(got) => {
+                return Some(format!(
+                    "a rewrite pinned before it returns {got:?}: {}",
+                    l.text
+                ));
+            }
+            Err(e) => {
+                return Some(format!("a rewrite pinned before it fails: {e}: {}", l.text));
+            }
         }
         let after = match contents(db, names) {
             Ok(rows) => rows,
@@ -1856,6 +1914,11 @@ fn schema_operators_keep_their_laws() {
     assert!(
         under.is_empty(),
         "under the floor of {floor} queries pinned before it and translated across it: {under:?}"
+    );
+    profile::assert_reached(
+        "a pinned transaction that reads the row its `let` binds",
+        LETS.load(Ordering::Relaxed),
+        20,
     );
 }
 

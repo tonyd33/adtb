@@ -846,7 +846,7 @@ impl Terms {
     }
 
     /// Returns the variables `t` itself binds.
-    fn binders(&self, t: Tm) -> Vec<Var> {
+    pub(crate) fn binders(&self, t: Tm) -> Vec<Var> {
         let mut out = Vec::new();
         let k = self.kind(t);
         if !matches!(k, Kind::Var(_)) {
