@@ -47,7 +47,7 @@ pub(super) fn program(
     internal: fn(exec::Broken) -> Broken,
 ) -> Result<exec::Program, Error> {
     let mut program =
-        exec::compile(schema, catalog, p).map_err(|e| classify(object, e, internal))?;
+        exec::compile(schema, catalog, p, &|| Ok(())).map_err(|e| classify(object, e, internal))?;
     program.shared.hosts = hosts.clone();
     Ok(program)
 }
@@ -65,6 +65,7 @@ pub(super) fn classify(
         exec::Error::Unsupported(why) => {
             Error::Refused(vec![format!("{object} is not admitted: {why}")])
         }
+        exec::Error::Spent(spent) => Error::Refused(vec![spent.to_string()]),
         exec::Error::Page(e) => Error::Page(e),
         exec::Error::Spill(e) => Error::Spill(e),
         exec::Error::Corrupt(rot) => Rot::Exec(rot).into(),

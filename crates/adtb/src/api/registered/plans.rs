@@ -590,7 +590,7 @@ impl<R: Runtime> Engine<R> {
                         at,
                         row,
                         name,
-                        plan: Err(e),
+                        plan: Err(e.into()),
                     });
                 }
                 Err(err) => return Err(err),
@@ -610,7 +610,7 @@ fn spent_in(terms: &write::HeldTerms) -> Option<limit::Spent> {
 
 /// The operators of a planned query or transaction and the programs of its terms, or the error
 /// planning it failed with.
-type PlanOf = Result<(Node, write::HeldTerms), exec::Error>;
+type PlanOf = Result<(Node, write::HeldTerms), write::Error>;
 
 /// A callable planned.
 struct PlannedCall {

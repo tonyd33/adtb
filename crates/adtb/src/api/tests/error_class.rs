@@ -227,6 +227,12 @@ fn outcome_rows() -> Vec<Row> {
             invalid("the text spends past this build's limits planning it"),
         ),
         row(
+            write::Error::Exec(exec::Error::Spent(spent())),
+            Class::Reject,
+            false,
+            invalid(&spent().to_string()),
+        ),
+        row(
             write::Error::SequenceExhausted,
             Class::Reject,
             false,
@@ -734,7 +740,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 94;
+const SLOTS: usize = 95;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -848,6 +854,7 @@ fn exec_slot(e: &exec::Error) -> usize {
         exec::Error::HistoryUnavailable { .. } => 31,
         exec::Error::WrongVersion { .. } => 32,
         exec::Error::Overloaded => 70,
+        exec::Error::Spent(_) => 94,
     }
 }
 

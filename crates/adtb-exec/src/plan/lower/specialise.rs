@@ -59,6 +59,7 @@ impl Planner<'_> {
         if fixed.is_empty() {
             return Ok(t);
         }
+        self.decided.extend(fixed.iter().map(|(v, _)| *v));
         let key = (t, fixed);
         if let Some(n) = self.specialised.under.get(&key) {
             return Ok(*n);

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -147,6 +147,8 @@ fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Pla
         lists: 0,
         measured: terms.len(),
         specialised: specialise::Specialised::default(),
+        decided: HashSet::new(),
+        steps: 0,
     };
     let mut planned: Vec<Result<(Eval, BTreeSet<Var>), Error>> = Vec::with_capacity(roots.len());
     for &root in roots {
@@ -190,7 +192,7 @@ fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Pla
 /// Refuse a term reaching a call of a function other than a host function: a Wasm function or
 /// one that takes or returns a function, which no plan runs.
 fn user_code(schema: &Schema, terms: &Terms, root: Tm) -> Result<(), Error> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut todo = vec![root];
     while let Some(t) = todo.pop() {
         if !seen.insert(t) {
@@ -229,6 +231,11 @@ struct Planner<'a> {
     /// The terms of `t` charged so far.
     measured: usize,
     specialised: specialise::Specialised,
+    /// The variables whose fixed constructor decided part of a plan.
+    decided: HashSet<Var>,
+    /// The steps the plan took so far, those that planned a chain it copied counted again for each
+    /// copy.
+    steps: usize,
 }
 
 /// What a query planned inside a chain may add to the query that holds the chain.
@@ -880,6 +887,7 @@ impl Planner<'_> {
     /// Charge a step at `t`, and refuse it as [`Self::refuse`] does. Every step that may plan a
     /// term again under another constructor or arm passes here.
     fn step(&mut self, t: Tm) -> Result<(), Error> {
+        self.steps += 1;
         let added = self.measured..self.t.len();
         self.measured = added.end;
         let made: usize = added.map(|at| 1 + self.t.ty(Tm(at as u32)).nodes()).sum();
@@ -1265,6 +1273,7 @@ impl Planner<'_> {
                     .into_iter()
                     .find(|a| a.ctor == k)
                     .ok_or(Broken::KnownArmMissing)?;
+                self.decided.insert(v);
                 steps.push(Step::Bind(x, Eval::Expr(scrutinee)));
                 sc = sc.bind_known(x, Some(k));
                 c = arm;
@@ -1341,6 +1350,7 @@ impl Planner<'_> {
                         .find(|a| a.ctor == c)
                         .cloned()
                         .ok_or(Broken::KnownArmMissing)?;
+                    self.decided.insert(v);
                     let rest = self.chain(body, q, &sc.bind_known(x, Some(c)))?;
                     return Ok(prepend(vec![Step::Bind(x, Eval::Expr(scrutinee))], rest));
                 }

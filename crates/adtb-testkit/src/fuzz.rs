@@ -90,9 +90,16 @@ fn same [a] (x: a) -> a = x
 fn both [a] (x: Set a, y: Set a) -> Set a = x union y
 ";
 
+/// The constructors of the relation [`Growth::Wide`] reads.
+const WIDE_CTORS: usize = 32;
+
 /// Returns the schema of a [`Front`]: [`SCHEMA`] with what the texts of its cases read.
 pub fn front_schema() -> String {
-    format!("{SCHEMA}{JOINING}")
+    let ctors: Vec<_> = (0..WIDE_CTORS).map(|c| format!("W{c}")).collect();
+    let wide = ctors.join(" | ");
+    format!(
+        "{SCHEMA}{JOINING}type Wide {{ id: I64, next: I64 }} = {wide}\nrelation wides : Wide key id\n"
+    )
 }
 
 /// The front end over [`front_schema`], built once and shared by every case.
@@ -977,6 +984,8 @@ pub enum Growth {
     /// A read of a relation of three constructors by the row of the read before, and [`WIDE`]
     /// items of the select reading the rows of every read.
     Reads,
+    /// A read of a relation of [`WIDE_CTORS`] constructors by the row of the read before.
+    Wide,
     /// An element more of a list joined with a relation.
     Listed,
     /// A binder of one fixpoint that reads the next, in a ring, each seeded by a
@@ -1004,8 +1013,9 @@ pub enum Growth {
 
 impl Growth {
     /// Each growth whose work outgrows its text, with the most links a text of it has.
-    pub const REFUSED: [(Growth, usize); 9] = [
+    pub const REFUSED: [(Growth, usize); 10] = [
         (Growth::Reads, 12),
+        (Growth::Wide, 6),
         (Growth::Ring, 48),
         (Growth::Fixpoints, 8),
         (Growth::Pairs, 16),
@@ -1036,6 +1046,11 @@ impl Growth {
                     "from x0 in steps where x0.id == 1{reads} select [{}]",
                     items.join(", ")
                 )
+            }
+            Growth::Wide => {
+                let read = |i| format!(" from x{} in wides where x{0}.id == x{i}.next", i + 1);
+                let reads = each(&read).concat();
+                format!("from x0 in wides where x0.id == 1{reads} select x{links}.id")
             }
             Growth::Listed => {
                 let list = each(&|i| i.to_string()).join(", ");

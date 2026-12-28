@@ -3,43 +3,75 @@ use adtb_lang::textual::key_names;
 use adtb_lang::types::{Base, RelId, Ty};
 
 use super::{Broken, Error};
-use crate::plan::repr;
+use crate::plan::{repr, shown};
 
 /// The constructors a value of a sum type is built from, each with its fields in the order a
 /// `Val::Ctor` holds them.
 pub fn ctors(schema: &Schema, ty: &Ty) -> Option<Vec<Vec<(String, Ty)>>> {
-    match repr(schema, ty) {
+    let ty = &*shown(schema, ty);
+    let each = |c| ctor_fields(schema, ty, c).unwrap_or_default();
+    matches!(ty, Ty::Data { .. } | Ty::Sum { .. } | Ty::Tag(_))
+        .then(|| (0..ctor_count(schema, ty) as u32).map(each).collect())
+}
+
+/// Returns how many constructors a value of `ty` is built from, 0 for a type that is no sum.
+pub(super) fn ctor_count(schema: &Schema, ty: &Ty) -> usize {
+    match &*shown(schema, ty) {
+        Ty::Data { def, .. } => schema.ty(*def).ctors().len(),
+        Ty::Sum { ctors, .. } => ctors.len(),
+        Ty::Tag(t) => ctor_count(schema, t),
+        _ => 0,
+    }
+}
+
+/// Returns the fields of constructor `c` of sum type `ty`, in the order a `Val::Ctor` holds them.
+pub(super) fn ctor_fields(schema: &Schema, ty: &Ty, c: u32) -> Option<Vec<(String, Ty)>> {
+    let c = c as usize;
+    match &*shown(schema, ty) {
         Ty::Data { def, args, .. } => {
-            let d = schema.ty(def);
-            let header: Vec<(String, Ty)> = d
-                .header()
-                .iter()
-                .map(|f| (f.name.clone(), f.ty.subst(&args)))
-                .collect();
-            Some(
-                d.ctors()
-                    .iter()
-                    .map(|c| {
-                        let mut fs = header.clone();
-                        fs.extend(c.fields.iter().map(|f| (f.name.clone(), f.ty.subst(&args))));
-                        fs
-                    })
-                    .collect(),
-            )
+            let d = schema.ty(*def);
+            let fields = d.header().iter().chain(&d.ctors().get(c)?.fields);
+            Some(fields.map(|f| (f.name.clone(), f.ty.subst(args))).collect())
         }
-        Ty::Sum { ctors, .. } => Some(ctors.iter().map(|(_, fs)| fs.to_vec()).collect()),
-        Ty::Tag(t) => Some(ctors(schema, &t)?.into_iter().map(|_| Vec::new()).collect()),
+        Ty::Sum { ctors, .. } => Some(ctors.get(c)?.1.to_vec()),
         _ => None,
     }
 }
 
+/// Returns where field `name` lies in a value of constructor `c` of `ty`, a sum type that names no
+/// newtype.
+fn place(schema: &Schema, ty: &Ty, c: u32, name: &str) -> Option<usize> {
+    let c = c as usize;
+    match ty {
+        Ty::Data { def, .. } => {
+            let d = schema.ty(*def);
+            let mut fields = d.header().iter().chain(&d.ctors().get(c)?.fields);
+            fields.position(|f| f.name == name)
+        }
+        Ty::Sum { ctors, .. } => ctors.get(c)?.1.iter().position(|(n, _)| n == name),
+        _ => None,
+    }
+}
+
+/// Returns where field `name` lies in a row of constructor `c` of relation `rel`. Fail with
+/// `Broken::NoCtorHasField` when it has none.
+pub(super) fn row_place(schema: &Schema, rel: RelId, c: u32, name: &str) -> Result<usize, Error> {
+    let elem = &schema.relation(rel).elem;
+    place(schema, &shown(schema, elem), c, name).ok_or_else(|| {
+        Broken::NoCtorHasField {
+            ty: elem.clone(),
+            name: name.into(),
+        }
+        .into()
+    })
+}
+
 /// The constructors a value of `ty` may hold: its constructor set, or every constructor.
 pub fn ctor_set(schema: &Schema, ty: &Ty) -> Vec<u32> {
-    let all = || (0..ctors(schema, ty).map_or(0, |c| c.len()) as u32).collect();
-    match repr(schema, ty) {
-        Ty::Data { ctors: Some(s), .. } | Ty::Sum { sel: Some(s), .. } => s,
-        Ty::Tag(t) => ctor_set(schema, &t),
-        _ => all(),
+    match &*shown(schema, ty) {
+        Ty::Data { ctors: Some(s), .. } | Ty::Sum { sel: Some(s), .. } => s.clone(),
+        Ty::Tag(t) => ctor_set(schema, t),
+        t => (0..ctor_count(schema, t) as u32).collect(),
     }
 }
 
@@ -71,7 +103,8 @@ impl At {
 /// Returns where field `name` of a value of type `ty` lies. A type whose constructor set is empty
 /// holds no value, and the field lies at no constructor.
 pub(super) fn field(schema: &Schema, ty: &Ty, name: &str) -> Result<At, Error> {
-    if let Ty::Record(fs) = repr(schema, ty) {
+    let shown = shown(schema, ty);
+    if let Ty::Record(fs) = &*shown {
         let i = fs
             .iter()
             .position(|(n, _)| n == name)
@@ -81,16 +114,22 @@ pub(super) fn field(schema: &Schema, ty: &Ty, name: &str) -> Result<At, Error> {
             })?;
         return Ok(At::Fixed(i));
     }
-    let cs = ctors(schema, ty).ok_or_else(|| {
-        Error::Unsupported(format!(
+    if !matches!(*shown, Ty::Data { .. } | Ty::Sum { .. } | Ty::Tag(_)) {
+        return Err(Error::Unsupported(format!(
             "field `{name}` of a value of type {}",
             schema.show_ty(ty)
-        ))
-    })?;
-    let set = ctor_set(schema, ty);
-    let mut at = vec![None; cs.len()];
+        )));
+    }
+    let set = ctor_set(schema, &shown);
+    if let Ty::Data { def, .. } = &*shown
+        && !set.is_empty()
+        && let Some(i) = schema.ty(*def).header().iter().position(|f| f.name == name)
+    {
+        return Ok(At::Fixed(i));
+    }
+    let mut at = vec![None; ctor_count(schema, &shown)];
     for &c in &set {
-        at[c as usize] = cs[c as usize].iter().position(|(n, _)| n == name);
+        at[c as usize] = place(schema, &shown, c, name);
     }
     if !set.is_empty() && set.iter().all(|&c| at[c as usize].is_none()) {
         return Err(Broken::NoCtorHasField {

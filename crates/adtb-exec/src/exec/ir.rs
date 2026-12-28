@@ -1,17 +1,17 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use adtb_lang::kernel::{Agg, CaseArm, Tm, Var};
 use adtb_lang::schema::{Committed, Schema};
-use adtb_lang::types::{Base, RelId, Ty};
+use adtb_lang::types::{Base, Ty};
 
 use crate::plan::{self, Catalog, Element, HeapId, IndexId, Plan};
 
 use super::Error;
-use super::code::{Code, Compiler, Shared};
+use super::code::{Code, Compiler, Shared, StopCheck};
 use super::meter::{Meters, Tallies};
 use super::store::{Conv, conv};
-use super::types::{base, ctors, field, option_arg};
+use super::types::{base, ctor_count, ctor_fields, option_arg, row_place};
 
 pub(super) type Expr = Arc<Code>;
 
@@ -413,16 +413,27 @@ impl Bound {
 struct Lower<'a> {
     c: Compiler<'a>,
     catalog: &'a Catalog,
+    /// Where the rows of each constructor hold the key elements of each index fetched by.
+    fetched: HashMap<(IndexId, u32), Arc<[Option<usize>]>>,
 }
 
-/// Compile `plan`, planned against `schema` and `catalog`, for the executor.
+/// Compile `plan`, planned against `schema` and `catalog`, for the executor, looking at `stop` as
+/// it goes.
 ///
 /// Errors:
+/// - `Spent` when it takes more than is left to the text this thread compiles.
+/// - What `stop` fails with.
 /// - `Unsupported` when the plan uses a form or primitive the executor does not run.
-pub fn compile(schema: &Schema, catalog: &Catalog, plan: &Plan) -> Result<Program, Error> {
+pub fn compile(
+    schema: &Schema,
+    catalog: &Catalog,
+    plan: &Plan,
+    stop: StopCheck<'_>,
+) -> Result<Program, Error> {
     let mut l = Lower {
-        c: Compiler::new(schema, &plan.terms),
+        c: Compiler::new(schema, &plan.terms, stop),
         catalog,
+        fetched: HashMap::new(),
     };
     // The parameters stay in scope to the end.
     let _params: Vec<_> = (plan.params().iter()).map(|v| l.c.slots.bind(*v)).collect();
@@ -431,12 +442,10 @@ pub fn compile(schema: &Schema, catalog: &Catalog, plan: &Plan) -> Result<Progra
     let mut infos = BTreeMap::new();
     for h in &reads.heaps {
         let (rel, ctor) = (catalog.heap_of(*h)).expect("a plan reads heaps of its catalog");
-        let row = l.row_type(rel, ctor);
-        let cs = ctors(schema, &row).expect("a row type is a sum");
-        let fields = cs[ctor as usize]
-            .iter()
-            .map(|(_, t)| conv(schema, t))
-            .collect();
+        let row = ctor_fields(schema, &schema.relation(rel).elem, ctor);
+        let row = row.expect("a relation's element type is a sum");
+        l.c.pay(1 + row.len())?;
+        let fields = row.iter().map(|(_, t)| conv(schema, t)).collect();
         infos.insert(*h, HeapInfo { ctor, fields });
     }
     Ok(Program {
@@ -457,17 +466,6 @@ pub fn compile(schema: &Schema, catalog: &Catalog, plan: &Plan) -> Result<Progra
 impl Lower<'_> {
     fn schema(&self) -> &Schema {
         self.c.schema()
-    }
-
-    fn row_type(&self, rel: RelId, ctor: u32) -> Ty {
-        match &self.schema().relation(rel).elem {
-            Ty::Data { def, args, .. } => Ty::Data {
-                def: *def,
-                args: args.clone(),
-                ctors: Some(vec![ctor]),
-            },
-            t => panic!("a relation's element type is a declared sum, found {t:?}"),
-        }
     }
 
     /// Return what `f` compiles with `var` in scope, and the slot of `var`.
@@ -500,7 +498,8 @@ impl Lower<'_> {
         mut each: impl FnMut(&mut Self, &P) -> Result<Q, Error>,
     ) -> Result<Arms<Q>, Error> {
         let ty = self.c.terms().ty(scrut).clone();
-        let n = ctors(self.schema(), &ty).map_or(0, |c| c.len());
+        let n = ctor_count(self.schema(), &ty);
+        self.c.pay(n)?;
         let mut by: Vec<Option<(u32, Q)>> = (0..n).map(|_| None).collect();
         for CaseArm {
             ctor: c,
@@ -552,7 +551,7 @@ impl Lower<'_> {
             })),
             plan::Eval::Typed(p) => {
                 let (schema, catalog) = p.over();
-                let program = compile(schema, catalog, p.plan())?;
+                let program = compile(schema, catalog, p.plan(), self.c.stop())?;
                 let args = (p.args().iter())
                     .map(|(v, t)| {
                         Ok(ApartArg {
@@ -598,20 +597,22 @@ impl Lower<'_> {
     }
 
     fn fetch(&mut self, index: IndexId, ctor: u32, heap: HeapId) -> Result<Fetch, Error> {
+        if let Some(key_at) = self.fetched.get(&(index, ctor)) {
+            let key_at = key_at.clone();
+            return Ok(Fetch { ctor, heap, key_at });
+        }
         let (rel, held) = (self.catalog.index_of(index)).expect("a plan reads its catalog");
         let held = held.indexes.iter().find(|i| i.id == index);
-        let row = self.row_type(rel, ctor);
-        let key_at = held
+        let key_at: Arc<[_]> = held
             .expect("a plan reads an index its catalog holds")
             .elements
             .iter()
             .map(|e| match e {
-                Element::Field(f) => field(self.schema(), &row, f)
-                    .and_then(|at| at.of(ctor))
-                    .map(Some),
+                Element::Field(f) => row_place(self.schema(), rel, ctor, f).map(Some),
                 Element::Derived { .. } => Ok(None),
             })
             .collect::<Result<_, _>>()?;
+        self.fetched.insert((index, ctor), key_at.clone());
         Ok(Fetch { ctor, heap, key_at })
     }
 
@@ -677,6 +678,7 @@ impl Lower<'_> {
     }
 
     fn chain(&mut self, c: &plan::Chain) -> Result<Arc<Chain>, Error> {
+        self.c.look()?;
         let next = self.c.slots.next();
         let mut scoped = Vec::new();
         let mut steps = Vec::with_capacity(c.steps.len());

@@ -62,6 +62,7 @@ impl Error {
                 | X::Spill(_)
                 | X::Corrupt(_)
                 | X::Unsupported(_)
+                | X::Spent(_)
                 | X::NoCaller
                 | X::Rejected { .. }
                 | X::Cancelled

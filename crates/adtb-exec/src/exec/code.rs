@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use adtb_lang::ast::FnBody;
 use adtb_lang::kernel::{self, CaseArm, Const, Kind, Prim, Terms, Tm, Var};
+use adtb_lang::limit::{self, Pass};
 use adtb_lang::schema::{Schema, ctor};
 use adtb_lang::types::{Base, FnId, IntRange, RelRef, Ty, decimal_in_range};
 
@@ -15,7 +16,7 @@ use super::memory::{Arena, Grant};
 use super::prim::{self, Op, TextOp};
 use super::slots::Slots;
 use super::store::conv;
-use super::types::{At, base, ctors, field, key_fields};
+use super::types::{At, base, ctor_count, field, key_fields};
 use super::value::{F32, F64, Val, mistyped};
 use super::{Broken, Error, Fault};
 use crate::plan::repr;
@@ -683,7 +684,21 @@ pub(super) struct Compiler<'a> {
     terms: &'a Terms,
     codes: HashMap<Tm, Compiled>,
     pub(super) slots: Slots,
+    stop: StopCheck<'a>,
+    /// The terms visited so far.
+    visited: usize,
+    /// The terms and chains gone through so far.
+    looked: usize,
 }
+
+/// Fail with what stops the call that compiles, if anything does.
+pub type StopCheck<'a> = &'a dyn Fn() -> Result<(), Error>;
+
+/// The terms a compiler visits for one unit. The plan paid for its chains and their steps.
+const VISITS: usize = 2;
+
+/// The terms and chains a compiler goes through between two looks at what stops it.
+const LOOK: usize = 256;
 
 /// The code of a term, which holds wherever each variable it reads has the slot it had and no
 /// variable in scope has one of `own` on.
@@ -729,13 +744,43 @@ impl Emit {
 }
 
 impl<'a> Compiler<'a> {
-    pub(super) fn new(schema: &'a Schema, terms: &'a Terms) -> Compiler<'a> {
+    pub(super) fn new(schema: &'a Schema, terms: &'a Terms, stop: StopCheck<'a>) -> Compiler<'a> {
         Compiler {
             schema,
             terms,
             codes: HashMap::new(),
             slots: Slots::default(),
+            stop,
+            visited: 0,
+            looked: 0,
         }
+    }
+
+    /// Charge `n` units to the text this thread compiles.
+    pub(super) fn pay(&self, n: usize) -> Result<(), Error> {
+        limit::charge(Pass::Plan, n).map_err(Error::Spent)
+    }
+
+    /// Charge the visit of a term, before it, and look at what stops the call.
+    fn visit(&mut self) -> Result<(), Error> {
+        self.visited += 1;
+        if self.visited.is_multiple_of(VISITS) {
+            self.pay(1)?;
+        }
+        self.look()
+    }
+
+    /// Fail with what stops the call, looking at it once every [`LOOK`] calls.
+    pub(super) fn look(&mut self) -> Result<(), Error> {
+        self.looked += 1;
+        match self.looked.is_multiple_of(LOOK) {
+            true => (self.stop)(),
+            false => Ok(()),
+        }
+    }
+
+    pub(super) fn stop(&self) -> StopCheck<'a> {
+        self.stop
     }
 
     pub(super) fn schema(&self) -> &'a Schema {
@@ -851,6 +896,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn expr(&mut self, e: &mut Emit, ins: &mut Vec<Ins>, t: Tm) -> Result<Opd, Error> {
+        self.visit()?;
         let terms = self.terms;
         kernel::validate_node(self.schema, terms, t).map_err(Broken::IllTyped)?;
         let ty = terms.ty(t);
@@ -890,6 +936,9 @@ impl<'a> Compiler<'a> {
             }
             Kind::Field(x, name) => {
                 let at = field(self.schema, terms.ty(*x), name)?;
+                if let At::ByCtor(at) = &at {
+                    self.pay(at.len())?;
+                }
                 let src = self.expr(e, ins, *x)?;
                 e.make(ins, Make::Field { src, at })
             }
@@ -1003,6 +1052,7 @@ impl<'a> Compiler<'a> {
             panic!("`key` names a declared relation, found {ty:?}");
         };
         let of = self.terms.ty(x);
+        self.pay(ctor_count(self.schema, of))?;
         let (at, single) = key_fields(self.schema, *rel, of)?;
         let src = self.expr(e, ins, x)?;
         Ok(e.make(ins, Make::Key { src, at, single }))
@@ -1017,8 +1067,8 @@ impl<'a> Compiler<'a> {
         set: &[u32],
     ) -> Result<Opd, Error> {
         let elem = super::types::elem(self.schema, self.terms.ty(x));
-        let elem = elem.expect("a restriction is of a set");
-        let n = ctors(self.schema, &elem).map_or(0, |c| c.len());
+        let n = ctor_count(self.schema, &elem.expect("a restriction is of a set"));
+        self.pay(n)?;
         let mut keep = vec![false; n];
         for c in set {
             keep[*c as usize] = true;
@@ -1064,9 +1114,8 @@ impl<'a> Compiler<'a> {
             .map(|(n, x)| Ok((n.clone(), self.expr(e, ins, *x)?)))
             .collect::<Result<_, Error>>()?;
         let order = match repr(self.schema, ty) {
-            Ty::Data { .. } => ctors(self.schema, ty)
+            Ty::Data { .. } => super::types::ctor_fields(self.schema, ty, ctor)
                 .expect("a constructor's data type is a sum")
-                .swap_remove(ctor as usize)
                 .into_iter()
                 .map(|(n, _)| n)
                 .collect(),
@@ -1109,7 +1158,8 @@ impl<'a> Compiler<'a> {
             self.slots.unbind(v);
             return out;
         }
-        let n = ctors(self.schema, self.terms.ty(scrutinee)).map_or(0, |c| c.len());
+        let n = ctor_count(self.schema, self.terms.ty(scrutinee));
+        self.pay(n)?;
         let scrut = self.expr(e, ins, scrutinee)?;
         let mut compiled = vec![None; n];
         for CaseArm {

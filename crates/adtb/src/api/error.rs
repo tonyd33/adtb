@@ -591,6 +591,7 @@ impl Error {
             exec::Error::Spill(io) => Error::storage(Failure::Spill(io)),
             exec::Error::Corrupt(r) => Error::storage(Failure::Exec(r)),
             exec::Error::Unsupported(what) => Error::unsupported(&what),
+            exec::Error::Spent(spent) => Error::invalid(spent),
             exec::Error::NoCaller => Error::unsupported("`caller` in a statement"),
             exec::Error::Rejected {
                 source,

@@ -70,14 +70,17 @@ impl Drop for Held {
 }
 
 /// The spend a text may take whatever its length: about seven times the most spent by any text of
-/// the conformance suite. A unit is one node of a type, a term or a scope a pass visits or makes,
-/// where a constructor of an anonymous sum is a node of its type. Over texts that double at each
-/// link a unit took at most 135 bytes held at once and 7,200 instructions, so that this spend
-/// takes at most 256 MiB.
+/// the conformance suite. A unit is one node of a type, a term, a scope or a plan a pass visits or
+/// makes, where a constructor of an anonymous sum is a node of its type. Over texts that double at
+/// each link a unit took at most 135 bytes held at once and 7,200 instructions, so that compiling
+/// a text, to the program a run takes, holds at most 256 MiB for this spend. What a run holds is
+/// charged to the grant of its call, and the operators of a plan printed for an `explain` or a
+/// registration are charged to neither.
 pub static BASE_SPEND: Limit = Limit::new(1400 << 10);
 
 /// The spend each token of a text adds to [`BASE_SPEND`]: a list of ten thousand records that
-/// each hold an anonymous sum spends 14 a token, and a list of as many constructors 50.
+/// each hold an anonymous sum spends 14 a token, a list of as many constructors 50, and a list
+/// joined with a relation 53.
 pub static SPEND_PER_TOKEN: Limit = Limit::new(64);
 
 /// Returns the spend a text of `tokens` tokens is allowed.

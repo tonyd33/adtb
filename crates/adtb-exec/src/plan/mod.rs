@@ -30,6 +30,7 @@ pub use terms::Facts;
 #[cfg(any(test, feature = "testing"))]
 pub use validate::counts::{Check, Checked, checked};
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -501,10 +502,15 @@ impl std::fmt::Display for Error {
 /// Returns `ty` with every newtype at its top replaced by its representation, down to a base, a
 /// sum or another type that is no newtype.
 pub fn repr(schema: &Schema, ty: &Ty) -> Ty {
-    let mut t = ty.clone();
-    while let Ty::Data { def, args, .. } = &t {
+    shown(schema, ty).into_owned()
+}
+
+/// Returns the type [`repr`] returns, `ty` itself when it names no newtype.
+pub(crate) fn shown<'t>(schema: &Schema, ty: &'t Ty) -> Cow<'t, Ty> {
+    let mut t = Cow::Borrowed(ty);
+    while let Ty::Data { def, args, .. } = &*t {
         match &schema.ty(*def).kind {
-            TypeDefKind::Newtype { base, .. } => t = base.subst(args),
+            TypeDefKind::Newtype { base, .. } => t = Cow::Owned(base.subst(args)),
             TypeDefKind::Sum { .. } => break,
         }
     }

@@ -134,7 +134,7 @@ fn cases_of(f: &Fixture, text: &str, params: &[(&str, &str, Value)]) -> Vec<Case
                 PlanOptions { rewrites },
             )
             .unwrap_or_else(|e| panic!("`{text}` has no plan: {e}"));
-            let program = exec::compile(f.schema(), &f.catalog, &p)
+            let program = exec::compile(f.schema(), &f.catalog, &p, &|| Ok(()))
                 .unwrap_or_else(|e| panic!("`{text}` does not compile: {e:?}"));
             let params = bound
                 .iter()

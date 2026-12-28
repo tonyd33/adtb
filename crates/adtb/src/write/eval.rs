@@ -20,7 +20,7 @@ use crate::runtime::{Instant, Runtime};
 use super::apply::UndoLog;
 use super::change::{ChangeSet, RowCounts};
 use super::fresh::{self, Occurrences};
-use super::held::{HeldTerms, Planning, Runs};
+use super::held::{HeldTerm, HeldTerms, Planning, Runs};
 use super::input::{self, Input, Local, temp_key};
 use super::keyed::KeyRow;
 use super::schema::{RefField, Rel};
@@ -543,8 +543,14 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 let x = match a {
                     Arena::Statement => self.statement_program(t)?,
                     Arena::Program(kind) => {
-                        let x =
-                            (self.db).program(self.schema, self.arena(a), t, kind, self.pasts)?;
+                        let x = (self.db).program(
+                            self.schema,
+                            self.arena(a),
+                            t,
+                            kind,
+                            self.pasts,
+                            &self.stop,
+                        )?;
                         Arc::new(if self.metered() { x.metered() } else { x })
                     }
                 };
@@ -598,11 +604,14 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         self.statement_program(t)
     }
 
-    /// Returns the plan of term `t` of the statement's own arena, its text paying for it. Every other
-    /// plan the statement makes is of terms the schema holds, and no text pays.
-    fn own_plan(&self, t: Tm) -> Result<crate::plan::Plan, Error> {
+    /// Returns the plan and program of term `t` of the statement's own arena, its text paying for
+    /// them. Every other plan the statement makes is of terms the schema holds, and no text pays.
+    fn own_term(&self, t: Tm) -> Result<HeldTerm, Error> {
         let terms = self.arena(Arena::Statement);
-        let plan = || self.db.plan(self.schema, terms, t, self.kind, self.pasts);
+        let plan = || {
+            let plan = (self.db).plan(self.schema, terms, t, self.kind, self.pasts)?;
+            self.db.held_term(self.schema, plan, &self.stop)
+        };
         match self.purse {
             Some(purse) => purse.pay(plan),
             None => plan(),
@@ -618,7 +627,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         if terms.borrow().contains_key(&t) {
             return;
         }
-        let held = (self.own_plan(t)).and_then(|plan| self.db.held_term(self.schema, plan));
+        let held = self.own_term(t);
         terms.borrow_mut().insert(t, held);
     }
 
@@ -646,16 +655,16 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     /// Fail with `Broken::Unheld` when its call holds no program of `t`, and with the error its
     /// planning failed with when its call has no plan.
     fn statement_program(&self, t: Tm) -> Result<Arc<exec::Program>, Error> {
-        let metered = |x: exec::Program| Arc::new(if self.metered() { x.metered() } else { x });
         match &self.planning {
             Planning::Held(Runs::Held(held)) => {
                 let held = held.term(t)?;
                 if self.metered() {
-                    return Ok(metered(self.db.compiled(self.schema, held.plan())?));
+                    let program = (self.db).compiled(self.schema, held.plan(), &self.stop)?;
+                    return Ok(Arc::new(program.metered()));
                 }
                 Ok(held.program().clone())
             }
-            Planning::Held(Runs::Unplanned(e)) => Err(Error::Exec(e.clone())),
+            Planning::Held(Runs::Unplanned(e)) => Err(e.clone()),
             Planning::Holding(terms) => {
                 self.hold_term(t);
                 let terms = terms.borrow();
@@ -664,7 +673,17 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     .map(|h| h.program().clone())
                     .map_err(Error::clone)
             }
-            Planning::Fresh => Ok(metered(self.db.compiled(self.schema, &self.own_plan(t)?)?)),
+            Planning::Fresh => {
+                let program = self.own_term(t)?.into_program();
+                Ok(match self.metered() {
+                    true => Arc::new(
+                        Arc::try_unwrap(program)
+                            .map_err(|_| Broken::Unreachable)?
+                            .metered(),
+                    ),
+                    false => program,
+                })
+            }
         }
     }
 
@@ -1329,18 +1348,22 @@ impl<R: Runtime> Database<R> {
         t: Tm,
         kind: RootKind,
         pasts: crate::plan::Pasts<'_>,
+        stop: &super::Stop,
     ) -> Result<exec::Program, Error> {
         let plan = self.plan(schema, terms, t, kind, pasts)?;
-        self.compiled(schema, &plan)
+        self.compiled(schema, &plan, stop)
     }
 
-    /// Returns the program of `plan`, planned against `schema`, its host functions bound.
+    /// Returns the program of `plan`, planned against `schema`, its host functions bound. Fail with
+    /// what `stop` stops the statement with, when it does.
     pub(super) fn compiled(
         &self,
         schema: &Schema,
         plan: &crate::plan::Plan,
+        stop: &super::Stop,
     ) -> Result<exec::Program, Error> {
-        let mut program = exec::compile(schema, &self.catalog, plan)?;
+        let stop = || stop.check(self.rt.now());
+        let mut program = exec::compile(schema, &self.catalog, plan, &stop)?;
         program.shared.hosts = self.hosts.clone();
         Ok(program)
     }

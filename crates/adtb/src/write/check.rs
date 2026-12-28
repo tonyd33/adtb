@@ -62,7 +62,7 @@ pub(super) fn denials(
         let of = c.of();
         let mut deltas = Vec::new();
         for d in c.deltas {
-            let program = Arc::new(exec::compile(schema, catalog, &d.plan)?);
+            let program = Arc::new(exec::compile(schema, catalog, &d.plan, &|| Ok(()))?);
             deltas.push((d, program));
         }
         let row = denial_row(normal, of).ok_or_else(|| Broken::NoDenial(c.name.clone()))?;

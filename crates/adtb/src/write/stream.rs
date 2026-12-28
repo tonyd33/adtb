@@ -85,16 +85,17 @@ impl<R: Runtime> Database<R> {
         let free = text.params.iter().map(|(v, _)| *v).collect();
         let terms = adtb_lang::kernel::ValidTerms::new(text.schema, terms, &[(root, free)])
             .map_err(super::Broken::IllTyped)?;
+        let stop = Stop::of(bounds, Some(started), OnWait::UNMET);
         let program = match text.items.origin() {
             super::Origin::Registered(super::Runs::Held(held)) => {
                 held.term(root)?.program().clone()
             }
             super::Origin::Registered(super::Runs::Unplanned(e)) => {
-                return Err(Error::Exec(e.clone()));
+                return Err(e.clone());
             }
             super::Origin::AdHoc(purse) => {
                 let (kind, pasts) = (text.items.kind(), text.items.pasts());
-                let plan = || self.program(text.schema, terms.valid(), root, kind, pasts);
+                let plan = || self.program(text.schema, terms.valid(), root, kind, pasts, &stop);
                 Arc::new(purse.pay(plan)?)
             }
         };
@@ -102,7 +103,6 @@ impl<R: Runtime> Database<R> {
             fix_rounds: bounds.fix_rounds.unwrap_or(self.options.fix_rounds),
             ..self.options
         };
-        let stop = Stop::of(bounds, Some(started), OnWait::UNMET);
         let mut call = self.call(&self.store(tx), options, &stop, &self.grant_of(tx, bounds)?)?;
         if let Some(tally) = tx.tally() {
             let heaps = program.reads().heaps.iter().copied();

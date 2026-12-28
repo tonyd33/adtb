@@ -144,7 +144,10 @@ the other terms of its arena.
 it is in scope, so that variables never bound at once share one, and a
 frame of a run is as wide as the variables bound where it is made. It
 refuses a plan that reads a variable where nothing binds it with an
-`Internal` failure.
+`Internal` failure. It charges what it compiles to the text its thread
+compiles, as the planner does, and fails with `Spent` past the allowance;
+it looks at what stops the call that compiles as it goes and fails with
+that.
 
 An environment binds variables to values. `Plan.root` is evaluated in
 the environment binding each variable of `Plan.params` to its

@@ -66,8 +66,8 @@ fn plans(compiled: &Compiled, program: &NormalProgram, normal: &NormalAdhoc) -> 
         match planned {
             Ok(planned) => {
                 // A form the executor does not run is refused as the plan runs.
-                exec::compile(schema, catalog, &planned).ok();
-                true
+                let program = exec::compile(schema, catalog, &planned, &|| Ok(()));
+                !matches!(program, Err(exec::Error::Spent(_)))
             }
             Err(e) => !matches!(e, plan::Error::Spent(_)),
         }
@@ -273,11 +273,12 @@ fn every_growing_text_is_compiled_or_refused_within_the_bounds_of_its_allowance(
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The grant of a run.
+/// The grant of a run, and the most it holds past what compiling its text does.
 const GRANT: usize = 16 << 20;
 
 /// Contract: what a run holds follows its text and stays within its grant. A text of twice the
-/// links of another holds at most two and a half times the bytes, compiled and run.
+/// links of another holds at most two and a half times the bytes, compiled and run, and the reads
+/// of a relation of many constructors run within the bytes of their allowance and their grant.
 #[test]
 fn a_growing_text_runs_in_memory_that_grows_as_it_does() {
     let schema = front_schema();
@@ -297,16 +298,21 @@ fn a_growing_text_runs_in_memory_that_grows_as_it_does() {
             let got = db.query_text(&text, &[], &CallOptions::default());
             let held = adtb_heap_cap::take_peak().saturating_sub(live);
             got.unwrap_or_else(|e| panic!("{growth:?} {links}: {e:?}"));
-            held
+            (limit::allowance(limit::tokens(&text)), held)
         };
         for (growth, links) in Growth::RUN {
-            let one = held(growth, links);
-            let two = held(growth, 2 * links);
+            let (_, one) = held(growth, links);
+            let (_, two) = held(growth, 2 * links);
             println!("{growth:?} holds {one} bytes at {links} links, {two} at twice as many");
             assert!(
                 two * 2 <= one * 5 + BYTES_AT_LEAST,
                 "{growth:?} holds {one} bytes at {links} links, {two} at twice as many"
             );
         }
+        let (allowed, wide) = held(Growth::Wide, 2);
+        assert!(
+            wide <= BYTES / BASE_SPEND.shipped() * allowed + GRANT + BYTES_AT_LEAST,
+            "three reads hold {wide} bytes for {allowed} units"
+        );
     });
 }

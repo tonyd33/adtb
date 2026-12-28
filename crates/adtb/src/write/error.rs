@@ -251,6 +251,9 @@ impl From<sequence::CounterError> for Error {
 
 impl From<exec::Error> for Error {
     fn from(e: exec::Error) -> Error {
-        Error::Exec(e)
+        match e {
+            exec::Error::Spent(spent) => Error::Spent(spent),
+            e => Error::Exec(e),
+        }
     }
 }

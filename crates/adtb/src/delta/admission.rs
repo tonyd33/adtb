@@ -37,7 +37,7 @@ pub(crate) fn refusals(
     let mut out = Vec::new();
     for c in &checks {
         for d in &c.deltas {
-            let why = uncompiled(&c.name, exec::compile(schema, catalog, &d.plan))?;
+            let why = uncompiled(&c.name, exec::compile(schema, catalog, &d.plan, &|| Ok(())))?;
             out.extend(why.map(|detail| Refusal {
                 constraint: c.name.clone(),
                 detail,
@@ -70,7 +70,7 @@ pub(crate) fn refusals(
                 continue;
             }
         };
-        let why = uncompiled(&c.name, exec::compile(schema, catalog, &whole))?;
+        let why = uncompiled(&c.name, exec::compile(schema, catalog, &whole, &|| Ok(())))?;
         out.extend(why.map(|detail| Refusal {
             constraint: c.name.clone(),
             detail,
@@ -99,6 +99,7 @@ fn uncompiled<T>(
     match compiled {
         Ok(_) => Ok(None),
         Err(exec::Error::Unsupported(why)) => Ok(Some(why)),
+        Err(exec::Error::Spent(spent)) => Err(AdmissionError::Spent(spent)),
         Err(e) => Err(AdmissionError::Exec(constraint.to_owned(), e)),
     }
 }

@@ -413,14 +413,14 @@ fn a_constant_written_out_twice_is_one_literal() {
     let mut b = Build::new(&schema, &mut terms);
     let c = b.constant(Const::Text("x".to_owned()), text.clone());
     let joined = b.prim(Prim::Concat, vec![c, c], text);
-    let code = Compiler::new(&schema, &terms)
+    let code = Compiler::new(&schema, &terms, &|| Ok(()))
         .code(joined)
         .expect("the code");
     assert_eq!(1, code.literals());
 }
 
 fn eval_term(schema: &Schema, terms: &Terms, t: Tm) -> Result<Val, Error> {
-    let code = Compiler::new(schema, terms).code(t)?;
+    let code = Compiler::new(schema, terms, &|| Ok(())).code(t)?;
     let shared = Shared::new(None, Arc::default());
     code.eval_one(&mut Frame::unheld(), &shared)
 }
@@ -499,7 +499,7 @@ fn a_term_breaking_its_kind_s_typing_rule_is_refused_when_compiled() {
         cases.push((t, t));
     }
     for (t, at) in cases {
-        match Compiler::new(&schema, &terms).code(t) {
+        match Compiler::new(&schema, &terms, &|| Ok(())).code(t) {
             Err(Error::Internal(b)) => match *b {
                 Broken::IllTyped(e) => assert_eq!(at, e.at(), "{t:?}"),
                 other => panic!("{t:?} fails with {other:?}"),

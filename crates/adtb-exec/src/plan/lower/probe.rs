@@ -1,14 +1,15 @@
 use std::collections::HashMap;
 
 use adtb_lang::kernel::{CaseArm, Form, IndexFieldAt, Kind, PathStep, Prim, Tm, Var};
+use adtb_lang::limit::{self, Pass};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, Fields, RelId, RelRef, Ty};
 
 use super::movable::EqualSides;
 use super::{
     Access, BuildKey, EqualKey, Fixed, Fixes, HEAP_ROWS, IndexProbe, Limit, Movable, Moved,
-    PROBE_COST, PROBE_ROWS, Planner, QueryCx, Scope, Slot, Span, chain, erase, is_nothing, nothing,
-    prepend, union,
+    PLAN_NODES, PROBE_COST, PROBE_ROWS, Planner, QueryCx, Scope, Slot, Span, chain, erase,
+    is_nothing, nothing, prepend, union,
 };
 use crate::plan::{
     Broken, Build, BuildId, Chain, Element, End, Error, IndexDesc, Lookup, Pipeline, RangeBound,
@@ -23,7 +24,15 @@ pub(super) struct Rows<'a> {
     pub(super) var: Var,
 }
 
+/// The chain of one constructor of a read, which holds for each other one, and how many steps
+/// planned it.
+struct Same {
+    chain: Chain,
+    steps: usize,
+}
+
 /// The conditions `conds` in order, then `rest`, over the rows a probe binds.
+#[derive(Clone, Copy)]
 struct Then<'a> {
     conds: &'a [Tm],
     rest: Tm,
@@ -540,11 +549,15 @@ impl Planner<'_> {
         } else {
             self.all_ctors(r)
         };
-        let mut out = Vec::new();
+        let (mut out, mut same) = (Vec::new(), None);
         for c in heaps {
             let inner = sc.bind_known(x, Some(c)).times(HEAP_ROWS);
             let ch = if ctors.contains(&c) {
-                self.filtered(&conds, rest, q, &inner)?
+                let then = Then {
+                    conds: &conds,
+                    rest,
+                };
+                self.of_ctor(x, then, q, &inner, &mut same)?
             } else {
                 nothing()
             };
@@ -563,6 +576,33 @@ impl Planner<'_> {
         Ok(union(out))
     }
 
+    /// Returns the chain of `then` where `sc` fixes the constructor of the row `x`: a copy of
+    /// `same`, that of another constructor, once planning it has asked nothing of which one it was.
+    fn of_ctor(
+        &mut self,
+        x: Var,
+        then: Then<'_>,
+        q: &mut QueryCx,
+        sc: &Scope,
+        same: &mut Option<Same>,
+    ) -> Result<Chain, Error> {
+        if let Some(Same { chain, steps }) = same {
+            limit::charge(Pass::Plan, PLAN_NODES * *steps).map_err(Error::Spent)?;
+            self.steps += *steps;
+            return Ok(chain.clone());
+        }
+        self.decided.remove(&x);
+        let before = self.steps;
+        let chain = self.filtered(then.conds, then.rest, q, sc)?;
+        if !self.decided.contains(&x) {
+            *same = Some(Same {
+                chain: chain.clone(),
+                steps: self.steps - before,
+            });
+        }
+        Ok(chain)
+    }
+
     /// Returns one route per constructor an index probe of `rows` reaches, each continuing with
     /// `then`.
     fn routes(
@@ -575,11 +615,11 @@ impl Planner<'_> {
     ) -> Result<Vec<Route>, Error> {
         let Rows { rel: r, ctors, var } = rows;
         let reached = if self.rw.prune { ctors } else { covered };
-        let mut out = Vec::new();
+        let (mut out, mut same) = (Vec::new(), None);
         for c in reached {
             let ch = if ctors.contains(c) {
                 let inner = sc.bind_known(var, Some(*c));
-                self.filtered(then.conds, then.rest, q, &inner)?
+                self.of_ctor(var, then, q, &inner, &mut same)?
             } else {
                 nothing()
             };

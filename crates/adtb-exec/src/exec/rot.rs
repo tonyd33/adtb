@@ -89,6 +89,7 @@ pub fn detail(e: &Error) -> String {
         Error::OtherVersion(name) => {
             format!("host function {name} is bound at another version than declared")
         }
+        Error::Spent(spent) => spent.to_string(),
         Error::Internal(b) => b.to_string(),
         Error::HistoryUnavailable { oldest } => format!(
             "the engine keeps no history before epoch {} LSN {}",

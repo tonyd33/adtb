@@ -21,7 +21,7 @@ use super::memory::{Arena, Footprint, Grant, Held};
 use super::passed::Passed;
 use super::reads::{AtMarker, AtSnapshot, Reads};
 use super::spill::Spill;
-use super::types::ctors;
+use super::types::{ctor_fields, ctors};
 use super::value::{F32, F64, Val};
 use super::{Broken, Error};
 use crate::mvcc::StopsEarly;
@@ -1158,10 +1158,9 @@ pub fn conv(schema: &Schema, ty: &Ty) -> Conv {
             ..
         } => {
             let r = schema.relation(*rel);
-            let row = ctors(schema, &r.elem).expect("a relation's element type is a sum");
+            let row = ctor_fields(schema, &r.elem, 0).expect("a relation's element type is a sum");
             let field_ty = |n: &str| {
-                row[0]
-                    .iter()
+                row.iter()
                     .find(|(f, _)| f == n)
                     .unwrap_or_else(|| panic!("a row of `{}` has key field `{n}`", r.name))
                     .1

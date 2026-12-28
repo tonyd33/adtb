@@ -56,6 +56,7 @@ impl Error {
             | Error::DeadlineExceeded
             | Error::TransactionExpired(_)
             | Error::MissingFunction(_)
+            | Error::Spent(_)
             | Error::HistoryUnavailable { .. }
             | Error::WrongVersion { .. } => Class::Reject,
             Error::Page(_) | Error::Corrupt(_) => Class::Damage,

@@ -274,8 +274,11 @@ fn adhoc(f: &fixture::Fixture, text: &str) -> Option<String> {
         Err(plan::Error::NotAQuery(_)) => return None,
         Err(e) => panic!("{text} has no plan: {e}"),
     };
-    exec::compile(f.schema(), &f.catalog, &planned).expect("it compiles");
-    None
+    match exec::compile(f.schema(), &f.catalog, &planned, &|| Ok(())) {
+        Ok(_) => None,
+        Err(exec::Error::Spent(s)) => Some(s.to_string()),
+        Err(e) => panic!("{text} has no program: {e:?}"),
+    }
 }
 
 /// Returns the refusal of admitting schema `text` and the incremental checks of its constraint,

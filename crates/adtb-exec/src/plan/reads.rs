@@ -1,12 +1,14 @@
 use crate::plan::{Catalog, Chain, End, Eval, HeapId, Pipeline, Reads, Sink, Source, Spine, Step};
 use adtb_lang::kernel::CaseArm;
 
-/// Add `heap` and the heap of every other constructor of its relation to `out`.
-fn fetched(c: &Catalog, heap: HeapId, out: &mut Reads) {
-    out.heaps.insert(heap);
-    if let Some((r, _)) = c.heap_of(heap) {
+/// Add `heaps`, those one read routes to, and the heap of every constructor of their relation to
+/// `out`.
+fn fetched(c: &Catalog, heaps: impl Iterator<Item = HeapId>, out: &mut Reads) {
+    let mut heaps = heaps.peekable();
+    if let Some((r, _)) = heaps.peek().and_then(|h| c.heap_of(*h)) {
         out.heaps.extend(c.relation(r).heaps.values());
     }
+    out.heaps.extend(heaps);
 }
 
 pub(super) fn collect_eval(c: &Catalog, e: &Eval, out: &mut Reads) {
@@ -24,7 +26,7 @@ pub(super) fn collect_eval(c: &Catalog, e: &Eval, out: &mut Reads) {
         Eval::Typed(p) => collect_eval(&p.catalog, &p.plan.root, out),
         Eval::Lookup(l) => {
             out.indexes.insert(l.index);
-            l.routes.iter().for_each(|(_, h)| fetched(c, *h, out));
+            fetched(c, l.routes.iter().map(|(_, h)| *h), out);
         }
         Eval::Query(q) => {
             for b in &q.builds {
@@ -111,10 +113,8 @@ fn collect_chain(c: &Catalog, ch: &Chain, out: &mut Reads) {
             .for_each(|CaseArm { body: x, .. }| collect_chain(c, x, out)),
         End::Index { index, routes, .. } | End::Range { index, routes, .. } => {
             out.indexes.insert(*index);
-            for r in routes {
-                fetched(c, r.heap, out);
-                collect_chain(c, &r.chain, out);
-            }
+            fetched(c, routes.iter().map(|r| r.heap), out);
+            routes.iter().for_each(|r| collect_chain(c, &r.chain, out));
         }
     }
 }

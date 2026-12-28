@@ -35,6 +35,10 @@ impl HeldTerm {
     pub(super) fn program(&self) -> &Arc<exec::Program> {
         &self.program
     }
+
+    pub(super) fn into_program(self) -> Arc<exec::Program> {
+        self.program
+    }
 }
 
 /// The plan and program of each term of a statement of one registered query, transaction or
@@ -84,7 +88,7 @@ impl HeldPlan {
 pub(crate) enum Runs {
     Held(Arc<HeldPlan>),
     /// It has no plan: planning it failed with this error.
-    Unplanned(exec::Error),
+    Unplanned(Error),
 }
 
 impl Runs {
@@ -230,13 +234,14 @@ impl<R: Runtime> Database<R> {
         Ok((node, s.take_held().ok_or(Broken::Unreachable)?))
     }
 
-    /// Returns the plan and program of `plan`, compiled over `schema`.
+    /// Returns the plan and program of `plan`, compiled over `schema` until `stop` stops it.
     pub(super) fn held_term(
         &self,
         schema: &Committed,
         plan: crate::plan::Plan,
+        stop: &super::Stop,
     ) -> Result<HeldTerm, Error> {
-        let program = self.compiled(schema, &plan)?;
+        let program = self.compiled(schema, &plan, stop)?;
         Ok(HeldTerm {
             plan,
             program: Arc::new(program),

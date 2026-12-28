@@ -36,6 +36,7 @@ mod tests;
 pub use crate::mvcc::StopsEarly;
 pub use broken::Broken;
 pub use class::Class;
+pub use code::StopCheck;
 pub use describe::Describe;
 pub use draws::Draws;
 pub use host::admit;
@@ -78,6 +79,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use adtb_lang::kernel::{Tm, Valid, Var};
+use adtb_lang::limit::Spent;
 use adtb_lang::schema::{Schema, ctor};
 use adtb_lang::textual::PrintError;
 
@@ -206,6 +208,8 @@ pub enum Error {
     /// The evaluation reached a host function whose body is bound at another version than its
     /// declaration names; the name the body is registered under.
     OtherVersion(String),
+    /// Compiling the plan spent past the allowance of the text it is of.
+    Spent(Spent),
     /// The plan or a value breaks an invariant the checker guarantees.
     Internal(Box<Broken>),
     /// A read of the past names a state the engine keeps no history of; `oldest` is the oldest
@@ -263,7 +267,7 @@ pub(crate) fn routes_by_tag(
     terms: &adtb_lang::kernel::Terms,
     t: Tm,
 ) -> Result<bool, Error> {
-    let mut c = code::Compiler::new(schema, terms);
+    let mut c = code::Compiler::new(schema, terms, &|| Ok(()));
     let _free: Vec<_> = (0..terms.var_count() as u32)
         .map(|v| c.slots.bind(Var(v)))
         .collect();
@@ -284,7 +288,7 @@ impl Scalar {
     /// `var`.
     pub fn new(schema: &Schema, terms: Valid<'_>, var: Var, body: Tm) -> Result<Scalar, Error> {
         let terms = terms.terms();
-        let mut c = code::Compiler::new(schema, terms);
+        let mut c = code::Compiler::new(schema, terms, &|| Ok(()));
         let at = c.slots.bind(var).slot;
         Ok(Scalar {
             code: c.code(body)?,
