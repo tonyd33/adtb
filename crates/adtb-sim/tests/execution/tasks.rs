@@ -210,8 +210,10 @@ fn fixture_under<R: Runtime>(
     )
     .unwrap();
     text(&db, "insert counters { value: 0 }");
-    if rows > 0 {
-        text(&db, &fill(rows));
+    // A bounded text holds the environments of a hundred rows at once.
+    let at_once = if memory.is_some() { 100 } else { rows.max(1) };
+    for first in (0..rows).step_by(at_once) {
+        text(&db, &fill(first..rows.min(first + at_once)));
     }
     let owner = db.role_authority().session("owner").unwrap();
     seen.rows.store(0, Ordering::Release);
@@ -223,10 +225,10 @@ fn fixture_under<R: Runtime>(
     }
 }
 
-/// Returns the write that inserts the items numbered `0..rows`, as products of digits.
-fn fill(rows: usize) -> String {
+/// Returns the write that inserts the items of the numbers `rows`, as sums of digits.
+fn fill(rows: Range<usize>) -> String {
     let digits = "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]";
-    let places = rows.to_string().len();
+    let places = (rows.len() - 1).to_string().len();
     let vars: Vec<String> = (0..places).map(|p| format!("d{p}")).collect();
     let from = vars
         .iter()
@@ -239,7 +241,10 @@ fn fill(rows: usize) -> String {
         .map(|(p, v)| format!("{v} * {}", 10usize.pow(p as u32)))
         .collect::<Vec<_>>()
         .join(" + ");
-    format!("insert items from (from {from} where {n} < {rows} select {{ n: {n} }})")
+    let Range { start, end } = rows;
+    format!(
+        "insert items from (from {from} where {start} + {n} < {end} select {{ n: {start} + {n} }})"
+    )
 }
 
 fn text<R: Runtime>(db: &Database<R>, t: &str) -> Vec<Vec<Value>> {
@@ -1279,7 +1284,7 @@ fn a_concurrent_close_returns_once_the_file_is_released() {
     let opts = options(&rt, &seen, &gate, 1);
     let log = Log::new([SCHEMA]);
     let db = Database::open(&path, &log, &opts).unwrap();
-    text(&db, &fill(10));
+    text(&db, &fill(0..10));
     let owner = db.role_authority().session("owner").unwrap();
     let hold = db
         .role_authority()

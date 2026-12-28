@@ -16,7 +16,7 @@ use adtb_lang::types::{Base, CtorSet, Ty};
 use super::code::{Compiler, Shared};
 use super::frame::Frame;
 use super::ir::AggOp;
-use super::join::spilled_var;
+use super::join::spilled_slot;
 use super::prim::{
     Arith, DecOp, DurationOp, FloatOp, IntOp, Op, PeriodOp, PointOp, SpanOp, TextOp, Width,
     ZonedOp, apply,
@@ -315,7 +315,7 @@ fn a_stored_value_not_of_its_conversion_is_an_internal_error_naming_the_outer_va
 
 #[test]
 fn a_spilled_row_naming_no_variable_of_the_plan_is_rot() {
-    let var = |i: i64| spilled_var(&Val::Int(i), 3);
+    let var = |i: i64| spilled_slot(&Val::Int(i), 3);
     let rot = Err(Error::Corrupt(Rot::DeferredNoVariable));
     assert_eq!(Ok(2), var(2));
     assert_eq!(rot, var(3));
@@ -330,12 +330,15 @@ fn deferred_rows_binding_a_variable_twice_out_of_order_or_past_the_plan_are_rot(
             .map(|&v| (v, Val::Int(i64::from(v))))
             .collect::<Vec<_>>()
     };
-    let rebuilt =
-        |rows: &[&[u32]]| Frame::rebuild(4, rows.iter().map(|r| row(r)).collect()).map(|f| f.len());
+    let grant = Budget::new(1 << 20).admit(1 << 20).expect("a grant");
+    let rebuilt = |rows: &[&[u32]]| {
+        Frame::rebuild(4, rows.iter().map(|r| row(r)).collect(), &grant).map(|f| f.len())
+    };
     assert_eq!(Ok(2), rebuilt(&[&[1, 2], &[1, 2]]));
     let mixed = Frame::rebuild(
         4,
         vec![row(&[1, 2]), vec![(1, Val::Int(5)), (3, Val::Int(3))]],
+        &grant,
     )
     .expect("rows binding other variables rebuild");
     assert_eq!(
@@ -349,7 +352,11 @@ fn deferred_rows_binding_a_variable_twice_out_of_order_or_past_the_plan_are_rot(
     );
     assert_eq!(Ok(0), rebuilt(&[]));
     for rows in [&[&[2, 1][..]][..], &[&[1, 1]], &[&[1], &[4]]] {
-        assert_eq!(Err(Rot::DeferredShape), rebuilt(rows), "{rows:?}");
+        assert_eq!(
+            Err(Error::Corrupt(Rot::DeferredShape)),
+            rebuilt(rows),
+            "{rows:?}"
+        );
     }
 }
 
@@ -415,7 +422,7 @@ fn a_constant_written_out_twice_is_one_literal() {
 fn eval_term(schema: &Schema, terms: &Terms, t: Tm) -> Result<Val, Error> {
     let code = Compiler::new(schema, terms).code(t)?;
     let shared = Shared::new(None, Arc::default());
-    code.eval_one(&mut Frame::unit(terms.var_count()), &shared)
+    code.eval_one(&mut Frame::unheld(), &shared)
 }
 
 #[test]

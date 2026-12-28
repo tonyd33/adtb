@@ -90,7 +90,12 @@ fn same [a] (x: a) -> a = x
 fn both [a] (x: Set a, y: Set a) -> Set a = x union y
 ";
 
-/// The front end over [`SCHEMA`], built once and shared by every case.
+/// Returns the schema of a [`Front`]: [`SCHEMA`] with what the texts of its cases read.
+pub fn front_schema() -> String {
+    format!("{SCHEMA}{JOINING}")
+}
+
+/// The front end over [`front_schema`], built once and shared by every case.
 #[derive(Debug)]
 pub struct Front {
     compiled: Compiled,
@@ -111,7 +116,7 @@ impl Default for Front {
 
 impl Front {
     pub fn new() -> Front {
-        let file = parse_schema(&format!("{SCHEMA}{JOINING}"), Options::default())
+        let file = parse_schema(&front_schema(), Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("the fuzz schema does not parse: {ds:?}"));
         let schema = build(&[(FileId::FIRST, file)])
@@ -972,6 +977,8 @@ pub enum Growth {
     /// A read of a relation of three constructors by the row of the read before, and [`WIDE`]
     /// items of the select reading the rows of every read.
     Reads,
+    /// An element more of a list joined with a relation.
+    Listed,
     /// A binder of one fixpoint that reads the next, in a ring, each seeded by a
     /// constructor of its own.
     Ring,
@@ -1012,6 +1019,10 @@ impl Growth {
     /// Each growth whose work grows as its text does, which an allowance admits at any length.
     pub const ACCEPTED: [Growth; 2] = [Growth::Lets, Growth::Inserts];
 
+    /// Each growth whose run grows as its text does, with the links of a text to run beside one of
+    /// twice as many.
+    pub const RUN: [(Growth, usize); 2] = [(Growth::Listed, 800), (Growth::Lets, 100)];
+
     /// Returns the ad hoc text over the schema of a [`Front`] of `links` links.
     pub fn text(self, links: usize) -> String {
         let each = |f: &dyn Fn(usize) -> String| (0..links).map(f).collect::<Vec<_>>();
@@ -1025,6 +1036,10 @@ impl Growth {
                     "from x0 in steps where x0.id == 1{reads} select [{}]",
                     items.join(", ")
                 )
+            }
+            Growth::Listed => {
+                let list = each(&|i| i.to_string()).join(", ");
+                format!("from k in [{list}], s in steps where s.id == k select s.next")
             }
             Growth::Ring => {
                 let bind = |i| {

@@ -22,6 +22,7 @@ mod run;
 mod sched;
 mod sink;
 mod sketch;
+mod slots;
 mod spill;
 mod store;
 mod stream;
@@ -262,15 +263,19 @@ pub(crate) fn routes_by_tag(
     terms: &adtb_lang::kernel::Terms,
     t: Tm,
 ) -> Result<bool, Error> {
-    Ok(code::Compiler::new(schema, terms).code(t)?.routes_by_tag())
+    let mut c = code::Compiler::new(schema, terms);
+    let _free: Vec<_> = (0..terms.var_count() as u32)
+        .map(|v| c.slots.bind(Var(v)))
+        .collect();
+    Ok(c.code(t)?.routes_by_tag())
 }
 
 /// A scalar expression of one variable, compiled.
 #[derive(Clone, Debug)]
 pub struct Scalar {
     code: Arc<code::Code>,
-    var: Var,
-    vars: usize,
+    /// The slot of its variable.
+    at: u32,
     shared: code::Shared,
 }
 
@@ -279,10 +284,11 @@ impl Scalar {
     /// `var`.
     pub fn new(schema: &Schema, terms: Valid<'_>, var: Var, body: Tm) -> Result<Scalar, Error> {
         let terms = terms.terms();
+        let mut c = code::Compiler::new(schema, terms);
+        let at = c.slots.bind(var).slot;
         Ok(Scalar {
-            code: code::Compiler::new(schema, terms).code(body)?,
-            var,
-            vars: terms.var_count(),
+            code: c.code(body)?,
+            at,
             shared: code::Shared::new(None, Arc::default()),
         })
     }
@@ -294,8 +300,8 @@ impl Scalar {
 
     /// Returns the expression's value with its variable bound to `v`.
     pub fn eval(&self, v: Val) -> Result<Val, Error> {
-        let mut f = frame::Frame::unit(self.vars);
-        f.bind_one(self.var.0, v);
+        let mut f = frame::Frame::unheld();
+        f.bind_one(self.at, v)?;
         self.code.eval_one(&mut f, &self.shared)
     }
 }
@@ -440,6 +446,10 @@ pub fn execute<R: Runtime>(rt: R, bound: Bound, call: Call<R>) -> Result<Held<Va
     grant.hold(cx.root(&env)?)
 }
 
+/// The columns of a morsel that the grant of a call holds at least: a small grant shortens its
+/// morsels.
+const COLUMNS: usize = 64;
+
 /// Returns the context that runs the program of `bound` for `call` over its store narrowed to the
 /// program's reads, and the frame binding its parameters.
 fn start<R: Runtime>(
@@ -453,9 +463,14 @@ fn start<R: Runtime>(
         values: params,
     } = bound.into_parts();
     let store = Arc::new(call.store.narrowed(program.reads())?);
-    let mut env = frame::Frame::unit(program.vars());
-    for (v, x) in params {
-        env.bind_one(v.0, x);
+    let column = call.grant.limit() / COLUMNS / size_of::<Val>();
+    let options = Options {
+        morsel_rows: call.options.morsel_rows.min(column.max(1)),
+        ..call.options
+    };
+    let mut env = frame::Frame::unit(&call.grant);
+    for (at, x) in params {
+        env.bind_one(at, x)?;
     }
     let shared = (program.shared.clone()).running(
         caller,
@@ -467,7 +482,7 @@ fn start<R: Runtime>(
         spill: Spill::new(
             store.pager().drives(),
             call.grant.clone(),
-            call.options.spill_bytes,
+            options.spill_bytes,
             call.stop,
         ),
         rt,
@@ -475,7 +490,7 @@ fn start<R: Runtime>(
         program,
         store,
         grant: call.grant,
-        options: call.options,
+        options,
         pool: call.pool,
     });
     Ok((cx, env))

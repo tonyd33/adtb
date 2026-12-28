@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::thread;
 
+use adtb::{CallOptions, CreateOptions, Database, Log, OpenOptions, QueryMemory};
 use adtb_exec::exec;
 use adtb_exec::plan::{self, Catalog, fixture};
 use adtb_lang::capability::RootKind;
@@ -10,9 +11,9 @@ use adtb_lang::check::Compiled;
 use adtb_lang::limit::{self, BASE_SPEND, SPEND_PER_TOKEN};
 use adtb_lang::norm::{NormalAdhoc, NormalProgram};
 use adtb_testkit::fuzz::{
-    Case, Front, Growth, Kind, Reached, case, fixpoint_case, long_case, spec_corpus,
+    Case, Front, Growth, Kind, Reached, case, fixpoint_case, front_schema, long_case, spec_corpus,
 };
-use adtb_testkit::profile;
+use adtb_testkit::{corpus, process, profile};
 
 /// Cases per default run, [`profile::deep`] sized, unless `ADTB_FUZZ_CASES` says otherwise.
 const CASES: u64 = 3000;
@@ -30,7 +31,7 @@ fn env_u64(name: &str, default: u64) -> u64 {
     })
 }
 
-fn corpus() -> Vec<String> {
+fn spec_texts() -> Vec<String> {
     spec_corpus(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/spec"))
 }
 
@@ -116,7 +117,7 @@ fn run(front: &Front, seed: u64, c: &Case) -> Result<Reached, String> {
 #[test]
 fn the_front_end_accepts_or_refuses_every_drawn_program() {
     let front = Front::planning(plans);
-    let corpus = corpus();
+    let corpus = spec_texts();
     let first = env_u64("ADTB_FUZZ_SEED", FIRST_SEED);
     let cases = env_u64("ADTB_FUZZ_CASES", profile::deep(CASES));
     let mut failures = Vec::new();
@@ -270,4 +271,42 @@ fn every_growing_text_is_compiled_or_refused_within_the_bounds_of_its_allowance(
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The grant of a run.
+const GRANT: usize = 16 << 20;
+
+/// Contract: what a run holds follows its text and stays within its grant. A text of twice the
+/// links of another holds at most two and a half times the bytes, compiled and run.
+#[test]
+fn a_growing_text_runs_in_memory_that_grows_as_it_does() {
+    let schema = front_schema();
+    let decls = schema.strip_prefix("module app\n").expect("one module");
+    let log = Log::new([corpus::migration(decls).expect("the schema is a migration")]);
+    let options = OpenOptions {
+        create: Some(CreateOptions::default()),
+        query_memory: QueryMemory::default().with_per_query(Some(GRANT as u64)),
+        ..OpenOptions::default()
+    };
+    process::once(1, |rt| {
+        let db = Database::open_in(rt, "growth.adt", &log, &options).expect("it opens");
+        let held = |growth: Growth, links: usize| {
+            let text = growth.text(links);
+            let live = adtb_heap_cap::live();
+            adtb_heap_cap::take_peak();
+            let got = db.query_text(&text, &[], &CallOptions::default());
+            let held = adtb_heap_cap::take_peak().saturating_sub(live);
+            got.unwrap_or_else(|e| panic!("{growth:?} {links}: {e:?}"));
+            held
+        };
+        for (growth, links) in Growth::RUN {
+            let one = held(growth, links);
+            let two = held(growth, 2 * links);
+            println!("{growth:?} holds {one} bytes at {links} links, {two} at twice as many");
+            assert!(
+                two * 2 <= one * 5 + BYTES_AT_LEAST,
+                "{growth:?} holds {one} bytes at {links} links, {two} at twice as many"
+            );
+        }
+    });
 }

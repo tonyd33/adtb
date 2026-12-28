@@ -32,7 +32,7 @@ pub(super) struct Deferral {
     chain: Arc<Chain>,
     step: usize,
     build: usize,
-    /// Per partition, records of a row's key and every variable it binds.
+    /// Per partition, records of a row's key and every slot it binds.
     parts: Vec<Writer>,
 }
 
@@ -127,8 +127,8 @@ impl<R: Runtime> Ctx<R> {
                 break;
             }
             held += chunk.len();
-            let mut f = env.widen(chunk.len());
-            f.bind_all(build.var, chunk.clone());
+            let mut f = env.widen(chunk.len())?;
+            f.bind_all(build.var, chunk.clone())?;
             let mut sel = f.all();
             let mut keys = self.eval_keys(&build.key, &mut f, &mut sel, &mut Catch::off())?;
             for (r, e) in chunk.into_iter().enumerate() {
@@ -237,12 +237,12 @@ impl<R: Runtime> Ctx<R> {
             };
             for e in hits {
                 n += 1;
-                if let Some((g, s)) = found.push(r, e.clone()) {
+                if let Some((g, s)) = found.push(r, e.clone())? {
                     self.chain(run, next, g, s, out)?;
                 }
             }
         }
-        if let Some((g, s)) = found.rest() {
+        if let Some((g, s)) = found.rest()? {
             self.chain(run, next, g, s, out)?;
         }
         self.meter(&next.chain.steps[next.step - 1], since, n);
@@ -350,14 +350,14 @@ impl<R: Runtime> Ctx<R> {
                     .as_chunks::<2>()
                     .0
                     .iter()
-                    .map(|[v, x]| Ok((spilled_var(v, self.program.vars())?, x.clone())))
+                    .map(|[v, x]| Ok((spilled_slot(v, self.program.slots())?, x.clone())))
                     .collect::<Result<Vec<_>, Error>>()?;
                 bound.push(row);
             }
             if bound.is_empty() {
                 return Ok(());
             }
-            let f = Frame::rebuild(self.program.vars(), bound)?;
+            let f = Frame::rebuild(self.program.slots(), bound, &self.grant)?;
             let _held = self.grant.take(f.size())?;
             let sel = f.all();
             let input = Probed {
@@ -375,10 +375,10 @@ impl<R: Runtime> Ctx<R> {
     }
 }
 
-/// Returns the variable a spilled row names, refused when it is not one of the plan's `vars`.
-pub(super) fn spilled_var(v: &Val, vars: usize) -> Result<u32, Error> {
+/// Returns the slot a spilled row names, refused when it is not one of the program's `slots`.
+pub(super) fn spilled_slot(v: &Val, slots: usize) -> Result<u32, Error> {
     u32::try_from(v.int()?)
         .ok()
-        .filter(|v| (*v as usize) < vars)
+        .filter(|v| (*v as usize) < slots)
         .ok_or_else(|| Rot::DeferredNoVariable.into())
 }

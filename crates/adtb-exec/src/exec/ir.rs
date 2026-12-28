@@ -33,12 +33,21 @@ pub enum Eval {
     Typed(Box<TypedRead>),
 }
 
+/// The expression binding a variable of a body planned apart.
+#[derive(Debug)]
+pub(super) struct ApartArg {
+    pub(super) var: u32,
+    /// The variable's slot, `None` when the body does not read it.
+    pub(super) at: Option<u32>,
+    pub(super) value: Expr,
+}
+
 /// The body of a read of the past compiled apart, over the schema of the version it is typed at,
 /// with each of its parameters and the expression binding it.
 #[derive(Debug)]
 pub struct TypedRead {
     program: Arc<Program>,
-    args: Vec<(u32, Expr)>,
+    args: Vec<ApartArg>,
     schema: Arc<Committed>,
     catalog: Arc<Catalog>,
 }
@@ -53,13 +62,13 @@ impl TypedRead {
         &self.program
     }
 
-    pub(super) fn args(&self) -> &[(u32, Expr)] {
+    pub(super) fn args(&self) -> &[ApartArg] {
         &self.args
     }
 }
 
 /// The arms of a match on the constructor of a value of type `ty`: at each constructor's
-/// position, the variable its value binds and its arm, `None` for a constructor no arm reads.
+/// position, the slot its value binds and its arm, `None` for a constructor no arm reads.
 #[derive(Debug)]
 pub struct Arms<T> {
     ty: Ty,
@@ -71,7 +80,7 @@ impl<T> Arms<T> {
         &self.ty
     }
 
-    /// Returns at each constructor's position the variable its value binds and its arm.
+    /// Returns at each constructor's position the slot its value binds and its arm.
     pub fn by(&self) -> &[Option<(u32, T)>] {
         &self.by
     }
@@ -103,7 +112,7 @@ pub struct Fetch {
     pub ctor: u32,
     pub heap: HeapId,
     /// The position in the row of each of the index's key elements that is a field.
-    pub key_at: Vec<Option<usize>>,
+    pub key_at: Arc<[Option<usize>]>,
 }
 
 #[derive(Debug)]
@@ -293,10 +302,11 @@ pub(super) struct HeapInfo {
 #[derive(Debug)]
 pub struct Program {
     root: Eval,
-    vars: usize,
+    slots: usize,
     heaps: BTreeMap<HeapId, HeapInfo>,
     pub shared: Shared,
     reads: Arc<plan::Reads>,
+    /// Each parameter with its name, at the position that is its slot.
     params: Vec<(Var, String)>,
     /// What each operator did over the program's runs, when it is metered.
     meters: Option<Meters>,
@@ -329,9 +339,15 @@ impl Program {
         &self.root
     }
 
-    /// Returns the variables a frame of the program binds.
-    pub(super) fn vars(&self) -> usize {
-        self.vars
+    /// Returns the most slots a frame of the program has.
+    pub(super) fn slots(&self) -> usize {
+        self.slots
+    }
+
+    /// Returns the slot of parameter `v`, `None` when the program has no such parameter.
+    fn slot(&self, v: Var) -> Option<u32> {
+        let at = self.params.iter().position(|(p, _)| *p == v)?;
+        Some(at as u32)
     }
 
     /// Returns how rows of `heap`, one of the heaps the program reads, convert.
@@ -351,9 +367,10 @@ impl Program {
         let values = self
             .params
             .iter()
-            .map(|(v, name)| {
+            .zip(0..)
+            .map(|((v, name), slot)| {
                 value(*v)
-                    .map(|x| (*v, x))
+                    .map(|x| (slot, x))
                     .ok_or_else(|| super::Broken::UnboundParam(name.clone()).into())
             })
             .collect::<Result<_, Error>>()?;
@@ -370,7 +387,8 @@ impl Program {
 pub struct Bound {
     program: Arc<Program>,
     caller: Option<super::Val>,
-    values: Vec<(Var, super::Val)>,
+    /// The slot of each parameter, with its value.
+    values: Vec<(u32, super::Val)>,
 }
 
 /// What a [`Bound`] program held.
@@ -378,8 +396,8 @@ pub(super) struct BoundParts {
     pub(super) program: Arc<Program>,
     /// The value `Caller` denotes, if the statement has one.
     pub(super) caller: Option<super::Val>,
-    /// The value of each parameter the program declares.
-    pub(super) values: Vec<(Var, super::Val)>,
+    /// The slot of each parameter the program declares, with its value.
+    pub(super) values: Vec<(u32, super::Val)>,
 }
 
 impl Bound {
@@ -406,6 +424,8 @@ pub fn compile(schema: &Schema, catalog: &Catalog, plan: &Plan) -> Result<Progra
         c: Compiler::new(schema, &plan.terms),
         catalog,
     };
+    // The parameters stay in scope to the end.
+    let _params: Vec<_> = (plan.params().iter()).map(|v| l.c.slots.bind(*v)).collect();
     let root = l.eval(&plan.root)?;
     let reads = plan.reads(catalog);
     let mut infos = BTreeMap::new();
@@ -421,7 +441,7 @@ pub fn compile(schema: &Schema, catalog: &Catalog, plan: &Plan) -> Result<Progra
     }
     Ok(Program {
         root,
-        vars: plan.terms.var_count(),
+        slots: l.c.slots.width(),
         heaps: infos,
         shared: Shared::new(None, Arc::default()),
         reads: Arc::new(reads),
@@ -450,6 +470,21 @@ impl Lower<'_> {
         }
     }
 
+    /// Return what `f` compiles with `var` in scope, and the slot of `var`.
+    fn binding<T>(
+        &mut self,
+        var: Var,
+        f: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<(u32, T), Error> {
+        let next = self.c.slots.next();
+        let v = self.c.slots.bind(var);
+        let slot = v.slot;
+        let out = f(self);
+        self.c.slots.unbind(v);
+        self.c.slots.release(next);
+        Ok((slot, out?))
+    }
+
     fn expr(&mut self, t: Tm) -> Result<Expr, Error> {
         self.c.code(t)
     }
@@ -473,7 +508,7 @@ impl Lower<'_> {
             body: a,
         } in arms
         {
-            by[*c as usize] = Some((v.0, each(self, a)?));
+            by[*c as usize] = Some(self.binding(*v, |l| each(l, a))?);
         }
         Ok(Arms { ty, by })
     }
@@ -482,7 +517,9 @@ impl Lower<'_> {
         Ok(match e {
             plan::Eval::Expr(t) => Eval::Expr(self.expr(*t)?),
             plan::Eval::Let(v, a, b) => {
-                Eval::Let(v.0, Box::new(self.eval(a)?), Box::new(self.eval(b)?))
+                let a = Box::new(self.eval(a)?);
+                let (at, b) = self.binding(*v, |l| l.eval(b))?;
+                Eval::Let(at, a, Box::new(b))
             }
             plan::Eval::If(c, a, b) => Eval::If(
                 self.expr(*c)?,
@@ -515,32 +552,49 @@ impl Lower<'_> {
             })),
             plan::Eval::Typed(p) => {
                 let (schema, catalog) = p.over();
+                let program = compile(schema, catalog, p.plan())?;
                 let args = (p.args().iter())
-                    .map(|(v, t)| Ok((v.0, self.expr(*t)?)))
+                    .map(|(v, t)| {
+                        Ok(ApartArg {
+                            var: v.0,
+                            at: program.slot(*v),
+                            value: self.expr(*t)?,
+                        })
+                    })
                     .collect::<Result<_, Error>>()?;
                 Eval::Typed(Box::new(TypedRead {
-                    program: Arc::new(compile(schema, catalog, p.plan())?),
+                    program: Arc::new(program),
                     args,
                     schema: Arc::clone(schema),
                     catalog: Arc::clone(catalog),
                 }))
             }
-            plan::Eval::Fix(f) => Eval::Fix(Box::new(Fix {
-                binds: f
-                    .binds
-                    .iter()
-                    .map(|b| {
-                        Ok(FixBind {
-                            var: b.var.0,
-                            body: self.eval(&b.body)?,
-                            delta: b.delta.0,
-                            step: b.step.as_ref().map(|s| self.eval(s)).transpose()?,
-                        })
-                    })
-                    .collect::<Result<_, Error>>()?,
-                body: self.eval(&f.body)?,
-            })),
+            plan::Eval::Fix(f) => Eval::Fix(Box::new(self.fix(f)?)),
         })
+    }
+
+    fn fix(&mut self, f: &plan::Fix) -> Result<Fix, Error> {
+        let next = self.c.slots.next();
+        let scoped: Vec<_> = (f.binds.iter())
+            .map(|b| (self.c.slots.bind(b.var), self.c.slots.bind(b.delta)))
+            .collect();
+        let binds = (f.binds.iter().zip(&scoped))
+            .map(|(b, (var, delta))| {
+                Ok(FixBind {
+                    var: var.slot,
+                    body: self.eval(&b.body)?,
+                    delta: delta.slot,
+                    step: b.step.as_ref().map(|s| self.eval(s)).transpose()?,
+                })
+            })
+            .collect::<Result<_, Error>>()?;
+        let body = self.eval(&f.body)?;
+        for (var, delta) in scoped.into_iter().rev() {
+            self.c.slots.unbind(delta);
+            self.c.slots.unbind(var);
+        }
+        self.c.slots.release(next);
+        Ok(Fix { binds, body })
     }
 
     fn fetch(&mut self, index: IndexId, ctor: u32, heap: HeapId) -> Result<Fetch, Error> {
@@ -566,9 +620,10 @@ impl Lower<'_> {
             .builds
             .iter()
             .map(|b| {
+                let (var, key) = self.binding(b.var, |l| l.exprs(&b.key))?;
                 Ok(Build {
-                    var: b.var.0,
-                    key: self.exprs(&b.key)?,
+                    var,
+                    key,
                     pipelines: b
                         .pipelines
                         .iter()
@@ -599,45 +654,62 @@ impl Lower<'_> {
             plan::Spine::Case(sc, arms) => {
                 Spine::Case(self.expr(*sc)?, self.arms(*sc, arms, Lower::spine)?)
             }
-            plan::Spine::Let(v, e, b) => Spine::Let(v.0, self.eval(e)?, Box::new(self.spine(b)?)),
+            plan::Spine::Let(v, e, b) => {
+                let e = self.eval(e)?;
+                let (at, b) = self.binding(*v, |l| l.spine(b))?;
+                Spine::Let(at, e, Box::new(b))
+            }
         })
     }
 
     fn pipeline(&mut self, p: &plan::Pipeline) -> Result<Pipeline, Error> {
-        let source = match &p.source {
-            plan::Source::Unit => Source::Unit,
-            plan::Source::Scan { heap, var, .. } => Source::Scan {
-                heap: *heap,
-                var: var.0,
+        Ok(match &p.source {
+            plan::Source::Unit => Pipeline {
+                source: Source::Unit,
+                chain: self.chain(&p.chain)?,
             },
-        };
-        Ok(Pipeline {
-            source,
-            chain: self.chain(&p.chain)?,
+            plan::Source::Scan { heap, var, .. } => {
+                let (var, chain) = self.binding(*var, |l| l.chain(&p.chain))?;
+                let source = Source::Scan { heap: *heap, var };
+                Pipeline { source, chain }
+            }
         })
     }
 
     fn chain(&mut self, c: &plan::Chain) -> Result<Arc<Chain>, Error> {
-        let steps = c
-            .steps
-            .iter()
-            .map(|s| {
-                Ok(match s {
-                    plan::Step::Filter(t) => Step::Filter(self.expr(*t)?),
-                    plan::Step::Bind(v, e) => Step::Bind(v.0, self.eval(e)?),
-                    plan::Step::Unnest(v, t) => Step::Unnest(v.0, self.expr(*t)?),
-                    plan::Step::Probe { build, key, var } => Step::Probe {
-                        build: build.get() as usize,
-                        key: self.exprs(key)?,
-                        var: var.0,
-                    },
-                })
-            })
-            .collect::<Result<_, Error>>()?;
-        Ok(Arc::new(Chain {
-            steps,
-            end: self.end(&c.end)?,
-        }))
+        let next = self.c.slots.next();
+        let mut scoped = Vec::new();
+        let mut steps = Vec::with_capacity(c.steps.len());
+        for s in &c.steps {
+            let mut bind = |l: &mut Self, v: Var| {
+                let v = l.c.slots.bind(v);
+                let slot = v.slot;
+                scoped.push(v);
+                slot
+            };
+            steps.push(match s {
+                plan::Step::Filter(t) => Step::Filter(self.expr(*t)?),
+                plan::Step::Bind(v, e) => {
+                    let e = self.eval(e)?;
+                    Step::Bind(bind(self, *v), e)
+                }
+                plan::Step::Unnest(v, t) => {
+                    let t = self.expr(*t)?;
+                    Step::Unnest(bind(self, *v), t)
+                }
+                plan::Step::Probe { build, key, var } => Step::Probe {
+                    build: build.get() as usize,
+                    key: self.exprs(key)?,
+                    var: bind(self, *var),
+                },
+            });
+        }
+        let end = self.end(&c.end)?;
+        for v in scoped.into_iter().rev() {
+            self.c.slots.unbind(v);
+        }
+        self.c.slots.release(next);
+        Ok(Arc::new(Chain { steps, end }))
     }
 
     fn end(&mut self, e: &plan::End) -> Result<End, Error> {
@@ -656,12 +728,16 @@ impl Lower<'_> {
                 key,
                 var,
                 routes,
-            } => End::Index {
-                index: *index,
-                key: self.exprs(key)?,
-                var: var.0,
-                routes: self.routes(*index, routes)?,
-            },
+            } => {
+                let key = self.exprs(key)?;
+                let (var, routes) = self.binding(*var, |l| l.routes(*index, routes))?;
+                End::Index {
+                    index: *index,
+                    key,
+                    var,
+                    routes,
+                }
+            }
             plan::End::Range {
                 index,
                 key,
@@ -669,14 +745,19 @@ impl Lower<'_> {
                 hi,
                 var,
                 routes,
-            } => End::Range {
-                index: *index,
-                key: self.exprs(key)?,
-                lo: self.bound(lo)?,
-                hi: self.bound(hi)?,
-                var: var.0,
-                routes: self.routes(*index, routes)?,
-            },
+            } => {
+                let key = self.exprs(key)?;
+                let (lo, hi) = (self.bound(lo)?, self.bound(hi)?);
+                let (var, routes) = self.binding(*var, |l| l.routes(*index, routes))?;
+                End::Range {
+                    index: *index,
+                    key,
+                    lo,
+                    hi,
+                    var,
+                    routes,
+                }
+            }
         })
     }
 
@@ -731,23 +812,35 @@ impl Lower<'_> {
                 body,
                 ty,
                 body_ty,
-            } => Sink::Agg {
-                op: self.agg(*op, ty, body_ty)?,
-                var: var.0,
-                body: self.eval(body)?,
-            },
-            plan::Sink::Fold { var, body, fold } => Sink::Fold {
-                var: var.0,
-                body: self.eval(body)?,
-                fold: Fold {
-                    init: self.expr(fold.init)?,
-                    step: self.expr(fold.step)?,
-                    finish: self.expr(fold.finish)?,
-                    state: fold.state.0,
-                    value: fold.value.0,
-                    optional: fold.optional,
-                },
-            },
+            } => {
+                let (var, body) = self.binding(*var, |l| l.eval(body))?;
+                Sink::Agg {
+                    op: self.agg(*op, ty, body_ty)?,
+                    var,
+                    body,
+                }
+            }
+            plan::Sink::Fold { var, body, fold } => {
+                let (var, body) = self.binding(*var, |l| l.eval(body))?;
+                let init = self.expr(fold.init)?;
+                let (state, (value, (step, finish))) = self.binding(fold.state, |l| {
+                    l.binding(fold.value, |l| {
+                        Ok((l.expr(fold.step)?, l.expr(fold.finish)?))
+                    })
+                })?;
+                Sink::Fold {
+                    var,
+                    body,
+                    fold: Fold {
+                        init,
+                        step,
+                        finish,
+                        state,
+                        value,
+                        optional: fold.optional,
+                    },
+                }
+            }
             plan::Sink::Group {
                 var,
                 by,
@@ -762,44 +855,49 @@ impl Lower<'_> {
                 let fields = aggs.iter().map(|a| a.field.clone()).collect();
                 for (i, a) in aggs.iter().enumerate() {
                     names.push((a.field.clone(), Some(Some(i))));
+                    let (row, (filter, element)) = self.binding(a.row, |l| {
+                        let filter = a.filter.iter().map(|f| l.eval(f));
+                        Ok((filter.collect::<Result<_, _>>()?, l.eval(&a.element)?))
+                    })?;
+                    let (elem, body) = self.binding(a.elem, |l| l.eval(&a.body))?;
                     compiled.push(GroupAgg {
                         op: self.agg(a.op, &a.ty, &a.body_ty)?,
-                        row: a.row.0,
-                        filter: a
-                            .filter
-                            .iter()
-                            .map(|f| self.eval(f))
-                            .collect::<Result<_, _>>()?,
-                        elem: a.elem.0,
-                        element: self.eval(&a.element)?,
-                        body: self.eval(&a.body)?,
+                        row,
+                        filter,
+                        elem,
+                        element,
+                        body,
                     });
                 }
                 names.sort_by(|a, b| a.0.cmp(&b.0));
+                let (var, by) = self.binding(*var, |l| l.eval(by))?;
                 Sink::Group {
-                    var: var.0,
-                    by: self.eval(by)?,
+                    var,
+                    by,
                     aggs: compiled,
                     order: names.into_iter().map(|(_, o)| o).collect(),
                     fields,
                 }
             }
-            plan::Sink::Top { count, keys, var } => Sink::Top {
-                count: self.eval(count)?,
-                keys: self.keys(keys)?,
-                var: var.0,
-            },
+            plan::Sink::Top { count, keys, var } => {
+                let count = self.eval(count)?;
+                let (var, keys) = self.binding(*var, |l| l.keys(keys))?;
+                Sink::Top { count, keys, var }
+            }
             plan::Sink::Present {
                 var,
                 keys,
                 take,
                 after,
-            } => Sink::Present {
-                var: var.0,
-                keys: self.keys(keys)?,
-                take: take.as_ref().map(|t| self.eval(t)).transpose()?,
-                after: after.as_ref().map(|t| self.eval(t)).transpose()?,
-            },
+            } => {
+                let (var, keys) = self.binding(*var, |l| l.keys(keys))?;
+                Sink::Present {
+                    var,
+                    keys,
+                    take: take.as_ref().map(|t| self.eval(t)).transpose()?,
+                    after: after.as_ref().map(|t| self.eval(t)).transpose()?,
+                }
+            }
         })
     }
 

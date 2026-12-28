@@ -19,8 +19,8 @@ use crate::storage::Pid;
 use super::code::Catch;
 use super::frame::{Frame, Sel};
 use super::ir::{
-    At, Chain, End, Eval, Expr, Fetch, Fix, Lookup, Pipeline, Program, Query, Sink, Source, Spine,
-    Step,
+    ApartArg, At, Chain, End, Eval, Expr, Fetch, Fix, Lookup, Pipeline, Program, Query, Sink,
+    Source, Spine, Step,
 };
 use super::join::{Deferred, Probed, Table};
 use super::memory::{Grant, Held};
@@ -47,7 +47,7 @@ pub(super) struct Ctx<R: Runtime> {
 /// One evaluation of a query.
 pub(super) struct Run {
     pub(super) query: Arc<Query>,
-    pub(super) env: Frame,
+    pub(super) env: Arc<Frame>,
     pub(super) builds: Vec<Lock<Option<Arc<Table>>>>,
     /// The values the finished tasks emitted, held until the query's sink reads them.
     emitted: Lock<Option<Distinct>>,
@@ -62,7 +62,7 @@ pub(super) struct Run {
 }
 
 impl Run {
-    pub(super) fn new(query: Arc<Query>, env: Frame) -> Run {
+    pub(super) fn new(query: Arc<Query>, env: Arc<Frame>) -> Run {
         let builds = query
             .builds
             .iter()
@@ -189,7 +189,7 @@ impl<R: Runtime> Ctx<R> {
         env: &Frame,
         par: bool,
     ) -> Result<Val, Error> {
-        let mut f = env.clone();
+        let mut f = env.copy()?;
         let mut sel = vec![0];
         let mut v = self.eval_rows(e, &mut f, &mut sel, &mut Catch::off(), par)?;
         Ok(v.pop().expect("an evaluation with no catch has a value").1)
@@ -244,7 +244,7 @@ impl<R: Runtime> Ctx<R> {
             Eval::Expr(c) => c.eval(f, sel, catch, self.sh()),
             Eval::Let(x, a, b) => {
                 let v = self.eval_rows(a, f, sel, catch, par)?;
-                f.bind(*x, v);
+                f.bind(*x, v)?;
                 self.eval_rows(b, f, sel, catch, par)
             }
             Eval::If(c, a, b) => {
@@ -270,7 +270,7 @@ impl<R: Runtime> Ctx<R> {
                 for (c, rows) in by {
                     let (var, arm) = super::arm(arms.by(), c)?;
                     let mut s: Sel = rows.iter().map(|(r, _)| *r).collect();
-                    f.bind(*var, rows);
+                    f.bind(*var, rows)?;
                     out.extend(self.eval_rows(arm, f, &mut s, catch, par)?);
                 }
                 catch.drop_faulted(since, sel);
@@ -309,7 +309,7 @@ impl<R: Runtime> Ctx<R> {
                 let since = catch.faults().len();
                 let mut out = Vec::new();
                 for &r in sel.iter() {
-                    match self.query(q, f.row(r), par && f.len() == 1) {
+                    match self.query(q, f.row(r)?, par && f.len() == 1) {
                         Ok(v) => out.push((r, v)),
                         Err(e) => faulted(e, r, catch)?,
                     }
@@ -331,7 +331,7 @@ impl<R: Runtime> Ctx<R> {
                 let since = catch.faults().len();
                 let mut out = Vec::new();
                 for &r in sel.iter() {
-                    match self.fix(fx, &f.row(r), par && f.len() == 1) {
+                    match self.fix(fx, &f.row(r)?, par && f.len() == 1) {
                         Ok(v) => out.push((r, v)),
                         Err(e) => faulted(e, r, catch)?,
                     }
@@ -344,7 +344,7 @@ impl<R: Runtime> Ctx<R> {
                 let since = catch.faults().len();
                 let mut out = Vec::new();
                 for (r, at) in points {
-                    match self.at(a, &at, &f.row(r)) {
+                    match self.at(a, &at, &f.row(r)?) {
                         Ok(v) => out.push((r, v)),
                         Err(e) => faulted(e, r, catch)?,
                     }
@@ -365,18 +365,20 @@ impl<R: Runtime> Ctx<R> {
         let store = past.store(point, a.instant, a.pins, &a.reads)?;
         let (program, body, env) = match &a.body {
             Eval::Typed(t) => {
-                let mut inner = Frame::unit(t.program().vars());
-                for (v, arg) in t.args() {
-                    let mut row = env.clone();
-                    let vs = arg.eval(&mut row, &mut vec![0], &mut Catch::off(), self.sh())?;
+                let mut inner = Frame::unit(&self.grant);
+                for ApartArg { var, at, value } in t.args() {
+                    let mut row = env.copy()?;
+                    let vs = value.eval(&mut row, &mut vec![0], &mut Catch::off(), self.sh())?;
                     let Some((_, x)) = vs.into_iter().next() else {
-                        return Err(Broken::ApartArg(*v).into());
+                        return Err(Broken::ApartArg(*var).into());
                     };
-                    inner.bind_one(*v, x);
+                    if let Some(at) = at {
+                        inner.bind_one(*at, x)?;
+                    }
                 }
                 (t.program().clone(), t.program().root(), inner)
             }
-            body => (self.program.clone(), body, env.clone()),
+            body => (self.program.clone(), body, env.copy()?),
         };
         let cx = Arc::new(Ctx {
             rt: self.rt.clone(),
@@ -445,7 +447,7 @@ impl<R: Runtime> Ctx<R> {
         let fields = v.fields()?;
         let same = key
             .iter()
-            .zip(&route.key_at)
+            .zip(&*route.key_at)
             .all(|(k, i)| i.is_none_or(|i| &fields[i] == k));
         Ok(same.then_some((at, v)))
     }
@@ -453,12 +455,12 @@ impl<R: Runtime> Ctx<R> {
     fn fix(self: &Arc<Self>, fx: &Fix, env: &Frame, par: bool) -> Result<Val, Error> {
         let n = fx.binds.len();
         let with = |cur: &[Held<Val>], deltas: &[Held<Val>]| {
-            let mut e = env.clone();
+            let mut e = env.copy()?;
             for (i, b) in fx.binds.iter().enumerate() {
-                e.bind_one(b.var, (*cur[i]).clone());
-                e.bind_one(b.delta, (*deltas[i]).clone());
+                e.bind_one(b.var, (*cur[i]).clone())?;
+                e.bind_one(b.delta, (*deltas[i]).clone())?;
             }
-            e
+            Ok::<_, Error>(e)
         };
         let held = |e: &Eval, inner: &Frame| self.grant.hold(self.eval_env(e, inner, par)?);
         let limit = self.options.fix_rounds;
@@ -468,7 +470,7 @@ impl<R: Runtime> Ctx<R> {
         let mut rounds = 0;
         let steps: Option<Vec<&Eval>> = fx.binds.iter().map(|b| b.step.as_ref()).collect();
         if let Some(steps) = steps {
-            let inner = with(&cur, &cur);
+            let inner = with(&cur, &cur)?;
             let mut deltas = (fx.binds.iter())
                 .map(|b| held(&b.body, &inner))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -482,7 +484,7 @@ impl<R: Runtime> Ctx<R> {
                     return Err(Error::StatementLimit(Exceeded::Rounds { limit }));
                 }
                 self.check_cancel()?;
-                let inner = with(&cur, &deltas);
+                let inner = with(&cur, &deltas)?;
                 let mut found = Vec::with_capacity(n);
                 for step in &steps {
                     found.push(held(step, &inner)?);
@@ -502,10 +504,10 @@ impl<R: Runtime> Ctx<R> {
                     deltas[i] = new.into_value()?;
                 }
             }
-            return self.eval_env(&fx.body, &with(&cur, &cur), par);
+            return self.eval_env(&fx.body, &with(&cur, &cur)?, par);
         }
         loop {
-            let inner = with(&cur, &cur);
+            let inner = with(&cur, &cur)?;
             let next = (fx.binds.iter())
                 .map(|b| held(&b.body, &inner))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -521,52 +523,56 @@ impl<R: Runtime> Ctx<R> {
         }
     }
 
-    /// Collect into `out` the pipelines `s` selects, each with its environment.
+    /// Pass each pipeline `s` selects to `each` with its environment, which holds the bindings of
+    /// `s` around that pipeline alone. Returns how many there were.
     pub(super) fn spine(
         self: &Arc<Self>,
         s: &Spine,
-        env: Frame,
+        env: &Arc<Frame>,
         par: bool,
-        out: &mut Vec<(Arc<Pipeline>, Frame)>,
-    ) -> Result<(), Error> {
-        let (since, before) = (self.since(), out.len());
-        self.spine_of(s, env, par, out)?;
-        self.meter(s, since, out.len() - before);
-        Ok(())
+        each: &mut EachPipeline<'_>,
+    ) -> Result<usize, Error> {
+        let since = self.since();
+        let selected = self.spine_of(s, env, par, each)?;
+        self.meter(s, since, selected);
+        Ok(selected)
     }
 
     fn spine_of(
         self: &Arc<Self>,
         s: &Spine,
-        mut env: Frame,
+        env: &Arc<Frame>,
         par: bool,
-        out: &mut Vec<(Arc<Pipeline>, Frame)>,
-    ) -> Result<(), Error> {
+        each: &mut EachPipeline<'_>,
+    ) -> Result<usize, Error> {
         match s {
-            Spine::Pipeline(p) => out.push((p.clone(), env)),
+            Spine::Pipeline(p) => each(p, env).map(|()| 1),
             Spine::Union(ss) => {
+                let mut selected = 0;
                 for s in ss {
-                    self.spine(s, env.clone(), par, out)?;
+                    selected += self.spine(s, env, par, each)?;
                 }
+                Ok(selected)
             }
             Spine::If(c, a, b) => {
-                let v = c.eval_one(&mut env, self.sh())?;
-                self.spine(if v.truth()? { a } else { b }, env, par, out)?;
+                let v = c.eval_one(&mut env.copy()?, self.sh())?;
+                self.spine(if v.truth()? { a } else { b }, env, par, each)
             }
             Spine::Case(sc, arms) => {
-                let v = sc.eval_one(&mut env, self.sh())?;
+                let mut f = env.copy()?;
+                let v = sc.eval_one(&mut f, self.sh())?;
                 let c = v.ctor_of()?;
                 let (var, arm) = super::arm(arms.by(), c)?;
-                env.bind_one(*var, v);
-                self.spine(arm, env, par, out)?;
+                f.bind_one(*var, v)?;
+                self.spine(arm, &Arc::new(f), par, each)
             }
             Spine::Let(x, e, b) => {
-                let v = self.eval_env(e, &env, par)?;
-                env.bind_one(*x, v);
-                self.spine(b, env, par, out)?;
+                let v = self.eval_env(e, env, par)?;
+                let mut f = env.copy()?;
+                f.bind_one(*x, v)?;
+                self.spine(b, &Arc::new(f), par, each)
             }
         }
-        Ok(())
     }
 
     fn query(self: &Arc<Self>, q: &Arc<Query>, env: Frame, par: bool) -> Result<Val, Error> {
@@ -583,16 +589,18 @@ impl<R: Runtime> Ctx<R> {
             self.meter(&**q, since, 0);
             return Ok(v);
         }
-        let mut chosen = Vec::new();
-        self.spine(&q.spine, env.clone(), par, &mut chosen)?;
+        let env = Arc::new(env);
         let run = Arc::new(Run::new(q.clone(), env.clone()));
         match &self.pool {
-            Some(pool) if par => self.parallel(pool, &run, chosen)?,
+            Some(pool) if par => {
+                let chosen = self.chosen(&q.spine, &env, par)?;
+                self.parallel(pool, &run, chosen)?;
+            }
             _ => {
                 let mut out = run.out(&self.grant);
-                for (p, e) in &chosen {
-                    self.pipeline(&run, p, e, None, &mut out)?;
-                }
+                self.spine(&q.spine, &env, par, &mut |p, e| {
+                    self.pipeline(&run, p, e, None, &mut out)
+                })?;
                 run.emit(&self.rt, &self.spill, out)?;
             }
         }
@@ -615,11 +623,26 @@ impl<R: Runtime> Ctx<R> {
         Ok(v)
     }
 
+    /// Returns the pipelines `s` selects, each with its environment.
+    pub(super) fn chosen(
+        self: &Arc<Self>,
+        s: &Spine,
+        env: &Arc<Frame>,
+        par: bool,
+    ) -> Result<Vec<Chosen>, Error> {
+        let mut out = Vec::new();
+        self.spine(s, env, par, &mut |p, e| {
+            out.push((p.clone(), e.clone()));
+            Ok(())
+        })?;
+        Ok(out)
+    }
+
     fn parallel(
         self: &Arc<Self>,
         pool: &Arc<Scheduler<R>>,
         run: &Arc<Run>,
-        chosen: Vec<(Arc<Pipeline>, Frame)>,
+        chosen: Vec<Chosen>,
     ) -> Result<(), Error> {
         let mut small = Vec::new();
         let mut scans = Vec::new();
@@ -789,7 +812,7 @@ impl<R: Runtime> Ctx<R> {
             Source::Unit => {
                 self.check_cancel()?;
                 self.meter(&p.source, since, 1);
-                self.chain(run, StepAt::start(&p.chain), env.clone(), vec![0], out)?;
+                self.chain(run, StepAt::start(&p.chain), env.copy()?, vec![0], out)?;
                 1
             }
             Source::Scan { heap, .. } => {
@@ -835,8 +858,8 @@ impl<R: Runtime> Ctx<R> {
         self.counted(*heap, b.len());
         let rows = self.batch_rows(*heap, b)?;
         let _held = self.grant.take(rows.iter().map(Val::size).sum())?;
-        let mut f = env.widen(rows.len());
-        f.bind_all(*var, rows);
+        let mut f = env.widen(rows.len())?;
+        f.bind_all(*var, rows)?;
         let sel = f.all();
         self.chain(run, StepAt::start(&p.chain), f, sel, out)?;
         Ok(match run.stops_early() {
@@ -898,7 +921,7 @@ impl<R: Runtime> Ctx<R> {
                 }
                 Step::Bind(x, e) => {
                     let vs = self.eval_rows(e, &mut f, &mut sel, off, false)?;
-                    f.bind(*x, vs);
+                    f.bind(*x, vs)?;
                     self.meter(step, since, sel.len());
                 }
                 Step::Unnest(x, s) => {
@@ -908,12 +931,12 @@ impl<R: Runtime> Ctx<R> {
                     for (r, v) in sets {
                         for e in v.as_set()? {
                             n += 1;
-                            if let Some((g, s)) = rows.push(r, e.clone()) {
+                            if let Some((g, s)) = rows.push(r, e.clone())? {
                                 self.chain(run, next, g, s, out)?;
                             }
                         }
                     }
-                    if let Some((g, s)) = rows.rest() {
+                    if let Some((g, s)) = rows.rest()? {
                         self.chain(run, next, g, s, out)?;
                     }
                     self.meter(step, since, n);
@@ -971,7 +994,7 @@ impl<R: Runtime> Ctx<R> {
             }
             End::Fork(cs) => {
                 for c in cs {
-                    self.chain(run, StepAt::start(c), f.clone(), sel.clone(), out)?;
+                    self.chain(run, StepAt::start(c), f.copy()?, sel.clone(), out)?;
                 }
                 Ok(())
             }
@@ -980,7 +1003,7 @@ impl<R: Runtime> Ctx<R> {
                 for (r, v) in c.eval(&mut f, &mut sel, off, self.sh())? {
                     if v.truth()? { t.push(r) } else { e.push(r) }
                 }
-                self.chain(run, StepAt::start(a), f.clone(), t, out)?;
+                self.chain(run, StepAt::start(a), f.copy()?, t, out)?;
                 self.chain(run, StepAt::start(b), f, e, out)
             }
             End::Case(s, arms) => {
@@ -991,8 +1014,8 @@ impl<R: Runtime> Ctx<R> {
                 for (c, rows) in by {
                     let (var, arm) = super::arm(arms.by(), c)?;
                     let s: Sel = rows.iter().map(|(r, _)| *r).collect();
-                    let mut g = f.clone();
-                    g.bind(*var, rows);
+                    let mut g = f.copy()?;
+                    g.bind(*var, rows)?;
                     self.chain(run, StepAt::start(arm), g, s, out)?;
                 }
                 Ok(())
@@ -1099,7 +1122,7 @@ impl<R: Runtime> Ctx<R> {
                     return Ok(());
                 };
                 if seen.insert(t)?
-                    && let Some((g, s)) = hits[i].push(r, v)
+                    && let Some((g, s)) = hits[i].push(r, v)?
                 {
                     self.chain(run, StepAt::start(&at.routes[i].1), g, s, out)?;
                 }
@@ -1107,7 +1130,7 @@ impl<R: Runtime> Ctx<R> {
             })?;
         }
         for (rows, (_, chain)) in hits.into_iter().zip(at.routes) {
-            if let Some((g, s)) = rows.rest() {
+            if let Some((g, s)) = rows.rest()? {
                 self.chain(run, StepAt::start(chain), g, s, out)?;
             }
         }
@@ -1117,6 +1140,12 @@ impl<R: Runtime> Ctx<R> {
 
 /// What an index end passes each entry it reads to.
 type Each<'a> = dyn FnMut(Named) -> Result<(), Error> + 'a;
+
+/// What takes each pipeline a spine selects, with its environment.
+type EachPipeline<'a> = dyn FnMut(&Arc<Pipeline>, &Arc<Frame>) -> Result<(), Error> + 'a;
+
+/// A pipeline a spine selects, with its environment.
+pub(super) type Chosen = (Arc<Pipeline>, Arc<Frame>);
 
 /// One part of a parallel run's work.
 type Job<R> = Box<dyn FnOnce(&Arc<Ctx<R>>, &Arc<Run>) -> Result<(), Error> + Send>;
@@ -1180,22 +1209,24 @@ impl<'a> Expand<'a> {
 
     /// Add a copy of row `r` with `var` bound to `v`. Returns the frame of the rows added so far
     /// once they fill one.
-    pub(super) fn push(&mut self, r: u32, v: Val) -> Option<(Frame, Sel)> {
+    pub(super) fn push(&mut self, r: u32, v: Val) -> Result<Option<(Frame, Sel)>, Error> {
         self.from.push(r);
         self.elems.push(v);
-        (self.from.len() >= self.per).then(|| self.take())
+        (self.from.len() >= self.per)
+            .then(|| self.take())
+            .transpose()
     }
 
-    fn take(&mut self) -> (Frame, Sel) {
-        let mut g = self.f.gather(&std::mem::take(&mut self.from));
-        g.bind_all(self.var, std::mem::take(&mut self.elems));
+    fn take(&mut self) -> Result<(Frame, Sel), Error> {
+        let mut g = self.f.gather(&std::mem::take(&mut self.from))?;
+        g.bind_all(self.var, std::mem::take(&mut self.elems))?;
         let s = g.all();
-        (g, s)
+        Ok((g, s))
     }
 
     /// Returns the frame of the rows added since the last one returned, if any.
-    pub(super) fn rest(mut self) -> Option<(Frame, Sel)> {
-        (!self.from.is_empty()).then(|| self.take())
+    pub(super) fn rest(mut self) -> Result<Option<(Frame, Sel)>, Error> {
+        (!self.from.is_empty()).then(|| self.take()).transpose()
     }
 }
 

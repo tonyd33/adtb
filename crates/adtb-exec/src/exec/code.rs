@@ -1,9 +1,9 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use adtb_lang::ast::FnBody;
-use adtb_lang::kernel::{self, CaseArm, Const, Kind, Prim, Terms, Tm};
+use adtb_lang::kernel::{self, CaseArm, Const, Kind, Prim, Terms, Tm, Var};
 use adtb_lang::schema::{Schema, ctor};
 use adtb_lang::types::{Base, FnId, IntRange, RelRef, Ty, decimal_in_range};
 
@@ -13,6 +13,7 @@ use super::frame::{Frame, Sel};
 use super::host::{HostCall, Hosts};
 use super::memory::{Arena, Grant};
 use super::prim::{self, Op, TextOp};
+use super::slots::Slots;
 use super::store::conv;
 use super::types::{At, base, ctors, field, key_fields};
 use super::value::{F32, F64, Val, mistyped};
@@ -134,23 +135,65 @@ pub struct Code {
 }
 
 /// The values the instructions of a frame's code write, one column per register.
-struct Regs(Vec<Vec<Val>>, RefCell<Option<Arena>>);
+struct Regs {
+    cols: Vec<Vec<Val>>,
+    held: RefCell<Option<Arena>>,
+    /// The bytes of `cols` not held in the grant yet.
+    loose: usize,
+}
+
+/// The bytes of registers an evaluation holds before it takes them from its grant.
+const LOOSE: usize = 64 << 10;
 
 impl Regs {
+    fn new(regs: u32) -> Regs {
+        Regs {
+            cols: vec![Vec::new(); regs as usize],
+            held: RefCell::new(None),
+            loose: 0,
+        }
+    }
+
+    /// Hold `bytes` of the grant of `sh` as long as these registers.
+    fn hold(&self, bytes: usize, sh: &Shared) -> Result<(), Error> {
+        let Some(grant) = &sh.grant else {
+            return Ok(());
+        };
+        let mut held = self.held.borrow_mut();
+        held.get_or_insert_with(|| grant.arena()).grow(bytes)
+    }
+
+    /// Put `vals` in register `dst`, a column of `len` rows.
+    fn put(
+        &mut self,
+        len: usize,
+        dst: u32,
+        vals: Vec<(u32, Val)>,
+        sh: &Shared,
+    ) -> Result<(), Error> {
+        let col = &mut self.cols[dst as usize];
+        if col.len() < len {
+            self.loose += (len - col.len()) * size_of::<Val>();
+            col.resize(len, Val::Int(0));
+        }
+        for (r, v) in vals {
+            col[r as usize] = v;
+        }
+        if self.loose < LOOSE {
+            return Ok(());
+        }
+        self.hold(self.loose, sh)?;
+        self.loose = 0;
+        Ok(())
+    }
+
     /// Hold the bytes of `args` of the grant of `sh` as long as these registers, when `op` joins
     /// them into one value.
     fn charge_join(&self, op: &Op, args: &[&Val], sh: &Shared) -> Result<(), Error> {
         if !matches!(op, Op::Text(TextOp::ConcatText | TextOp::ConcatBytes)) {
             return Ok(());
         }
-        let Some(grant) = &sh.grant else {
-            return Ok(());
-        };
-        let bytes = args.iter().map(|v| v.size()).sum();
-        self.1
-            .borrow_mut()
-            .get_or_insert_with(|| grant.arena())
-            .grow(bytes)
+        self.hold(args.iter().map(|v| v.size()).sum(), sh)
     }
 }
 
@@ -297,7 +340,7 @@ impl Code {
     ) -> Result<Vec<(u32, Val)>, Error> {
         let mut on = Running {
             frame: f,
-            regs: Regs(vec![Vec::new(); self.regs as usize], RefCell::new(None)),
+            regs: Regs::new(self.regs),
             sh,
         };
         self.run(&self.block, &mut on, sel, catch)?;
@@ -338,7 +381,7 @@ impl Code {
     fn get<'a>(&'a self, o: Opd, on: &'a Running<'_>, row: u32) -> &'a Val {
         match o {
             Opd::Var(v) => on.frame.get(v, row),
-            Opd::Reg(r) => &on.regs.0[r as usize][row as usize],
+            Opd::Reg(r) => &on.regs.cols[r as usize][row as usize],
             Opd::Lit(i) => &self.lits[i as usize],
         }
     }
@@ -348,16 +391,6 @@ impl Code {
         sel.iter()
             .map(|&r| (r, self.get(o, on, r).clone()))
             .collect()
-    }
-
-    fn put(regs: &mut Regs, len: usize, dst: u32, vals: Vec<(u32, Val)>) {
-        let col = &mut regs.0[dst as usize];
-        if col.len() < len {
-            col.resize(len, Val::Int(0));
-        }
-        for (r, v) in vals {
-            col[r as usize] = v;
-        }
     }
 
     /// Returns what `each` gives at every row of `sel`, by row.
@@ -389,15 +422,15 @@ impl Code {
             match ins {
                 Ins::Prim { op, args, dst } => {
                     let out = self.prim(op, args, on, sel, catch)?;
-                    Code::put(&mut on.regs, len, *dst, out);
+                    on.regs.put(len, *dst, out, on.sh)?;
                 }
                 Ins::Make { make, dst } => {
                     let out = self.make(make, on, sel)?;
-                    Code::put(&mut on.regs, len, *dst, out);
+                    on.regs.put(len, *dst, out, on.sh)?;
                 }
                 Ins::Bind { var, src } => {
                     let vals = self.column(*src, on, sel);
-                    on.frame.bind(*var, vals);
+                    on.frame.bind(*var, vals)?;
                 }
                 Ins::Narrow { src, ctor, var } => {
                     let mut vals = Vec::with_capacity(sel.len());
@@ -408,7 +441,7 @@ impl Code {
                         }
                         vals.push((r, v.clone()));
                     }
-                    on.frame.bind(*var, vals);
+                    on.frame.bind(*var, vals)?;
                 }
                 Ins::If {
                     cond,
@@ -427,20 +460,20 @@ impl Code {
                         out.extend(self.column(blk.out, on, s));
                     }
                     catch.drop_faulted(since, sel);
-                    Code::put(&mut on.regs, len, *dst, out);
+                    on.regs.put(len, *dst, out, on.sh)?;
                 }
                 Ins::Case { scrut, arms, dst } => {
                     let out = self.case(*scrut, arms, on, sel, catch)?;
-                    Code::put(&mut on.regs, len, *dst, out);
+                    on.regs.put(len, *dst, out, on.sh)?;
                 }
                 Ins::Try { body, dst } => {
                     let out = self.caught(body, on, sel)?;
-                    Code::put(&mut on.regs, len, *dst, out);
+                    on.regs.put(len, *dst, out, on.sh)?;
                 }
                 Ins::Caller { dst } => {
                     let c = on.sh.caller.clone().ok_or(Error::NoCaller)?;
                     let out = sel.iter().map(|&r| (r, c.clone())).collect();
-                    Code::put(&mut on.regs, len, *dst, out);
+                    on.regs.put(len, *dst, out, on.sh)?;
                 }
                 Ins::Host { call, args, dst } => {
                     let rows: Vec<Vec<&Val>> = sel
@@ -450,7 +483,7 @@ impl Code {
                     match call.call(&on.sh.hosts, &rows)? {
                         Ok(vals) => {
                             let out = sel.iter().copied().zip(vals).collect();
-                            Code::put(&mut on.regs, len, *dst, out);
+                            on.regs.put(len, *dst, out, on.sh)?;
                         }
                         Err(fault) => catch.fault_all(sel, fault)?,
                     }
@@ -609,7 +642,7 @@ impl Code {
             }
             let (var, blk) = super::arm(arms, c as u32)?;
             let vals = self.column(scrut, on, &s);
-            on.frame.bind(*var, vals);
+            on.frame.bind(*var, vals)?;
             self.run(blk, on, &mut s, catch)?;
             out.extend(self.column(blk.out, on, &s));
         }
@@ -648,11 +681,24 @@ impl Code {
 pub(super) struct Compiler<'a> {
     schema: &'a Schema,
     terms: &'a Terms,
-    codes: HashMap<Tm, Arc<Code>>,
+    codes: HashMap<Tm, Compiled>,
+    pub(super) slots: Slots,
+}
+
+/// The code of a term, which holds wherever each variable it reads has the slot it had and no
+/// variable in scope has one of `own` on.
+struct Compiled {
+    code: Arc<Code>,
+    reads: Vec<(Var, u32)>,
+    own: u32,
 }
 
 /// The state of compiling one expression.
 struct Emit {
+    /// The first slot of the expression's own variables.
+    own: u32,
+    /// The variables it reads and does not bind, each with its slot.
+    reads: BTreeMap<Var, u32>,
     regs: u32,
     lits: Vec<Val>,
     /// The literal of each constant term, which a term written out many times holds once.
@@ -688,6 +734,7 @@ impl<'a> Compiler<'a> {
             schema,
             terms,
             codes: HashMap::new(),
+            slots: Slots::default(),
         }
     }
 
@@ -701,10 +748,16 @@ impl<'a> Compiler<'a> {
 
     /// Returns the code of scalar expression `t`.
     pub(super) fn code(&mut self, t: Tm) -> Result<Arc<Code>, Error> {
-        if let Some(c) = self.codes.get(&t) {
-            return Ok(c.clone());
+        let own = self.slots.next();
+        if let Some(c) = self.codes.get(&t)
+            && own <= c.own
+            && (c.reads.iter()).all(|(v, slot)| self.slots.of(*v).is_ok_and(|s| s == *slot))
+        {
+            return Ok(c.code.clone());
         }
         let mut e = Emit {
+            own,
+            reads: BTreeMap::new(),
             regs: 0,
             lits: Vec::new(),
             at: HashMap::new(),
@@ -715,7 +768,12 @@ impl<'a> Compiler<'a> {
             regs: e.regs,
             lits: e.lits,
         });
-        self.codes.insert(t, code.clone());
+        let held = Compiled {
+            code: code.clone(),
+            reads: e.reads.into_iter().collect(),
+            own,
+        };
+        self.codes.insert(t, held);
         Ok(code)
     }
 
@@ -743,9 +801,11 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    fn block(&self, e: &mut Emit, t: Tm) -> Result<Block, Error> {
+    fn block(&mut self, e: &mut Emit, t: Tm) -> Result<Block, Error> {
         let mut ins = Vec::new();
+        let next = self.slots.next();
         let out = self.expr(e, &mut ins, t)?;
+        self.slots.release(next);
         Ok(Block { ins, out })
     }
 
@@ -782,7 +842,7 @@ impl<'a> Compiler<'a> {
 
     /// Returns the operands of `xs`, compiled in order.
     fn exprs<'t>(
-        &self,
+        &mut self,
         e: &mut Emit,
         ins: &mut Vec<Ins>,
         xs: impl IntoIterator<Item = &'t Tm>,
@@ -790,12 +850,13 @@ impl<'a> Compiler<'a> {
         xs.into_iter().map(|x| self.expr(e, ins, *x)).collect()
     }
 
-    fn expr(&self, e: &mut Emit, ins: &mut Vec<Ins>, t: Tm) -> Result<Opd, Error> {
-        kernel::validate_node(self.schema, self.terms, t).map_err(Broken::IllTyped)?;
-        let ty = self.terms.ty(t);
-        let kind = self.terms.kind(t);
+    fn expr(&mut self, e: &mut Emit, ins: &mut Vec<Ins>, t: Tm) -> Result<Opd, Error> {
+        let terms = self.terms;
+        kernel::validate_node(self.schema, terms, t).map_err(Broken::IllTyped)?;
+        let ty = terms.ty(t);
+        let kind = terms.kind(t);
         Ok(match kind {
-            Kind::Var(v) => Opd::Var(v.0),
+            Kind::Var(v) => self.var(e, *v)?,
             Kind::Const(c) => match (e.at.get(&t), self.constant(c, ty)) {
                 (Some(opd), _) => *opd,
                 (None, Ok(v)) => {
@@ -828,22 +889,11 @@ impl<'a> Compiler<'a> {
                 )
             }
             Kind::Field(x, name) => {
-                let at = field(self.schema, self.terms.ty(*x), name)?;
+                let at = field(self.schema, terms.ty(*x), name)?;
                 let src = self.expr(e, ins, *x)?;
                 e.make(ins, Make::Field { src, at })
             }
-            Kind::Key(x) => {
-                let Ty::Key {
-                    rel: RelRef::Declared(rel),
-                    ..
-                } = ty
-                else {
-                    panic!("`key` names a declared relation, found {ty:?}");
-                };
-                let (at, single) = key_fields(self.schema, *rel, self.terms.ty(*x))?;
-                let src = self.expr(e, ins, *x)?;
-                e.make(ins, Make::Key { src, at, single })
-            }
+            Kind::Key(x) => self.key(e, ins, *x, ty)?,
             Kind::KeyOf(_, x) => self.expr(e, ins, *x)?,
             Kind::Tag(x) => {
                 let src = self.expr(e, ins, *x)?;
@@ -859,21 +909,14 @@ impl<'a> Compiler<'a> {
                 let b = self.expr(e, ins, *b)?;
                 e.make(ins, Make::Union(a, b))
             }
-            Kind::Restrict(x, set) => {
-                let elem = super::types::elem(self.schema, self.terms.ty(*x))
-                    .expect("a restriction is of a set");
-                let n = ctors(self.schema, &elem).map_or(0, |c| c.len());
-                let mut keep = vec![false; n];
-                for c in set {
-                    keep[*c as usize] = true;
-                }
-                let src = self.expr(e, ins, *x)?;
-                e.make(ins, Make::Restrict { src, keep })
-            }
+            Kind::Restrict(x, set) => self.restrict(e, ins, *x, set)?,
             Kind::Let(v, a, b) => {
                 let src = self.expr(e, ins, *a)?;
-                ins.push(Ins::Bind { var: v.0, src });
-                self.expr(e, ins, *b)?
+                let v = self.slots.bind(*v);
+                ins.push(Ins::Bind { var: v.slot, src });
+                let out = self.expr(e, ins, *b)?;
+                self.slots.unbind(v);
+                out
             }
             Kind::If(c, a, b) => {
                 let cond = self.expr(e, ins, *c)?;
@@ -942,9 +985,51 @@ impl<'a> Compiler<'a> {
         })
     }
 
+    fn var(&self, e: &mut Emit, v: Var) -> Result<Opd, Error> {
+        let slot = self.slots.of(v)?;
+        if slot < e.own {
+            e.reads.insert(v, slot);
+        }
+        Ok(Opd::Var(slot))
+    }
+
+    /// Compile the key, of type `ty`, of row `x`.
+    fn key(&mut self, e: &mut Emit, ins: &mut Vec<Ins>, x: Tm, ty: &Ty) -> Result<Opd, Error> {
+        let Ty::Key {
+            rel: RelRef::Declared(rel),
+            ..
+        } = ty
+        else {
+            panic!("`key` names a declared relation, found {ty:?}");
+        };
+        let of = self.terms.ty(x);
+        let (at, single) = key_fields(self.schema, *rel, of)?;
+        let src = self.expr(e, ins, x)?;
+        Ok(e.make(ins, Make::Key { src, at, single }))
+    }
+
+    /// Compile the selection of the elements of set `x` whose constructor `set` holds.
+    fn restrict(
+        &mut self,
+        e: &mut Emit,
+        ins: &mut Vec<Ins>,
+        x: Tm,
+        set: &[u32],
+    ) -> Result<Opd, Error> {
+        let elem = super::types::elem(self.schema, self.terms.ty(x));
+        let elem = elem.expect("a restriction is of a set");
+        let n = ctors(self.schema, &elem).map_or(0, |c| c.len());
+        let mut keep = vec![false; n];
+        for c in set {
+            keep[*c as usize] = true;
+        }
+        let src = self.expr(e, ins, x)?;
+        Ok(e.make(ins, Make::Restrict { src, keep }))
+    }
+
     /// Compile primitive `p` of `xs` at result type `ty`, chosen by their types and literals.
     fn prim(
-        &self,
+        &mut self,
         e: &mut Emit,
         ins: &mut Vec<Ins>,
         p: &Prim,
@@ -967,7 +1052,7 @@ impl<'a> Compiler<'a> {
     /// Returns the operands of `fields`, compiled in the order given, in the order constructor
     /// `ctor` of `ty` declares them.
     fn ctor_fields(
-        &self,
+        &mut self,
         e: &mut Emit,
         ins: &mut Vec<Ins>,
         ctor: u32,
@@ -1002,7 +1087,7 @@ impl<'a> Compiler<'a> {
     /// Compile a `case` of `scrutinee`. One with a single reachable arm runs that arm in place,
     /// after a check of the constructor.
     fn case(
-        &self,
+        &mut self,
         e: &mut Emit,
         ins: &mut Vec<Ins>,
         scrutinee: Tm,
@@ -1014,15 +1099,17 @@ impl<'a> Compiler<'a> {
             .collect();
         if let [CaseArm { ctor, var: v, body }] = reachable[..] {
             let src = self.expr(e, ins, scrutinee)?;
+            let v = self.slots.bind(*v);
             ins.push(Ins::Narrow {
                 src,
                 ctor: *ctor,
-                var: v.0,
+                var: v.slot,
             });
-            return self.expr(e, ins, *body);
+            let out = self.expr(e, ins, *body);
+            self.slots.unbind(v);
+            return out;
         }
-        let sty = self.terms.ty(scrutinee);
-        let n = ctors(self.schema, sty).map_or(0, |c| c.len());
+        let n = ctors(self.schema, self.terms.ty(scrutinee)).map_or(0, |c| c.len());
         let scrut = self.expr(e, ins, scrutinee)?;
         let mut compiled = vec![None; n];
         for CaseArm {
@@ -1031,7 +1118,10 @@ impl<'a> Compiler<'a> {
             body,
         } in arms
         {
-            compiled[*c as usize] = Some((v.0, self.block(e, *body)?));
+            let (next, v) = (self.slots.next(), self.slots.bind(*v));
+            compiled[*c as usize] = Some((v.slot, self.block(e, *body)?));
+            self.slots.unbind(v);
+            self.slots.release(next);
         }
         Ok(e.put(ins, |dst| Ins::Case {
             scrut,

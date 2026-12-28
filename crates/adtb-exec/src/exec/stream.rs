@@ -37,8 +37,8 @@ impl<R: Runtime> std::fmt::Debug for Production<R> {
 }
 
 enum Unit {
-    Pipeline(Arc<Pipeline>, Frame),
-    Pages(Arc<Pipeline>, Frame, Vec<Pid>),
+    Pipeline(Arc<Pipeline>, Arc<Frame>),
+    Pages(Arc<Pipeline>, Arc<Frame>, Vec<Pid>),
     Drain,
 }
 
@@ -60,8 +60,8 @@ pub fn produce<R: Runtime>(rt: R, bound: Bound, call: Call<R>) -> Result<Produce
         Eval::Query(q) if matches!(q.sink, Sink::Set) => q.clone(),
         _ => return Ok(Produced::Whole(cx.root(&env)?)),
     };
-    let mut chosen = Vec::new();
-    cx.spine(&q.spine, env.clone(), false, &mut chosen)?;
+    let env = Arc::new(env);
+    let chosen = cx.chosen(&q.spine, &env, false)?;
     let mut units = VecDeque::new();
     for (p, env) in chosen {
         match &p.source {

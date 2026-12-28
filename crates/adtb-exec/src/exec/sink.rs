@@ -25,10 +25,10 @@ struct Elem<'e> {
 
 impl Elem<'_> {
     /// Returns a frame of one row per element of `elems`, each binding `var` to it under `env`.
-    fn frame(self, elems: Vec<Val>) -> Frame {
-        let mut f = self.env.widen(elems.len());
-        f.bind_all(self.var, elems);
-        f
+    fn frame(self, elems: Vec<Val>) -> Result<Frame, Error> {
+        let mut f = self.env.widen(elems.len())?;
+        f.bind_all(self.var, elems)?;
+        Ok(f)
     }
 }
 
@@ -234,7 +234,7 @@ impl<R: Runtime> Ctx<R> {
             Sink::Fold { var, body, fold } => {
                 let mut folding = Folding {
                     fold,
-                    f: env.clone(),
+                    f: env.copy()?,
                     state: None,
                 };
                 let elem = Elem { var: *var, env };
@@ -300,7 +300,7 @@ impl<R: Runtime> Ctx<R> {
             if chunk.is_empty() {
                 return Ok(());
             }
-            let mut f = elem.frame(chunk);
+            let mut f = elem.frame(chunk)?;
             let mut sel = f.all();
             for (_, v) in self.eval_rows(body, &mut f, &mut sel, &mut Catch::off(), false)? {
                 each(v)?;
@@ -313,8 +313,8 @@ impl<R: Runtime> Ctx<R> {
             Some(v) => v,
             None => s.fold.init.eval_one(&mut s.f, self.sh())?,
         };
-        s.f.bind_one(s.fold.state, state);
-        s.f.bind_one(s.fold.value, m);
+        s.f.bind_one(s.fold.state, state)?;
+        s.f.bind_one(s.fold.value, m)?;
         s.state = Some(s.fold.step.eval_one(&mut s.f, self.sh())?);
         Ok(())
     }
@@ -325,7 +325,7 @@ impl<R: Runtime> Ctx<R> {
             None if s.fold.optional => return Ok(Val::none()),
             None => s.fold.init.eval_one(&mut s.f, self.sh())?,
         };
-        s.f.bind_one(s.fold.state, state);
+        s.f.bind_one(s.fold.state, state)?;
         let v = s.fold.finish.eval_one(&mut s.f, self.sh())?;
         Ok(if s.fold.optional { Val::some(v) } else { v })
     }
@@ -348,7 +348,7 @@ impl<R: Runtime> Ctx<R> {
             if chunk.is_empty() {
                 break;
             }
-            let mut f = elem.frame(chunk.clone());
+            let mut f = elem.frame(chunk.clone())?;
             let mut sel = f.all();
             for (r, k) in self.eval_rows(by, &mut f, &mut sel, &mut Catch::off(), false)? {
                 pairs.insert(Val::record(vec![k, chunk[r as usize].clone()]), &self.spill)?;
@@ -447,7 +447,7 @@ impl<R: Runtime> Ctx<R> {
         keys: &[(Eval, bool)],
         elem: Elem<'_>,
     ) -> Result<Vec<(Vec<Val>, Val)>, Error> {
-        let mut f = elem.frame(elems.clone());
+        let mut f = elem.frame(elems.clone())?;
         let mut ks: Vec<Vec<Val>> = vec![Vec::with_capacity(keys.len()); elems.len()];
         for (k, _) in keys {
             let mut sel_f = f.all();
@@ -464,8 +464,8 @@ impl<R: Runtime> Ctx<R> {
         members: &BTreeSet<Val>,
         env: &Frame,
     ) -> Result<Val, Error> {
-        let mut f = env.widen(members.len());
-        f.bind_all(a.row, members.iter().cloned().collect());
+        let mut f = env.widen(members.len())?;
+        f.bind_all(a.row, members.iter().cloned().collect())?;
         let mut sel = f.all();
         for c in &a.filter {
             let vs = self.eval_rows(c, &mut f, &mut sel, &mut Catch::off(), false)?;
@@ -476,8 +476,8 @@ impl<R: Runtime> Ctx<R> {
             .into_iter()
             .map(|(_, v)| v)
             .collect();
-        let mut g = env.widen(elems.len());
-        g.bind_all(a.elem, elems.into_iter().collect());
+        let mut g = env.widen(elems.len())?;
+        g.bind_all(a.elem, elems.into_iter().collect())?;
         let mut sel_g = g.all();
         let ms = self.eval_rows(&a.body, &mut g, &mut sel_g, &mut Catch::off(), false)?;
         aggregate(a.op, ms.into_iter().map(|(_, v)| v).collect())

@@ -79,6 +79,8 @@ pub enum Broken {
     ApartOutsidePast,
     /// The expression binding this parameter of a body planned apart yielded no value.
     ApartArg(u32),
+    /// An expression reads this variable where nothing binds it.
+    Unscoped(u32),
     OutsideScope(HeapNo),
     UnlistedHeap(HeapId),
     UnlistedIndex(IndexId),
@@ -215,10 +217,8 @@ impl fmt::Display for Broken {
             Broken::ApartOutsidePast => f.write_str(
                 "a body planned apart is evaluated only as the body of a read of the past",
             ),
-            Broken::ApartArg(v) => write!(
-                f,
-                "the argument for variable {v} of a body planned apart yielded no value"
-            ),
+            Broken::Unscoped(v) => write!(f, "variable {v} is read where nothing binds it"),
+            Broken::ApartArg(v) => write!(f, "the argument for variable {v} yielded no value"),
             Broken::OutsideScope(heap) => write!(
                 f,
                 "a store reads only the heaps its reader's snapshot holds back, not heap {}",

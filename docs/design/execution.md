@@ -138,8 +138,13 @@ expression reads nothing; every read of a plan is a `Scan`, an `Index`
 or `Range` end, a `Lookup` or a `Build`. `Plan.terms` holds the terms the planner
 was given, so a variable of the input keeps its `Var`. It extends the
 given arena, shared and not copied, so planning a root copies none of
-the other terms of its arena. A run of a plan still takes a frame
-with a slot for every variable of the arena.
+the other terms of its arena.
+
+`exec::compile` gives each variable a slot of the program's frames while
+it is in scope, so that variables never bound at once share one, and a
+frame of a run is as wide as the variables bound where it is made. It
+refuses a plan that reads a variable where nothing binds it with an
+`Internal` failure.
 
 An environment binds variables to values. `Plan.root` is evaluated in
 the environment binding each variable of `Plan.params` to its
@@ -574,7 +579,7 @@ The interpreter is `adtb_exec::exec`. `exec::compile` turns a plan into a
 program: each scalar expression becomes register instructions, each
 primitive an operation chosen for its operand types, and each field
 access or key a position in the row. An instruction runs over every
-selected row of a frame, which holds one column per variable; `if`,
+selected row of a frame, which holds one column per slot; `if`,
 `case` and `try` split the selection, run each arm over its rows and
 write the results back to their positions. A plan that uses a primitive
 or a form the interpreter lacks is refused when it is compiled, and an
@@ -814,11 +819,17 @@ grants a call its bytes, or admits nothing when the grants of running
 calls and this one together would exceed the budget; the grant returns
 to the budget when the call's last holder drops it. A call takes arenas
 from its grant for what it holds: the batch a scan is filling and the
-rows of each morsel while the morsel runs, the values its sinks
+rows of each morsel while the morsel runs, the columns of each frame and,
+past 64 KiB of an evaluation, those of its registers, the values its sinks
 collect, build tables, group records, the sets of each fixpoint round,
 and the deleted versions a scan of the past has passed from a current
 heap, held until that scan ends. Each arena returns to the grant when
-dropped. Plans carry no grant estimate yet.
+dropped. Plans carry no grant estimate yet. The pipelines a query
+selects run one at a time, each making its frame as it starts; on the
+scheduler, and for a result produced a unit at a time, the environment
+of each selected pipeline that binds a value of its own is held until it
+runs. A morsel has at most the rows whose column takes a 64th of the
+grant, so a call of a small grant runs shorter ones.
 
 Operators spill to one spill file per call, in the directory `spill`
 beside the database, made on the first spill and removed when the call
