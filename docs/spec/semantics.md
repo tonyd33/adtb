@@ -1624,7 +1624,9 @@ matched (§5.2).
 `fill_r(v)` is `v` with every field it omits taken from `r`'s fill
 clauses: a default expression, or `fresh g` for a generator `g`. A
 field the insert gives is never filled. The filled values are part of
-the inserted rows before the change set is formed.
+the inserted rows before the change set is formed. A default that draws
+no key gives equal records equal values, so whether it fills them before
+or after the set of `q` is formed is not observable.
 
 `e°` completes a new value: the row's key, and its header fields where
 the surface leaves them out, are taken from the old row, and the

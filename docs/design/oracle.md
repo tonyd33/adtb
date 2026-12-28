@@ -142,9 +142,9 @@ caller across statements:
   that relation.
 
 Within one run, a write term is evaluated as often as the term
-structure says, and each evaluation of a `fresh` draws a new value
-(kernel.md §4.1). A node shared by several parents is evaluated once
-per parent.
+structure says, and each evaluation of a `fresh` draws a new value, in
+a set of rows once for each element (kernel.md §4.1). A node shared by
+several parents is evaluated once per parent.
 
 The interpreter shares nothing with the engine except the typed kernel
 terms of `adtb-lang`: no indexes, no plans, no pages.

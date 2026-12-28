@@ -16,7 +16,7 @@ use crate::big::Big;
 use crate::num::{digits38, in_range};
 use crate::observe::{Observe, Whole};
 use crate::prim;
-use crate::stmt::{Rejection, Stmt};
+use crate::stmt::{Formed, Rejection, Stmt};
 use crate::unicode::Compiled;
 use crate::value::{Value, canon32, canon64};
 
@@ -970,7 +970,32 @@ impl Run<'_, '_> {
     /// Returns constructor `ctor` of `ty` with `fields`, evaluated in the order given and held in
     /// the order declared.
     fn ctor(&self, h: &Here, ctor: u32, fields: &[(String, Tm)], ty: &Ty, env: &Env) -> R<Value> {
-        let mut given = self.fields(h, fields, env)?;
+        let filled = |(_, f): &&(String, Tm)| self.terms(h.arena).kind(*f).is_fresh();
+        let formed = self.stmt.map(|s| &s.formed);
+        if let Some(formed) = formed.filter(|f| f.borrow().is_some())
+            && fields.iter().any(|f| filled(&f))
+        {
+            let (drawn, record): (Vec<_>, Vec<_>) =
+                fields.iter().cloned().partition(|f| filled(&f));
+            let key = (ctor, self.fields(h, &record, env)?);
+            let had = |rows: &Option<Formed>| rows.as_ref().and_then(|r| r.get(&key).cloned());
+            if let Some(row) = had(&formed.borrow()) {
+                return Ok(row);
+            }
+            let mut given = key.1.clone();
+            given.extend(self.fields(h, &drawn, env)?);
+            let row = self.ordered_fields(ctor, given, ty)?;
+            if let Some(rows) = &mut *formed.borrow_mut() {
+                rows.insert(key, row.clone());
+            }
+            return Ok(row);
+        }
+        let given = self.fields(h, fields, env)?;
+        self.ordered_fields(ctor, given, ty)
+    }
+
+    /// Returns constructor `ctor` of `ty` with the fields `given`, in the order it declares them.
+    fn ordered_fields(&self, ctor: u32, mut given: Vec<(String, Value)>, ty: &Ty) -> R<Value> {
         let given = match self.it.field_order(ty, ctor) {
             Some(order) => order
                 .into_iter()

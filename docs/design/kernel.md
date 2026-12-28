@@ -487,22 +487,32 @@ from. Each form below is stated against that desugaring.
   by `Let` before a `Block` or by `LetBang` (§4.4).
 - A write term is evaluated once per statement unless it sits under a
   `For`, a `Case` arm or an `If` branch. `Fresh(g, r)` draws a new value
-  each time it is evaluated, so the interpreter must evaluate the rows
-  of an `Insert`, the value bound by a `Let` and the new-value function
-  of a `Replace` exactly as often as the term structure says, and no
-  more.
+  each time it is evaluated outside a set of rows, so the interpreter
+  must evaluate the rows of an `Insert`, the value bound by a `Let` and
+  the new-value function of a `Replace` exactly as often as the term
+  structure says, and no more.
 - A `Fresh(g, r)` node may be a child of several parents (§2). Each
   path from the root to it is its own occurrence and draws its own
-  value on each evaluation: two rows of one `Insert` that share a
-  `Fresh` child receive two values. A consumer must not draw once per
-  node.
-- `Fresh(g, r)` occurs only in fills. `Only` is never produced: a
-  single-row upsert's binding is `Upsert { single: true, .. }`.
+  value on each evaluation, and in a set of rows one for each element:
+  two rows of one `Insert` that share a `Fresh` child receive two
+  values. A consumer must not draw once per node.
+- `Fresh(g, r)` occurs only in fills, as a field of the row. `Only` is
+  never produced: a single-row upsert's binding is
+  `Upsert { single: true, .. }`.
 - Fills are explicit. A row handed to `Insert`, `Upsert` or a
   `Replace` function gives every field: a field the source omitted is
   `Fresh(g, r)` for a generator, the elaborated default expression, or,
   in a new value, `Field(old, f)` for the key and header fields carried
   from the old row. The interpreter applies no fill of its own.
+- A set of rows with `Fresh` fields, the rows of an `Insert` or
+  `Upsert` or the value of a `Let` that an insert binds, is the set of
+  the records given: a consumer forms the set of its elements without
+  the values of those fields, whatever comprehensions, unions and
+  branches give them, then draws one value for each element and field.
+  So a binding under the set is never counted, and a rewrite that ranges
+  over the bindings of a source in place of its elements keeps the rows.
+  The rows a `Rejects` wraps are the exception: each record of its source
+  is filled on its own.
 
 ### 4.2 Forms
 

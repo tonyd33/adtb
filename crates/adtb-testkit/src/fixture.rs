@@ -1,6 +1,6 @@
 //! Build a checked schema with rows and an interpreter from text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::ast::AdhocItem;
 use adtb_lang::check::{Checker, Compiled, Program, check_adhoc, check_schema};
@@ -241,7 +241,8 @@ impl Fixture {
             .iter()
             .map(|(n, _, v)| (normal.params()[*n], v.clone()))
             .collect();
-        let mut normal_supply = self.supply.clone();
+        let before = self.supply.clone();
+        let mut normal_supply = before.clone();
         let normal_out = self.interp().run(
             normal.terms(),
             normal.items()[0],
@@ -251,7 +252,12 @@ impl Fixture {
         let mut supply = std::mem::take(&mut self.supply);
         let out = self.interp().run(adhoc.terms(), *item, &bound, &mut supply);
         self.supply = supply;
-        assert_eq!(out, normal_out, "`{text}` and its normal form agree");
+        let blank = Blank::new(&before, [&self.supply, &normal_supply]);
+        assert_eq!(
+            blank.outcome(&out),
+            blank.outcome(&normal_out),
+            "`{text}` and its normal form agree but for the keys they draw"
+        );
         if let Ok(o) = &out {
             self.db = o.db.clone();
         }
@@ -285,8 +291,6 @@ impl Fixture {
         let normal = adtb_lang::norm::adhoc(&self.compiled, &adhoc)
             .unwrap_or_else(|e| panic!("`{text}` has no normal form: {e:?}"));
         let mut db = self.db.clone();
-        let mut normal_db = self.db.clone();
-        let mut normal_supply = self.supply.clone();
         let mut out = Vec::new();
         let mut failed = None;
         for (i, (&item, &normal_item)) in adhoc.items().iter().zip(normal.items()).enumerate() {
@@ -295,18 +299,20 @@ impl Fixture {
                     .with_files(&self.files)
                     .run(terms, item, &[], supply)
             };
+            let before = self.supply.clone();
+            let mut normal_supply = before.clone();
             let got = run(&db, adhoc.terms(), item, &mut self.supply);
-            let normal_got = run(&normal_db, normal.terms(), normal_item, &mut normal_supply);
+            let normal_got = run(&db, normal.terms(), normal_item, &mut normal_supply);
+            let blank = Blank::new(&before, [&self.supply, &normal_supply]);
             assert_eq!(
-                got,
-                normal_got,
-                "item {} of `{text}` and its normal form agree",
+                blank.outcome(&got),
+                blank.outcome(&normal_got),
+                "item {} of `{text}` and its normal form agree but for the keys they draw",
                 i + 1
             );
             match got {
                 Ok(o) => {
                     db = o.db;
-                    normal_db = normal_got.expect("the normal form agrees").db;
                     out.push(o.result);
                 }
                 Err(a) => {
@@ -397,4 +403,59 @@ pub fn key(i: i64) -> Value {
 fn checked(schema: adtb_lang::schema::Schema) -> Compiled {
     let schema = Committed::new(schema).expect("a schema built with nothing ahead commits");
     check_schema(schema).unwrap_or_else(|ds| panic!("the schema does not check: {ds:?}"))
+}
+
+/// The keys two runs of one statement draw, in whose place each run's outcome is compared: a
+/// generator promises no order among them.
+struct Blank(BTreeSet<Value>);
+
+type Blanked = Result<(Value, Vec<Value>), Abort>;
+
+impl Blank {
+    fn new(before: &Supply, after: [&Supply; 2]) -> Blank {
+        let drawn = after
+            .into_iter()
+            .flat_map(Supply::issued)
+            .flat_map(|(r, vs)| {
+                let had = before.issued().get(r);
+                (vs.iter()).filter(move |v| !had.is_some_and(|h| h.contains(v)))
+            });
+        Blank(drawn.cloned().collect())
+    }
+
+    /// Returns the result, and the rows inserted, deleted and left, of each relation.
+    fn outcome(&self, o: &Result<Outcome, Abort>) -> Blanked {
+        let o = o.as_ref().map_err(Clone::clone)?;
+        let states = [&o.change.inserted, &o.change.deleted, &o.db];
+        let rows = states.into_iter().flat_map(|db| {
+            db.iter().map(|((r, c), rows)| {
+                let of = [Value::Int(i64::from(r.0)), Value::Int(i64::from(*c))];
+                Value::List(of.into_iter().chain([self.set(rows)]).collect())
+            })
+        });
+        Ok((self.value(&o.result), rows.collect()))
+    }
+
+    fn set(&self, s: &BTreeSet<Value>) -> Value {
+        let mut out: Vec<Value> = s.iter().map(|v| self.value(v)).collect();
+        out.sort();
+        Value::List(out)
+    }
+
+    fn value(&self, v: &Value) -> Value {
+        if self.0.contains(v) {
+            return Value::Text("drawn".into());
+        }
+        let fields = |fs: &[(String, Value)]| -> Vec<(String, Value)> {
+            fs.iter().map(|(l, f)| (l.clone(), self.value(f))).collect()
+        };
+        match v {
+            Value::Ctor(c, fs) => Value::Ctor(*c, fields(fs)),
+            Value::Record(fs) => Value::Record(fields(fs)),
+            Value::Set(s) => self.set(s),
+            Value::List(vs) => Value::List(vs.iter().map(|v| self.value(v)).collect()),
+            Value::Key(k) => Value::Key(Box::new(self.value(k))),
+            v => v.clone(),
+        }
+    }
 }

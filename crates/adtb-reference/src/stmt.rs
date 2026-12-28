@@ -75,6 +75,11 @@ pub struct Supply {
 }
 
 impl Supply {
+    /// Returns the `sequence` and `uuidv7` values drawn for each relation.
+    pub fn issued(&self) -> &BTreeMap<RelId, BTreeSet<Value>> {
+        &self.issued
+    }
+
     fn hold(&mut self, it: &Interpreter, db: &Database) {
         for ((r, _), rows) in db {
             if it.schema.relation(*r).generate.is_none() {
@@ -150,11 +155,16 @@ pub(crate) enum Eff {
 
 pub(crate) type Effects = BTreeSet<Eff>;
 
+pub(crate) type Formed = BTreeMap<(u32, Vec<(String, Value)>), Value>;
+
 /// The state of one statement: its supply and its one `load` value.
 #[derive(Debug)]
 pub(crate) struct Stmt {
     supply: RefCell<Supply>,
     load: Cell<Option<i64>>,
+    /// The row filled from each record given, by its constructor and the fields it gives, while
+    /// a set of them is formed.
+    pub(crate) formed: RefCell<Option<Formed>>,
 }
 
 impl Stmt {
@@ -256,6 +266,7 @@ impl<'a> Interpreter<'a> {
         let stmt = Stmt {
             supply: RefCell::new(std::mem::take(supply)),
             load: Cell::new(None),
+            formed: RefCell::new(None),
         };
         let run = Run::new(self, terms, Some(&stmt));
         let out = run.statement(t, &env);
@@ -304,7 +315,7 @@ impl Run<'_, '_> {
                     k
                 }
                 Form::Let(x, e, k) => {
-                    let v = self.eval(h, e, &env)?;
+                    let v = self.forming(h, e, || self.eval(h, e, &env))?;
                     env = env.bind(x, v);
                     k
                 }
@@ -363,7 +374,7 @@ impl Run<'_, '_> {
         match terms.kind(t) {
             Kind::Skip => Ok(()),
             Kind::Insert(r, rows) => {
-                for v in self.records(h, *rows, env, None)? {
+                for v in self.formed(h, *rows, env)? {
                     out.insert(Eff::Ins(*r, v));
                 }
                 Ok(())
@@ -454,7 +465,7 @@ impl Run<'_, '_> {
                 Ok(Value::Set(news))
             }
             Kind::Upsert { rows, .. } => {
-                let rows = self.records(h, *rows, env, None)?;
+                let rows = self.formed(h, *rows, env)?;
                 self.upsert(h, t, rows, env, out)
             }
             Kind::Rejects { into, insert } => {
@@ -552,6 +563,23 @@ impl Run<'_, '_> {
             })
             .collect();
         Value::Ctor(0, fields)
+    }
+
+    /// Returns the rows of an insert without `rejects into`: the set of the records given, each
+    /// element filled once.
+    fn formed(&self, h: &Here, rows: Tm, env: &Env) -> R<BTreeSet<Value>> {
+        self.forming(h, rows, || self.records(h, rows, env, None))
+    }
+
+    /// Returns what `f` does, evaluating `t`: when `t` is a set, each record given in it is
+    /// filled once.
+    fn forming<T>(&self, h: &Here, t: Tm, f: impl FnOnce() -> T) -> T {
+        let set = matches!(self.terms(h.arena).ty(t), Ty::Set(_));
+        let formed = &self.stmt.expect("a statement").formed;
+        formed.replace(set.then(Formed::new));
+        let out = f();
+        formed.replace(None);
+        out
     }
 
     /// Returns the rows an insert's `rows` term computes. Over a source relation, each record

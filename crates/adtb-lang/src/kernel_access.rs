@@ -1,5 +1,6 @@
 use super::{Agg, Const, Kind, Prim, StatedVersion, Tm, Transition, TxnOptions, Var};
 use crate::kernel::CaseArm;
+use crate::schema::Generator;
 use crate::types::{CtorSet, FnId, RelId};
 
 /// Define, for each variant given, a method returning its parts, `None` for any other term, or
@@ -39,6 +40,8 @@ impl Kind {
         /// Returns the block and options of a `transact`.
         as_transact -> (Tm, &TxnOptions) { Kind::Transact(b, o) => (*b, o) }
         as_const -> &Const { Kind::Const(c) => c }
+        /// Returns the generator a fresh value is drawn from and the relation it is drawn for.
+        as_fresh -> (Generator, RelId) { Kind::Fresh(g, r) => (*g, *r) }
         /// Returns the fields of a record or constructor value.
         built_fields -> &[(String, Tm)] { Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => fs }
         /// Returns the condition and the two branches of an `if`.

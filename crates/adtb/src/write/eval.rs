@@ -734,16 +734,16 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             Arena::Statement => &self.fresh,
             Arena::Program(_) => &self.db.program_fresh,
         };
-        let mut draw = |occ: u32, p: &Val| {
+        let mut draw = |occ: u32, p: &Val, row: Option<&Val>| {
+            let of = occurrences[&occ];
+            let p = of.drawn_by(p, row);
             let key = (a, p.clone());
             if let Some(v) = self.drawn.borrow().get(&key) {
                 return Ok(v.clone());
             }
-            let (g, r) = occurrences[&occ];
+            let (g, r) = (of.generator, of.rel);
             let v = match &self.kept {
-                Some((kept, item)) => {
-                    kept.drawn(&self.db.rt, *item, a, p.clone(), || self.draw(g, r))?
-                }
+                Some((kept, item)) => kept.drawn(&self.db.rt, *item, a, p, || self.draw(g, r))?,
                 None => self.draw(g, r)?,
             };
             self.drawn.borrow_mut().insert(key, v.clone())?;

@@ -29,6 +29,8 @@ use adtb_testkit::{Rng, profile};
 
 #[path = "differential/calls.rs"]
 mod calls;
+#[path = "differential/inserts.rs"]
+mod inserts;
 #[path = "differential/memory.rs"]
 mod memory;
 #[path = "differential/migration_searches.rs"]
@@ -53,8 +55,8 @@ fn seeds() -> Range<u64> {
 
 /// Returns `floor`, a floor measured over [`CASES`] seeds, scaled down when a run has fewer.
 fn floor_of_cases(floor: usize) -> usize {
-    let cases = seeds().end - seeds().start;
-    floor * cases.min(CASES) as usize / CASES as usize
+    let all = CASES as usize;
+    floor * seeds().count().min(all) / all
 }
 
 /// Returns the seeds of one run, from `ADTB_DIFF_SEED`, else zero, `ADTB_DIFF_CASES` of them,

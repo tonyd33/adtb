@@ -253,6 +253,22 @@ type, or of the sum or constructor set when the target is one, so an
 anonymous record or constructor value in its `select` takes that type
 ([typing.md](typing.md)).
 
+The records `q` gives are a set, formed before the relation fills the
+fields they omit, so equal records insert one row, with one generated
+key; a source that must keep equal records gives a field that tells
+them apart:
+
+```adt
+-- one user for each address, however many imports have it
+insert users from (from e in imports.Email select { name: e.addr })
+-- one user for each import
+insert users from (
+  from e in imports.Email select { name: e.addr ++ print(key e) })
+```
+
+An insert with `rejects into` fills the rows of each source record on
+its own (§2.5).
+
 Inserting into the sum takes constructor values, so the constructor of
 each row is data computed by the query. A record without a constructor
 inserted into the relation variable of a sum with more than one

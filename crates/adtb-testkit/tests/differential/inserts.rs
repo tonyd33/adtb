@@ -1,0 +1,418 @@
+//! Contract: an insert forms the set of the records its source gives and fills each one, so it
+//! draws one key for each element of that set, whatever comprehensions, unions, branches, calls
+//! and groups the source is made of and however many of their bindings give one element. The
+//! expected rows are worked out here, over lists of pairs, by neither the front end nor an
+//! interpreter.
+
+use std::collections::BTreeSet;
+
+use super::*;
+
+const DECLS: &str = "type U = { id: Key us, g: I64, h: I64 }
+relation us : U key id generate sequence
+type V { id: Key vs } = A { n: I64 } | B { n: I64 }
+relation vs : V key id generate sequence
+type P = { id: Key ps, a: I64, b: I64 }
+relation ps : P key id generate sequence
+type T { id: Key ts } = L { a: I64 } | R { a: I64, b: I64 }
+relation ts : T key id generate uuidv7
+fn halves (s: Set U) -> Set { a: I64, b: I64 } = from x in s select { a: x.g, b: 2 }
+fn ones () -> Set { a: I64, b: I64 } = from x in us select { a: 1, b: 2 }
+";
+
+/// The rows of `us`, each its key, `g` and `h`.
+const US: [User; 4] = [(1, 1, 1), (2, 1, 2), (3, 2, 2), (4, 1, 1)];
+
+/// The rows of `vs`, each its key, whether it is an `A`, and `n`.
+const VS: [(i64, bool, i64); 4] = [(1, true, 1), (2, false, 1), (3, true, 2), (4, true, 1)];
+
+/// The inserts drawn per seed.
+const EACH: usize = 24;
+
+const SEEDS: u64 = 4;
+
+/// A row of `us`: its key, `g` and `h`.
+type User = (i64, i64, i64);
+
+type Pair = (i64, i64);
+
+/// What a field gives on a binding of type `B`.
+type Of<B> = fn(&B) -> i64;
+
+/// A set of records `{ a: I64, b: I64 }`: its text, and the pair each of its bindings gives.
+struct Source {
+    text: String,
+    gives: Vec<Pair>,
+}
+
+impl Source {
+    fn elements(&self) -> BTreeSet<Pair> {
+        self.gives.iter().copied().collect()
+    }
+}
+
+/// A field of a record given: its text and its value on a binding.
+struct Given<B> {
+    text: String,
+    of: Of<B>,
+}
+
+struct Draw {
+    rng: Rng,
+    names: u32,
+}
+
+impl Draw {
+    fn name(&mut self) -> String {
+        self.names += 1;
+        format!("x{}", self.names)
+    }
+
+    fn of_u(&mut self, x: &str) -> Given<User> {
+        let (text, of): (String, Of<User>) = match self.rng.below(5) {
+            0 => (format!("value(key {x})"), |u| u.0),
+            1 | 2 => (format!("{x}.g"), |u| u.1),
+            3 => (format!("{x}.h"), |u| u.2),
+            _ => ("2".into(), |_| 2),
+        };
+        Given { text, of }
+    }
+
+    fn of_pair(&mut self, x: &str) -> Given<Pair> {
+        let (text, of): (String, Of<Pair>) = match self.rng.below(5) {
+            0 | 1 => (format!("{x}.a"), |p| p.0),
+            2 => (format!("{x}.b"), |p| p.1),
+            3 => (format!("{x}.a + {x}.b"), |p| p.0 + p.1),
+            _ => ("2".into(), |_| 2),
+        };
+        Given { text, of }
+    }
+
+    /// Returns a comprehension.
+    fn comprehension(&mut self, depth: u32) -> Source {
+        let (x, y) = (self.name(), self.name());
+        match self.rng.below(if depth == 0 { 3 } else { 6 }) {
+            0 => {
+                let (a, b) = (self.of_u(&x), self.of_u(&x));
+                let g = 1 + self.rng.below(3) as i64;
+                Source {
+                    text: format!(
+                        "from {x} in us where {x}.g <= {g} select {{ a: {}, b: {} }}",
+                        a.text, b.text
+                    ),
+                    gives: (US.iter().filter(|u| u.1 <= g))
+                        .map(|u| ((a.of)(u), (b.of)(u)))
+                        .collect(),
+                }
+            }
+            1 => {
+                let (a, b) = (self.of_u(&x), self.of_u(&y));
+                Source {
+                    text: format!(
+                        "from {x} in us, {y} in us select {{ a: {}, b: {} }}",
+                        a.text, b.text
+                    ),
+                    gives: (US.iter())
+                        .flat_map(|u| US.iter().map(move |w| (u, w)))
+                        .map(|(u, w)| ((a.of)(u), (b.of)(w)))
+                        .collect(),
+                }
+            }
+            2 => Source {
+                text: format!(
+                    "from {x} in vs select {{ a: match {x} | A {y} -> {y}.n | B {y} -> {y}.n, b: 2 }}"
+                ),
+                gives: VS.iter().map(|v| (v.2, 2)).collect(),
+            },
+            3 => {
+                let s = self.source(depth - 1);
+                let (a, b) = (self.of_pair(&x), self.of_pair(&x));
+                Source {
+                    text: format!(
+                        "from {x} in ({}) select {{ a: {}, b: {} }}",
+                        s.text, a.text, b.text
+                    ),
+                    gives: (s.elements().iter())
+                        .map(|p| ((a.of)(p), (b.of)(p)))
+                        .collect(),
+                }
+            }
+            4 => {
+                let (s, t) = (self.source(depth - 1), self.source(depth - 1));
+                let (a, b) = (self.of_pair(&x), self.of_pair(&y));
+                let (left, right) = (s.elements(), t.elements());
+                Source {
+                    text: format!(
+                        "from {x} in ({}), {y} in ({}) select {{ a: {}, b: {} }}",
+                        s.text, t.text, a.text, b.text
+                    ),
+                    gives: (left.iter())
+                        .flat_map(|p| right.iter().map(move |q| (p, q)))
+                        .map(|(p, q)| ((a.of)(p), (b.of)(q)))
+                        .collect(),
+                }
+            }
+            _ => {
+                let (s, t, r) = (self.source(depth - 1), self.source(depth - 1), self.name());
+                let (left, right) = (s.elements(), t.elements());
+                Source {
+                    text: format!(
+                        "from {x} in vs, {y} in (match {x} | A {r} -> ({}) | B {r} -> ({})) \
+                         select {{ a: {y}.a, b: {y}.b }}",
+                        s.text, t.text
+                    ),
+                    gives: (VS.iter())
+                        .flat_map(|v| if v.1 { &left } else { &right })
+                        .copied()
+                        .collect(),
+                }
+            }
+        }
+    }
+
+    /// Returns a set of any form.
+    fn source(&mut self, depth: u32) -> Source {
+        match self.rng.below(if depth == 0 { 5 } else { 8 }) {
+            0 | 1 => self.comprehension(depth),
+            2 => {
+                let gives: Vec<Pair> = (0..2 + self.rng.below(3))
+                    .map(|_| (1 + self.rng.below(2) as i64, 2))
+                    .collect();
+                let records: Vec<String> = (gives.iter())
+                    .map(|(a, b)| format!("{{ a: {a}, b: {b} }}"))
+                    .collect();
+                Source {
+                    text: format!("[{}]", records.join(", ")),
+                    gives,
+                }
+            }
+            3 => Source {
+                text: "halves(us)".into(),
+                gives: US.iter().map(|u| (u.1, 2)).collect(),
+            },
+            4 => Source {
+                text: "ones()".into(),
+                gives: US.iter().map(|_| (1, 2)).collect(),
+            },
+            5 => {
+                let (s, t) = (self.source(depth - 1), self.source(depth - 1));
+                Source {
+                    text: format!("({}) union ({})", s.text, t.text),
+                    gives: s.gives.into_iter().chain(t.gives).collect(),
+                }
+            }
+            6 => {
+                let (s, t) = (self.source(depth - 1), self.source(depth - 1));
+                let first = self.rng.below(2) == 0;
+                Source {
+                    text: format!(
+                        "if count(u for u in us) {} 4 then ({}) else ({})",
+                        if first { "==" } else { "!=" },
+                        s.text,
+                        t.text
+                    ),
+                    gives: if first { s.gives } else { t.gives },
+                }
+            }
+            _ => {
+                let (s, x, k) = (self.source(depth - 1), self.name(), self.name());
+                let elements = s.elements();
+                let count = |b: i64| elements.iter().filter(|p| p.1 == b).count() as i64;
+                Source {
+                    text: format!(
+                        "from {x} in ({}) group {x} by {x}.b into {k} \
+                         select {{ a: count({x} for {x} in {k}), b: 2 }}",
+                        s.text
+                    ),
+                    gives: (elements.iter().map(|p| p.1).collect::<BTreeSet<_>>())
+                        .into_iter()
+                        .map(|b| (count(b), 2))
+                        .collect(),
+                }
+            }
+        }
+    }
+}
+
+/// An insert, and the records it gives: constructor, `a` and `b`, one for each binding.
+struct Insert {
+    text: String,
+    gives: Vec<(i64, i64, i64)>,
+    /// Whether the statement returns the number of rows its `let` binds.
+    returns: bool,
+}
+
+fn insert(d: &mut Draw) -> Insert {
+    let depth = d.rng.below(3) as u32;
+    let kind = d.rng.below(5);
+    if kind == 0 {
+        let (s, x) = (d.source(depth), d.name());
+        return Insert {
+            text: format!(
+                "insert ts from (from {x} in ({}) select match {x}.a > 1 \
+                 | True -> L {{ a: {x}.b }} | False -> R {{ a: {x}.a, b: {x}.b }})",
+                s.text
+            ),
+            gives: (s.elements().iter())
+                .map(|&(a, b)| if a > 1 { (0, b, 0) } else { (1, a, b) })
+                .collect(),
+            returns: false,
+        };
+    }
+    if kind == 1 {
+        let (s, x) = (d.source(depth), d.name());
+        return Insert {
+            text: format!(
+                "transact let s = {} let q = insert ps from \
+                 (from {x} in s select {{ a: {x}.a, b: {x}.b }}) return count({x} for {x} in q)",
+                s.text
+            ),
+            gives: s.elements().iter().map(|&(a, b)| (2, a, b)).collect(),
+            returns: true,
+        };
+    }
+    let s = d.comprehension(depth);
+    let gives = s.gives.iter().map(|&(a, b)| (2, a, b)).collect();
+    let text = match kind {
+        2 => format!(
+            "insert ps from ({}) unless conflict on key else skip",
+            s.text
+        ),
+        3 => format!(
+            "transact let q = insert ps from ({}) return count(x for x in q)",
+            s.text
+        ),
+        _ => format!("insert ps from ({})", s.text),
+    };
+    Insert {
+        text,
+        gives,
+        returns: kind == 3,
+    }
+}
+
+const ROWS: &str = "from p in ps select { c: 2, a: p.a, b: p.b, k: print(key p) }";
+const SUM_ROWS: &str = "from t in ts select match t \
+    | L x -> { c: 0, a: x.a, b: 0, k: print(key x) } \
+    | R x -> { c: 1, a: x.a, b: x.b, k: print(key x) }";
+
+/// Returns the records the rows of [`ROWS`] or [`SUM_ROWS`] hold, ascending.
+fn records(got: Got, text: &str) -> Vec<(i64, i64, i64)> {
+    let Got::Rows(rows) = got else {
+        panic!("`{text}`: the rows do not read: {got:?}")
+    };
+    let mut out: Vec<_> = (rows.iter())
+        .map(|r| {
+            let int = |l: &str| match r.field(l) {
+                Some(Value::Int(n)) => *n,
+                other => panic!("`{text}`: field `{l}` is {other:?}"),
+            };
+            (int("c"), int("a"), int("b"))
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+#[test]
+fn an_insert_draws_a_key_for_each_record_given() {
+    let us: Vec<String> = (US.iter())
+        .map(|(k, g, h)| format!("U {{ id: us.key({k}), g: {g}, h: {h} }}"))
+        .collect();
+    let vs: Vec<String> = (VS.iter())
+        .map(|(k, a, n)| {
+            let c = if *a { "A" } else { "B" };
+            format!("{c} {{ id: vs.key({k}), n: {n} }}")
+        })
+        .collect();
+    let load = [
+        format!("insert us from ([{}])", us.join(", ")),
+        format!("insert vs from ([{}])", vs.join(", ")),
+    ];
+    let decls = DECLS.trim_end().split('\n');
+    let verb = |l: &str| {
+        if l.starts_with("fn ") {
+            "define"
+        } else {
+            "add"
+        }
+    };
+    let added: Vec<String> = decls.map(|l| format!("{} {l}", verb(l))).collect();
+    let migration = format!("module app\nadd module app\n{}\n", added.join("\n"));
+    let (mut merged, mut kept) = (0, 0);
+    let mut wrong = Vec::new();
+    for seed in seeds_of(SEEDS) {
+        let mut d = Draw {
+            rng: Rng::new(seed),
+            names: 0,
+        };
+        let inserts: Vec<Insert> = (0..EACH).map(|_| insert(&mut d)).collect();
+        let mut fx = Fixture::new(DECLS);
+        for w in &load {
+            fx.ok(w);
+        }
+        process(&mut Sim::new(seed, Config::default()), |rt| {
+            let db = open(rt, std::slice::from_ref(&migration));
+            write(&db, &load);
+            for i in &inserts {
+                let expected: Vec<_> = i
+                    .gives
+                    .iter()
+                    .copied()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                if expected.len() < i.gives.len() {
+                    merged += 1;
+                } else {
+                    kept += 1;
+                }
+                let rows = if i.text.contains("insert ts") {
+                    SUM_ROWS
+                } else {
+                    ROWS
+                };
+                let result = fx.ok(&i.text);
+                if i.returns {
+                    let returned = Value::Int(expected.len() as i64);
+                    let engine = engine_eval(&db, &i.text);
+                    if result != returned
+                        || !matches!(&engine, Got::Rows(r) if *r == [returned.clone()])
+                    {
+                        wrong.push(format!(
+                            "seed {seed}: `{}` returns {result:?} on the reference and {engine:?} on the engine, not {returned:?}",
+                            i.text
+                        ));
+                    }
+                } else {
+                    write(&db, std::slice::from_ref(&i.text));
+                }
+                for (side, got) in [
+                    ("reference", reference_eval(&fx, rows)),
+                    ("engine", engine_eval(&db, rows)),
+                ] {
+                    let got = records(got, &i.text);
+                    if got != expected {
+                        wrong.push(format!(
+                            "seed {seed}: `{}`: the {side} holds {got:?}, not {expected:?}",
+                            i.text
+                        ));
+                    }
+                }
+                let clear = "(delete p in ps, delete t in ts)";
+                fx.ok(clear);
+                write(&db, &[clear.into()]);
+            }
+            close(db);
+        });
+    }
+    println!("{merged} inserts gave a record twice, {kept} none");
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong[..wrong.len().min(8)].join("\n")
+    );
+    assert!(merged >= 20, "{merged} inserts gave a record twice");
+    assert!(kept >= 10, "{kept} inserts gave no record twice");
+}

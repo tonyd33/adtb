@@ -1,0 +1,64 @@
+# An insert fills each element of the set of records its source gives, so equal records insert one row with one key; with `rejects into` it fills each record of the source.
+schema
+  module test
+  type Mark = { id: Key marks, g: I64, h: I64 }
+  relation marks : Mark key id generate sequence
+  type Row = { id: Key rows, a: I64 }
+  relation rows : Row key id generate sequence
+  type Kind { id: Key kinds } = Low { a: I64 } | High { a: I64, b: I64 }
+  relation kinds : Kind key id generate uuidv7
+  relation errs : RejectedRow key (load, line)
+  fn ones () -> Set { a: I64 } = from m in marks select { a: 1 }
+run
+  insert marks from ([Mark { id: marks.key(1), g: 1, h: 1 }, Mark { id: marks.key(2), g: 1, h: 2 }, Mark { id: marks.key(3), g: 2, h: 2 }])
+run
+  insert rows from (from m in marks select { a: m.g })
+query rowsort
+  from r in rows select { a: r.a, n: count(s for s in rows where s.a == r.a) }
+----
+{ a: 1, n: 1 }
+{ a: 2, n: 1 }
+run
+  delete r in rows
+run
+  insert rows from (from o in ones() select { a: o.a })
+query
+  count(r for r in rows)
+----
+1
+run
+  insert rows from (from m in marks select { a: m.g * 0 + 5 }) unless conflict on key else skip
+query
+  count(r for r in rows)
+----
+2
+run
+  transact
+    let made = insert rows from (from m in marks, n in marks select { a: 7 })
+    insert rows { a: 100 + count(r for r in made) }
+query rowsort
+  from r in rows where r.a > 5 select r.a
+----
+101
+7
+run
+  insert kinds from (from m in marks select match m.g > 1 | True -> High { a: m.h, b: m.g } | False -> Low { a: 0 })
+query rowsort
+  from k in kinds select match k | Low l -> { c: "low", a: l.a, b: 0 } | High x -> { c: "high", a: x.a, b: x.b }
+----
+{ c: "low", a: 0, b: 0 }
+{ c: "high", a: 2, b: 2 }
+query
+  count(k for k in kinds)
+----
+2
+run
+  delete r in rows
+run
+  insert rows from (from m in marks select { a: if m.h == 1 then reject "one" else 3 }) rejects into errs
+query
+  { rows: count(r for r in rows), errs: count(e for e in errs) }
+----
+{ rows: 2, errs: 1 }
+error BadInput { source: "marks", line: 1, detail: "one" }
+  insert rows from (from m in marks select { a: if m.h == 1 then reject "one" else 3 })
