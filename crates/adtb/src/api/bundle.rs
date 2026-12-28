@@ -270,6 +270,9 @@ pub(super) struct CallRow {
     pub(super) text: String,
 }
 
+/// That a text is one a database holds, which [`Stored`] alone finds.
+pub(super) struct HeldText(());
+
 /// The rows of `catalog::bundles` and `catalog::registered`, by bundle name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Stored {
@@ -349,14 +352,22 @@ impl Stored {
             .collect()
     }
 
-    /// Returns whether the file holds `r`, a bundle of its name registered from its text.
-    pub(super) fn holds(&self, r: &super::Registration) -> bool {
+    /// Returns that the file holds `r`, a bundle of its name registered from its text, `None` when
+    /// it does not.
+    pub(super) fn holds(&self, r: &super::Registration) -> Option<HeldText> {
         let rows = self.bundles.values();
-        r.header().is_some()
+        let held = r.header().is_some()
             && rows.filter(|row| row.header.name == r.name()).any(|row| {
                 let held = self.deployed.registered.get(&row.id);
                 held.is_some_and(|m| m.text == r.text())
-            })
+            });
+        held.then_some(HeldText(()))
+    }
+
+    /// Returns the text the bundle of row id `id` was registered from, `None` when none is held.
+    pub(super) fn text_of(&self, id: i64) -> Option<(&str, HeldText)> {
+        let m = self.deployed.registered.get(&id)?;
+        Some((&m.text, HeldText(())))
     }
 
     /// Returns the id of the role bundle row `row` runs as.

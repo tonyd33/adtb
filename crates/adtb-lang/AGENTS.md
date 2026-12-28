@@ -10,10 +10,13 @@
   within `Purse::pay` or `Account::pay`. All other work charges nothing, so what a database holds
   is compiled free whatever command sets it off, a new command's included. `parse_new` returns a
   `New`, which lends the parsed text only to a pass it charges, and the declarations of a
-  registration are read only from the `Paid` that a `Payer` lends, which charges a new text and
-  not one the file holds: a pass over either that forgets to pay does not compile. Review alone
-  finds a pass that parses the raw text again, as `Catalog::migrate_by` of
-  `crates/adtb/src/catalog/migration.rs` and `recheck` do under the `Account` they take, or that compiles the items an ad hoc text lends for its admission. Pay only for a pass over
+  registration are read only from the `Paid` that a `Payer` lends: a pass over either that forgets
+  to pay does not compile, and a `Payer` that charges nothing is made only of the `HeldText` by
+  which `Stored` of `crates/adtb/src/api/bundle.rs` says that the file holds a text. Review alone
+  finds a pass that lends one text under the `HeldText` of another, that parses the raw text again,
+  as `Catalog::migrate_by` of `crates/adtb/src/catalog/migration.rs` and `recheck` of
+  `crates/adtb/src/api/registered/mod.rs` do under the `Account` they take, or that compiles the
+  items an ad hoc text lends for its admission. Pay only for a pass over
   what the text states. A pass that goes over the stored schema too, as a migration's checks and
   admissions do, is paid through an `Account` with the same pass over the schema before the text:
   the text pays the difference. A text has one `Account`, which takes its purse and is handed to

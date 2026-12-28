@@ -22,7 +22,7 @@ use crate::write::{self, Items, Outcome};
 
 use super::TEXT_BYTES;
 use super::arrow::ArrowField;
-use super::bundle::Header;
+use super::bundle::{Header, HeldText};
 use super::cause::Broken;
 use super::command::{self, Within};
 use super::error::Error;
@@ -231,18 +231,14 @@ impl<T> New<T> {
     }
 
     pub(super) fn into_payer(self) -> Payer {
-        Payer::New(self.purse)
+        Payer(Some(self.purse))
     }
 }
 
-/// What pays for compiling a text.
+/// What pays for compiling a text: the allowance of a new one, or nothing for one the database
+/// holds.
 #[derive(Debug)]
-pub(super) enum Payer {
-    /// The allowance of a new text.
-    New(Purse),
-    /// Nothing: the database holds the text.
-    Held,
-}
+pub(super) struct Payer(Option<Purse>);
 
 /// A text lent to a pass that compiles it, while what pays for the text pays.
 #[derive(Debug)]
@@ -257,26 +253,32 @@ impl<T> std::ops::Deref for Paid<'_, T> {
 }
 
 impl Payer {
+    /// Returns what pays for the text `Stored` found held: nothing.
+    pub(super) fn held(_: &HeldText) -> Payer {
+        Payer(None)
+    }
+
+    pub(super) fn is_new(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Returns the whole allowance of `text`, which the database holds, to bound a pass over it
     /// that nothing pays for.
     pub(super) fn again(text: &str) -> Payer {
-        Payer::New(allowed(limit::tokens(text)))
+        Payer(Some(allowed(limit::tokens(text))))
     }
 
     /// Return what `pass` makes of `text`, charged to it.
     pub(super) fn pay<T, U>(&self, text: &T, pass: impl FnOnce(Paid<'_, T>) -> U) -> U {
-        match self {
-            Payer::New(purse) => purse.pay(|| pass(Paid(text))),
-            Payer::Held => pass(Paid(text)),
+        match &self.0 {
+            Some(purse) => purse.pay(|| pass(Paid(text))),
+            None => pass(Paid(text)),
         }
     }
 
     /// Returns what pays for a run of the text that may run again, holding what this one does.
     pub(super) fn for_a_run(&self) -> Payer {
-        match self {
-            Payer::New(purse) => Payer::New(purse.for_a_run()),
-            Payer::Held => Payer::Held,
-        }
+        Payer(self.0.as_ref().map(Purse::for_a_run))
     }
 }
 

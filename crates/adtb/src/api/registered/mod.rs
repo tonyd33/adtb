@@ -33,7 +33,7 @@ use crate::runtime::Runtime;
 
 use super::admitted::{Authority, CALL_BYTES, Queued};
 use super::arrow::{self, ArrowStream};
-use super::bundle::{self, CallRow, Callable, EDITION, Header, Passed, Stored};
+use super::bundle::{self, CallRow, Callable, EDITION, Header, HeldText, Passed, Stored};
 use super::carried::RunsAt;
 use super::cause::{Broken, internal};
 use super::entered::{Entered, Enters, Handle, WeakHandle};
@@ -641,10 +641,10 @@ pub(super) fn register(
 /// Returns what pays for registration `r`: nothing when `stored` holds it, else its allowance,
 /// refusing a text [`parse_new`] refuses.
 fn payer(r: &Registration, stored: &Stored) -> Result<Payer, Error> {
-    if stored.holds(r) {
-        return Ok(Payer::Held);
+    match stored.holds(r) {
+        Some(held) => Ok(Payer::held(&held)),
+        None => payer_of_new(r),
     }
-    payer_of_new(r)
 }
 
 /// Returns the allowance of new registration `r`, refusing a text [`parse_new`] refuses.
@@ -1090,16 +1090,17 @@ fn translations(
 }
 
 /// Returns the bundle file `text` checked at the version it pins, whatever its state.
-pub(super) fn reread(over: &Over<'_>, text: &str) -> Result<Checked, Error> {
+pub(super) fn reread(over: &Over<'_>, text: &str, held: &HeldText) -> Result<Checked, Error> {
     let r = Registration::stored(text.to_owned())?;
     let (h, at) = r
         .header
         .as_ref()
         .expect("a bundle's registration has a header");
-    match pinned(over, h, *at, &r.text, &mut Pins::default())? {
-        Some(pin) => Payer::Held.pay(&r, |r| checked(&pin.over(), &r)),
-        None => Payer::Held.pay(&r, |r| checked(over, &r)),
-    }
+    let pin = pinned(over, h, *at, &r.text, &mut Pins::default())?;
+    Payer::held(held).pay(&r, |r| match &pin {
+        Some(pin) => checked(&pin.over(), &r),
+        None => checked(over, &r),
+    })
 }
 
 /// A registration of an open database, by which its callables are called. It does not keep the

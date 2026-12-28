@@ -119,10 +119,7 @@ impl Planned {
 impl Checked {
     /// Returns what pays for its plans when the file did not hold it before this open.
     fn unaccepted(&self) -> Option<&Payer> {
-        match &self.payer {
-            Payer::New(_) => Some(&self.payer),
-            Payer::Held => None,
-        }
+        self.payer.is_new().then_some(&self.payer)
     }
 
     /// Returns the failure of a call of callable `at` that finds nothing held for it.

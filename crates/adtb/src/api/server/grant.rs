@@ -54,7 +54,7 @@ impl<'e, R: Runtime> Calls<'e, R> {
         if let Some(c) = self.served.iter().find(|c| c.name() == name) {
             return Some(Ok(c.clone()));
         }
-        let mark = self.stored.deployed.registered.get(&row.id)?;
+        let (text, held) = self.stored.text_of(row.id)?;
         let mut reread = self.reread.borrow_mut();
         let got = reread.entry(name.clone()).or_insert_with(|| {
             let over = Over::new(
@@ -63,7 +63,7 @@ impl<'e, R: Runtime> Calls<'e, R> {
                 &self.e.hash,
                 &self.e.held_keys,
             );
-            registered::reread(&over, &mark.text)
+            registered::reread(&over, text, &held)
                 .map(Arc::new)
                 .map_err(|why| why.to_string())
         });
