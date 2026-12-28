@@ -242,6 +242,9 @@ impl Frame {
                 }
             }
         }
+        // The row's frame reached no slot past the last it bound.
+        let reached = cols.iter().rposition(|c| !matches!(c, Col::Unset));
+        cols.truncate(reached.map_or(0, |last| last + 1));
         for c in &mut cols {
             if let Col::Many(vs) = c
                 && let [first, rest @ ..] = vs.as_slice()

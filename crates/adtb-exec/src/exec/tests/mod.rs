@@ -350,6 +350,19 @@ fn deferred_rows_binding_a_variable_twice_out_of_order_or_past_the_plan_are_rot(
             mixed.get(3, 1)
         ]
     );
+    drop(mixed);
+    let mut live = Frame::unit(&grant);
+    live.bind_one(0, Val::Int(0)).expect("it fits");
+    live.bind_one(1, Val::Int(1)).expect("it fits");
+    let held = grant.used();
+    drop(live);
+    let again = Frame::rebuild(4, vec![row(&[0, 1])], &grant).expect("the row rebuilds");
+    assert_eq!(
+        held,
+        grant.used(),
+        "a row's frame takes what it took before it waited"
+    );
+    drop(again);
     assert_eq!(Ok(0), rebuilt(&[]));
     for rows in [&[&[2, 1][..]][..], &[&[1, 1]], &[&[1], &[4]]] {
         assert_eq!(
