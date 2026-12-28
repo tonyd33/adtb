@@ -1,0 +1,55 @@
+# A split states replacements for the uniques and indexes of the relation variables over its type. One
+# stated where none of them holds any is refused naming the clause; each that holds one takes it.
+migrate
+  module app
+  add module app
+  add type K = K1 | K2
+  add type T { id: I64 } = A { k: K, v: I64 } | B
+  add relation ts : T key id
+  add type V = A { k: K, v: I64 } | B
+  add type W { id: I64, v: V } = P | Q
+  add relation ws : W key id index (id, v)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor T.A into A1 { x: I64 } | A2 { x: I64 } by match | A { k: K1, v } -> A1 { x: v } | A { k: K2, v } -> A2 { x: v } unique (x) in A1", detail: "`unique (x) in A1` replaces nothing: no relation variable over the type holds a unique or index; add it by an operator of its own" } } }
+  module app
+  split constructor T.A into A1 { x: I64 } | A2 { x: I64 } by match | A { k: K1, v } -> A1 { x: v } | A { k: K2, v } -> A2 { x: v } unique (x) in A1
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor T.A into A1 { x: I64 } | A2 { x: I64 } by match | A { k: K1, v } -> A1 { x: v } | A { k: K2, v } -> A2 { x: v } index (id, x) in (A1 | A2) unique (x) in A2", detail: "`index (id, x) in (A1 | A2)` replaces nothing: no relation variable over the type holds a unique or index; add it by an operator of its own" } } }
+  module app
+  split constructor T.A into A1 { x: I64 } | A2 { x: I64 } by match | A { k: K1, v } -> A1 { x: v } | A { k: K2, v } -> A2 { x: v } index (id, x) in (A1 | A2) unique (x) in A2
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor T.A into A1 { x: I64 } | A2 { x: I64 } by match | A { k: K1, v } -> A1 { x: v } | A { k: K2, v } -> A2 { x: v } interval index (span(x, x + 1)) in A2", detail: "`interval index (span(x, x + 1)) in A2` replaces nothing: no relation variable over the type holds a unique or index; add it by an operator of its own" } } }
+  module app
+  split constructor T.A into A1 { x: I64 } | A2 { x: I64 } by match | A { k: K1, v } -> A1 { x: v } | A { k: K2, v } -> A2 { x: v } interval index (span(x, x + 1)) in A2
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor V.A into A1 { x: I64 } | A2 { x: I64 } by match | A { k: K1, v } -> A1 { x: v } | A { k: K2, v } -> A2 { x: v } unique (x) in A1", detail: "`unique (x) in A1` replaces nothing: no relation variable over the type holds a unique or index; add it by an operator of its own" } } }
+  module app
+  split constructor V.A into A1 { x: I64 } | A2 { x: I64 } by match | A { k: K1, v } -> A1 { x: v } | A { k: K2, v } -> A2 { x: v } unique (x) in A1
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor W.P into P1 { a: I64 } | P2 { a: I64 } by match | P { v } if id > 1 -> P1 { a: 1 } | P _ -> P2 { a: 2 } unique (id) in (P | Q)", detail: "`unique (id) in (P | Q)` names the constructor the split replaces" } } }
+  module app
+  split constructor W.P into P1 { a: I64 } | P2 { a: I64 } by match | P { v } if id > 1 -> P1 { a: 1 } | P _ -> P2 { a: 2 } unique (id) in (P | Q)
+
+reopen
+
+migrate
+  module app
+  add relation us : T key id index (id)
+  split constructor T.A into A1 { x: I64 } | A2 { x: I64 }
+    by match
+      | A { k: K1, v } -> A1 { x: v }
+      | A { k: K2, v } -> A2 { x: v }
+    unique (x) in A1
+
+query rowsort
+  from x in catalog::indexes where x.kind == Unique and x.dropped == None and x.relation.module == "app" select { r: x.relation.name, c: x.clause }
+----
+{ r: "us", c: "unique (x) in A1" }

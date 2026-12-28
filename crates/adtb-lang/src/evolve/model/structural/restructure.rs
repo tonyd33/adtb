@@ -1,13 +1,13 @@
 use super::Restructured;
 use super::clauses::Rewrite;
 use super::split::{Stated, replacements};
-use super::{Image, Routing, Stages, ctor_in, def_in};
+use super::{Image, Routing, Stages, ctor_in, def_in, sel_text};
 use crate::ast::{self, SplitClause};
 use crate::evolve::carry::{Plan, Structural};
 use crate::evolve::ctor::deciding;
 use crate::evolve::model::arms::ArmM;
 use crate::evolve::model::field::Applied;
-use crate::evolve::model::op::{Res, broken};
+use crate::evolve::model::op::{Res, broken, refuse};
 use crate::evolve::model::reselect::{Edit, Mode};
 use crate::evolve::model::run::{Built, Late, Run};
 use crate::evolve::model::*;
@@ -127,6 +127,9 @@ impl Model {
         let mut rewrite = self.clause_images(built, image, !r.stated.is_empty())?;
         let (first, replaced_at) =
             self.stated_clauses(built, t, products, &r.stated, &mut rewrite)?;
+        if run.is_new_text() {
+            self.stated_refused(&r, first)?;
+        }
         let (arm_edits, written) = self.arm_writes(run, built, t, sources, sources, &r.arms)?;
         edits.extend(arm_edits);
         if let Some(rows) = rows {
@@ -155,6 +158,28 @@ impl Model {
             decided,
         };
         self.commit(run, r, edits, carried)
+    }
+
+    /// Refuse a unique or index the split of `r` states whose scope names the constructor split, or
+    /// that replaces none, `first` the relation variable the stated clauses go to.
+    fn stated_refused(&self, r: &Restructure, first: Option<u64>) -> Res<()> {
+        let sources = r.image.sources();
+        for x in &r.stated {
+            let names: Vec<&str> = x.scope.iter().map(|n| n.text.as_str()).collect();
+            let why = if sources
+                .iter()
+                .any(|c| names.contains(&self.ctors[c].name.as_str()))
+            {
+                "names the constructor the split replaces"
+            } else if first.is_none() {
+                "replaces nothing: no relation variable over the type holds a unique or index; add it by an operator of its own"
+            } else {
+                continue;
+            };
+            let (kind, elems) = (x.kind.word(), x.elems.print(self));
+            return refuse(format!("`{kind} ({elems}) in {}` {why}", sel_text(&names)));
+        }
+        Ok(())
     }
 
     /// Apply `edits` of the structural operator of `r`, put its products in place of its sources

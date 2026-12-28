@@ -749,6 +749,10 @@ field the routing carries whole into a new constructor is indexed
 there under its new name. A unique or index naming a field that no new
 constructor keeps (here `provider`) is refused unless the split states
 its replacements, as `unique` and `index` clauses after the routing.
+Each relation variable of the type that holds a unique or index takes
+each replacement stated; a split stating one where none holds any, or
+one whose scope names the constructor split, is refused, naming the
+clause.
 A replacement is a new clause: one that is one with the image of a
 unique or index the relation variable holds is refused naming that
 image (§4.10).
