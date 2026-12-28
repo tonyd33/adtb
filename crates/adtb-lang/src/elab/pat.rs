@@ -107,11 +107,12 @@ struct Selected {
     body: Tm,
 }
 
-/// A term under match and its type.
+/// A term under match, its type and where the value it is of came from.
 #[derive(Clone, Copy)]
 struct Scrutinee<'t> {
     tm: Tm,
     ty: &'t Ty,
+    provenance: Provenance,
 }
 
 /// Where matching continues: `k` on a match, `f` otherwise.
@@ -379,9 +380,14 @@ impl Checker<'_> {
             return self.with_row_origin(o, rows);
         }
         let xi = self.fresh(sty.clone());
+        let whole = Scrutinee {
+            tm: self.var_tm(xi),
+            ty: &sty,
+            provenance: s.provenance,
+        };
         let selected: Vec<Option<Selected>> = irs
             .iter()
-            .map(|arm| self.selected(xi, &sty, arm, &ty))
+            .map(|arm| self.selected(whole, arm, &ty))
             .collect();
         let body = match self.signature(&sty) {
             Some(sig) => {
@@ -389,8 +395,12 @@ impl Checker<'_> {
                 for (c, _) in sig {
                     let row = restrict(self.schema, &sty, vec![c]);
                     let x = self.fresh(row.clone());
-                    let xt = self.var_tm(x);
-                    let y = Scrutinee { tm: xt, ty: &row };
+                    let tm = self.var_tm(x);
+                    let y = Scrutinee {
+                        tm,
+                        ty: &row,
+                        ..whole
+                    };
                     let m = self.chain(Some(c), y, &irs, &selected, &ty);
                     case_arms.push(CaseArm {
                         ctor: c,
@@ -398,14 +408,9 @@ impl Checker<'_> {
                         body: m,
                     });
                 }
-                let xt = self.var_tm(xi);
-                self.b().case(xt, case_arms, ty.clone())
+                self.b().case(whole.tm, case_arms, ty.clone())
             }
-            None => {
-                let xt = self.var_tm(xi);
-                let y = Scrutinee { tm: xt, ty: &sty };
-                self.chain(None, y, &irs, &selected, &ty)
-            }
+            None => self.chain(None, whole, &irs, &selected, &ty),
         };
         let tm = self.b().let_(xi, s.tm, body, ty);
         let o = self.out(tm);
@@ -1254,18 +1259,18 @@ impl Checker<'_> {
     }
 
     /// Returns the guard and body of `arm` under its binders, each bound once from the scrutinee
-    /// variable `xi`, when matching the pattern along each of its paths would bind a name more
+    /// `s`, when matching the pattern along each of its paths would bind a name more
     /// than once.
-    fn selected(&mut self, xi: Var, sty: &Ty, arm: &ArmIr, res: &Ty) -> Option<Selected> {
-        if arm.binds.is_empty() || !self.forks(sty, &arm.pat) {
+    fn selected(&mut self, s: Scrutinee<'_>, arm: &ArmIr, res: &Ty) -> Option<Selected> {
+        if arm.binds.is_empty() || !self.forks(s.ty, &arm.pat) {
             return None;
         }
         let bt = self.bool_ty();
         let guard = arm
             .guard
-            .map(|g| self.select_binds(xi, sty, &arm.pat, &arm.guard_binds, g, &bt));
+            .map(|g| self.select_binds(s, &arm.pat, &arm.guard_binds, g, &bt));
         let body = arm.body.as_ref().expect("checked").tm;
-        let body = self.select_binds(xi, sty, &arm.pat, &arm.binds, body, res);
+        let body = self.select_binds(s, &arm.pat, &arm.binds, body, res);
         Some(Selected { guard, body })
     }
 
@@ -1285,11 +1290,10 @@ impl Checker<'_> {
         top > 1 || nested_fork(alts[0])
     }
 
-    /// Wrap `k` in a `Let` for each of `binds` whose value is selected from `xi` by the alternatives of `p`.
+    /// Wrap `k` in a `Let` for each of `binds` whose value is selected from `s` by the alternatives of `p`.
     fn select_binds(
         &mut self,
-        xi: Var,
-        sty: &Ty,
+        s: Scrutinee<'_>,
         p: &Pat,
         binds: &BTreeMap<String, Var>,
         k: Tm,
@@ -1299,25 +1303,23 @@ impl Checker<'_> {
         let mut out = k;
         for (name, v) in binds.iter().rev() {
             let vty = self.terms.var_info(*v).ty.clone();
-            let sel = self.selector(xi, sty, &alts, name, &vty);
+            let sel = self.selector(s, &alts, name, &vty);
             out = self.b().let_(*v, sel, out, res.clone());
         }
         out
     }
 
-    /// Returns the value `name` takes in the first of `alts` that matches `xi`: a `Case` on `xi`
+    /// Returns the value `name` takes in the first of `alts` that matches `s`: a `Case` on `s`
     /// for a sum, `Unreachable` where no alternative matches.
-    fn selector(&mut self, xi: Var, sty: &Ty, alts: &[&Pat], name: &str, ty: &Ty) -> Tm {
-        let xt = self.var_tm(xi);
-        let Some(sig) = self.signature(sty) else {
-            let y = Scrutinee { tm: xt, ty: sty };
-            return self.select_chain(None, y, alts, name, ty);
+    fn selector(&mut self, s: Scrutinee<'_>, alts: &[&Pat], name: &str, ty: &Ty) -> Tm {
+        let Some(sig) = self.signature(s.ty) else {
+            return self.select_chain(None, s, alts, name, ty);
         };
         let mut arms = Vec::new();
         for (c, _) in sig {
-            let row = restrict(self.schema, sty, vec![c]);
+            let row = restrict(self.schema, s.ty, vec![c]);
             let x = self.fresh(row.clone());
-            let y = self.var_tm(x);
+            let tm = self.var_tm(x);
             let here: Vec<&Pat> = alts
                 .iter()
                 .copied()
@@ -1326,7 +1328,7 @@ impl Checker<'_> {
                     _ => true,
                 })
                 .collect();
-            let y = Scrutinee { tm: y, ty: &row };
+            let y = Scrutinee { tm, ty: &row, ..s };
             let body = self.select_chain(Some(c), y, &here, name, ty);
             arms.push(CaseArm {
                 ctor: c,
@@ -1334,7 +1336,7 @@ impl Checker<'_> {
                 body,
             });
         }
-        self.b().case(xt, arms, ty.clone())
+        self.b().case(s.tm, arms, ty.clone())
     }
 
     /// Returns the value `name` takes in the first of `alts` that matches `y`, binding no variable;
@@ -1403,7 +1405,9 @@ impl Checker<'_> {
 
     /// Match `y` against `p`, continuing with `k`, under the binders of `p`, on a match and with `f` otherwise.
     fn compile(&mut self, s: Scrutinee<'_>, p: &Pat, cx: &Cx, cont: Cont) -> Tm {
-        let Scrutinee { tm: y, ty: y_ty } = s;
+        let Scrutinee {
+            tm: y, ty: y_ty, ..
+        } = s;
         let Cont { k, f } = cont;
         let settled = self.terms.kind(f).is_unreachable();
         match p {
@@ -1435,8 +1439,8 @@ impl Checker<'_> {
                     let row = restrict(self.schema, y_ty, vec![d]);
                     let x = self.fresh(row.clone());
                     let body = if set.contains(&d) {
-                        let xt = self.var_tm(x);
-                        let x = Scrutinee { tm: xt, ty: &row };
+                        let tm = self.var_tm(x);
+                        let x = Scrutinee { tm, ty: &row, ..s };
                         self.compile_fields(x, d, p, cx, cont)
                     } else {
                         f
@@ -1460,7 +1464,9 @@ impl Checker<'_> {
 
     /// Match the binder and field patterns of `p` against `y`, a value known to have constructor `c`.
     fn compile_fields(&mut self, s: Scrutinee<'_>, c: u32, p: &Pat, cx: &Cx, cont: Cont) -> Tm {
-        let Scrutinee { tm: y, ty: y_ty } = s;
+        let Scrutinee {
+            tm: y, ty: y_ty, ..
+        } = s;
         let Pat::Ctor { binder, fields, .. } = p else {
             unreachable!("compile_fields takes a constructor pattern")
         };
@@ -1473,8 +1479,11 @@ impl Checker<'_> {
                 .find(|(n, _)| n == name)
                 .map(|(_, t)| t.clone())
                 .expect("a field of the constructor");
-            let fy = self.b().field(y, name.clone());
-            let fy = Scrutinee { tm: fy, ty: &fty };
+            let fy = Scrutinee {
+                tm: self.field_term(y, name, &fty, s.provenance),
+                ty: &fty,
+                ..s
+            };
             out = self.compile(fy, sub, cx, Cont { k: out, f: cont.f });
         }
         match binder {

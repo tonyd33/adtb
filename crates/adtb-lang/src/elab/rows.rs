@@ -41,6 +41,23 @@ impl RowOrigin {
 }
 
 impl Checker<'_> {
+    /// Returns field `name`, declared of type `ty`, of `row`, which came from `provenance`. The own
+    /// key of a row a write proposes keeps `ty`: the snapshot may hold the row under another
+    /// constructor.
+    pub(super) fn field_term(
+        &mut self,
+        row: Tm,
+        name: &str,
+        ty: &Ty,
+        provenance: Provenance,
+    ) -> Tm {
+        if provenance == Provenance::Proposed {
+            self.b().kept(Kind::Field(row, name.into()), ty)
+        } else {
+            self.b().field(row, name)
+        }
+    }
+
     pub(super) fn row_origin(&self, out: &Out) -> RowOrigin {
         match out.rows {
             Some(r) => RowOrigin::Relation(r, out.provenance),

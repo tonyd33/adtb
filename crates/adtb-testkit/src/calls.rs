@@ -432,23 +432,39 @@ impl Gen<'_> {
         )
     }
 
-    /// Returns an update that gives each row of `os` a drawn constructor and field, and writes
-    /// what a path through the own key of a row it returns reads.
+    /// Returns an update that gives each row of `os` a drawn constructor and field, or a delete of
+    /// them, and writes what a path through the own key of a row it returns reads.
     fn retag(&mut self) -> String {
-        let mut arm = || match self.rng.below(3) {
-            0 => "Cc { v: o.v + 10, n: o.v }",
-            1 => "Dd { v: o.v + 10 }",
-            _ => "Ee { v: o.v + 10 }",
+        let to = [0; 3].map(|_| self.rng.below(3) as usize);
+        let ctors = ["Cc", "Dd", "Ee"];
+        let arm = |k: usize| match to[k] {
+            0 => format!("{} _ -> Cc {{ v: o.v + 10, n: o.v }}", ctors[k]),
+            c => format!("{} _ -> {} {{ v: o.v + 10 }}", ctors[k], ctors[c]),
         };
-        let arms = [arm(), arm(), arm()];
-        let read = self.rng.pick(&[
-            "x.id.v",
-            "(match x.id | Cc c -> c.n | Dd d -> 20 + d.v | Ee e -> 30 + e.v)",
-        ]);
+        let gone = self.rng.below(4) == 0;
+        let write = if gone {
+            "delete o in os".to_owned()
+        } else {
+            format!(
+                "update o in os set match o | {} | {} | {}",
+                arm(0),
+                arm(1),
+                arm(2)
+            )
+        };
+        let bound: Vec<String> = (0..3)
+            .filter(|c| gone || to.contains(c))
+            .map(|c| format!("{} {{ id: i }}", ctors[c]))
+            .collect();
+        let read = match self.rng.below(4) {
+            0 => "x.id.v".to_owned(),
+            1 => "(match x.id | Cc c -> c.n | Dd d -> 20 + d.v | Ee e -> 30 + e.v)".to_owned(),
+            2 => format!("(match x | {} -> i.v)", bound.join(" | ")),
+            _ => format!("(match x | {} -> i.v)", bound.join(" -> i.v + 1 | ")),
+        };
         format!(
-            "transact\n  delete p in ps\n  let w = update o in os set match o | Cc _ -> {} \
-             | Dd _ -> {} | Ee _ -> {}\n  insert ps from (from x in w select {{ a: x.v, b: {read} }})",
-            arms[0], arms[1], arms[2]
+            "transact\n  delete p in ps\n  let w = {write}\n  \
+             insert ps from (from x in w select {{ a: x.v, b: {read} }})"
         )
     }
 
