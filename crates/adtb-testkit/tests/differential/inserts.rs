@@ -1,6 +1,8 @@
 //! Contract: an insert forms the set of the records its source gives and fills each one, so it
 //! draws one key for each element of that set, whatever comprehensions, unions, branches, calls
-//! and groups the source is made of and however many of their bindings give one element. The
+//! and groups the source is made of and however many of their bindings give one element. Two
+//! inserts from one set draw apart, as an upsert's else branch does for each row it is run for,
+//! and a row its `let` names keeps its key. The
 //! expected rows are worked out here, over lists of pairs, by neither the front end nor an
 //! interpreter.
 
@@ -16,6 +18,8 @@ type P = { id: Key ps, a: I64, b: I64 }
 relation ps : P key id generate sequence
 type T { id: Key ts } = L { a: I64 } | R { a: I64, b: I64 }
 relation ts : T key id generate uuidv7
+type N = { id: Key ns, p: Key ps, by: I64 }
+relation ns : N key id generate sequence
 fn halves (s: Set U) -> Set { a: I64, b: I64 } = from x in s select { a: x.g, b: 2 }
 fn ones () -> Set { a: I64, b: I64 } = from x in us select { a: 1, b: 2 }
 ";
@@ -240,11 +244,49 @@ struct Insert {
     gives: Vec<(i64, i64, i64)>,
     /// Whether the statement returns the number of rows its `let` binds.
     returns: bool,
+    /// Whether it inserts a row for each record it gives, equal to another or not.
+    each: bool,
+    /// The query of the rows it inserts.
+    rows: &'static str,
 }
 
 fn insert(d: &mut Draw) -> Insert {
     let depth = d.rng.below(3) as u32;
-    let kind = d.rng.below(5);
+    let kind = d.rng.below(7);
+    if kind == 5 {
+        let (s, x) = (d.source(depth), d.name());
+        let from = format!("insert ps from (from {x} in s select {{ a: {x}.a, b: {x}.b }})");
+        return Insert {
+            text: format!(
+                "transact let s = {} let q = {from} let w = {from} \
+                 insert ns from (from {x} in q select {{ p: key {x}, by: 3 }}) \
+                 insert ns from (from {x} in w select {{ p: key {x}, by: 4 }}) \
+                 return count({x} for {x} in q) + count({x} for {x} in w)",
+                s.text
+            ),
+            gives: (s.gives.iter())
+                .flat_map(|&(a, b)| [(3, a, b), (4, a, b)])
+                .collect(),
+            returns: true,
+            each: false,
+            rows: NAMED_ROWS,
+        };
+    }
+    if kind == 6 {
+        let g = 1 + d.rng.below(2) as i64;
+        return Insert {
+            text: format!(
+                "insert us from (from u in us where u.g <= {g} select u) \
+                 unless conflict on key else insert ps {{ a: old.g, b: 2 }}"
+            ),
+            gives: (US.iter().filter(|u| u.1 <= g))
+                .map(|u| (2, u.1, 2))
+                .collect(),
+            returns: false,
+            each: true,
+            rows: ROWS,
+        };
+    }
     if kind == 0 {
         let (s, x) = (d.source(depth), d.name());
         return Insert {
@@ -257,6 +299,8 @@ fn insert(d: &mut Draw) -> Insert {
                 .map(|&(a, b)| if a > 1 { (0, b, 0) } else { (1, a, b) })
                 .collect(),
             returns: false,
+            each: false,
+            rows: SUM_ROWS,
         };
     }
     if kind == 1 {
@@ -269,6 +313,8 @@ fn insert(d: &mut Draw) -> Insert {
             ),
             gives: s.elements().iter().map(|&(a, b)| (2, a, b)).collect(),
             returns: true,
+            each: false,
+            rows: ROWS,
         };
     }
     let s = d.comprehension(depth);
@@ -288,19 +334,31 @@ fn insert(d: &mut Draw) -> Insert {
         text,
         gives,
         returns: kind == 3,
+        each: false,
+        rows: ROWS,
     }
 }
 
 const ROWS: &str = "from p in ps select { c: 2, a: p.a, b: p.b, k: print(key p) }";
+/// The rows of `ps` a row of `ns` names, each with the insert that names it.
+const NAMED_ROWS: &str = "from n in ns, p in ps where key p == n.p \
+    select { c: n.by, a: p.a, b: p.b, k: print(key p) }";
 const SUM_ROWS: &str = "from t in ts select match t \
     | L x -> { c: 0, a: x.a, b: 0, k: print(key x) } \
     | R x -> { c: 1, a: x.a, b: x.b, k: print(key x) }";
 
-/// Returns the records the rows of [`ROWS`] or [`SUM_ROWS`] hold, ascending.
+/// Returns the records the rows of [`ROWS`], [`NAMED_ROWS`] or [`SUM_ROWS`] hold, ascending. Fail
+/// when two rows have one key.
 fn records(got: Got, text: &str) -> Vec<(i64, i64, i64)> {
     let Got::Rows(rows) = got else {
         panic!("`{text}`: the rows do not read: {got:?}")
     };
+    let keys: BTreeSet<_> = rows.iter().map(|r| r.field("k")).collect();
+    assert_eq!(
+        keys.len(),
+        rows.len(),
+        "`{text}`: rows share a key: {rows:?}"
+    );
     let mut out: Vec<_> = (rows.iter())
         .map(|r| {
             let int = |l: &str| match r.field(l) {
@@ -339,7 +397,7 @@ fn an_insert_draws_a_key_for_each_record_given() {
     };
     let added: Vec<String> = decls.map(|l| format!("{} {l}", verb(l))).collect();
     let migration = format!("module app\nadd module app\n{}\n", added.join("\n"));
-    let (mut merged, mut kept) = (0, 0);
+    let (mut merged, mut kept, mut named, mut ran_else) = (0, 0, 0, 0);
     let mut wrong = Vec::new();
     for seed in seeds_of(SEEDS) {
         let mut d = Draw {
@@ -355,23 +413,18 @@ fn an_insert_draws_a_key_for_each_record_given() {
             let db = open(rt, std::slice::from_ref(&migration));
             write(&db, &load);
             for i in &inserts {
-                let expected: Vec<_> = i
-                    .gives
-                    .iter()
-                    .copied()
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect();
+                let mut expected = i.gives.clone();
+                expected.sort_unstable();
+                if !i.each {
+                    expected.dedup();
+                }
+                named += usize::from(i.rows == NAMED_ROWS);
+                ran_else += usize::from(i.each);
                 if expected.len() < i.gives.len() {
                     merged += 1;
                 } else {
                     kept += 1;
                 }
-                let rows = if i.text.contains("insert ts") {
-                    SUM_ROWS
-                } else {
-                    ROWS
-                };
                 let result = fx.ok(&i.text);
                 if i.returns {
                     let returned = Value::Int(expected.len() as i64);
@@ -388,8 +441,8 @@ fn an_insert_draws_a_key_for_each_record_given() {
                     write(&db, std::slice::from_ref(&i.text));
                 }
                 for (side, got) in [
-                    ("reference", reference_eval(&fx, rows)),
-                    ("engine", engine_eval(&db, rows)),
+                    ("reference", reference_eval(&fx, i.rows)),
+                    ("engine", engine_eval(&db, i.rows)),
                 ] {
                     let got = records(got, &i.text);
                     if got != expected {
@@ -399,14 +452,17 @@ fn an_insert_draws_a_key_for_each_record_given() {
                         ));
                     }
                 }
-                let clear = "(delete p in ps, delete t in ts)";
+                let clear = "(delete n in ns, delete p in ps, delete t in ts)";
                 fx.ok(clear);
                 write(&db, &[clear.into()]);
             }
             close(db);
         });
     }
-    println!("{merged} inserts gave a record twice, {kept} none");
+    println!(
+        "{merged} inserts gave a record twice, {kept} none; {named} blocks named their rows, \
+         {ran_else} else branches drew"
+    );
     assert!(
         wrong.is_empty(),
         "{} wrong:\n{}",
@@ -415,4 +471,9 @@ fn an_insert_draws_a_key_for_each_record_given() {
     );
     assert!(merged >= 20, "{merged} inserts gave a record twice");
     assert!(kept >= 10, "{kept} inserts gave no record twice");
+    assert!(named >= 4, "{named} blocks named the rows of two inserts");
+    assert!(
+        ran_else >= 4,
+        "{ran_else} upserts drew in their else branch"
+    );
 }
