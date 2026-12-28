@@ -50,30 +50,11 @@ pub(crate) fn checked_as<S: AsSchema>(
     checked_over(schema, judged, EngineIndexes::Checked, None)
 }
 
-/// Returns why the bodies file `file` of `schema` declares do not check, as [`judge_schema`] gives
-/// it: a body the rules over normal forms refuse is refused only where every body of the schema
-/// types. Charge the text what checking those bodies and what they name does, and the whole schema
-/// where one is refused.
-pub(crate) fn judge_file(schema: &Schema, file: FileId) -> Vec<Diag> {
-    let judged = Judged::Here;
-    let alone = || checked_over(schema, judged, EngineIndexes::Checked, Some(file)).is_ok();
-    let whole = || {
-        let of = judge_schema(schema, judged).err().unwrap_or_default();
-        let of = of.into_iter().filter(|d| d.file == file);
-        of.map(|d| d.diag).collect::<Vec<_>>()
-    };
-    if !crate::limit::charged_if(alone) {
-        return whole();
-    }
-    #[cfg(any(test, feature = "testing"))]
-    if crate::sampled::ALONE.due() {
-        let refused = crate::limit::uncharged(whole);
-        assert!(
-            refused.is_empty(),
-            "file {file:?} checks alone and not in its schema: {refused:?}"
-        );
-    }
-    Vec::new()
+/// Returns whether the bodies file `file` of `schema` declares check, and what they name, charging
+/// the text for them. Otherwise charge it nothing.
+pub(crate) fn checks_alone(schema: &Schema, file: FileId) -> bool {
+    let (judged, engine) = (Judged::Here, EngineIndexes::Checked);
+    crate::limit::charged_if(|| checked_over(schema, judged, engine, Some(file)).is_ok())
 }
 
 fn checked_over<S: AsSchema>(

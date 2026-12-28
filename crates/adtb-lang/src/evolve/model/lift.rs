@@ -32,24 +32,15 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
         last: held.last.clone(),
         ..outside(src)
     };
-    #[cfg(any(test, feature = "testing"))]
-    if crate::sampled::LIFTED.due() {
+    compared!(LIFTED, {
         let shown = |m: &Model| {
             let maps = (&m.types, &m.ctors, &m.fields, &m.relations, &m.sets);
-            format!(
-                "{:?} {maps:?} {:?}",
-                m.decls,
-                (&m.functions, &m.denials, &m.stores, &m.rules)
-            )
+            let maps = (maps, (&m.functions, &m.denials, &m.stores, &m.rules));
+            format!("{:?} {maps:?}", m.decls)
         };
-        let whole =
-            crate::limit::uncharged(|| lifted(src)).expect("a source that holds its model lifts");
-        assert_eq!(
-            shown(&whole),
-            shown(&held),
-            "a source's model is every declaration lifted"
-        );
-    }
+        let whole = lifted(src).expect("a source that holds its model lifts");
+        assert_eq!(shown(&whole), shown(&held), "every declaration lifted");
+    });
     Ok(held)
 }
 
@@ -118,7 +109,7 @@ fn lifted(src: &Source) -> Result<Model, String> {
 }
 
 impl Model {
-    /// Returns the model [`source`] gives of the source this model is, from `start`, one it gave, by
+    /// Returns the model [`source()`] gives of the source this model is, from `start`, one it gave, by
     /// lifting what changed since. Returns `None` when an object of `start` is gone or was renamed.
     pub(super) fn lifted_after(&self, start: &Model) -> Option<Model> {
         let touched = self.touched(start)?;

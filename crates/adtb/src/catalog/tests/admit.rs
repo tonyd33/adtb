@@ -545,7 +545,7 @@ fn a_migration_costs_in_proportion_to_what_it_declares() {
             let file = file.expect("the migration parses");
             let before = adtb_heap_cap::allocations();
             let replayed = Source::default().migrate(&file, &text);
-            assert!(replayed.is_ok(), "{n} {kind}: {replayed:?}");
+            replayed.unwrap_or_else(|e| panic!("{n} {kind}: {e:?}"));
             [applied, adtb_heap_cap::allocations() - before]
         });
         for (at, how) in ["applied", "replayed at an open"].into_iter().enumerate() {

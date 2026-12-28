@@ -213,7 +213,7 @@ impl Migrated {
         self.compiled.take()
     }
 
-    /// Returns the model [`lift::source`] gives of the source the migration leaves, `None` when only
+    /// Returns the model [`super::lift::source`] gives of the source the migration leaves, `None` when only
     /// lifting every declaration tells it.
     pub(in crate::evolve) fn lifted(&self) -> Option<Arc<Model>> {
         self.model.lifted_after(&self.start).map(Arc::new)
@@ -238,7 +238,7 @@ impl Migrated {
             let failed = |why: String| Err(vec![Diag::new(op.span, why)]);
             let stepped = match (steps, maps) {
                 (Some(Ok(steps)), _) if steps.is_empty() => Ok(vec![crate::evolve::Step::new(
-                    crate::evolve::After::of(after.clone()),
+                    after.after(),
                     Vec::new(),
                     None,
                     after.step_images(),
@@ -254,7 +254,7 @@ impl Migrated {
                 (Some(Err(why)), _) | (None, Err(why)) => failed(why),
                 (None, Ok(maps)) => match &self.ops[k] {
                     Ok(resolved) => Ok(vec![crate::evolve::Step::new(
-                        crate::evolve::After::of(after.clone()),
+                        after.after(),
                         maps,
                         Some(resolved.clone()),
                         after.step_images(),
@@ -320,24 +320,15 @@ impl Model {
                 let by = Adder::Operator(k);
                 model.mark(by, Added::Applying);
                 run.begin(k, op.span);
-                let copies = std::mem::take(&mut model.naming);
                 let mut next = Model {
-                    naming: copies,
+                    naming: std::mem::take(&mut model.naming),
                     ..model.clone()
                 };
                 next.images.clear();
-                let renames = matches!(
-                    op.kind,
-                    OperatorKind::RenameType(..)
-                        | OperatorKind::RenameRelation(..)
-                        | OperatorKind::RenameSet(..)
-                        | OperatorKind::Ctor(CtorOperator::Rename(..))
-                        | OperatorKind::Field(FieldOperator::Rename(..))
-                );
                 let applied = next.operator_as(&mut run, &op.kind).and_then(|x| {
                     next.indexes_hold(&model)?;
                     next.principal_holds(&model, &run, &op.kind)?;
-                    if renames {
+                    if renames(&op.kind) {
                         next.faithful(&model, &mut run)?;
                     }
                     next.identify();
@@ -391,14 +382,8 @@ impl Model {
                     Err(Fail::Broken(why)) => return Err(why),
                 }
                 let next = m.operators.get(k + 1);
-                let mut after = Model {
-                    naming: Arc::default(),
-                    ..model.clone()
-                };
-                if op.kind.only_adds() && next.is_some_and(|next| next.kind.only_adds()) {
-                    after.last = extend::LastBuild::default();
-                }
-                afters.push(after);
+                let folds = next.is_some_and(|next| next.kind.only_adds());
+                afters.push(model.left(op.kind.only_adds() && folds));
                 Ok(())
             })?;
         }
@@ -417,12 +402,7 @@ impl Model {
         let late = run.take_late();
         let mut unresolved = late.iter().any(|(_, l)| matches!(l, Late::Unresolved));
         let resolved = late.is_empty() || model.resolve_late(&late, &mut ops, &mut unresolved)?;
-        let compiled = if resolved && !model.dropped_names() {
-            let built = model.schema(&[]).ok();
-            built.and_then(|schema| check_schema(schema).ok())
-        } else {
-            None
-        };
+        let compiled = resolved.then(|| model.compiled()).flatten();
         let checks = compiled.is_some() || resolved && model.checks();
         // A name a refused operator would have declared is poisoned in the source.
         let poisons_nothing = model.ahead.is_empty();
@@ -470,6 +450,25 @@ impl Model {
             uncarried,
             covered,
         })
+    }
+
+    /// Returns this model as an operator leaves it, without its last build when nothing asks for its
+    /// schema, as when the step `folds` into the next.
+    fn left(&self, folds: bool) -> Model {
+        let mut left = Model {
+            naming: Arc::default(),
+            ..self.clone()
+        };
+        if folds {
+            left.last = extend::LastBuild::default();
+        }
+        left
+    }
+
+    /// Returns the declarations checked as declaration text, `None` when they do not check.
+    fn compiled(&self) -> Option<Compiled<Schema>> {
+        let built = (!self.dropped_names()).then(|| self.schema(&[]));
+        check_schema(built?.ok()?).ok()
     }
 
     /// Refuse, for each relation variable with a unique or index naming a set or a function the
@@ -1193,4 +1192,15 @@ fn rekey_leaves_no_old_reference(
         }
     }
     Ok(())
+}
+
+fn renames(op: &OperatorKind) -> bool {
+    matches!(
+        op,
+        OperatorKind::RenameType(..)
+            | OperatorKind::RenameRelation(..)
+            | OperatorKind::RenameSet(..)
+            | OperatorKind::Ctor(CtorOperator::Rename(..))
+            | OperatorKind::Field(FieldOperator::Rename(..))
+    )
 }

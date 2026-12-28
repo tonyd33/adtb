@@ -634,7 +634,8 @@ impl Model {
 }
 
 /// Returns the span of the text an operator writes in clause `k` of `decl`, the declaration of a
-/// relation variable in the file of `text`: a default's value, or a computed field from its name through its expression.
+/// relation variable in the file of `text`: a default's value, or a computed field from its name
+/// through its expression.
 fn written_span(decl: Option<&ast::Decl>, text: &str, k: usize) -> Res<Span> {
     match Model::clause_written(decl, k)? {
         RelationClause::Default { field, value, .. } => {

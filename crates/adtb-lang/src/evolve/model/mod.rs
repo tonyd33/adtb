@@ -30,7 +30,6 @@ mod print;
 mod reselect;
 mod revert;
 mod run;
-mod shared;
 mod slots;
 mod source;
 mod structural;
@@ -43,9 +42,99 @@ pub(super) use apply::Migrated;
 use decl::{cat_ctor, cat_field, cat_rel, cat_type};
 use naming::Holder;
 pub(super) use revert::{Replay, logged_file, replay};
-use shared::Shared;
 pub(in crate::evolve) use term::Term;
 use term::{Fine, Origin};
+
+/// Objects by catalog id, each shared by every version of the map that holds it as it is.
+#[derive(Debug)]
+struct Shared<T>(Arc<BTreeMap<u64, Arc<T>>>);
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Shared<T> {
+        Shared(self.0.clone())
+    }
+}
+
+impl<T> Default for Shared<T> {
+    fn default() -> Shared<T> {
+        Shared(Arc::default())
+    }
+}
+
+impl<T: Clone> Shared<T> {
+    fn get(&self, id: &u64) -> Option<&T> {
+        self.0.get(id).map(|x| &**x)
+    }
+
+    fn get_mut(&mut self, id: &u64) -> Option<&mut T> {
+        self.0.contains_key(id).then_some(())?;
+        Arc::make_mut(&mut self.0).get_mut(id).map(Arc::make_mut)
+    }
+
+    fn contains_key(&self, id: &u64) -> bool {
+        self.0.contains_key(id)
+    }
+
+    fn insert(&mut self, id: u64, x: T) {
+        Arc::make_mut(&mut self.0).insert(id, Arc::new(x));
+    }
+
+    fn remove(&mut self, id: &u64) {
+        if self.0.contains_key(id) {
+            Arc::make_mut(&mut self.0).remove(id);
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&u64, &T)> {
+        self.0.iter().map(|(id, x)| (id, &**x))
+    }
+
+    fn keys(&self) -> impl Iterator<Item = &u64> {
+        self.0.keys()
+    }
+
+    fn values(&self) -> impl Iterator<Item = &T> {
+        self.0.values().map(|x| &**x)
+    }
+
+    /// Returns, to change, each object `wanted` is true of.
+    fn where_mut<'a>(
+        &'a mut self,
+        wanted: impl Fn(u64, &T) -> bool + 'a,
+    ) -> impl Iterator<Item = (u64, &'a mut T)> + 'a {
+        let any = self.iter().any(|(&id, x)| wanted(id, x));
+        let entries = any.then(|| Arc::make_mut(&mut self.0).iter_mut());
+        (entries.into_iter().flatten())
+            .filter(move |(id, x)| wanted(**id, x))
+            .map(|(&id, x)| (id, Arc::make_mut(x)))
+    }
+
+    /// Returns the id of each object this map holds and `before` does not hold as it is, `None` when
+    /// `before` holds one this map does not.
+    fn changed(&self, before: &Shared<T>) -> Option<Vec<u64>> {
+        if Arc::ptr_eq(&self.0, &before.0) {
+            return Some(Vec::new());
+        }
+        let mut was = before.0.iter().peekable();
+        let mut out = Vec::new();
+        for (id, x) in self.0.iter() {
+            match was.next_if(|(w, _)| *w <= id) {
+                Some((w, _)) if w < id => return None,
+                Some((_, w)) if Arc::ptr_eq(w, x) => {}
+                _ => out.push(*id),
+            }
+        }
+        was.next().is_none().then_some(out)
+    }
+}
+
+impl<T: Clone> std::ops::Index<&u64> for Shared<T> {
+    type Output = T;
+
+    fn index(&self, id: &u64) -> &T {
+        self.get(id).expect("the map holds the object")
+    }
+}
 
 /// A computed field of a relation variable, by id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -230,9 +230,9 @@ fn slots(schema: &Schema, files: &[File]) -> Vec<Slot> {
         .collect()
 }
 
-/// Every object the user modules of each file of `files` that `within` takes declare, in creation order, each element of a unique
-/// or index keyed by what `elements` resolves its names to in `schema`, and by nothing when
-/// `elements` is `None`.
+/// Every object the user modules of each file of `files` that `within` takes declare, in creation
+/// order, each element of a unique or index keyed by what `elements` resolves its names to in
+/// `schema`, and by nothing when `elements` is `None`.
 pub(crate) fn objects(
     schema: &Schema,
     files: &[File],

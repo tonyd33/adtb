@@ -219,15 +219,13 @@ impl Source {
         next.settled();
         let checked = match got.take_compiled() {
             Some(compiled) => {
-                #[cfg(any(test, feature = "testing"))]
-                if crate::sampled::STEPS.due() {
-                    let own = limit::uncharged(|| next.schema());
-                    let own = own.expect("a source whose model checks builds");
+                compared!(STEPS, {
+                    let own = next.schema().expect("a source whose model checks builds");
                     assert!(
                         own == *compiled.schema(),
                         "a model checks its source's schema"
                     );
-                }
+                });
                 Ok(compiled)
             }
             None => next.check_new(),

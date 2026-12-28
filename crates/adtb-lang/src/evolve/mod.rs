@@ -34,6 +34,7 @@ mod keep;
 mod logged;
 #[cfg(test)]
 pub(crate) mod meaning;
+#[macro_use]
 mod memo;
 mod model;
 mod names;

@@ -58,12 +58,7 @@ impl Stepped {
     /// Returns the step as a source step, `after` in place of its own model when given.
     pub(super) fn into_step(self, after: Option<&Model>) -> crate::evolve::Step {
         let after = after.unwrap_or(&self.after);
-        crate::evolve::Step::new(
-            crate::evolve::After::of(after.clone()),
-            self.maps,
-            self.applied,
-            after.step_images(),
-        )
+        crate::evolve::Step::new(after.after(), self.maps, self.applied, after.step_images())
     }
 }
 

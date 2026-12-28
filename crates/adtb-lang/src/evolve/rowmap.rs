@@ -1,6 +1,5 @@
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
-use super::model::Model;
 use super::*;
 use crate::ids::{CatCtorId, CatFieldId, CatIndexId};
 use crate::norm::NormalQuery;
@@ -165,55 +164,42 @@ impl Merged {
 /// The steps of one operator, or why they fail.
 pub type OpSteps = Result<Vec<Step>, Vec<Diag>>;
 
-/// What a step leaves.
-#[derive(Clone, Debug)]
+type Lazily<T> = LazyLock<T, Box<dyn FnOnce() -> T + Send>>;
+
+/// What a step leaves, each part of it made when it is asked for.
+#[derive(Debug)]
 pub struct After {
-    model: Option<Arc<Model>>,
-    source: OnceLock<Source>,
+    source: Lazily<Source>,
+    schema: Lazily<Result<Schema, Vec<FileDiag>>>,
 }
 
 impl After {
-    pub(super) fn of(model: Model) -> After {
+    /// Returns what a step leaves: `source`, whose schema is `schema`.
+    pub(super) fn new(
+        source: impl FnOnce() -> Source + Send + 'static,
+        schema: impl FnOnce() -> Result<Schema, Vec<FileDiag>> + Send + 'static,
+    ) -> After {
         After {
-            model: Some(Arc::new(model)),
-            source: OnceLock::new(),
+            source: LazyLock::new(Box::new(source)),
+            schema: LazyLock::new(Box::new(schema)),
         }
     }
 
     /// Returns the source it leaves.
     pub fn source(&self) -> &Source {
-        self.source.get_or_init(|| {
-            let model = self.model.as_ref();
-            model
-                .expect("a step leaves a source or a model")
-                .replay_source()
-        })
+        &self.source
     }
 
     /// Returns the schema of the source it leaves.
     pub fn schema(&self) -> Result<Schema, Vec<FileDiag>> {
-        let Some(model) = &self.model else {
-            return self.source().schema();
-        };
-        let schema = model.schema(&model.ahead_inputs());
-        #[cfg(any(test, feature = "testing"))]
-        if crate::sampled::STEPS.due() {
-            assert_eq!(
-                crate::limit::uncharged(|| self.source().schema()),
-                schema,
-                "a step's schema is its source's"
-            );
-        }
-        schema
+        self.schema.clone()
     }
 }
 
 impl From<Source> for After {
     fn from(source: Source) -> After {
-        After {
-            model: None,
-            source: OnceLock::from(source),
-        }
+        let of = source.clone();
+        After::new(move || source, move || of.schema())
     }
 }
 

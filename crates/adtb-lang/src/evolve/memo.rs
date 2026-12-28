@@ -24,14 +24,6 @@ pub(super) struct Prebuilt {
 }
 
 impl Prebuilt {
-    /// Returns the build of `files` that gave `schema`, whatever ids and write states it holds.
-    pub(super) fn of(schema: &Schema, files: Arc<Vec<File>>) -> Prebuilt {
-        Prebuilt {
-            schema: Arc::new(schema.unlabelled(&files)),
-            files,
-        }
-    }
-
     /// Returns the schema and the files.
     pub(super) fn into_parts(self) -> (Schema, Arc<Vec<File>>) {
         (Arc::unwrap_or_clone(self.schema), self.files)
@@ -87,6 +79,20 @@ impl BuildInputs {
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
+pub(super) use crate::sampled;
+
+/// In a test build, check a held or extended result, one the sampler `$held` picks, charging the text
+/// nothing.
+macro_rules! compared {
+    ($held:ident, $check:expr) => {
+        #[cfg(any(test, feature = "testing"))]
+        if crate::evolve::memo::sampled::$held.due() {
+            crate::limit::uncharged(|| $check);
+        }
+    };
+}
+
 /// The entries a memo and its clones share, none of which its `Debug` prints.
 #[derive(Default)]
 struct Shared<T>(Arc<Mutex<T>>);
@@ -138,30 +144,22 @@ impl BuiltMemo {
         parsed: &ParsedMemo,
     ) -> Result<Prebuilt, Vec<FileDiag>> {
         if let Some(hit) = self.get(&inputs) {
-            #[cfg(any(test, feature = "testing"))]
-            if crate::sampled::BUILDS.due() {
-                same_as_uncached(&inputs, &hit);
-            }
+            compared!(BUILDS, {
+                let uncached = inputs.build(&ParsedMemo::default());
+                let uncached = uncached.expect("a build the memo holds builds");
+                assert_eq!(
+                    (&uncached.schema, &uncached.files),
+                    (&hit.schema, &hit.files),
+                    "a memoised build equals an uncached one of its inputs {:?}",
+                    inputs.decls
+                );
+            });
             return Ok(hit);
         }
         let built = inputs.build(parsed)?;
         self.put(inputs, built.clone());
         Ok(built)
     }
-}
-
-/// Panic unless `hit` is what a build of `inputs` gives with no memo.
-#[cfg(any(test, feature = "testing"))]
-fn same_as_uncached(inputs: &BuildInputs, hit: &Prebuilt) {
-    let uncached = inputs
-        .build(&ParsedMemo::default())
-        .expect("a build the memo holds builds");
-    assert_eq!(
-        (&uncached.schema, &uncached.files[..]),
-        (&hit.schema, &hit.files[..]),
-        "a memoised build equals an uncached one of its inputs {:?}",
-        inputs.decls
-    );
 }
 
 /// A memo of the module files a source and its clones parsed, by their text, emptied when it holds

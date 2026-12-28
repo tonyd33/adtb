@@ -1,5 +1,4 @@
 use super::*;
-use crate::check::check_schema;
 use crate::sampled::{ALONE, EXTENDED, checking_every_hit};
 use adtb_testkit::Rng;
 use adtb_testkit::profile::{assert_reached, deep};
@@ -59,24 +58,16 @@ fn declaration(kind: u64, k: u64, held: &[(u64, u64)], rng: &mut Rng) -> (&'stat
 /// Returns why the schema of `held` and `text` after them, checked whole, refuses `text`.
 fn whole(held: &[String], text: &str) -> Vec<String> {
     let texts = held.iter().map(String::as_str).chain([text]);
-    let files: Vec<_> = texts
-        .enumerate()
-        .map(|(i, text)| {
-            let file = parse_schema(&format!("module app\n{text}"), Options::default());
-            (
-                FileId::at(i),
-                file.ok().expect("a drawn declaration parses"),
-            )
-        })
-        .collect();
-    let own = |ds: Vec<FileDiag>| {
-        let own = ds.into_iter().filter(|d| d.file == FileId::at(held.len()));
-        own.map(|d| d.diag.message).collect::<Vec<_>>()
-    };
-    match schema::build_ahead(&files, &[]) {
-        Err(ds) => own(ds),
-        Ok(schema) => check_schema(schema).err().map_or(Vec::new(), own),
-    }
+    let decls = texts.map(|text| SourceDecl {
+        module: "app".to_owned(),
+        text: text.to_owned(),
+    });
+    let refused = Source::default().with_decls(decls.collect()).check().err();
+    let own = refused
+        .into_iter()
+        .flatten()
+        .filter(|d| d.file == FileId::at(held.len()));
+    own.map(|d| d.diag.message).collect()
 }
 
 /// Each operator of a drawn migration of declarations is refused exactly where, and why, the schema

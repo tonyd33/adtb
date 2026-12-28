@@ -508,7 +508,7 @@ impl CatalogIds {
     }
 
     /// Returns the object of `space` whose id is `id`.
-    fn holder(&self, space: Space, id: u64) -> Option<&Slot> {
+    pub(crate) fn holder(&self, space: Space, id: u64) -> Option<&Slot> {
         let obj = Obj { space, id };
         (self.own.held.get(&obj)).or_else(|| self.engine.held.get(&obj))
     }
@@ -724,11 +724,6 @@ impl CatalogIds {
     /// Returns the stored form of the id of the object at `slot`.
     pub fn slot_id(&self, slot: &Slot) -> Option<u64> {
         self.own.slot_id(slot).or_else(|| self.engine.slot_id(slot))
-    }
-
-    /// Returns whether a constraint the schema generates has the id whose stored form is `id`.
-    pub(crate) fn is_rule(&self, id: u64) -> bool {
-        matches!(self.holder(Space::Constraint, id), Some(Slot::Rule(_)))
     }
 
     /// Remove the id of the object at `slot`.

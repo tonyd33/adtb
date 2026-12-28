@@ -1028,8 +1028,9 @@ fn key_targets<'a>(ty: &Ty, k: &'a str, out: &mut Vec<(usize, &'a str)>) {
     }
 }
 
-/// Returns whether a path of key fields, `held` giving those of a relation, leads from relation `at` to `to`, left in `path` as each
-/// relation, its key field and the relation that field references.
+/// Returns whether a path of key fields, `held` giving those of a relation, leads from relation
+/// `at` to `to`, left in `path` as each relation, its key field and the relation that field
+/// references.
 fn cycle<'a>(
     held: &dyn Fn(usize) -> Vec<(usize, &'a str)>,
     to: usize,

@@ -459,9 +459,22 @@ impl Built {
     }
 
     /// Returns the errors of checking the schema in file `file`, a declaration an operator
-    /// writes, judged as declaration text.
+    /// writes, judged as declaration text: a body only the rules over normal forms refuse is
+    /// refused where every body of the schema types.
     pub(super) fn errors_in(&self, file: FileId) -> Vec<Diag> {
-        check::judge_file(&self.schema, file)
+        let whole = || {
+            let of = check::judge_schema(&self.schema, check::Judged::Here).err();
+            let of = of.into_iter().flatten().filter(|d| d.file == file);
+            of.map(|d| d.diag).collect()
+        };
+        if !check::checks_alone(&self.schema, file) {
+            return whole();
+        }
+        compared!(
+            ALONE,
+            assert_eq!(Vec::<Diag>::new(), whole(), "{file:?} checks alone")
+        );
+        Vec::new()
     }
 
     /// Returns the errors of checking the schema in a file `read` takes at a name that denotes
@@ -627,10 +640,16 @@ impl Model {
         ahead: &[Ahead],
     ) -> Result<(Built, BTreeMap<Space, u64>), Vec<FileDiag>> {
         if let Some((built, next)) = self.extended(more, ahead) {
-            #[cfg(any(test, feature = "testing"))]
-            if crate::sampled::EXTENDED.due() {
-                self.same_as_whole(more, ahead, &built, &next);
-            }
+            compared!(EXTENDED, {
+                let whole = self.whole(more, ahead);
+                let whole = whole.expect("declarations that extend the last build build");
+                let same = (&whole.0.schema, &whole.0.files, &whole.0.texts, &whole.1)
+                    == (&built.schema, &built.files, &built.texts, &next);
+                assert!(
+                    same,
+                    "a build of every declaration, {whole:#?}, is not {built:#?}"
+                );
+            });
             if more.is_empty() && next == self.next {
                 self.last.hold(self, ahead, &built);
             }
@@ -665,15 +684,6 @@ impl Model {
         let ids = Placed::ids(&built.schema, &placed);
         built.schema = built.schema.labelled(ids, &self.schema_states());
         Ok((built, next))
-    }
-
-    /// Hold in `src`'s memo the last build of this model, when it is one of the declarations of
-    /// `src`, which this model prints.
-    pub(super) fn seeded(&self, src: Source) -> Source {
-        if let Some(built) = self.last.of(self, &src.ahead_inputs()) {
-            src.memo.put(src.inputs(), built);
-        }
-        src
     }
 
     /// Build as `built` does, the objects no declaration holds an id for taking theirs, and
@@ -801,7 +811,7 @@ impl Model {
         } else if built.given.as_ref().is_some_and(|given| !given.is_empty()) {
             let held = Arc::make_mut(&mut self.rules);
             held.extend(rules);
-            held.retain(|_, id| ids.is_rule(*id));
+            held.retain(|_, id| ids.holds(Space::Constraint, *id));
         }
         for i in 0..self.decls.len() {
             let (file, Item::Relation(r)) = (FileId::at(i), self.decls[i].item) else {

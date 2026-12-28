@@ -860,15 +860,15 @@ pub enum OperatorKind {
 }
 
 impl OperatorKind {
-    /// Returns whether the operator does nothing but add a declaration, an index or a grant, and none
-    /// that a row may break: its step moves no row, and every other object is after it as it was.
+    /// Returns whether the operator does nothing but add a declaration, an index or a grant, and
+    /// none that a row may break, as a set a unique reaches may: its step moves no row, and every
+    /// other object is after it as it was.
     pub fn only_adds(&self) -> bool {
         matches!(
             self,
             Self::AddModule(_)
                 | Self::AddType(_)
                 | Self::AddRelation(_)
-                | Self::AddSet(_)
                 | Self::AddIndex { .. }
                 | Self::DefineFn(_)
                 | Self::DefineAggregate(_)

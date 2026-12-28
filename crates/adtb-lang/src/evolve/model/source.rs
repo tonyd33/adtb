@@ -1,5 +1,5 @@
 use super::*;
-use crate::evolve::{Placed, expected};
+use crate::evolve::{After, Placed, expected};
 use crate::schema::{KeyKind, Owner, keyed};
 
 impl Model {
@@ -11,7 +11,7 @@ impl Model {
             Ok((b, _)) => (keys_of(&b), b.placed()),
             Err(ds) => (None, Placed::unbuilt(ds[0].diag.message.clone())),
         };
-        self.seeded(Source {
+        Source {
             decls: self.printed().expect("the declarations print"),
             ids: ids.unwrap_or_else(|| self.named_keys()),
             placed,
@@ -42,7 +42,7 @@ impl Model {
             next: self.next.clone(),
             parsed: self.parsed.clone(),
             ..Source::default()
-        })
+        }
     }
 
     /// Returns the source the model holds as [`Model::source`] does, with the relation variables
@@ -68,10 +68,24 @@ impl Model {
                 )
             })
             .collect();
-        self.seeded(Source {
+        Source {
             ahead,
             ..self.source()
-        })
+        }
+    }
+
+    /// Returns what a step leaving this model leaves.
+    pub(super) fn after(&self) -> After {
+        let (of, model) = (self.clone(), self.clone());
+        let schema = move || {
+            let schema = model.schema(&model.ahead_inputs());
+            compared!(
+                STEPS,
+                assert_eq!(model.replay_source().schema(), schema, "its source's")
+            );
+            schema
+        };
+        After::new(move || of.replay_source(), schema)
     }
 
     /// Returns the catalog id of each object of the declarations, by its key.

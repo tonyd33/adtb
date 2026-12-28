@@ -12,7 +12,7 @@ use crate::evolve::{
     Clause, Resolved, ResolvedBody, ResolvedCtor, ResolvedField, SourceDecl, Target, mentions_def,
     mentions_rel,
 };
-use crate::ids::{CatCtorId, CatFieldId, CatFunctionId, CatRelId, CatTypeId};
+use crate::ids::{CatCtorId, CatFieldId, CatRelId, CatTypeId};
 use crate::schema::{self, PRELUDE, Stage, named_ids};
 use crate::span::{FileDiag, FileId, Span};
 
@@ -845,10 +845,6 @@ pub(super) fn cat_rel(raw: u64) -> CatRelId {
 }
 
 /// Returns the catalog id of the field the model holds as `raw`.
-pub(super) fn cat_fn(raw: u64) -> CatFunctionId {
-    CatFunctionId::from_raw(raw)
-}
-
 pub(super) fn cat_field(raw: u64) -> CatFieldId {
     CatFieldId::from_raw(raw)
 }

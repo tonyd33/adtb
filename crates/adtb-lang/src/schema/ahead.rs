@@ -51,6 +51,11 @@ impl Ahead {
         }
     }
 
+    /// Returns whether it is named `name`.
+    pub(crate) fn names(&self, name: &str) -> bool {
+        *self.relation == *name
+    }
+
     /// Returns what adds it.
     pub(crate) fn by(&self) -> Adder {
         self.by

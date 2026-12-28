@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use super::decl::{cat_fn, cat_rel};
+use super::decl::cat_rel;
 use super::{ClauseM, Implied, Item, Model, ViewSlot};
-use crate::ids::Slot;
+use crate::ids::{Slot, Space};
 use crate::schema::{FieldRef, ImpliedIndex, PRELUDE, Schema};
 use crate::span::FileId;
 use crate::types::*;
@@ -155,7 +155,10 @@ impl Model {
                 }
                 Item::Store(v) => {
                     let st = &self.stores[&v];
-                    let outside = || ids.function_of(cat_fn(st.function));
+                    let outside = || match ids.holder(Space::Function, st.function)? {
+                        Slot::Function(f) => Some(*f),
+                        _ => None,
+                    };
                     let Some(f) = fns.get(&st.function).copied().or_else(outside) else {
                         continue;
                     };

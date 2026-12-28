@@ -62,18 +62,6 @@ impl Schema {
         self.clone().labelled(ids(self), states)
     }
 
-    /// Returns the schema [`build_shared`] builds from `files`, those this schema was built from.
-    pub(crate) fn unlabelled(&self, files: &[File]) -> Schema {
-        self.clone()
-            .labelled(declared(self, files), &States::default())
-    }
-
-    /// Returns the schema with write states `states`.
-    pub(crate) fn with_states(self, states: &States) -> Schema {
-        let ids = (*self.ids).clone();
-        self.labelled(ids, states)
-    }
-
     /// Returns the schema with catalog ids `ids` and write states `states`.
     pub(crate) fn labelled(self, ids: CatalogIds, states: &States) -> Schema {
         let mut stages = BTreeMap::new();

@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use super::run::Built;
 use super::*;
 use crate::evolve::SourceDecl;
-use crate::evolve::memo::Prebuilt;
 use crate::schema::{Ahead, File, objects};
 use crate::span::FileId;
 use crate::types::{KeyCtors, RelRef, Ty};
@@ -50,21 +49,14 @@ impl LastBuild {
         };
         *self.0.lock().expect("no holder of the last build panics") = Some(Arc::new(last));
     }
-
-    /// Returns the last build when it is one of `model`'s declarations as they are and of the
-    /// relation variables `ahead`.
-    pub(super) fn of(&self, model: &Model, ahead: &[Ahead]) -> Option<Prebuilt> {
-        let last = self.get().filter(|last| last.ahead == ahead)?;
-        let same = model.since(&last)?.is_empty() && model.decls.len() == last.of.decls.len();
-        same.then(|| Prebuilt::of(&last.built.schema, last.built.files.clone()))
-    }
 }
 
 impl Model {
     /// Returns the positions of the declarations that `before` does not hold as they are, `None`
     /// when `before` holds an object that is gone.
     pub(super) fn touched(&self, before: &Model) -> Option<BTreeSet<usize>> {
-        let of: [(_, fn(u64) -> Item); 6] = [
+        type Changed = (Vec<u64>, fn(u64) -> Item);
+        let of: [Changed; 6] = [
             (self.types.changed(&before.types)?, Item::Type),
             (self.relations.changed(&before.relations)?, Item::Relation),
             (self.sets.changed(&before.sets)?, Item::Set),
@@ -90,7 +82,7 @@ impl Model {
     }
 
     /// Returns, by its file, each declaration `last` built that is not as it was, `None` when one
-    /// is gone, or changed otherwise than [`Schema::extended`] allows.
+    /// is gone, or changed otherwise than [`crate::schema::Schema::extended`] allows.
     fn since(&self, last: &Last) -> Option<BTreeMap<FileId, SourceDecl>> {
         let was = &last.of;
         let same = self.modules == was.modules
@@ -128,7 +120,7 @@ impl Model {
             added.push(self.printed_at(i).ok()?);
         }
         added.extend_from_slice(more);
-        let landed = landed(&last.ahead, ahead)?;
+        let mut landed = landed(&last.ahead, ahead)?;
         let parsed = self
             .parsed
             .files(&added, self.decls.len())
@@ -138,6 +130,12 @@ impl Model {
         let new: Vec<File> = parsed
             .map(|(k, (_, f))| (FileId::at(first + k), f))
             .collect();
+        // A name a declaration takes is no longer the expected relation variable's.
+        let named = |a: &&Ahead| {
+            let mut new = new.iter().flat_map(|(_, f)| &f.decls);
+            new.any(|d| a.names(&crate::evolve::key_of(d).1))
+        };
+        landed.extend(last.ahead.iter().filter(named).map(Ahead::by));
         let sets = (new.iter()).any(|(_, f)| matches!(f.decls[..], [ast::Decl::Set(_)]));
         let selects = sets || ahead.is_empty() && !last.ahead.is_empty();
         let moves = selects || !landed.is_empty();
@@ -161,7 +159,8 @@ impl Model {
             && last.ahead.len() == ahead.len()
         {
             let mut built = was.clone();
-            built.schema = built.schema.with_states(&states);
+            let ids = was.schema.ids().clone();
+            built.schema = built.schema.labelled(ids, &states);
             built.given = Some(BTreeSet::new());
             return Some((built, self.next.clone()));
         }
@@ -204,32 +203,6 @@ impl Model {
         let ids = built.schema.ids().placed(&placed);
         built.schema = built.schema.labelled(ids, &states);
         Some((built, next))
-    }
-
-    /// Panic unless `built` and `next` are what a build of every declaration gives.
-    #[cfg(any(test, feature = "testing"))]
-    pub(super) fn same_as_whole(
-        &self,
-        more: &[SourceDecl],
-        ahead: &[Ahead],
-        built: &Built,
-        next: &BTreeMap<Space, u64>,
-    ) {
-        let (whole, whole_next) = crate::limit::uncharged(|| self.whole(more, ahead))
-            .expect("declarations that build from the last build build");
-        let same = (&whole.schema, &whole.files, &whole.texts, &whole_next)
-            == (&built.schema, &built.files, &built.texts, next);
-        if same {
-            return;
-        }
-        let shown = |b: &Built, next| format!("{:#?}\n{next:?}", (&b.schema, &b.texts, &b.files));
-        let (whole, built) = (shown(&whole, &whole_next), shown(built, next));
-        let lines = whole.lines().zip(built.lines()).enumerate();
-        let differs = lines.filter(|(_, (a, b))| a != b).take(8);
-        let differs: Vec<_> = differs.collect();
-        panic!(
-            "the build extending the last one, right, differs from one of every declaration with {ahead:?} added later: {differs:#?}"
-        );
     }
 }
 
