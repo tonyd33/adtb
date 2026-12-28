@@ -98,7 +98,10 @@ impl Checker<'_> {
         let home = Visible::module(decl.module).scoped(self.vis.scope().cloned());
         let vis = std::mem::replace(&mut self.vis, home);
         let was = self.refs.at.replace(Origin::File(decl.file));
+        // The places of the statement's sums index its own text.
+        let sums = std::mem::take(&mut self.sums);
         let out = f(self);
+        self.sums = sums;
         self.refs.at.set(was);
         self.vis = vis;
         let schema = matches!(self.ctx, Context::Schema);
