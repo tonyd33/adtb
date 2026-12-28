@@ -288,9 +288,9 @@ fn seeded_files(workload: Workload) -> Files {
         query(&db, SEED_TEXT).expect("the seed commits");
         if workload.maintenance != Maintenance::Migrate {
             let body = "f".repeat(FILLER_BYTES);
-            let text: String = (0..FILLER_ROWS)
-                .map(|i| format!("insert filler {{ id: filler.key({i}), body: \"{body}\" }}\n"))
-                .collect();
+            let ids = Vec::from_iter(0..FILLER_ROWS);
+            let row = format!("{{ id: filler.key(i), body: \"{body}\" }}");
+            let text = format!("insert filler from (from i in {ids:?} select {row})");
             query(&db, &text).expect("the filler commits");
         }
         db.close().expect("the fixture closes");
@@ -1467,15 +1467,11 @@ fn rot_sample(classes: &BTreeMap<String, Vec<usize>>, kind: usize) -> BTreeSet<u
         .collect()
 }
 
-#[test]
-fn page_rot_gives_the_written_rows_or_a_refusal_naming_damage() {
+/// Rot each sampled page as `rot` does, requiring of every case the written rows or a refusal naming
+/// damage. Returns the cases of each class.
+fn check_page_rot(rot: Rot) -> String {
     hook_rot_panics();
     let (pristine, owners, _) = rot_fixture();
-    let run = |image: Files| rot_bounded(ROT_CASE_LIMIT, move || rot_case(image));
-    let clean = run(pristine.clone()).expect("the undamaged file answers");
-    assert_eq!(0, clean.refused, "the undamaged file refuses nothing");
-    assert_eq!(27, clean.exact, "the undamaged file reads back");
-    assert_eq!(Vec::<String>::new(), clean.findings);
     let file = &pristine[FILE];
     assert_eq!(0, file.len() % PAGE, "the file is whole pages");
     let mut classes: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -1486,63 +1482,80 @@ fn page_rot_gives_the_written_rows_or_a_refusal_naming_damage() {
             .push(at);
     }
     let (mut defects, mut refusals) = (Vec::new(), BTreeSet::new());
-    let mut table: BTreeMap<(String, Rot), Tally> = BTreeMap::new();
-    let mut reached = BTreeSet::new();
-    for (kind, rot) in ROTS.into_iter().enumerate() {
-        for at in rot_sample(&classes, kind) {
-            let page = &file[DATA.range(Pid::from_raw(at as u64))];
-            let class = page_class(at, page, &owners);
-            let image = rotted_image(&pristine, at, rot);
-            reached.insert(at);
-            let tally = table.entry((class.clone(), rot)).or_default();
-            tally.cases += 1;
-            let answer = run(image).and_then(|seen| {
-                let data = at >= Pid::FIRST_DATA.get() as usize;
-                match unnamed_damage(at, rot, &seen).filter(|_| data) {
-                    Some(defect) => Err(defect),
-                    None => Ok(seen),
-                }
-            });
-            match answer {
-                Ok(seen) => {
-                    tally.refused += usize::from(seen.refused > 0 || !seen.opened);
-                    tally.exact += usize::from(seen.exact > 0);
-                    refusals.extend(seen.open_refusal);
-                }
-                Err(defect) => defects.push(format!("page {at} {class} {rot:?}: {defect:.900}")),
+    let mut table: BTreeMap<String, Tally> = BTreeMap::new();
+    let sample = rot_sample(&classes, rot as usize);
+    for &at in &sample {
+        let page = &file[DATA.range(Pid::from_raw(at as u64))];
+        let class = page_class(at, page, &owners);
+        let image = rotted_image(&pristine, at, rot);
+        let tally = table.entry(class.clone()).or_default();
+        tally.cases += 1;
+        let answer = rot_bounded(ROT_CASE_LIMIT, move || rot_case(image)).and_then(|seen| {
+            let data = at >= Pid::FIRST_DATA.get() as usize;
+            match unnamed_damage(at, rot, &seen).filter(|_| data) {
+                Some(defect) => Err(defect),
+                None => Ok(seen),
             }
+        });
+        match answer {
+            Ok(seen) => {
+                tally.refused += usize::from(seen.refused > 0 || !seen.opened);
+                tally.exact += usize::from(seen.exact > 0);
+                refusals.extend(seen.open_refusal);
+            }
+            Err(defect) => defects.push(format!("page {at} {class} {rot:?}: {defect:.900}")),
         }
     }
-    println!(
-        "pages {}, reached {}, open refusals {refusals:?}\n{table:#?}",
+    let report = format!(
+        "{rot:?}: pages {}, reached {}, open refusals {refusals:?}\n{table:#?}",
         file.len() / PAGE,
-        reached.len()
+        sample.len()
     );
-    assert_eq!(Vec::<String>::new(), defects, "{} defects", defects.len());
+    assert_eq!(Vec::<String>::new(), defects, "{report}");
     if profile::every_case() {
-        assert_eq!(file.len() / PAGE, reached.len(), "every page number");
+        assert_eq!(file.len() / PAGE, sample.len(), "every page number");
     }
     for class in ROT_CLASSES {
-        let tally = |rot| {
-            table
-                .get(&(class.to_owned(), rot))
-                .unwrap_or_else(|| panic!("{class} {rot:?} was never reached"))
-        };
-        let refused: usize = ROTS.into_iter().map(|rot| tally(rot).refused).sum();
+        let what = format!("{class} {rot:?}");
+        let tally = table
+            .get(class)
+            .unwrap_or_else(|| panic!("{what} was never reached"));
         if class == "file header" {
-            assert_eq!(0, refused, "{class}: the other copy serves");
+            assert_eq!(0, tally.refused, "{what}: the other copy serves");
         } else {
-            assert_reached(&format!("{class}: a refusal"), refused, 1);
-        }
-    }
-    for class in ["application heap", "application btree"] {
-        for rot in ROTS {
-            let tally = &table[&(class.to_owned(), rot)];
-            let what = format!("{class} {rot:?}");
             assert_reached(&format!("{what}: a refusal"), tally.refused, 1);
+        }
+        if class.starts_with("application") {
             assert_reached(&format!("{what}: exact rows"), tally.exact, 1);
         }
     }
+    report
+}
+
+#[test]
+fn the_undamaged_file_gives_the_written_rows_and_refuses_nothing() {
+    hook_rot_panics();
+    let (pristine, _, _) = rot_fixture();
+    let clean = rot_bounded(ROT_CASE_LIMIT, move || rot_case(pristine))
+        .expect("the undamaged file answers");
+    assert_eq!(0, clean.refused, "the undamaged file refuses nothing");
+    assert_eq!(27, clean.exact, "the undamaged file reads back");
+    assert_eq!(Vec::<String>::new(), clean.findings);
+}
+
+#[test]
+fn a_page_with_a_flipped_bit_gives_the_written_rows_or_a_refusal_naming_damage() {
+    println!("{}", check_page_rot(Rot::Flip));
+}
+
+#[test]
+fn a_zeroed_page_gives_the_written_rows_or_a_refusal_naming_damage() {
+    println!("{}", check_page_rot(Rot::Zeroed));
+}
+
+#[test]
+fn a_torn_page_gives_the_written_rows_or_a_refusal_naming_damage() {
+    println!("{}", check_page_rot(Rot::Torn));
 }
 
 /// Run every probe and the scan of `rows`, requiring the row `ROT_ROW` if `added` and none if not.
@@ -1680,64 +1693,79 @@ fn pages_of(file: &[u8], object: &RotObject) -> Vec<usize> {
     pages.filter(owned).map(|(at, _)| at).collect()
 }
 
-#[test]
-fn a_read_crossing_a_rotted_page_gives_the_written_rows_or_refuses_naming_it() {
+/// Read across each sampled page rotted as `rot` does, requiring the written rows or a refusal naming
+/// the page. Returns the cases over heaps and over leaves.
+fn check_reads_crossing(rot: Rot) -> String {
     hook_rot_panics();
     let (pristine, _, objects) = rot_fixture();
     let file = &pristine[FILE];
-    let (mut defects, mut table) = (Vec::new(), BTreeMap::<(bool, Rot), Tally>::new());
+    let (mut defects, mut table) = (Vec::new(), BTreeMap::<bool, Tally>::new());
     let deep = profile::every_case();
-    for (kind, rot) in ROTS.into_iter().enumerate() {
-        for object in &objects {
-            let own = pages_of(file, object);
-            let sample = if deep {
-                own
-            } else {
-                vec![own[kind * own.len() / ROTS.len()]]
-            };
-            for at in sample {
-                let page = &file[DATA.range(Pid::from_raw(at as u64))];
-                let image = rotted_image(&pristine, at, rot);
-                let reads = reads_crossing(object, at, page);
-                let take = if deep { reads.len() } else { 1 };
-                for (n, crossing) in reads.into_iter().take(take).enumerate() {
-                    let label = format!("page {at} {} {rot:?} {:.60}", object.name, crossing.text);
-                    let (image, owned) = (image.clone(), object.clone());
-                    let commit_after = n == 0 && !object.name.starts_with("app::rows");
-                    let answer = rot_bounded(ROT_CASE_LIMIT, move || {
-                        rot_cross(
-                            image,
-                            &owned,
-                            &crossing,
-                            commit_after,
-                            rot == Rot::Flip,
-                            None,
-                        )
-                    });
-                    let tally = table.entry((object.is_heap, rot)).or_default();
-                    tally.cases += 1;
-                    match answer {
-                        Ok(case) => {
-                            tally.refused += case.refused;
-                            tally.exact += case.exact;
-                            tally.read_back += case.read_back;
-                            tally.read_refused += case.read_refused;
-                        }
-                        Err(defect) => defects.push(format!("{label}: {defect:.600}")),
+    for object in &objects {
+        let own = pages_of(file, object);
+        let sample = if deep {
+            own
+        } else {
+            vec![own[rot as usize * own.len() / ROTS.len()]]
+        };
+        for at in sample {
+            let page = &file[DATA.range(Pid::from_raw(at as u64))];
+            let image = rotted_image(&pristine, at, rot);
+            let reads = reads_crossing(object, at, page);
+            let take = if deep { reads.len() } else { 1 };
+            for (n, crossing) in reads.into_iter().take(take).enumerate() {
+                let label = format!("page {at} {} {rot:?} {:.60}", object.name, crossing.text);
+                let (image, owned) = (image.clone(), object.clone());
+                let commit_after = n == 0 && !object.name.starts_with("app::rows");
+                let answer = rot_bounded(ROT_CASE_LIMIT, move || {
+                    rot_cross(
+                        image,
+                        &owned,
+                        &crossing,
+                        commit_after,
+                        rot == Rot::Flip,
+                        None,
+                    )
+                });
+                let tally = table.entry(object.is_heap).or_default();
+                tally.cases += 1;
+                match answer {
+                    Ok(case) => {
+                        tally.refused += case.refused;
+                        tally.exact += case.exact;
+                        tally.read_back += case.read_back;
+                        tally.read_refused += case.read_refused;
                     }
+                    Err(defect) => defects.push(format!("{label}: {defect:.600}")),
                 }
             }
         }
     }
-    println!("{table:#?}");
-    assert_eq!(Vec::<String>::new(), defects, "{} defects", defects.len());
-    assert_eq!(2 * ROTS.len(), table.len(), "heap and leaf, every kind");
-    for (key, tally) in &table {
-        let what = format!("{key:?}");
+    let report = format!("{rot:?}: {table:#?}");
+    assert_eq!(Vec::<String>::new(), defects, "{report}");
+    assert_eq!(2, table.len(), "heap and leaf");
+    for (is_heap, tally) in &table {
+        let what = format!("{rot:?}, heap {is_heap}");
         assert_reached(&format!("{what}: refused"), tally.refused, 1);
         assert_reached(&format!("{what}: read back"), tally.read_back, 1);
         assert_eq!(tally.cases, tally.refused + tally.exact, "{what}");
     }
+    report
+}
+
+#[test]
+fn a_read_crossing_a_page_with_a_flipped_bit_gives_the_written_rows_or_refuses_naming_it() {
+    println!("{}", check_reads_crossing(Rot::Flip));
+}
+
+#[test]
+fn a_read_crossing_a_zeroed_page_gives_the_written_rows_or_refuses_naming_it() {
+    println!("{}", check_reads_crossing(Rot::Zeroed));
+}
+
+#[test]
+fn a_read_crossing_a_torn_page_gives_the_written_rows_or_refuses_naming_it() {
+    println!("{}", check_reads_crossing(Rot::Torn));
 }
 
 #[test]
