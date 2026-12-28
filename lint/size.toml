@@ -17,7 +17,7 @@
 "crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10157
 "crates/adtb-sim/tests/server/bundles.rs" = 13970
 "crates/adtb-store/src/storage/tests/pager/mod.rs" = 10433
-"crates/adtb-testkit/tests/differential.rs" = 10442
+"crates/adtb-testkit/tests/differential.rs" = 10814
 
 [prod]
 "crates/adtb-client" = 8087
@@ -26,7 +26,7 @@
 "crates/adtb-exec" = 119189
 "crates/adtb-file" = 6897
 "crates/adtb-heap" = 49548
-"crates/adtb-lang" = 385957
+"crates/adtb-lang" = 386068
 "crates/adtb-server" = 12362
 "crates/adtb-wire" = 14539
 "crates/adtb-shell" = 10200
@@ -54,7 +54,7 @@
 "crates/adtb-simkit" = 6409
 "crates/adtb-store" = 105152
 "crates/adtb-sys" = 19000
-"crates/adtb-testkit" = 175455
+"crates/adtb-testkit" = 175827
 "crates/adtb-tree-sitter" = 1398
 "xtask" = 13914
 
