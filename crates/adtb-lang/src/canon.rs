@@ -102,9 +102,10 @@ impl Names {
         self.modules.get(&NameRange::of(span)).map(|m| m.as_deref())
     }
 
-    /// Returns whether every name of a type, relation variable, constructor or named set resolves.
-    pub fn all_resolve(&self) -> bool {
-        self.unresolved.is_empty()
+    /// Returns whether every name of a type, relation variable, constructor or named set resolves,
+    /// but for those whose range `apart` is true of.
+    pub fn all_resolve_but(&self, apart: impl Fn(Range<usize>) -> bool) -> bool {
+        (self.unresolved.iter()).all(|r| apart(r.start as usize..r.end as usize))
     }
 
     /// Returns the catalog id of each object the names resolve to.

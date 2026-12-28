@@ -491,11 +491,18 @@ const DECLARED: usize = 40;
 #[test]
 fn a_migration_costs_in_proportion_to_what_it_declares() {
     type Declares = fn(usize) -> String;
-    let kinds: [(&str, Declares); 9] = [
-        ("types", |i| {
-            format!("add type T{i} = {{ id: I64, v: I64 }}\n")
-        }),
-        ("relations", |i| format!("add relation r{i} : T key id\n")),
+    let nothing: Declares = |_| String::new();
+    let kinds: [(&str, Declares, Declares); 11] = [
+        (
+            "types",
+            |i| format!("add type T{i} = {{ id: I64, v: I64 }}\n"),
+            nothing,
+        ),
+        (
+            "relations",
+            |i| format!("add relation r{i} : T key id\n"),
+            nothing,
+        ),
         (
             "types that relations declared after them are keyed by",
             |i| {
@@ -503,39 +510,82 @@ fn a_migration_costs_in_proportion_to_what_it_declares() {
                     "add type T{i} = {{ id: Key r{i}, v: I64 }}\nadd relation r{i} : T{i} key id generate sequence\n"
                 )
             },
+            nothing,
         ),
-        ("types keyed by the relation before", |i| {
-            let key = i
-                .checked_sub(1)
-                .map_or("I64".to_owned(), |p| format!("Key r{p}"));
-            format!("add type T{i} = {{ id: I64, p: {key} }}\nadd relation r{i} : T{i} key id\n")
-        }),
-        ("functions", |i| {
-            format!("define fn g{i} (x: I64) -> I64 = x + {i}\n")
-        }),
-        ("functions calling one", |i| {
-            let calls = if i == 0 { "x" } else { "g0(x)" };
-            format!("define fn g{i} (x: I64) -> I64 = {calls} + {i}\n")
-        }),
-        ("constraints of one relation", |i| {
-            format!("add constraint c{i} = from t in ts where t.v == {i} select t\n")
-        }),
-        ("constraints of a relation each", |i| {
-            format!(
-                "add relation r{i} : T key id\nadd constraint c{i} = from t in r{i} where t.v == 1 select t\n"
-            )
-        }),
-        ("indexes and stored views", |i| {
-            format!(
-                "add relation r{i} : T key id\nadd index (v) in r{i}\ndefine fn g{i} () -> Set T = from t in r{i} select t\nstore g{i}\n"
-            )
-        }),
+        (
+            "types keyed by the relation before",
+            |i| {
+                let key = i
+                    .checked_sub(1)
+                    .map_or("I64".to_owned(), |p| format!("Key r{p}"));
+                format!(
+                    "add type T{i} = {{ id: I64, p: {key} }}\nadd relation r{i} : T{i} key id\n"
+                )
+            },
+            nothing,
+        ),
+        (
+            "functions",
+            |i| format!("define fn g{i} (x: I64) -> I64 = x + {i}\n"),
+            nothing,
+        ),
+        (
+            "functions that all call the first",
+            |i| {
+                let calls = if i == 0 { "x" } else { "g0(x)" };
+                format!("define fn g{i} (x: I64) -> I64 = {calls} + {i}\n")
+            },
+            nothing,
+        ),
+        (
+            "constraints of one relation",
+            |i| format!("add constraint c{i} = from t in ts where t.v == {i} select t\n"),
+            nothing,
+        ),
+        (
+            "constraints of a relation each",
+            |i| {
+                format!(
+                    "add relation r{i} : T key id\nadd constraint c{i} = from t in r{i} where t.v == 1 select t\n"
+                )
+            },
+            nothing,
+        ),
+        (
+            "indexes and stored views",
+            |i| {
+                format!(
+                    "add relation r{i} : T key id\nadd index (v) in r{i}\ndefine fn g{i} () -> Set T = from t in r{i} select t\nstore g{i}\n"
+                )
+            },
+            nothing,
+        ),
+        (
+            "types, then the relations they are keyed by",
+            |i| format!("add type T{i} = {{ id: I64, v: Key r{i} }}\n"),
+            |i| format!("add relation r{i} : T{i} key id\n"),
+        ),
+        (
+            "types and relations keyed by one declared last",
+            |i| {
+                format!(
+                    "add type T{i} = {{ id: I64, v: Key hub }}\nadd relation r{i} : T{i} key id\n"
+                )
+            },
+            |i| {
+                if i == 0 {
+                    "add relation hub : T key id\n".to_owned()
+                } else {
+                    String::new()
+                }
+            },
+        ),
     ];
     let most = if every_case() { SAMPLED } else { PROPORTION };
     let n = DECLARED;
-    for (kind, declares) in kinds {
+    for (kind, declares, then) in kinds {
         let [none, short, long] = [0, n, 2 * n].map(|n| {
-            let text: String = (0..n).map(declares).collect();
+            let text: String = (0..n).map(declares).chain((0..n).map(then)).collect();
             let text = format!(
                 "module app\nadd module app\nadd type T = {{ id: I64, v: I64 }}\nadd relation ts : T key id\n{text}"
             );

@@ -72,8 +72,11 @@ pub(crate) static STEPS: Sampler = Sampler::new(4);
 /// The models a source holds of its declarations.
 pub(crate) static LIFTED: Sampler = Sampler::new(5);
 
+/// The copies of a migration's text no operator since the build that named them may name otherwise.
+pub(crate) static NAMED: Sampler = Sampler::new(6);
+
 /// Returns how many hits of each cache this process checked, by what a check of one compares.
-pub fn checked() -> [(&'static str, u64); 6] {
+pub fn checked() -> [(&'static str, u64); 7] {
     [
         (
             "a source's build memo hit checked against an uncached build",
@@ -95,6 +98,10 @@ pub fn checked() -> [(&'static str, u64); 6] {
         (
             "a source's model checked against its declarations lifted",
             &LIFTED,
+        ),
+        (
+            "the names held for a copy checked against a later build's",
+            &NAMED,
         ),
     ]
     .map(|(what, hits)| (what, hits.checked()))

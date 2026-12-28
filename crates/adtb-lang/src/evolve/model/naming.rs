@@ -15,6 +15,10 @@ pub(super) struct PendingCopy {
     pub(super) names: Option<Names>,
     /// The declaration that last printed it, `None` when none its operator left did.
     pub(super) holder: Option<Item>,
+    /// Whether that build left no name in its declaration but one of an expected relation variable.
+    resolves: bool,
+    /// Whether a build may name it otherwise than the last that named it did.
+    stale: bool,
 }
 
 /// The names of the migration's text that the operators applied so far copy into the
@@ -173,12 +177,6 @@ fn unnamed(names: &Names, p: &Printed, h: usize, from: &Range<usize>) -> bool {
         })
 }
 
-/// Returns whether file `file` of `built`, whose names are `names`, writes a name `built` does not
-/// resolve to an object: one it does not declare, or a relation variable a later operator adds.
-fn waits(built: &Built, file: FileId, names: &Names) -> bool {
-    !names.all_resolve() || !built.ahead_ranges(file).is_empty()
-}
-
 impl Model {
     /// Returns the range of the text of file `i` of a build of the declarations each piece of a
     /// term copying the migration's text takes there, with the range it copies.
@@ -229,15 +227,23 @@ impl Model {
             .pending
             .iter()
             .map(|PendingCopy { from: f, .. }| f);
-        let held = self.naming.pending.iter().filter_map(|p| p.holder);
-        let among = self.touched(before).map(|mut among| {
-            among.extend((self.decls.len().min(before.decls.len()))..self.decls.len());
+        let touched = self.touched(before).map(|mut touched| {
+            touched.extend((self.decls.len().min(before.decls.len()))..self.decls.len());
+            touched
+        });
+        let stale = self.stale(before, touched.as_ref());
+        let among = touched.map(|mut among| {
+            let held = self.naming.pending.iter().zip(&stale);
+            let held = held.filter_map(|(p, stale)| p.holder.filter(|_| *stale));
             among.extend(held.filter_map(|item| self.decl_at(item)));
             among
         });
         let among = among.unwrap_or_else(|| (0..self.decls.len()).collect());
         let (placed, printed) = self.copies(among, made.iter().chain(pending));
         let mut naming = Arc::unwrap_or_clone(std::mem::take(&mut self.naming));
+        for (p, stale) in naming.pending.iter_mut().zip(stale) {
+            p.stale = stale;
+        }
         let at = |from: &Range<usize>| {
             let (_, file) = placed.iter().find(|(f, _)| f == from)?;
             Some(self.decls[file.get() as usize].item)
@@ -246,6 +252,8 @@ impl Model {
             from: from.clone(),
             names: None,
             holder: at(from),
+            resolves: false,
+            stale: true,
         }));
         naming.made.extend(made.iter().cloned());
         if let Ok((built, _)) = self.built(&[], &run.ahead(self)) {
@@ -259,8 +267,36 @@ impl Model {
                 false,
                 new_text,
             );
+        } else {
+            naming.pending.iter_mut().for_each(|p| p.stale = true);
         }
         self.naming = Arc::new(naming);
+    }
+
+    /// Returns whether a build may name each pending copy otherwise than the last that named it
+    /// did, `touched` the declarations that `before` does not hold as they are: its declaration is
+    /// one, or what a name of it waits for may be declared by one.
+    fn stale(&self, before: &Model, touched: Option<&BTreeSet<usize>>) -> Vec<bool> {
+        let pending = &self.naming.pending;
+        let Some(touched) = touched else {
+            return vec![true; pending.len()];
+        };
+        let takes = |d: &Decl| {
+            let mut waits = self.ahead.iter().filter(|e| e.added == Added::Not);
+            waits.any(|e| *e.module == *d.module && *e.name == *self.decl_name(d.item))
+        };
+        let selects =
+            |&i: &usize| i < before.decls.len() || matches!(self.decls[i].item, Item::Set(_));
+        let taken = touched.iter().any(|&i| takes(&self.decls[i]));
+        let selects = touched.iter().any(selects);
+        let items: BTreeSet<Item> = touched.iter().map(|&i| self.decls[i].item).collect();
+        let stale = |p: &PendingCopy| {
+            p.stale
+                || taken
+                || selects && !p.resolves
+                || p.holder.is_none_or(|h| items.contains(&h))
+        };
+        pending.iter().map(stale).collect()
     }
 
     /// Name the copies still unnamed in the declarations the migration leaves.
@@ -297,7 +333,7 @@ impl Model {
     /// a copy of `made` by them too. Name each `placed` lacks by the names held for it, noting it
     /// as missing when none are. When `new_text`, note as missing each copy `built` resolves a
     /// name of that no piece copying the migration's text prints, the declarations printed as
-    /// `printed`.
+    /// `printed`. But for `last`, leave each copy that is not stale as it is held.
     fn name_pending(
         &self,
         naming: &mut Naming,
@@ -309,12 +345,25 @@ impl Model {
         new_text: bool,
     ) {
         let mut kept = Vec::new();
-        for PendingCopy {
-            from,
-            names: named,
-            holder,
-        } in std::mem::take(&mut naming.pending)
-        {
+        for p in std::mem::take(&mut naming.pending) {
+            if !last && !p.stale {
+                compared!(NAMED, {
+                    let at = p.holder.and_then(|h| self.decl_at(h));
+                    let at = at.expect("a copy that is not stale lies in a declaration");
+                    let mut now = Names::default();
+                    let names = built.names(FileId::at(at));
+                    harvest(&mut now, &names, &self.origins_at(at), &p.from);
+                    assert_eq!(Some(&now), p.names.as_ref(), "{:?} named again", p.from);
+                });
+                kept.push(p);
+                continue;
+            }
+            let PendingCopy {
+                from,
+                names: named,
+                holder,
+                ..
+            } = p;
             let Some(&(_, file)) = placed.iter().find(|(f, _)| *f == from) else {
                 let why = match named {
                     Some(names) => {
@@ -344,12 +393,15 @@ impl Model {
                     .push(Diag::new(Span::new(from.start, from.end), why));
                 continue;
             }
-            for (r, by) in built.ahead_ranges(file) {
+            let ahead = built.ahead_ranges(file);
+            let resolves = names.all_resolve_but(|s| ahead.iter().any(|(r, _)| *r == s));
+            let waits = !resolves || !ahead.is_empty();
+            for (r, by) in ahead {
                 let at = term::fine_at(&fine, &r, false);
                 let at = at.filter(|o| from.start <= o.start && o.end <= from.end);
                 naming.ahead.extend(at.map(|o| (o, by)));
             }
-            if !last && waits(built, file, &names) {
+            if !last && waits {
                 if made.contains(&from) {
                     naming.names.extend(held.clone());
                 }
@@ -357,6 +409,8 @@ impl Model {
                     from,
                     names: Some(held),
                     holder: Some(self.decls[file.get() as usize].item),
+                    resolves,
+                    stale: false,
                 });
                 continue;
             }
