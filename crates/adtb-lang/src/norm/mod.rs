@@ -1,6 +1,6 @@
 //! Normalise checked programs to the terms planners and the reference interpreter run.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -384,6 +384,8 @@ struct Normaliser<'a> {
     free: HashMap<(usize, Var), Var>,
     frees: [Frees; 2],
     memo: HashMap<MemoKey, Tm>,
+    /// The binders of function values that [`Normaliser::then`] is continuing under.
+    entered: BTreeSet<Var>,
     budget: Budget,
     /// The kind of the text normalised: its ad hoc items and commands, or its registered body.
     text: RootKind,
@@ -411,6 +413,7 @@ impl<'a> Normaliser<'a> {
             free: HashMap::new(),
             frees: [Frees::default(), Frees::default()],
             memo: HashMap::new(),
+            entered: BTreeSet::new(),
             budget: Budget::default(),
             text: RootKind::Adhoc,
             unchecked: false,
@@ -1268,8 +1271,44 @@ impl<'a> Normaliser<'a> {
         }
     }
 
+    /// Continue with the function `v` by `k` under the binders `xs`.
+    fn then_under(
+        &mut self,
+        xs: impl Iterator<Item = Var> + Clone,
+        v: &Val,
+        k: Then,
+    ) -> Result<Val, Cause> {
+        self.entered.extend(xs.clone());
+        let v = self.then(v.clone(), k);
+        for x in xs {
+            self.entered.remove(&x);
+        }
+        v
+    }
+
+    /// Returns the part of the function `f` that the binders entered choose, when `f` is applied
+    /// again under its own binder, which stands for the same value there.
+    fn chosen(&self, f: &Val) -> Option<Val> {
+        let entered = |x: &Var| self.entered.contains(x);
+        match f {
+            Val::Case(_, arms) => arms
+                .iter()
+                .find(|a| entered(&a.var))
+                .map(|a| a.body.clone()),
+            Val::Let(x, _, v) => entered(x).then(|| (**v).clone()),
+            Val::Fix(binds, v) => {
+                let (x, _) = binds.first()?;
+                entered(x).then(|| (**v).clone())
+            }
+            Val::Tm(_) | Val::Lam { .. } | Val::If(..) => None,
+        }
+    }
+
     /// Continue with the function `f` by `k`, pushing `k` into the branches that choose it.
     fn then(&mut self, f: Val, k: Then) -> Result<Val, Cause> {
+        if let Some(v) = self.chosen(&f) {
+            return self.then(v, k);
+        }
         match f {
             Val::Tm(_) => Err(Cause::Stuck(
                 "an application of a function that normalisation cannot resolve",
@@ -1307,7 +1346,7 @@ impl<'a> Normaliser<'a> {
                     out.push(CaseArm {
                         ctor: *c,
                         var: *x,
-                        body: self.then(v.clone(), k.clone())?,
+                        body: self.then_under(std::iter::once(*x), v, k.clone())?,
                     });
                 }
                 if out
@@ -1338,7 +1377,7 @@ impl<'a> Normaliser<'a> {
             }
             Val::Let(x, b, v) => {
                 let ty = k.ty().clone();
-                match self.then((*v).clone(), k)? {
+                match self.then_under(std::iter::once(x), &v, k)? {
                     Val::Tm(r) => {
                         let t = self.b().let_(x, b, r, ty);
                         Ok(Val::Tm(self.bound_afresh(t)))
@@ -1348,7 +1387,7 @@ impl<'a> Normaliser<'a> {
             }
             Val::Fix(binds, v) => {
                 let ty = k.ty().clone();
-                match self.then((*v).clone(), k)? {
+                match self.then_under(binds.iter().map(|(x, _)| *x), &v, k)? {
                     Val::Tm(r) => {
                         let t = self.b().fix(binds, r, ty);
                         Ok(Val::Tm(self.bound_afresh(t)))

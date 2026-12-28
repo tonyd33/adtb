@@ -1,0 +1,20 @@
+# A function value that a match chooses may be applied inside its own argument.
+schema
+  module test
+  type S { id: I64 } = Aa { n: I64 } | Bb { m: I64 }
+  relation ss : S key id
+  fn chosen (s: S) -> (I64 -> I64) -> I64 = match s | Aa x -> (fn k -> k(x.n)) | Bb y -> (fn k -> k(0 - y.m))
+  fn within (g: (I64 -> I64) -> I64) -> I64 = g(fn a -> g(fn b -> a * 10 + b))
+  fn both (g: (I64 -> I64) -> I64, h: (I64 -> I64) -> I64) -> I64 = g(fn a -> h(fn b -> g(fn c -> h(fn d -> a * 1000 + b * 100 + c * 10 + d))))
+run
+  insert ss from [Aa { id: 1, n: 2 }, Bb { id: 2, m: 3 }]
+query rowsort
+  from s in ss select within(chosen(s))
+----
+22
+-33
+query rowsort
+  from s in ss, t in ss where s.id != t.id select both(chosen(s), chosen(t))
+----
+1717
+-2828
