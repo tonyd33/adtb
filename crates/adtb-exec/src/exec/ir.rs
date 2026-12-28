@@ -303,6 +303,8 @@ pub(super) struct HeapInfo {
 pub struct Program {
     root: Eval,
     slots: usize,
+    /// The most registers one expression has.
+    regs: u32,
     heaps: BTreeMap<HeapId, HeapInfo>,
     pub shared: Shared,
     reads: Arc<plan::Reads>,
@@ -340,8 +342,14 @@ impl Program {
     }
 
     /// Returns the most slots a frame of the program has.
-    pub(super) fn slots(&self) -> usize {
+    pub fn slots(&self) -> usize {
         self.slots
+    }
+
+    /// Returns the most columns a frame of the program and the registers of one expression over it
+    /// have.
+    pub(super) fn columns(&self) -> usize {
+        self.slots + self.regs as usize
     }
 
     /// Returns the slot of parameter `v`, `None` when the program has no such parameter.
@@ -451,6 +459,7 @@ pub fn compile(
     Ok(Program {
         root,
         slots: l.c.slots.width(),
+        regs: l.c.regs,
         heaps: infos,
         shared: Shared::new(None, Arc::default()),
         reads: Arc::new(reads),

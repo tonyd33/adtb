@@ -832,7 +832,9 @@ selects run one at a time, each making its frame as it starts; on the
 scheduler, and for a result produced a unit at a time, the environment
 of each selected pipeline that binds a value of its own is held until it
 runs. A morsel has at most the rows whose column takes a 64th of the
-grant, so a call of a small grant runs shorter ones.
+grant, or whose columns, as many as the slots of the program and the most
+registers of one expression, take an eighth, and one row at least, so a
+call of a small grant or of a wide program runs shorter ones.
 
 Operators spill to one spill file per call, in the directory `spill`
 beside the database, made on the first spill and removed when the call

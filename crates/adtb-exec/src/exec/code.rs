@@ -689,6 +689,8 @@ pub(super) struct Compiler<'a> {
     visited: usize,
     /// The terms and chains gone through so far.
     looked: usize,
+    /// The most registers a code has.
+    pub(super) regs: u32,
 }
 
 /// Fail with what stops the call that compiles, if anything does.
@@ -753,6 +755,7 @@ impl<'a> Compiler<'a> {
             stop,
             visited: 0,
             looked: 0,
+            regs: 0,
         }
     }
 
@@ -808,6 +811,7 @@ impl<'a> Compiler<'a> {
             at: HashMap::new(),
         };
         let block = self.block(&mut e, t)?;
+        self.regs = self.regs.max(e.regs);
         let code = Arc::new(Code {
             block,
             regs: e.regs,

@@ -382,11 +382,11 @@ impl<R: Runtime> Ctx<R> {
         };
         let cx = Arc::new(Ctx {
             rt: self.rt.clone(),
+            options: self.options.fitting(&program, &self.grant),
             program,
             shared: self.shared.clone(),
             store,
             grant: self.grant.clone(),
-            options: self.options,
             pool: None,
             spill: Spill::new(
                 self.store.pager().drives(),

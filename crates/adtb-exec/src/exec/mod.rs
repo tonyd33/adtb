@@ -450,9 +450,25 @@ pub fn execute<R: Runtime>(rt: R, bound: Bound, call: Call<R>) -> Result<Held<Va
     grant.hold(cx.root(&env)?)
 }
 
-/// The columns of a morsel that the grant of a call holds at least: a small grant shortens its
-/// morsels.
+/// The columns of a morsel that the grant of a call holds at least.
 const COLUMNS: usize = 64;
+
+/// How many times over the grant of a call holds the columns of a morsel of its program, as a chain
+/// of steps holds a frame for each.
+const COPIES: usize = 8;
+
+impl Options {
+    /// Returns these options with morsels short enough for a run of `program` in `grant`, of one
+    /// row at least.
+    fn fitting(self, program: &Program, grant: &Grant) -> Options {
+        let columns = COLUMNS.max(COPIES * program.columns());
+        let rows = grant.limit() / columns / size_of::<Val>();
+        Options {
+            morsel_rows: self.morsel_rows.min(rows.max(1)),
+            ..self
+        }
+    }
+}
 
 /// Returns the context that runs the program of `bound` for `call` over its store narrowed to the
 /// program's reads, and the frame binding its parameters.
@@ -467,11 +483,7 @@ fn start<R: Runtime>(
         values: params,
     } = bound.into_parts();
     let store = Arc::new(call.store.narrowed(program.reads())?);
-    let column = call.grant.limit() / COLUMNS / size_of::<Val>();
-    let options = Options {
-        morsel_rows: call.options.morsel_rows.min(column.max(1)),
-        ..call.options
-    };
+    let options = call.options.fitting(&program, &call.grant);
     let mut env = frame::Frame::unit(&call.grant);
     for (at, x) in params {
         env.bind_one(at, x)?;
