@@ -382,6 +382,8 @@ struct Normaliser<'a> {
     free: HashMap<(usize, Var), Var>,
     frees: [Frees; 2],
     memo: HashMap<MemoKey, Tm>,
+    /// Whether each term asked of each arena calls a volatile function.
+    volatile: HashMap<(usize, Tm), bool>,
     /// The binders of function values that [`Normaliser::then`] is continuing under.
     entered: BTreeSet<Var>,
     budget: Budget,
@@ -411,6 +413,7 @@ impl<'a> Normaliser<'a> {
             free: HashMap::new(),
             frees: [Frees::default(), Frees::default()],
             memo: HashMap::new(),
+            volatile: HashMap::new(),
             entered: BTreeSet::new(),
             budget: Budget::default(),
             text: RootKind::Adhoc,
@@ -708,7 +711,8 @@ impl<'a> Normaliser<'a> {
             } => self.call_step(*func, *site, type_args, args, &ty, cx),
             Kind::For(v, s, b) => {
                 let s = self.tm(*s, cx)?;
-                Ok(Val::Tm(self.for_over(*v, s, *b, cx, &ty)?))
+                let whole = self.calls_volatile(*b, cx)?;
+                Ok(Val::Tm(self.for_over(*v, s, *b, whole, cx, &ty)?))
             }
             Kind::Agg { .. } => self.agg_step(kind, ty, cx),
             Kind::Group { var, source, by } => self.group_step(*var, *source, *by, &ty, cx),
@@ -1414,8 +1418,66 @@ impl<'a> Normaliser<'a> {
         }
     }
 
-    /// Normalise `for var in s do body` for an already normalised source `s`.
-    fn for_over(&mut self, var: Var, s: Tm, body: Tm, cx: &Cx, ty: &Ty) -> Result<Tm, Cause> {
+    /// Returns whether `t` may call a volatile function, itself or through a function a variable of
+    /// it is bound to.
+    fn calls_volatile(&mut self, t: Tm, cx: &Cx) -> Result<bool, Cause> {
+        let volatile = self.program.volatile();
+        if volatile.is_empty() {
+            return Ok(false);
+        }
+        let src = self.src[cx.arena];
+        let calls = *(self.volatile.entry((cx.arena, t)))
+            .or_insert_with(|| volatile.called(self.schema, src, t));
+        if calls {
+            return Ok(true);
+        }
+        let mut todo: Vec<Val> = Vec::new();
+        for v in self.free_vars(cx.arena, t)?.iter() {
+            todo.extend(cx.get(*v).cloned());
+        }
+        while let Some(f) = todo.pop() {
+            match f {
+                Val::Tm(_) => {}
+                Val::Lam { body, cx, .. } => {
+                    if self.calls_volatile(body, &cx)? {
+                        return Ok(true);
+                    }
+                }
+                Val::If(_, a, b) => todo.extend([(*a).clone(), (*b).clone()]),
+                Val::Case(_, arms) => todo.extend(arms.iter().map(|a| a.body.clone())),
+                Val::Let(_, _, f) | Val::Fix(_, f) => todo.push((*f).clone()),
+            }
+        }
+        Ok(false)
+    }
+
+    /// Returns whether `for y in _ do b` is a subset of its source.
+    fn filters(&self, y: Var, b: Tm) -> bool {
+        match self.out.kind(b).form() {
+            Form::Empty => true,
+            Form::One(e) => self.out.kind(e).as_var() == Some(y),
+            Form::If(_, a, b) => self.filters(y, a) && self.filters(y, b),
+            Form::Union(..)
+            | Form::For(..)
+            | Form::Case(..)
+            | Form::Let(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => false,
+        }
+    }
+
+    /// Normalise `for var in s do body` for an already normalised source `s`. When `whole`, keep a
+    /// source that may give one element twice, so that `body` is evaluated once for each element.
+    fn for_over(
+        &mut self,
+        var: Var,
+        s: Tm,
+        body: Tm,
+        whole: bool,
+        cx: &Cx,
+        ty: &Ty,
+    ) -> Result<Tm, Cause> {
         let kind = self.out.kind(s).clone();
         match kind.form() {
             Form::Empty => Ok(self.b().empty_set(ty.clone())),
@@ -1423,22 +1485,24 @@ impl<'a> Normaliser<'a> {
                 let cx = cx.with(var, Val::Tm(e));
                 self.tm(body, &cx)
             }
-            Form::Union(a, b) => {
-                let a = self.for_over(var, a, body, cx, ty)?;
-                let b = self.for_over(var, b, body, cx, ty)?;
+            Form::Union(a, b) if !whole => {
+                let a = self.for_over(var, a, body, whole, cx, ty)?;
+                let b = self.for_over(var, b, body, whole, cx, ty)?;
                 Ok(self.b().union(a, b, ty.clone()))
             }
-            Form::For(y, a, b) => {
+            Form::For(y, a, b) if !whole || self.filters(y, b) => {
                 let (y, b) = self.opened(y, b);
-                let inner = self.for_over(var, b, body, cx, ty)?;
+                let inner = self.for_over(var, b, body, whole, cx, ty)?;
                 Ok(self.b().for_(y, a, inner, ty.clone()))
             }
             Form::If(c, a, b) => {
-                let a = self.for_over(var, a, body, cx, ty)?;
-                let b = self.for_over(var, b, body, cx, ty)?;
+                let a = self.for_over(var, a, body, whole, cx, ty)?;
+                let b = self.for_over(var, b, body, whole, cx, ty)?;
                 Ok(self.b().if_(c, a, b, ty.clone()))
             }
             Form::One(_)
+            | Form::Union(..)
+            | Form::For(..)
             | Form::Case(..)
             | Form::Let(..)
             | Form::LetBang(..)

@@ -1,6 +1,7 @@
 use std::sync::OnceLock;
 
 use super::*;
+use crate::capability::Root;
 use crate::schema::{self, Said, Tree};
 
 /// A schema object a name of an index element resolves to, as two elements compare it.
@@ -150,6 +151,7 @@ pub(crate) fn bodies(
             view_index_fields: BTreeMap::new(),
             aggregates: vec![None; schema.aggregates.len()],
             fn_rows: Vec::new(),
+            volatile: Volatile::hosted(schema),
         },
         diags: Vec::new(),
         fn_rows: vec![None; schema.functions.len()],
@@ -273,6 +275,7 @@ impl<'s> Bodies<'s, '_> {
                 ctx,
                 self.fn_rows.clone(),
             );
+            c.volatile = self.program.volatile.clone();
             c.demand = Some(Rc::clone(&self.demand));
             c.terms = std::mem::take(&mut self.terms);
             if self.record.is_some() {
@@ -331,6 +334,7 @@ impl<'s> Bodies<'s, '_> {
         });
         self.fn_rows[id.0 as usize] = rows;
         self.program.functions[id.0 as usize] = tm;
+        self.calls(Root::Function(id), tm);
     }
 
     fn aggregate(&mut self, i: usize) {
@@ -341,7 +345,17 @@ impl<'s> Bodies<'s, '_> {
             parts = Some(p);
             Ok(p.init)
         });
+        let terms = (parts.iter()).flat_map(|p| [p.init, p.step, p.merge, p.finish]);
+        terms.for_each(|t| self.calls(Root::Aggregate(i), Some(t)));
         self.program.aggregates[i] = parts;
+    }
+
+    /// Note whether `t`, of the body of `root`, calls a volatile function.
+    fn calls(&mut self, root: Root, t: Option<Tm>) {
+        let volatile = &mut self.program.volatile;
+        if t.is_some_and(|t| volatile.called(self.schema, &self.terms, t)) {
+            volatile.insert(root);
+        }
     }
 
     /// Returns the refusal of each function and aggregate a body named while its own check was

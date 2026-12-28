@@ -262,7 +262,13 @@ impl Checker<'_> {
         let mut binders = Vec::new();
         self.clauses(&c.clauses, &mut frames, &mut binders)?;
         if let Some((g, after)) = &c.group {
-            let value = self.synth(&g.value)?;
+            let mut value = self.synth(&g.value)?;
+            if self.volatile.called(self.schema, &self.terms, value.tm) {
+                let v = self.terms.var("value", value.ty.clone());
+                frames.push(Frame::Let(v, value.tm));
+                binders.push(v);
+                value.tm = self.var_tm(v);
+            }
             let key = self.synth(&g.by)?;
             let BinderRecord {
                 labels,

@@ -779,6 +779,10 @@ Postconditions on a normal form, beyond those of §1:
   function is inlined, a generic one at the type arguments its call
   solved, and no type in the arena mentions a type parameter of an
   inlined function.
+- The body of a `For` that calls a nondeterministic host function is
+  evaluated once for each element of the source: normalisation keeps a
+  source that may give an element twice, a `Union` or a `For` that does
+  more than filter, whole under it.
 - Normalisation never duplicates or drops a term that contains
   `Fresh`. A `Let` whose bound expression contains `Fresh` is kept, and
   its variable is substituted nowhere.

@@ -346,6 +346,7 @@ impl<'a> Checker<'a> {
             self.ctx,
             self.fn_rows.clone(),
         );
+        walk.volatile = self.volatile.clone();
         walk.program = self.program;
         walk.bundles = self.bundles;
         walk.pasts = self.pasts;

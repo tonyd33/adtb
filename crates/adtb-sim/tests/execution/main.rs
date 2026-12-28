@@ -25,5 +25,6 @@ mod tasks;
 mod txn_ends;
 mod update_concurrency;
 mod values;
+mod volatile_calls;
 mod write_grant;
 mod write_steps;

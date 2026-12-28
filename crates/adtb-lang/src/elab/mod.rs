@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::ast;
 use crate::ast::TwoBinders;
-use crate::capability::RootKind;
+use crate::capability::{RootKind, Volatile};
 use crate::kernel::{
     Build, CaseArm, Frees, IndexField, IndexFieldAt, Kind, PathStep, Terms, Tm, Var,
 };
@@ -216,9 +216,14 @@ pub struct Program {
     aggregates: Vec<Option<AggregateTerms>>,
     /// The relation whose rows each function returns, for `key` over a view's rows.
     fn_rows: Vec<Option<RelId>>,
+    volatile: Volatile,
 }
 
 impl Program {
+    pub(crate) fn volatile(&self) -> &Volatile {
+        &self.volatile
+    }
+
     /// Returns the body of function `f`; `None` for a Wasm or host function.
     ///
     /// Preconditions:
@@ -350,6 +355,7 @@ pub struct Checker<'a> {
     tparams: Vec<(String, Vec<Bound>)>,
     /// Relations whose rows each checked function returns, for `key` over a view's rows.
     fn_rows: Vec<Option<RelId>>,
+    volatile: Volatile,
     /// The functions and aggregates of the schema being checked whose checks began.
     demand: Option<Rc<Demand>>,
     /// Ad hoc parameters, typed by their descriptors.
@@ -435,6 +441,7 @@ impl<'a> Checker<'a> {
             scope: Scope::default(),
             tparams: Vec::new(),
             fn_rows,
+            volatile: Volatile::default(),
             demand: None,
             params: BTreeMap::new(),
             reject_ok: false,
@@ -470,6 +477,7 @@ impl<'a> Checker<'a> {
     ) -> Self {
         let program = c.program();
         let mut c = Checker::with_rows(c.schema(), vis, ctx, program.fn_rows.clone());
+        c.volatile = program.volatile.clone();
         c.program = Some(program);
         c.bundles = bundles;
         c.late_writer = late_writer;

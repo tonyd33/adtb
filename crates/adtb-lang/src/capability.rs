@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::ast::FnBody;
 use crate::kernel::Bounds;
 use crate::kernel::{Agg, Kind, Prim, Terms, Tm, TmSet, Var};
 use crate::schema::Schema;
@@ -410,4 +411,38 @@ pub(crate) fn scan(
         todo.extend(terms.children(t));
     }
     (reaches, calls)
+}
+
+/// The functions and aggregates that call a nondeterministic host function, through what they call
+/// or as one.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Volatile(BTreeSet<Root>);
+
+impl Volatile {
+    /// Returns those that are host functions of `schema`.
+    pub(crate) fn hosted(schema: &Schema) -> Volatile {
+        let host = schema.functions.iter().enumerate().filter(|(_, f)| {
+            matches!(
+                f.body,
+                FnBody::Host {
+                    deterministic: false,
+                    ..
+                }
+            )
+        });
+        Volatile(host.map(|(i, _)| Root::Function(FnId(i as u32))).collect())
+    }
+
+    pub(crate) fn insert(&mut self, c: Root) {
+        self.0.insert(c);
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Returns whether `t` of `terms` calls one of them, dead terms included.
+    pub(crate) fn called(&self, schema: &Schema, terms: &Terms, t: Tm) -> bool {
+        !self.is_empty() && !scan(schema, terms, &[t]).1.is_disjoint(&self.0)
+    }
 }

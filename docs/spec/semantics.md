@@ -1503,6 +1503,7 @@ in each table's first column.
 | after `into`: `g.key` | `ζ.key` |
 | after `into`: an aggregate generator `y in g` | `ξ in ζ.rows`, the aggregate's body under `let y = (let x₁ = ξ.x₁ in … ⟦⟦e⟧⟧)` |
 | after `into`: `g` anywhere else | `for ξ in ζ.rows do {let x₁ = ξ.x₁ in … ⟦⟦e⟧⟧}` |
+| `group e by k into g`, `e` calling a nondeterministic function, itself or through what it calls | the rows above, with the call of `e` made once for each `ξ`: `B` selects `{ x₁: x₁, …, xₙ: xₙ, v: ⟦⟦e⟧⟧ }`, and after `into` a read of `g` reads `ξ.v` for `⟦⟦e⟧⟧` |
 | `tag(e)` | `tag ⟦⟦e⟧⟧` |
 | `top n by k desc (q)` | `top n by (k desc) (x in ⟦⟦q⟧⟧)`, where `k` is a function of the selected value ([queries.md §14.1](queries.md#141-order-by)), read as a function of the element `x`; a key without direction is `asc` |
 | `top n by (k₁ d₁, …, k_j d_j) (q)` | `top n by (k₁ d₁, …, k_j d_j) (x in ⟦⟦q⟧⟧)`, each `k_i` read as a function of `x` as above |

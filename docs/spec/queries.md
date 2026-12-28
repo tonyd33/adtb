@@ -723,6 +723,10 @@ after `into` filters groups.
 An aggregate whose generator ranges over `g` ranges over the bindings
 of the group, so equal values of `e` from different bindings each
 count (§10.1). Anywhere else, `g` denotes the set of the values of `e`.
+A nondeterministic function `e` calls
+([interop.md §9.3](interop.md#93-host-functions)) is called once for
+each binding of the class, whatever reads `g` and however often, so
+every read of `g` sees one value for a binding.
 
 The key may be any expression with equality, a record of several keys
 included: `group o by { user: o.user, bulk: o.qty > 10 } into g`.

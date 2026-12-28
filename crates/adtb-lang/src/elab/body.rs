@@ -17,6 +17,7 @@ impl Program {
             view_index_fields,
             aggregates,
             fn_rows: _,
+            volatile: _,
         } = self;
         let mut out = Vec::new();
         for (i, f) in functions.iter().enumerate() {
