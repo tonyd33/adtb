@@ -252,7 +252,7 @@ query all () -> Set I64 = from s in steps select s.id
 
 /// Contract: an open refuses a bundle it is first given whose plans spend past the
 /// allowance, and none the file holds: a query of one is then refused by the limit at each call,
-/// beside others that run, until it plans within the allowance
+/// runs no plan of `catalog::plans`, and beside it others run, until it plans within the allowance
 /// again.
 #[test]
 fn plans_past_the_allowance_refuse_a_new_bundle_and_only_the_calls_of_one_the_file_holds() {
@@ -293,8 +293,13 @@ fn plans_past_the_allowance_refuse_a_new_bundle_and_only_the_calls_of_one_the_fi
                 got => panic!("a new bundle opens as {got:?}"),
             }
         }
+        let current = |db: &Database<SimRuntime>| {
+            let text = "from p in catalog::plans where p.state == Current select p.query.name";
+            let got = db.query_text(text, &[], &CallOptions::default());
+            got.expect("the plans are read").items.remove(0).count()
+        };
         let db = with(&[&bundle]).expect("it plans within the shipped allowance");
-        assert_eq!(Ok(()), call(&db, "deep"));
+        assert_eq!((Ok(()), 2), (call(&db, "deep"), current(&db)));
         db.close().expect("it closes");
         {
             let _low = low();
@@ -303,10 +308,11 @@ fn plans_past_the_allowance_refuse_a_new_bundle_and_only_the_calls_of_one_the_fi
                 [Err(spent()), Ok(())],
                 ["deep", "all"].map(|q| call(&db, q))
             );
+            assert_eq!(1, current(&db), "a refused query runs no plan");
             db.close().expect("it closes");
         }
         let db = with(&[&bundle]).expect("it opens");
-        assert_eq!(Ok(()), call(&db, "deep"));
+        assert_eq!((Ok(()), 2), (call(&db, "deep"), current(&db)));
         db.close().expect("it closes");
     });
 }

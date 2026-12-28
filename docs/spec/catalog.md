@@ -1753,7 +1753,9 @@ Registered queries and transactions are planned at registration, and
 their plans are stored in `catalog::plans`. The row whose `state` is
 `Current` or `Pinned` is the plan every call runs; reading it shows
 what calls run, not a fresh plan. Its `memory_grant` is the grant, in
-bytes, each call of it takes ([§8.1](#81-admission)).
+bytes, each call of it takes ([§8.1](#81-admission)). A query or
+transaction whose calls are refused because it has no plan within the
+budget of its text ([typing.md](typing.md)) has no such row.
 
 ```adt
 from p in catalog::plans

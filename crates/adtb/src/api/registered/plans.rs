@@ -254,7 +254,8 @@ impl<R: Runtime> Engine<R> {
     /// An imported function and a callable of a registration with no header have no row.
     ///
     /// A callable the engine cannot plan yet, or not within the allowance of an accepted text, has
-    /// no new row, and runs its refusal. A registration the file did not hold pays for its plans
+    /// no `Current` row, and runs its refusal; one past it that runs a plan already keeps both. A
+    /// registration the file did not hold pays for its plans
     /// from `new`: fail with `Spent` when it cannot.
     pub(in super::super) fn replan_in(
         &self,
@@ -295,9 +296,20 @@ impl<R: Runtime> Engine<R> {
                 plan: planned,
             } in self.planned(tx, c, payer.as_ref(), covers)?
             {
+                let mut supersede = |s: &Stored| {
+                    write(rel, false, s.row.clone());
+                    write(rel, true, layout.with(&s.row, 4, superseded.clone()));
+                };
+                let had = row.and_then(|r| stored.get(&r));
                 let (node, terms) = match planned {
                     Ok(planned) => planned,
                     Err(e) => {
+                        let runs_on = matches!(e, write::Error::Spent(_))
+                            && c.held.runs(&self.db.calls_held(), at).is_some();
+                        if let Some(s) = had.filter(|_| !runs_on) {
+                            supersede(s);
+                            out.wrote = true;
+                        }
                         out.held.push(PlannedRun {
                             registration: ci,
                             callable: at,
@@ -318,7 +330,7 @@ impl<R: Runtime> Engine<R> {
                     out.held.push(held(None, terms));
                     continue;
                 };
-                let why = match stored.get(&call) {
+                let why = match had {
                     None => Replanned::First,
                     Some(s) => match s.replaced(&layout, &node, &grant, owed) {
                         None => {
@@ -326,8 +338,7 @@ impl<R: Runtime> Engine<R> {
                             continue;
                         }
                         Some(why) => {
-                            write(rel, false, s.row.clone());
-                            write(rel, true, layout.with(&s.row, 4, superseded.clone()));
+                            supersede(s);
                             why
                         }
                     },
