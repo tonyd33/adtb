@@ -141,6 +141,7 @@ impl Broken {
             | Broken::RejectsWraps(_)
             | Broken::NotABoundWrite(_)
             | Broken::ScanUnread
+            | Broken::DrawnOutsideRow(_)
             | Broken::RejectedRowNotRecord
             | Broken::NoUnique(_)
             | Broken::ReferenceUnindexed { .. }

@@ -6,6 +6,8 @@ use adtb_lang::types::{RelId, Ty};
 
 use crate::exec::Val;
 
+use super::Broken;
+
 /// What each placeholder stands for, by its number.
 pub(super) type Occurrences = BTreeMap<u32, Occurrence>;
 
@@ -224,15 +226,18 @@ fn fill_in<E>(v: Val, row: Option<&Val>, draw: &mut Draw<'_, E>) -> Result<Val, 
 impl Occurrence {
     /// Returns what tells the value `p` stands for in `row` from any other: `p`, over its scope
     /// and, where it draws by row, the row.
-    pub(super) fn drawn_by(&self, p: &Val, row: Option<&Val>) -> Val {
-        match (p, row) {
-            (Val::Placeholder { occurrence, scope }, Some(row)) if self.by_row => {
-                Val::Placeholder {
+    ///
+    /// Fail with `Broken::DrawnOutsideRow` when it draws by row and `row` is `None`.
+    pub(super) fn drawn_by(&self, p: &Val, row: Option<&Val>) -> Result<Val, Broken> {
+        match p {
+            Val::Placeholder { occurrence, scope } if self.by_row => {
+                let row = row.ok_or(Broken::DrawnOutsideRow(*occurrence))?;
+                Ok(Val::Placeholder {
                     occurrence: *occurrence,
                     scope: scope.iter().chain([row]).cloned().collect(),
-                }
+                })
             }
-            _ => p.clone(),
+            _ => Ok(p.clone()),
         }
     }
 }

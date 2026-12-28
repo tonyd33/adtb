@@ -575,6 +575,11 @@ fn term_broken_rows() -> Vec<Row> {
             "each file scan is read before its statement runs",
         ),
         broken_row(
+            B::DrawnOutsideRow(3),
+            c,
+            "fresh value 3 is drawn for the row of a set that holds it",
+        ),
+        broken_row(
             B::RejectedRowNotRecord,
             c,
             "`RejectedRow` is a declared record",
@@ -740,7 +745,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 95;
+const SLOTS: usize = 96;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -793,6 +798,7 @@ fn slot(e: &write::Error) -> usize {
             B::RejectsWraps(_) => 47,
             B::NotABoundWrite(_) => 48,
             B::ScanUnread => 49,
+            B::DrawnOutsideRow(_) => 95,
             B::RejectedRowNotRecord => 50,
             B::NoUnique(_) => 51,
             B::ReferenceUnindexed { .. } => 52,

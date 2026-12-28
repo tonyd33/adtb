@@ -743,7 +743,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         };
         let mut draw = |occ: u32, p: &Val, row: Option<&Val>| {
             let of = occurrences[&occ];
-            let p = of.drawn_by(p, row);
+            let p = of.drawn_by(p, row)?;
             let key = (a, p.clone());
             if let Some(v) = self.drawn.borrow().get(&key) {
                 return Ok(v.clone());

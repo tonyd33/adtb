@@ -66,6 +66,8 @@ pub enum Broken {
     RejectsWraps(TermKind),
     NotABoundWrite(TermKind),
     ScanUnread,
+    /// Fresh value `0` is drawn for each row of a set, and was met outside one.
+    DrawnOutsideRow(u32),
     RejectedRowNotRecord,
     NoUnique(u32),
     ReferenceUnindexed {
@@ -305,6 +307,10 @@ impl fmt::Display for Broken {
                 k.0
             ),
             Broken::ScanUnread => f.write_str("each file scan is read before its statement runs"),
+            Broken::DrawnOutsideRow(n) => write!(
+                f,
+                "fresh value {n} is drawn for the row of a set that holds it"
+            ),
             Broken::RejectedRowNotRecord => f.write_str("`RejectedRow` is a declared record"),
             Broken::NoUnique(i) => write!(f, "an upsert names unique {i} of its relation"),
             Broken::NoDirectory => f.write_str("a heap the write path writes has a directory"),
