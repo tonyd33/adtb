@@ -18,7 +18,7 @@ use adtb_lang::types::{FnId, KeyCtors, RelRef, Ty};
 
 use crate::catalog::{Depths, too_deep};
 use crate::exec::Val;
-use crate::write::{self, Items, Outcome};
+use crate::write::{self, Items, Outcome, Text};
 
 use super::TEXT_BYTES;
 use super::arrow::ArrowField;
@@ -653,6 +653,18 @@ impl Prepared {
     /// Returns the functions the text names.
     pub(super) fn functions(&self) -> &BTreeSet<FnId> {
         &self.functions
+    }
+
+    /// Returns its items as the statements of one call at `clock`.
+    pub(super) fn text(&self, clock: i64) -> Text<'_> {
+        Text {
+            schema: self.schema(),
+            terms: self.terms(),
+            items: self.roots(),
+            params: self.params(),
+            clock,
+            caller: Some(self.caller()),
+        }
     }
 
     /// Returns the schema the text's terms name declarations of.

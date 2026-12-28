@@ -286,12 +286,19 @@ fn plans_past_the_allowance_refuse_a_new_bundle_and_only_the_calls_of_one_the_fi
         with(&[]).expect("it opens").close().expect("it closes");
         {
             let _low = low();
-            match with(&[&bundle]).map(drop) {
-                Err(OpenError::RegistrationRefused { bundle, reason }) => {
-                    assert_eq!(("web-1.0", spent()), (bundle.as_str(), reason));
+            for open in 1..=2 {
+                match with(&[&bundle]).map(drop) {
+                    Err(OpenError::RegistrationRefused { bundle, reason }) => {
+                        assert_eq!(("web-1.0", spent()), (bundle.as_str(), reason));
+                    }
+                    got => panic!("open {open} with a new bundle ends as {got:?}"),
                 }
-                got => panic!("a new bundle opens as {got:?}"),
             }
+            let db = with(&[]).expect("it opens without the bundle");
+            let text = "from q in catalog::registered select q.name";
+            let held = db.query_text(text, &[], &CallOptions::default());
+            assert_eq!(0, held.expect("the calls are read").items.remove(0).count());
+            db.close().expect("it closes");
         }
         let current = |db: &Database<SimRuntime>| {
             let text = "from p in catalog::plans where p.state == Current select p.query.name";

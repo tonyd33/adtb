@@ -765,7 +765,7 @@ pub(super) fn stored<R: Runtime>(
 /// The rows one deployment write puts in place: each bundle row with the row it replaces, and
 /// the calls it adds.
 #[derive(Default)]
-struct Writes {
+pub(super) struct Writes {
     bundles: Vec<(Option<Row>, Row)>,
     calls: Vec<Registered>,
     facts: Vec<Fact>,
@@ -773,7 +773,7 @@ struct Writes {
 
 impl Writes {
     /// Write these rows as one durable transaction.
-    fn commit<R: Runtime>(
+    pub(super) fn commit<R: Runtime>(
         self,
         catalog: &Catalog,
         pager: &Pager<R>,
@@ -968,18 +968,15 @@ pub(super) fn lapsed(stored: &Stored, header: &Header, now: i64, s: &Settings) -
         })
 }
 
-/// Make each bundle of `regs`, given to an open, live as [`claim`] does for the schema owner, as
-/// one durable transaction, at `now` under the file settings `s`. Returns the rows as they
-/// then stand.
-pub(super) fn register<R: Runtime>(
-    catalog: &Catalog,
-    pager: &Pager<R>,
-    txns: &Transactions<R>,
+/// Returns the rows as they stand once each bundle of `regs`, given to an open, is live as
+/// [`claim`] makes it for the schema owner, at `now` under the file settings `s`, and the writes
+/// that make it so.
+pub(super) fn register(
     mut stored: Stored,
     regs: &[Passed<'_>],
     now: i64,
     s: &Settings,
-) -> Result<Stored, OpenError> {
+) -> (Stored, Writes) {
     let owner = Registrant {
         id: OWNER_ID,
         name: OWNER_ROLE,
@@ -1008,8 +1005,7 @@ pub(super) fn register<R: Runtime>(
         );
         writes.facts.extend(c.facts);
     }
-    writes.commit(catalog, pager, txns)?;
-    Ok(stored)
+    (stored, writes)
 }
 
 /// The role a bundle registers as: its id and name.

@@ -505,6 +505,12 @@ So a call runs the programs of a row that was `Current` when it was
 admitted.
 Statistics give a plan only its estimates, never its operators.
 
+An open plans a bundle the file did not hold before it commits the
+bundle's rows, so that one past its allowance leaves none. That planning
+reads no page. The rows of `catalog::plans` are read and written after
+the bundle's rows are committed: an open that fails on damage there
+leaves the bundle registered, and a later open takes it as held.
+
 Each open that writes plans every served callable again and compares
 the plan with its `Current` row, estimates and actual counts hidden. A
 row made by another engine release, a row whose plan differs, as after

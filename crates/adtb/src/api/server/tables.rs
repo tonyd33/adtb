@@ -856,7 +856,7 @@ pub(in super::super) struct CommitBy<'c> {
 }
 
 /// Returns the `Service` principal of role `name`.
-pub(super) fn service(schema: &Schema, name: &str) -> Val {
+pub(in crate::api) fn service(schema: &Schema, name: &str) -> Val {
     Val::ctor(
         schema.engine_ctors().service().index(),
         vec![Val::text(name)],

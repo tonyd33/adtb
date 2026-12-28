@@ -26,7 +26,7 @@ pub(super) use purge::{Next, Purge};
 pub(super) use requests::RequestRow;
 #[cfg(test)]
 pub(super) use tables::{CredentialRow, PeerRow};
-pub(super) use tables::{DecoyRow, owner_principal};
+pub(super) use tables::{DecoyRow, owner_principal, service};
 mod task;
 #[cfg(test)]
 mod tests;

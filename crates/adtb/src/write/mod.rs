@@ -778,6 +778,10 @@ impl<R: Runtime> Database<R> {
         &self.session.txns
     }
 
+    pub(crate) fn schema(&self) -> &Committed {
+        &self.schema
+    }
+
     pub(crate) fn structures(&self) -> &Structures {
         &self.structures
     }

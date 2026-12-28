@@ -1296,16 +1296,14 @@ impl<R: Runtime> Engine<R> {
             .filter(|c| given.iter().any(|g| g.name() == c.name()))
             .filter_map(registered::Checked::passed)
             .collect();
-        let deployed = if writable {
+        let (deployed, claimed) = if writable {
             let roles = catalog.committed_roles(&pager, &txns).map_err(corrupt)?;
             let deployed = catalog.committed_deployed(&pager, &txns).map_err(corrupt)?;
             registered::definers(&registered, &stored, catalog.source(), &deployed, &roles)?;
-            let deployed =
-                bundle::register(&catalog, &pager, &txns, stored, &bundled, now, &settings)?;
             server::initialize(&catalog, &pager, &txns)?;
-            deployed
+            bundle::register(stored, &bundled, now, &settings)
         } else {
-            stored
+            (stored, bundle::Writes::default())
         };
         let mut bundles = Bundles::default();
         for c in &registered {
@@ -1352,6 +1350,8 @@ impl<R: Runtime> Engine<R> {
             Some(retained) => (db.with_history(retained, settings.window)).map_err(corrupt)?,
             None => db,
         };
+        Engine::plan_new(&db, &registered, micros(pager.wall()))?;
+        claimed.commit(&catalog, &pager, db.txns())?;
         Ok(Opened {
             rt,
             parts: Parts {
@@ -1433,8 +1433,7 @@ impl<R: Runtime> Engine<R> {
 
     /// Returns the schema owner's service principal.
     fn owner_principal(&self) -> Val {
-        let service = self.schema().engine_ctors().service().index();
-        Val::ctor(service, vec![Val::text(OWNER_ROLE)])
+        server::service(self.schema(), OWNER_ROLE)
     }
 
     /// Returns the principal a call runs for: `assert`, an end user or the anonymous

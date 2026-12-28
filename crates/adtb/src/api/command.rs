@@ -633,14 +633,7 @@ impl<R: Runtime> Engine<R> {
 
     /// Returns every item of `p` as the statements of one call.
     pub(super) fn text<'a>(&self, p: &'a Prepared) -> Text<'a> {
-        Text {
-            schema: p.schema(),
-            terms: p.terms(),
-            items: p.roots(),
-            params: p.params(),
-            clock: self.clock(),
-            caller: Some(p.caller()),
-        }
+        p.text(self.clock())
     }
 
     pub(super) fn text_of<'a>(&self, p: &'a Prepared, items: &'a [Tm]) -> Text<'a> {

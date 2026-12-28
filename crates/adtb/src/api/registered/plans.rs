@@ -16,9 +16,10 @@ use crate::write::{self, Charge, EngineRow, Holding, Runs};
 
 use super::super::bundle::Header;
 use super::super::command::Old;
+use super::super::server::service;
 use super::super::stop::Stops;
 use super::super::text::Payer;
-use super::super::{Engine, OpenError, TxnId};
+use super::super::{Engine, Error, OWNER_ROLE, OpenError, TxnId};
 use super::{Callable, Checked, Entry, prepared};
 use crate::plan::{HeapId, Node, json_text};
 
@@ -300,7 +301,7 @@ impl<R: Runtime> Engine<R> {
                 row,
                 name,
                 plan: planned,
-            } in self.planned(tx, c, payer.as_ref(), covers)?
+            } in Self::planned(&self.db, self.clock(), tx, c, payer.as_ref(), covers)?
             {
                 let mut supersede = |s: &Stored| {
                     write(rel, false, s.row.clone());
@@ -453,7 +454,7 @@ impl<R: Runtime> Engine<R> {
     /// `charge` names, waiting for it and for another writer as `stop` says.
     ///
     /// Postconditions: when no row is owed, no transaction began, so no id was taken and nothing
-    /// was logged.
+    /// was logged, unless `new` pays, whose registration has no row yet.
     fn replanned(
         &self,
         served: &[&Checked],
@@ -494,14 +495,16 @@ impl<R: Runtime> Engine<R> {
     ) -> Result<(), write::Error> {
         let deployed = self.deployed.read(&self.rt);
         let call_id = |c: &Checked, name: &str| deployed.call_id(&c.name, name);
-        let (look, at) = self.db.begin_ordered(|| self.db.begin_untracked())?;
-        let looked = self.replan_in(&look, served, owed, new, &call_id, &mut |_, _, _| {});
-        self.db.end_untracked(look);
-        let looked = looked?;
-        if !looked.wrote {
-            drop(deployed);
-            looked.install(served, &self.db.calls_held(), at);
-            return Ok(());
+        if new.is_none() {
+            let (look, at) = self.db.begin_ordered(|| self.db.begin_untracked())?;
+            let looked = self.replan_in(&look, served, owed, new, &call_id, &mut |_, _, _| {});
+            self.db.end_untracked(look);
+            let looked = looked?;
+            if !looked.wrote {
+                drop(deployed);
+                looked.install(served, &self.db.calls_held(), at);
+                return Ok(());
+            }
         }
         let grant = self.db.charge(charge, stop)?;
         let _writer = self.bundle_writer(stop, &grant)?;
@@ -597,6 +600,34 @@ impl<R: Runtime> Engine<R> {
         Ok(runs)
     }
 
+    /// Fail with `RegistrationRefused` naming the first of `served`, before the open that
+    /// registers them commits a row of it, that is a bundle the file did not hold and whose plans
+    /// are past its allowance.
+    pub(in super::super) fn plan_new(
+        db: &write::Database<R>,
+        served: &[Checked],
+        clock: i64,
+    ) -> Result<(), OpenError> {
+        for c in served {
+            let Some(payer) = c.unaccepted().map(Payer::for_a_run) else {
+                continue;
+            };
+            let planned = db.begin_untracked().and_then(|tx| {
+                let planned = Self::planned(db, clock, &tx, c, Some(&payer), |_, _| Some(None));
+                db.end_untracked(tx);
+                planned
+            });
+            // Planning it again once its rows are committed meets any other failure.
+            if let Err(write::Error::Spent(spent)) = planned {
+                return Err(OpenError::RegistrationRefused {
+                    bundle: c.name.clone(),
+                    reason: Error::invalid(spent.to_string()),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Returns the plan of each callable of `c` that `covers` gives a row of
     /// `catalog::registered` for, `None` where it has none, served at the version it pins and
     /// unbound to arguments, with its position, that row and its name as `registration::name`:
@@ -605,13 +636,14 @@ impl<R: Runtime> Engine<R> {
     /// past it; an accepted one, with none, has that error for each callable past the whole
     /// allowance of its text.
     fn planned(
-        &self,
+        db: &write::Database<R>,
+        clock: i64,
         tx: &write::Txn,
         c: &Checked,
         payer: Option<&Payer>,
         covers: impl Fn(usize, &Entry) -> Option<Option<i64>>,
     ) -> Result<Vec<PlannedCall>, write::Error> {
-        let caller = self.owner_principal();
+        let caller = service(db.schema(), OWNER_ROLE);
         let mut whole = None;
         let mut out = Vec::new();
         for (at, e) in c.entries.iter().enumerate() {
@@ -624,7 +656,7 @@ impl<R: Runtime> Engine<R> {
             p.params
                 .extend(vars.iter().flatten().map(|x| (*x, Val::record(Vec::new()))));
             let name = format!("{}::{}", c.name, e.name);
-            let hold = || self.db.hold(tx, self.text_of(&p, &[t]), t);
+            let hold = || db.hold(tx, p.text(clock), t);
             let held = match payer {
                 Some(payer) => payer.pay(c, |_| hold()),
                 None => {
