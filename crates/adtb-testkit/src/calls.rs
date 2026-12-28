@@ -24,6 +24,8 @@ pub struct Text {
     pub text: String,
     /// Whether a call stands under a generator over the same call.
     pub nested: bool,
+    /// Whether it may fault.
+    pub faults: bool,
 }
 
 /// The shapes of the constraint of a case.
@@ -47,6 +49,8 @@ relation us : U key id
   index (w)
 type S { id: I64, k: I64 } = Aa { n: I64 } | Bb { m: I64 }
 relation ss : S key id
+type O { id: Key os, v: I64 } = Cc { n: I64 } | Dd | Ee
+relation os : O key id generate sequence
 type P = { a: I64, b: I64 }
 relation ps : P key (a, b)
 fn all () -> Set U = from i in us select i
@@ -114,14 +118,24 @@ pub fn case(seed: u64, queries: usize, writes: usize) -> Case {
             .into(),
         "insert ss from [Aa { id: 1, k: 1, n: 2 }, Bb { id: 2, k: 1, m: 3 }, Aa { id: 3, k: 2, n: 4 }]"
             .into(),
+        "insert os from [Cc { id: os.key(1), v: 5, n: 1 }, Dd { id: os.key(2), v: 6 }, Ee { id: os.key(3), v: 7 }]"
+            .into(),
     ];
     let queries = (0..queries).map(|_| g.text(Gen::query)).collect();
     let broken = BREAKING.map(|text| Text {
         text: text.into(),
         nested: false,
+        faults: true,
     });
     let drawn = (0..writes).map(|_| g.text(Gen::write));
-    let writes = broken.into_iter().chain(drawn).collect();
+    let mut writes: Vec<Text> = broken.into_iter().chain(drawn).collect();
+    writes.extend([
+        g.text(Gen::extreme),
+        Text {
+            faults: false,
+            ..g.text(Gen::retag)
+        },
+    ]);
     Case {
         decls,
         load,
@@ -152,6 +166,7 @@ impl Gen<'_> {
         Text {
             text,
             nested: self.nested,
+            faults: true,
         }
     }
 
@@ -378,18 +393,7 @@ impl Gen<'_> {
     }
 
     fn write(&mut self) -> String {
-        match self.rng.below(6) {
-            5 => {
-                let (ctor, agg) = (
-                    self.rng.pick(&["", ".Aa", ".Bb"]),
-                    self.rng.pick(&["min", "max"]),
-                );
-                format!(
-                    "transact\n  delete p in ps\n  insert ps from (from s in ss{ctor} group s by \
-                     s.k into g select {{ a: g.key, b: match {agg}(held(x) for x in g) \
-                     | None -> 0 | Some s -> s.value }})"
-                )
-            }
+        match self.rng.below(5) {
             0 => {
                 let rows = self.under(2, |g, gens| {
                     let filter = g.filter(1);
@@ -415,6 +419,37 @@ impl Gen<'_> {
                 format!("insert us {{ id: {id}, v: {v}, w: {w} }}")
             }
         }
+    }
+
+    /// Returns an insert of the least or greatest value of a function by constructor over groups of
+    /// the rows of `ss`, or of one of its constructors.
+    fn extreme(&mut self) -> String {
+        let ctor = self.rng.pick(&["", ".Aa", ".Bb"]);
+        let agg = self.rng.pick(&["min", "max"]);
+        format!(
+            "transact\n  delete p in ps\n  insert ps from (from s in ss{ctor} group s by s.k into g \
+             select {{ a: g.key, b: match {agg}(held(x) for x in g) | None -> 0 | Some s -> s.value }})"
+        )
+    }
+
+    /// Returns an update that gives each row of `os` a drawn constructor and field, and writes
+    /// what a path through the own key of a row it returns reads.
+    fn retag(&mut self) -> String {
+        let mut arm = || match self.rng.below(3) {
+            0 => "Cc { v: o.v + 10, n: o.v }",
+            1 => "Dd { v: o.v + 10 }",
+            _ => "Ee { v: o.v + 10 }",
+        };
+        let arms = [arm(), arm(), arm()];
+        let read = self.rng.pick(&[
+            "x.id.v",
+            "(match x.id | Cc c -> c.n | Dd d -> 20 + d.v | Ee e -> 30 + e.v)",
+        ]);
+        format!(
+            "transact\n  delete p in ps\n  let w = update o in os set match o | Cc _ -> {} \
+             | Dd _ -> {} | Ee _ -> {}\n  insert ps from (from x in w select {{ a: x.v, b: {read} }})",
+            arms[0], arms[1], arms[2]
+        )
     }
 
     fn over_row(&mut self, draw: impl FnOnce(&mut Self, &str) -> String) -> String {

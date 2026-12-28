@@ -22,7 +22,11 @@ const WRITES: usize = 8;
 const SPENT: &str = "the text spends past this build's limits";
 
 /// The queries that read what a write changed.
-const STATE: [&str; 2] = ["from u in us select u", "from p in ps select p"];
+const STATE: [&str; 3] = [
+    "from u in us select u",
+    "from o in os select o",
+    "from p in ps select p",
+];
 
 /// What a run reached.
 #[derive(Debug, Default)]
@@ -107,6 +111,9 @@ fn agree(p: &mut Pair<'_>, c: &Case, seen: &mut Seen) -> Result<(), String> {
             seen.spent += 1;
             return Ok(());
         };
+        if !w.faults && got == Got::Faulted {
+            return Err(format!("`{}` faults on both sides\n{}", w.text, p.decls));
+        }
         let refused = matches!(got, Got::Rejected(Reason::Violated { .. }));
         seen.refused[c.constraint] += usize::from(refused);
         seen.writes += usize::from(w.nested && p.fx.db != before);

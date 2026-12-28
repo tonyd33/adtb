@@ -1030,8 +1030,14 @@ impl Checker<'_> {
                     Provenance::Built
                 }
             };
+            let tm = if o.provenance == Provenance::Proposed {
+                let field = Kind::Field(o.tm, f.text.clone());
+                self.b().kept(field, &fty)
+            } else {
+                self.b().field(o.tm, f.text.clone())
+            };
             return Ok(Out {
-                tm: self.b().field(o.tm, f.text.clone()),
+                tm,
                 ty: fty,
                 rows: None,
                 provenance,

@@ -1,0 +1,52 @@
+# A path and a match through the own key of a row an update returns reads the row as the snapshot
+# holds it, of whichever constructor, at the pin and across a migration that adds a constructor.
+seed 72
+log
+  module w
+  add module w
+  add type O { id: Key os, v: I64 } = Web | Gift
+  add relation os : O key id generate sequence
+  add type P = { k: I64, n: I64 }
+  add relation ps : P key k
+bundle web-1.0 pins 1 edition "2026-10"
+  import w
+  txn swap (base: I64) -> I64 =
+    transact
+      let w = update o in os set match o | Web _ -> Gift { v: o.v + 10 } | Gift _ -> Gift { v: o.v + 10 }
+      insert ps from (from x in w select { k: base + x.id.v, n: match x.id | Web _ -> 1 | Gift _ -> 2 })
+      return 0
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import w
+  txn swap (base: I64) -> I64 =
+    transact
+      let w = update o in os set match o | Web _ -> Gift { v: o.v + 10 } | Gift _ -> Gift { v: o.v + 10 }
+      insert ps from (from x in w select { k: base + x.id.v, n: match x.id | Web _ -> 1 | Gift _ -> 2 })
+      return 0
+run
+  insert w::os from [Web { id: w::os.key(1), v: 1 }, Gift { id: w::os.key(2), v: 2 }]
+
+call web-1.0 1 committed
+  100
+----
+0
+
+migrate
+  module w
+  add constructor O.New { z: I64 }
+  module w
+  add index (v) in os
+
+call web-1.0 1 committed
+  200
+----
+0
+
+query rowsort
+  from p in w::ps select p
+----
+P { k: 101, n: 1 }
+P { k: 102, n: 2 }
+P { k: 211, n: 2 }
+P { k: 212, n: 2 }

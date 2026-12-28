@@ -425,7 +425,7 @@ with a `Let` binding a variable of a narrower type than its value.
 | `Const(Duration(d))` | `τ` is `Duration`; `d` is microseconds |
 | `Prim(p, args)` | as §5 states for `p` |
 | `Record(fs)` | `τ` is a `Record` with the same labels; fields sorted by name |
-| `Field(e, l)` | `ty(e)` is a record, or a row type every constructor of which has `l`; `τ` is `l`'s type, except that for a key field `l` of `r` with `Schema::self_key(r, l)` and `ty(e)` `r`'s row type at `S`, it is `Key r.S` or wider: a pass that rebuilds the node keeps the type it was checked at |
+| `Field(e, l)` | `ty(e)` is a record, or a row type every constructor of which has `l`; `τ` is `l`'s type, except that for a key field `l` of `r` with `Schema::self_key(r, l)` and `ty(e)` `r`'s row type at `S`, it is `Key r.S` or wider: a pass that rebuilds the node keeps the type it was checked at, and the checker gives a row a write proposes `l`'s declared type, since the snapshot may hold the row under another constructor |
 | `Ctor { ctor, fields }` | `τ` is a declared sum whose constructor set holds `ctor` (`ctors` names it, or is `None`), an anonymous `Sum`, or `Tag T`; `ctor` indexes the declaration order, the name order, or `T`'s constructors; every field of the constructor, header fields included, is given once, sorted by name; a `Tag` constructor has none |
 | `Case { scrutinee, arms }` | `ty(scrutinee)` is a sum or row type with constructor set `S`; one arm per constructor of `S`, ascending, so none when `S` is empty; each arm's body is a subtype of `τ` |
 | `If(c, a, b)` | `ty(c)` is `Bool`; `a` and `b` are subtypes of `τ` |
