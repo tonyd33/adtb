@@ -1,7 +1,7 @@
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use super::build::built_in_defs;
-use super::{ENGINE_SRC, PRELUDE_SRC, SchemaDefs};
+use super::{ENGINE_SRC, File, PRELUDE_SRC, SchemaDefs};
 use crate::ast;
 use crate::parse::{self, Options};
 use crate::span::{FileDiag, FileId};
@@ -13,7 +13,7 @@ pub(super) static BUILT_IN: LazyLock<BuiltIn> =
 /// The prelude and the engine's module files, parsed, with what they declare once a build over
 /// them computed it.
 pub(super) struct BuiltIn {
-    files: Vec<(FileId, ast::SchemaFile)>,
+    files: Vec<File>,
     defs: OnceLock<Result<Arc<SchemaDefs>, Vec<FileDiag>>>,
 }
 
@@ -24,11 +24,11 @@ impl BuiltIn {
         let prelude = parse::parse_schema(prelude, Options::default())
             .ok()
             .expect("the prelude parses");
-        let mut files = vec![(FileId::PRELUDE, prelude)];
+        let mut files = vec![(FileId::PRELUDE, Arc::new(prelude))];
         files.extend(
             engine_files(engine)
                 .into_iter()
-                .map(|f| (FileId::ENGINE, f)),
+                .map(|f| (FileId::ENGINE, Arc::new(f))),
         );
         BuiltIn {
             files,

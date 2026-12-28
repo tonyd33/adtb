@@ -859,6 +859,52 @@ pub enum OperatorKind {
     Revoke(Revoke),
 }
 
+impl OperatorKind {
+    /// Returns whether the operator does nothing but add a declaration or a clause: its step moves no
+    /// row, and every object of the schema before it is in the one after it as it was, but for the
+    /// clauses of a relation variable that holds one more.
+    pub fn only_adds(&self) -> bool {
+        match self {
+            Self::AddModule(_)
+            | Self::AddType(_)
+            | Self::AddRelation(_)
+            | Self::AddSet(_)
+            | Self::AddUnique(..)
+            | Self::AddIndex { .. }
+            | Self::DefineFn(_)
+            | Self::DefineAggregate(_)
+            | Self::AddConstraint(_)
+            | Self::AddCheck(_)
+            | Self::Store(_)
+            | Self::Grant(_) => true,
+            Self::DropModule(_)
+            | Self::DropType(_)
+            | Self::RenameType(..)
+            | Self::DropRelation(_)
+            | Self::RenameRelation(..)
+            | Self::DropSet(..)
+            | Self::RenameSet(..)
+            | Self::Ctor(_)
+            | Self::Field(_)
+            | Self::DropUnique(..)
+            | Self::DropIndex { .. }
+            | Self::Rekey { .. }
+            | Self::RedefineFn(_)
+            | Self::DropFn(_)
+            | Self::DropConstraint(_)
+            | Self::DropCheck(_)
+            | Self::Unstore(_)
+            | Self::DropAggregate(_)
+            | Self::Revert { .. }
+            | Self::Script(_)
+            | Self::Install { .. }
+            | Self::Uninstall(_)
+            | Self::AdoptTzdb { .. }
+            | Self::Revoke(_) => false,
+        }
+    }
+}
+
 /// An operator on the constructors of a type or relation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CtorOperator {

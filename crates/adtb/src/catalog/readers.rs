@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use adtb_lang::ast::{Decl, MigrationFile, OperatorKind};
 use adtb_lang::check::Compiled;
-use adtb_lang::evolve::{self, Kept, Source};
+use adtb_lang::evolve::{self, After, Kept, Source};
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::schema::{Schema, Stage};
 use adtb_lang::span::{Diag, FileDiag, Span};
@@ -230,8 +230,9 @@ struct Changes {
 }
 
 impl Changes {
-    /// Record what the step from `a` to `b` of operator `op` changes.
-    fn add(&mut self, op: usize, a: &Schema, b: &Schema) {
+    /// Record what the step from `a` to `b` of operator `op` changes, `adding` giving the operator
+    /// that adds the constraint or check of a name `b` has and `a` lacks.
+    fn add(&mut self, op: usize, a: &Schema, b: &Schema, adding: impl Fn(&str) -> usize) {
         let ids = b.ids().declared();
         for (r, rid) in ids.relation_ids() {
             let Some(was) = relation(a, rid) else {
@@ -298,7 +299,8 @@ impl Changes {
                 .collect()
         };
         for name in names(b).difference(&names(a)) {
-            self.added.entry(name.clone()).or_insert(op);
+            let by = adding(&name.name);
+            self.added.entry(name.clone()).or_insert(by);
         }
         let named = |m, name: &str, id, check| Dropped {
             id,
@@ -353,16 +355,23 @@ impl Changes {
 /// schema is `schema`, do to write states, constraints and uniques.
 fn changes(source: &Source, schema: &Schema, stepped: &Stepped) -> Result<Changes, Error> {
     let mut before = schema;
-    let mut before_source = source;
+    let mut before_source = None;
     let mut changes = Changes::default();
     for (i, (op, steps)) in stepped.ops().enumerate() {
         for (step, schema) in steps {
-            changes.add(i, before, schema);
+            changes.add(i, before, schema, |name| {
+                stepped.adding(i, |op, _| match &op.kind {
+                    OperatorKind::AddConstraint(c) => c.name.text == name,
+                    OperatorKind::AddCheck(c) => c.name.text == name,
+                    _ => false,
+                })
+            });
             if matches!(op.kind, OperatorKind::DropUnique(..)) {
-                changes.drop_uniques(i, before_source, before, schema)?;
+                let source = before_source.map_or(source, After::source);
+                changes.drop_uniques(i, source, before, schema)?;
             }
             before = schema;
-            before_source = &step.after;
+            before_source = Some(&step.after);
         }
     }
     Ok(changes)

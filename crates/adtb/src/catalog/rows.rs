@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use adtb_lang::ast::{Decl, RelationClause, RelationDecl, SchemaFile};
+use adtb_lang::ast::{Decl, RelationClause, RelationDecl};
 use adtb_lang::canon::canonical_term;
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
@@ -12,7 +12,7 @@ use adtb_lang::ids::{
 use adtb_lang::kernel::{IndexFieldAt, PathStep};
 use adtb_lang::lex::lex;
 use adtb_lang::schema::{
-    DefaultValue, IndexDef, RuleName, Schema, ScopePart, Stage, TypeDefKind, anonymous_row,
+    DefaultValue, File, IndexDef, RuleName, Schema, ScopePart, Stage, TypeDefKind, anonymous_row,
     field_path,
 };
 use adtb_lang::span::{FileId, Span};
@@ -763,7 +763,7 @@ pub(super) struct Builder<'s> {
     ids: &'s CatalogIds,
     source: &'s Source,
     /// The module files of `source`, by their position.
-    files: OnceCell<Vec<(FileId, SchemaFile)>>,
+    files: OnceCell<Vec<File>>,
     rows: Rows,
 }
 

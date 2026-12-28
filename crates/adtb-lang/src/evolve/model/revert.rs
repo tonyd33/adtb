@@ -59,7 +59,7 @@ impl Stepped {
     pub(super) fn into_step(self, after: Option<&Model>) -> crate::evolve::Step {
         let after = after.unwrap_or(&self.after);
         crate::evolve::Step::new(
-            after.replay_source(),
+            crate::evolve::After::of(after.clone()),
             self.maps,
             self.applied,
             after.step_images(),

@@ -16,7 +16,7 @@ pub use crate::elab::{
     schema_refs, scope_refs,
 };
 use crate::elab::{EngineIndexes, adhoc_in, bodies, past_in, query_in, script, txn_in};
-pub(crate) use crate::elab::{Judge, Judged, view_element_refs};
+pub(crate) use crate::elab::{Judge, Judged, refs_in, view_element_refs};
 
 mod order;
 pub use order::{declaration_order, schema_migration};
@@ -34,7 +34,7 @@ pub fn check_schema<S: AsSchema>(schema: S) -> Result<Compiled<S>, Vec<FileDiag>
 /// checked while the schema checks within its allowance; one that does not is checked whole, so
 /// that its refusal names what met it.
 pub(crate) fn judge_schema(schema: &Schema, judged: Judged) -> Result<(), Vec<FileDiag>> {
-    let checks = || checked_over(schema, judged, EngineIndexes::Charged).is_ok();
+    let checks = || checked_over(schema, judged, EngineIndexes::Charged, None).is_ok();
     if crate::limit::charged_if(checks) {
         return Ok(());
     }
@@ -47,15 +47,41 @@ pub(crate) fn checked_as<S: AsSchema>(
     schema: S,
     judged: Judged,
 ) -> Result<Compiled<S>, Vec<FileDiag>> {
-    checked_over(schema, judged, EngineIndexes::Checked)
+    checked_over(schema, judged, EngineIndexes::Checked, None)
+}
+
+/// Returns why the bodies file `file` of `schema` declares do not check, as [`judge_schema`] gives
+/// it: a body the rules over normal forms refuse is refused only where every body of the schema
+/// types.
+pub(crate) fn judge_file(schema: &Schema, file: FileId) -> Vec<Diag> {
+    let judged = Judged::Here;
+    let alone = checked_over(schema, judged, EngineIndexes::Checked, Some(file)).is_ok();
+    let whole = || {
+        let of = judge_schema(schema, judged).err().unwrap_or_default();
+        let of = of.into_iter().filter(|d| d.file == file);
+        of.map(|d| d.diag).collect::<Vec<_>>()
+    };
+    if !alone {
+        return whole();
+    }
+    #[cfg(any(test, feature = "testing"))]
+    if crate::sampled::ALONE.due() {
+        let refused = crate::limit::uncharged(whole);
+        assert!(
+            refused.is_empty(),
+            "file {file:?} checks alone and not in its schema: {refused:?}"
+        );
+    }
+    Vec::new()
 }
 
 fn checked_over<S: AsSchema>(
     schema: S,
     judged: Judged,
     engine: EngineIndexes,
+    only: Option<FileId>,
 ) -> Result<Compiled<S>, Vec<FileDiag>> {
-    let (program, mut diags) = bodies(schema.as_schema(), None, judged, engine);
+    let (program, mut diags) = bodies(schema.as_schema(), None, judged, engine, only);
     let poisoned = diags.iter().any(|d| d.diag.kind == DiagKind::Poisoned);
     diags.retain(|d| d.diag.kind != DiagKind::Poisoned);
     if !diags.is_empty() || poisoned {

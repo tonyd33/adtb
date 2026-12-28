@@ -69,14 +69,13 @@ impl Source {
     }
 
     /// Returns the module files of the declarations, file `i` holding declaration `i`.
-    pub fn files(&self) -> Result<Vec<(FileId, ast::SchemaFile)>, Vec<FileDiag>> {
+    pub fn files(&self) -> Result<Vec<schema::File>, Vec<FileDiag>> {
         self.parsed.files(&self.decls)
     }
 
     /// The text of file `file` of [`Source::files`], module header included.
     pub fn file_text(&self, file: FileId) -> String {
-        let d = self.decl(file);
-        format!("{}{}", header(&d.module), d.text)
+        self.decl(file).file_text()
     }
 
     /// Build the schema, with the catalog ids and write states the source holds.
@@ -120,7 +119,7 @@ impl Source {
     pub(super) fn built(&self) -> Result<Arc<Schema>, Vec<FileDiag>> {
         Ok(self
             .memo
-            .built(self.inputs(), &self.parsed, memo::Owner::Source)?
+            .built(self.inputs(), &self.parsed)?
             .schema()
             .clone())
     }

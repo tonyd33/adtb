@@ -102,11 +102,10 @@ impl Source {
                         e.relation.clone(),
                         AheadState::UnlessDeclared,
                     ),
-                    (Added::As(id), _) if e.typed => {
+                    (Added::As(id), _) => {
                         let named = self.relation_named(id)?;
                         (named.module, named.name, AheadState::Declared)
                     }
-                    (Added::As(_), _) => return None,
                 };
                 Some(schema::Ahead::new(module, relation, e.typed, state, e.by))
             })

@@ -726,6 +726,11 @@ impl CatalogIds {
         self.own.slot_id(slot).or_else(|| self.engine.slot_id(slot))
     }
 
+    /// Returns whether a constraint the schema generates has the id whose stored form is `id`.
+    pub(crate) fn is_rule(&self, id: u64) -> bool {
+        matches!(self.holder(Space::Constraint, id), Some(Slot::Rule(_)))
+    }
+
     /// Remove the id of the object at `slot`.
     pub fn forget(&mut self, slot: &Slot) {
         self.own.forget(slot);

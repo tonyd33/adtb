@@ -50,6 +50,31 @@ impl Ahead {
         }
     }
 
+    /// Returns whether it is named `name`.
+    pub(crate) fn names(&self, name: &ast::Ident) -> bool {
+        self.relation == name.text
+    }
+
+    /// Returns what adds it.
+    pub(crate) fn by(&self) -> Adder {
+        self.by
+    }
+
+    /// Returns whether `now` is this entry once its operator adds it, where this one waits for it:
+    /// false for an entry either way added, `None` when the two differ otherwise.
+    pub(crate) fn lands_as(&self, now: &Ahead) -> Option<bool> {
+        let of = |a: &Ahead| Ahead {
+            state: AheadState::Declared,
+            ..a.clone()
+        };
+        let added = |s| matches!(s, AheadState::Declared | AheadState::UnlessDeclared);
+        match (of(self) == of(now), self.state, now.state) {
+            (true, AheadState::Pending, s) if added(s) => Some(true),
+            (true, was, s) if added(was) && added(s) => Some(false),
+            _ => None,
+        }
+    }
+
     /// Returns the type or function `name` of module `module`, which the operator `by` would
     /// have declared had the migration not refused it.
     pub fn refused(module: String, name: String, kind: AheadKind, by: Adder) -> Ahead {

@@ -1,3 +1,6 @@
+use std::sync::OnceLock;
+
+use super::model::Model;
 use super::*;
 use crate::ids::{CatCtorId, CatFieldId, CatIndexId};
 use crate::norm::NormalQuery;
@@ -162,11 +165,63 @@ impl Merged {
 /// The steps of one operator, or why they fail.
 pub type OpSteps = Result<Vec<Step>, Vec<Diag>>;
 
-/// One step of applying an operator: the source after it, how it moves rows, and the operator
-/// it applies, as applying it resolved it, when it applies one.
+/// What a step leaves.
+#[derive(Clone, Debug)]
+pub struct After {
+    model: Option<Arc<Model>>,
+    source: OnceLock<Source>,
+}
+
+impl After {
+    pub(super) fn of(model: Model) -> After {
+        After {
+            model: Some(Arc::new(model)),
+            source: OnceLock::new(),
+        }
+    }
+
+    /// Returns the source it leaves.
+    pub fn source(&self) -> &Source {
+        self.source.get_or_init(|| {
+            let model = self.model.as_ref();
+            model
+                .expect("a step leaves a source or a model")
+                .replay_source()
+        })
+    }
+
+    /// Returns the schema of the source it leaves.
+    pub fn schema(&self) -> Result<Schema, Vec<FileDiag>> {
+        let Some(model) = &self.model else {
+            return self.source().schema();
+        };
+        let schema = model.schema(&model.ahead_inputs());
+        #[cfg(any(test, feature = "testing"))]
+        if crate::sampled::STEPS.due() {
+            assert_eq!(
+                self.source().schema(),
+                schema,
+                "a step's schema is its source's"
+            );
+        }
+        schema
+    }
+}
+
+impl From<Source> for After {
+    fn from(source: Source) -> After {
+        After {
+            model: None,
+            source: OnceLock::from(source),
+        }
+    }
+}
+
+/// One step of applying an operator: what it leaves, how it moves rows, and the operator it
+/// applies, as applying it resolved it, when it applies one.
 #[derive(Debug)]
 pub struct Step {
-    pub after: Source,
+    pub after: After,
     pub maps: Vec<RowMap>,
     pub applied: Option<ResolvedOp>,
     images: BTreeMap<u64, Vec<u64>>,
@@ -177,7 +232,7 @@ impl Step {
     /// unique and index of `images` the step gives a new id is the image of the clauses it lists,
     /// each by its catalog id.
     pub fn new(
-        after: Source,
+        after: After,
         maps: Vec<RowMap>,
         applied: Option<ResolvedOp>,
         images: BTreeMap<u64, Vec<u64>>,

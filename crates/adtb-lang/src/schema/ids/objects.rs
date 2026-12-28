@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ast::{self, Decl, RelationClause};
 use crate::ids::PRINCIPAL;
 use crate::schema::{
-    Atom, CtorRef, FieldRef, IndexDef, Ref, Schema, ScopePart, Tree, TypeDefKind, ValueDef, tree,
+    Atom, CtorRef, FieldRef, File, IndexDef, Ref, Schema, ScopePart, Tree, TypeDefKind, ValueDef,
+    tree,
 };
 use crate::span::{FileId, Span};
 use crate::types::*;
@@ -116,11 +117,13 @@ impl Object {
 /// Returns the id of each of `objs`: the id `placed` gives its slot, else the id `known` holds
 /// for its key, else the next id `next` gives its space.
 ///
-/// Preconditions: `objs` are in creation order.
+/// Preconditions: `objs` are in creation order, and `outside` gives the id of each object a key of
+/// theirs names that is none of them.
 /// Postconditions: each space's new ids follow the order of `objs`.
 pub fn placing(
     objs: &[Object],
     placed: &dyn Fn(&Slot) -> Option<u64>,
+    outside: &dyn Fn(&Slot) -> Option<u64>,
     known: &BTreeMap<ObjectKey, u64>,
     next: &mut BTreeMap<Space, u64>,
 ) -> Vec<u64> {
@@ -131,7 +134,7 @@ pub fn placing(
     for round in 0..4 {
         for (at, o) in objs.iter().enumerate().filter(|(_, o)| o.round() == round) {
             let key = o.key(&|s| {
-                *ids.get(s)
+                (ids.get(s).copied().or_else(|| outside(s)))
                     .expect("an object a key names takes its id in an earlier round or before it")
             });
             let n = seen.entry(key.clone()).or_default();
@@ -220,20 +223,21 @@ impl Objects<'_> {
 
 /// Returns where the id of each object the user modules of `files` declare goes, in creation
 /// order.
-fn slots(schema: &Schema, files: &[(FileId, ast::SchemaFile)]) -> Vec<Slot> {
-    objects(schema, files, None)
+fn slots(schema: &Schema, files: &[File]) -> Vec<Slot> {
+    objects(schema, files, None, &|_| true)
         .into_iter()
         .map(|o| o.slot)
         .collect()
 }
 
-/// Every object the user modules of `files` declare, in creation order, each element of a unique
+/// Every object the user modules of each file of `files` that `within` takes declare, in creation order, each element of a unique
 /// or index keyed by what `elements` resolves its names to in `schema`, and by nothing when
 /// `elements` is `None`.
 pub(crate) fn objects(
     schema: &Schema,
-    files: &[(FileId, ast::SchemaFile)],
+    files: &[File],
     elements: Option<ElementRefs>,
+    within: &dyn Fn(FileId) -> bool,
 ) -> Vec<Object> {
     let mut o = Objects {
         schema,
@@ -241,7 +245,7 @@ pub(crate) fn objects(
         out: Vec::new(),
     };
     for (file, sf) in files {
-        if file.is_engine() {
+        if file.is_engine() || !within(*file) {
             continue;
         }
         let Some(mid) = schema.module_named(&sf.module.text) else {
@@ -420,13 +424,7 @@ impl Objects<'_> {
         }
     }
 
-    fn view_objects(
-        &mut self,
-        files: &[(FileId, ast::SchemaFile)],
-        m: &str,
-        f: FnId,
-        s: &ast::StoreDecl,
-    ) {
+    fn view_objects(&mut self, files: &[File], m: &str, f: FnId, s: &ast::StoreDecl) {
         let Ok(vn) = s.function().map(|v| &v.text) else {
             return;
         };
@@ -734,7 +732,7 @@ impl Objects<'_> {
 
 /// Returns the fields of the rows of view `view` of module `module` when they are of no declared
 /// type, as its result type writes them.
-fn view_row(files: &[(FileId, ast::SchemaFile)], module: &str, view: &str) -> Option<Vec<String>> {
+fn view_row(files: &[File], module: &str, view: &str) -> Option<Vec<String>> {
     files
         .iter()
         .filter(|(_, sf)| sf.module.text == module)
@@ -773,7 +771,7 @@ impl Clauses {
 
 /// Returns the ids of a schema built from `files`: the engine's fixed ones, and for the user modules
 /// those one migration declaring every declaration of `files` in order, as `add` operators, gives.
-pub(crate) fn declared(schema: &Schema, files: &[(FileId, ast::SchemaFile)]) -> CatalogIds {
+pub(crate) fn declared(schema: &Schema, files: &[File]) -> CatalogIds {
     let mut ids = schema.engine_ids().clone();
     let mut next: BTreeMap<Space, u64> = BTreeMap::new();
     for slot in slots(schema, files) {

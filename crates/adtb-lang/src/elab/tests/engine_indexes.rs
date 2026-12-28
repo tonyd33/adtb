@@ -21,7 +21,7 @@ relation seen : Seen
 
 fn walked(schema: &Schema, engine: EngineIndexes) -> Vec<FileRef> {
     let mut refs = Vec::new();
-    bodies(schema, Some(&mut refs), Judged::Here, engine);
+    bodies(schema, Some(&mut refs), Judged::Here, engine, None);
     refs
 }
 

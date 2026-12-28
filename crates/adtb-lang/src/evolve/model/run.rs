@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -10,15 +9,15 @@ use crate::ast::{self, MigrationFile};
 use crate::canon::{self, Names, Unnamed, canonical_term};
 use crate::check;
 use crate::elab::FileRef;
-use crate::evolve::memo::{BuildInputs, Owner, Read};
+use crate::evolve::memo::BuildInputs;
 use crate::evolve::{ELEMENT_REFS, Placed, SourceDecl, each_type, walk_type};
 use crate::ids::CatalogIds;
 use crate::ids::Slot;
 use crate::lex::{Tok, lex};
 use crate::resolve::{Visible, lookup_type, lookup_value};
 use crate::schema::{
-    Adder, Ahead, AheadKind, AheadRelation, AheadState, Object, PRELUDE, Schema, keyed, objects,
-    placing,
+    Adder, Ahead, AheadKind, AheadRelation, AheadState, File, Object, PRELUDE, Schema, keyed,
+    objects, placing,
 };
 use crate::span::Diag;
 use crate::span::{FileDiag, FileId, Span};
@@ -33,11 +32,11 @@ impl Placed {
     /// modules the next id of its space `next` gives, in creation order.
     pub(in crate::evolve) fn first(
         schema: &Schema,
-        files: &[(FileId, ast::SchemaFile)],
+        files: &[File],
         next: &mut BTreeMap<Space, u64>,
     ) -> Placed {
-        let objs = objects(schema, files, None);
-        let ids = placing(&objs, &|_| None, &BTreeMap::new(), next);
+        let objs = objects(schema, files, None, &|_| true);
+        let ids = placing(&objs, &|_| None, &|_| None, &BTreeMap::new(), next);
         Placed::new(&objs, ids.into_iter().map(Some))
     }
 
@@ -54,13 +53,13 @@ impl Placed {
     pub(in crate::evolve) fn of(
         &self,
         schema: &Schema,
-        files: &[(FileId, ast::SchemaFile)],
+        files: &[File],
     ) -> Result<CatalogIds, String> {
         let placed = self
             .0
             .as_ref()
             .map_err(|why| format!("the model's build of the declarations failed: {why}"))?;
-        let now: Vec<Slot> = objects(schema, files, None)
+        let now: Vec<Slot> = objects(schema, files, None, &|_| true)
             .iter()
             .map(|o| o.slot().clone())
             .collect();
@@ -83,10 +82,10 @@ impl Placed {
     pub(in crate::evolve) fn keys(
         &self,
         schema: &Schema,
-        files: &[(FileId, ast::SchemaFile)],
+        files: &[File],
     ) -> Result<BTreeMap<ObjectKey, u64>, String> {
         let ids = self.of(schema, files)?;
-        let objs = objects(schema, files, Some(ELEMENT_REFS));
+        let objs = objects(schema, files, Some(ELEMENT_REFS), &|_| true);
         let keys = keyed(&objs, &|s| ids.slot_id(s));
         Ok(keys
             .ok_or("an object of the declarations has no catalog id")?
@@ -326,7 +325,7 @@ pub(super) trait Decls {
 
 /// A model's declarations parsed, whether or not they build.
 pub(super) struct Parsed {
-    files: Vec<(FileId, ast::SchemaFile)>,
+    files: Vec<File>,
     texts: Vec<String>,
 }
 
@@ -356,7 +355,7 @@ impl Model {
                 let f = crate::parse::parse_schema(t, crate::parse::Options { elisions: true })
                     .ok()
                     .ok()?;
-                Some((FileId::at(i), f))
+                Some((FileId::at(i), Arc::new(f)))
             })
             .collect();
         Parsed { files, texts }
@@ -374,10 +373,13 @@ impl Decls for Built {
 }
 
 /// A schema built from a model's declarations and the files and texts it was built from.
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Built {
-    schema: Schema,
-    files: Arc<[(FileId, ast::SchemaFile)]>,
-    texts: Vec<String>,
+    pub(super) schema: Schema,
+    pub(super) files: Arc<Vec<File>>,
+    pub(super) texts: Arc<Vec<Arc<str>>>,
+    /// The files whose objects the build gives their ids, `None` for every one.
+    pub(super) given: Option<BTreeSet<FileId>>,
 }
 
 /// A `Key` type naming a relation variable a later operator adds: the span of the name, the
@@ -399,12 +401,12 @@ impl Built {
 
     /// Returns every object the built declarations declare, in creation order.
     pub(super) fn objects(&self) -> Vec<Object> {
-        objects(&self.schema, &self.files, Some(ELEMENT_REFS))
+        objects(&self.schema, &self.files, Some(ELEMENT_REFS), &|_| true)
     }
 
     /// Returns the catalog ids the build gave its objects.
     pub(super) fn placed(&self) -> Placed {
-        let objs = objects(&self.schema, &self.files, None);
+        let objs = objects(&self.schema, &self.files, None, &|_| true);
         Placed::new(
             &objs,
             objs.iter().map(|o| self.schema.ids().slot_id(o.slot())),
@@ -422,10 +424,8 @@ impl Built {
     fn ahead(&self, file: FileId) -> Vec<AheadName> {
         let (Some(d), Some(module)) = (
             self.decl(file),
-            self.files
-                .iter()
-                .find(|(f, _)| *f == file)
-                .and_then(|(_, sf)| self.schema.module_named(&sf.module.text)),
+            self.file(file)
+                .and_then(|sf| self.schema.module_named(&sf.module.text)),
         ) else {
             return Vec::new();
         };
@@ -467,24 +467,14 @@ impl Built {
     /// Returns the names of file `file`, as [`Source::names`] gives them.
     pub(super) fn names(&self, file: FileId) -> Names {
         let mut names = Names::default();
-        for (f, sf) in self.files.iter() {
-            if *f != file {
-                continue;
-            }
+        if let Some(sf) = self.file(file) {
             let module = self.schema.module_named(&sf.module.text).unwrap_or(PRELUDE);
             for d in &sf.decls {
                 canon::decl_names(&self.schema, module, d, &mut names);
             }
         }
-        for FileRef {
-            file: f,
-            span,
-            to: r,
-        } in check::schema_refs(&self.schema)
-        {
-            if f == file {
-                names.note(&self.schema, span, &r);
-            }
+        for FileRef { span, to: r, .. } in check::refs_in(&self.schema, file) {
+            names.note(&self.schema, span, &r);
         }
         for AheadName {
             span, module: m, ..
@@ -502,11 +492,18 @@ impl Built {
             .collect()
     }
 
+    fn file(&self, file: FileId) -> Option<&ast::SchemaFile> {
+        let (_, sf) = (self.files.get(file.get() as usize)).filter(|(f, _)| *f == file)?;
+        Some(sf)
+    }
+
     pub(super) fn decl(&self, file: FileId) -> Option<&ast::Decl> {
-        self.files
-            .iter()
-            .find(|(f, _)| *f == file)
-            .and_then(|(_, sf)| sf.decls.first())
+        self.file(file)?.decls.first()
+    }
+
+    /// Returns whether the build gives the objects of file `file` their ids.
+    fn gives(&self, file: FileId) -> bool {
+        self.given.as_ref().is_none_or(|fs| fs.contains(&file))
     }
 
     /// Returns the canonical form of file `file`'s declaration, names as they resolve there, or
@@ -521,13 +518,7 @@ impl Built {
     /// Returns the errors of checking the schema in file `file`, a declaration an operator
     /// writes, judged as declaration text.
     pub(super) fn errors_in(&self, file: FileId) -> Vec<Diag> {
-        check::judge_schema(&self.schema, check::Judged::Here)
-            .err()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|d| d.file == file)
-            .map(|d| d.diag)
-            .collect()
+        check::judge_file(&self.schema, file)
     }
 
     /// Returns the errors of checking the schema.
@@ -609,7 +600,7 @@ fn qname(text: &str) -> Option<ast::QName> {
 
 impl Model {
     /// Returns the relation variables the builder takes as ones a later operator adds.
-    pub(super) fn ahead_inputs(&self) -> Vec<Ahead> {
+    pub(in crate::evolve) fn ahead_inputs(&self) -> Vec<Ahead> {
         let m = self;
         self.ahead
             .iter()
@@ -628,39 +619,38 @@ impl Model {
                     Added::Applying => {
                         (e.module.clone(), e.name.clone(), AheadState::UnlessDeclared)
                     }
-                    Added::As(r) if e.typed => (
+                    Added::As(r) => (
                         m.module_of(Space::Shared.obj(r))?.to_string(),
                         m.relations.get(&r)?.name.clone(),
                         AheadState::Declared,
                     ),
-                    Added::As(_) => return None,
                 };
                 Some(Ahead::new(module, relation, e.typed, state, e.by))
             })
             .collect()
     }
 
-    /// Returns the catalog ids of `schema`, built from `files`: each
-    /// object a declaration of the model holds the model's id, and every other object of a user
-    /// module the next id of its space `next` gives, in creation order. An object takes a next id
-    /// at the first build that has it: an object of a declaration an `add` operator builds or
+    /// Returns the id of each object of the files of `built` that `within` takes: each object a
+    /// declaration of the model holds the model's id, and every other the id `known` holds for its
+    /// key, else the next id of its space `next` gives, in creation order. An object takes a next
+    /// id at the first build that has it: an object of a declaration an `add` operator builds or
     /// holds, and an object no operator makes, which is an index a reference field implies or a
-    /// field of a stored view.
-    fn assigned(
-        schema: &Schema,
-        files: &[(FileId, ast::SchemaFile)],
-        placed: &BTreeMap<Slot, u64>,
+    /// field of a stored view. An object of another file has the id `built` holds for it.
+    pub(super) fn assigned(
+        &self,
+        built: &Built,
+        within: &dyn Fn(FileId) -> bool,
         known: &BTreeMap<ObjectKey, u64>,
         next: &mut BTreeMap<Space, u64>,
-    ) -> CatalogIds {
-        let objs = objects(schema, files, Some(ELEMENT_REFS));
-        let ids = placing(&objs, &|s| placed.get(s).copied(), known, next);
-        let placed: Vec<(Slot, Option<u64>)> = objs
-            .iter()
-            .map(|o| o.slot().clone())
+    ) -> Vec<(Slot, Option<u64>)> {
+        let Built { schema, files, .. } = built;
+        let placed: BTreeMap<Slot, u64> = self.placed(schema, within).into_iter().collect();
+        let objs = objects(schema, files, Some(ELEMENT_REFS), within);
+        let outside = |s: &Slot| schema.ids().slot_id(s);
+        let ids = placing(&objs, &|s| placed.get(s).copied(), &outside, known, next);
+        (objs.iter().map(|o| o.slot().clone()))
             .zip(ids.into_iter().map(Some))
-            .collect();
-        Placed::ids(schema, &placed)
+            .collect()
     }
 
     /// Returns the inputs of the build of the declarations and `more` after them, the relation
@@ -684,10 +674,7 @@ impl Model {
 
     /// Returns the files of the declarations, declaration `i` file `i`, then one file of each of
     /// `more`, and a file of each module that holds nothing.
-    pub(super) fn files(
-        &self,
-        more: &[SourceDecl],
-    ) -> Result<Vec<(FileId, ast::SchemaFile)>, Vec<FileDiag>> {
+    pub(super) fn files(&self, more: &[SourceDecl]) -> Result<Vec<File>, Vec<FileDiag>> {
         self.inputs(more, &[])?.files(&self.parsed)
     }
 
@@ -698,44 +685,52 @@ impl Model {
         more: &[SourceDecl],
         ahead: &[Ahead],
     ) -> Result<(Built, BTreeMap<Space, u64>), Vec<FileDiag>> {
-        let inputs = self.inputs(more, ahead)?;
-        let texts = inputs.texts();
-        let built = self.memo.built(inputs, &self.parsed, Owner::Model)?;
-        let files = built.files().clone();
-        let states = self.schema_states();
-        let placed = self.placed(built.schema());
-        let mut known = self.held_ids.clone();
-        known.extend(self.rules.iter().map(|(k, &id)| (k.clone(), id)));
-        let read = Read {
-            held: &known,
-            placed: &placed,
-            next: &self.next,
-            states: &states,
-        };
-        let (schema, next) = self.relabels.relabelled(built.schema(), read, || {
-            let next = RefCell::new(self.next.clone());
-            let placed = placed.iter().cloned().collect();
-            let schema = built.schema().relabelled(
-                &|s| Self::assigned(s, &files, &placed, &known, &mut next.borrow_mut()),
-                &states,
-            );
-            (schema, next.into_inner())
-        });
-        Ok((
-            Built {
-                schema,
-                files,
-                texts,
-            },
-            next,
-        ))
+        if let Some((built, next)) = self.extended(more, ahead) {
+            #[cfg(any(test, feature = "testing"))]
+            if crate::sampled::EXTENDED.due() {
+                self.same_as_whole(more, ahead, &built, &next);
+            }
+            if more.is_empty() && next == self.next {
+                self.last.hold(self, ahead, &built);
+            }
+            return Ok((built, next));
+        }
+        let (built, next) = self.whole(more, ahead)?;
+        if more.is_empty() && next == self.next {
+            self.last.hold(self, ahead, &built);
+        }
+        Ok((built, next))
     }
 
-    /// Hold in `src`'s memo the build of its declarations this model's memo holds, if any.
+    /// Build as [`Model::built`] does, from the declarations alone.
+    pub(super) fn whole(
+        &self,
+        more: &[SourceDecl],
+        ahead: &[Ahead],
+    ) -> Result<(Built, BTreeMap<Space, u64>), Vec<FileDiag>> {
+        let inputs = self.inputs(more, ahead)?;
+        let texts = inputs.texts().into_iter().map(Arc::from).collect();
+        let (schema, files) = inputs.build(&self.parsed)?.into_parts();
+        let mut built = Built {
+            schema,
+            files,
+            texts: Arc::new(texts),
+            given: None,
+        };
+        let mut known = self.held_ids.clone();
+        known.extend(self.rules.iter().map(|(k, &id)| (k.clone(), id)));
+        let mut next = self.next.clone();
+        let placed = self.assigned(&built, &|_| true, &known, &mut next);
+        let ids = Placed::ids(&built.schema, &placed);
+        built.schema = built.schema.labelled(ids, &self.schema_states());
+        Ok((built, next))
+    }
+
+    /// Hold in `src`'s memo the last build of this model, when it is one of the declarations of
+    /// `src`, which this model prints.
     pub(super) fn seeded(&self, src: Source) -> Source {
-        let inputs = src.inputs();
-        if let Some(built) = self.memo.get(&inputs) {
-            src.memo.put(inputs, built);
+        if let Some(built) = self.last.of(self, &src.ahead_inputs()) {
+            src.memo.put(src.inputs(), built);
         }
         src
     }
@@ -751,7 +746,10 @@ impl Model {
         let (built, next) = self.built(more, ahead)?;
         self.next = next;
         self.lift_held(&built);
-        self.adopt(built.schema(), &built.files);
+        self.adopt(&built);
+        if more.is_empty() {
+            self.last.hold(self, ahead, &built);
+        }
         self.record_given(&built);
         Ok(built)
     }
@@ -768,6 +766,9 @@ impl Model {
                 let canonical = self.computed_canonical(built, r, c);
                 self.gave_computed.insert(c, canonical);
             }
+        }
+        if self.unbuilt_clauses.is_empty() {
+            return;
         }
         let mut gave = Vec::new();
         for (&r, rel) in &self.relations {
@@ -848,29 +849,31 @@ impl Model {
     }
 
     /// Give each index a reference field implies, and each constraint the schema generates, the
-    /// id `schema`, built from `files`, gives it. These are the objects no operator makes, which
-    /// take their ids at the first build that has them.
-    fn adopt(&mut self, schema: &Schema, files: &[(FileId, ast::SchemaFile)]) {
-        self.rules = Arc::new(
-            rule_keys(schema, files)
-                .expect("a schema the model adopts holds the id of every constraint it generates"),
-        );
-        let ids = schema.ids();
+    /// id `built` gives it. These are the objects no operator makes, which take their ids at the
+    /// first build that has them.
+    fn adopt(&mut self, built: &Built) {
+        let (schema, ids) = (&built.schema, built.schema.ids());
+        let rules = rule_keys(schema, &built.files, &|f| built.gives(f))
+            .expect("a schema the model adopts holds the id of every constraint it generates");
+        if built.given.is_none() {
+            self.rules = Arc::new(rules);
+        } else if rules.iter().any(|(k, id)| self.rules.get(k) != Some(id)) {
+            let held = Arc::make_mut(&mut self.rules);
+            held.extend(rules);
+            held.retain(|_, id| ids.is_rule(*id));
+        }
         for i in 0..self.decls.len() {
-            let Item::Relation(r) = self.decls[i].item else {
+            let (file, Item::Relation(r)) = (FileId::at(i), self.decls[i].item) else {
                 continue;
             };
-            let Some(rel) = Found::new(schema, FileId::at(i)).relation() else {
+            if !built.gives(file) {
+                continue;
+            }
+            let Some(rel) = Found::new(schema, file).relation() else {
                 continue;
             };
             let field_id = |f| ids.field_id(f).map(u64::from);
-            let m = self
-                .relations
-                .get_mut(&r)
-                .expect("a declared relation variable");
-            m.implied = schema
-                .implied_indexes(rel)
-                .into_iter()
+            let implied = (schema.implied_indexes(rel).into_iter())
                 .filter_map(|x| {
                     let f = x.field_ref();
                     Some((
@@ -879,11 +882,13 @@ impl Model {
                     ))
                 })
                 .collect();
+            let m = (self.relations.get_mut(&r)).expect("a declared relation variable");
+            m.implied = implied;
         }
     }
 
     /// Returns the schema of the declarations.
-    pub(super) fn schema(&self, ahead: &[Ahead]) -> Result<Schema, Vec<FileDiag>> {
+    pub(in crate::evolve) fn schema(&self, ahead: &[Ahead]) -> Result<Schema, Vec<FileDiag>> {
         self.built(&[], ahead).map(|(b, _)| b.into_schema())
     }
 
@@ -924,13 +929,14 @@ impl Model {
     }
 }
 
-/// Returns the id of each constraint `schema`, built from `files`, generates, by its key, `None`
-/// when one has no id.
+/// Returns the id of each constraint `schema`, built from `files`, generates for each file
+/// `within` takes, by its key, `None` when one has no id.
 pub(super) fn rule_keys(
     schema: &Schema,
-    files: &[(FileId, ast::SchemaFile)],
+    files: &[File],
+    within: &dyn Fn(FileId) -> bool,
 ) -> Option<BTreeMap<ObjectKey, u64>> {
-    let rules: Vec<Object> = objects(schema, files, None)
+    let rules: Vec<Object> = objects(schema, files, None, within)
         .into_iter()
         .filter(|o| matches!(o.slot(), Slot::Rule(_)))
         .collect();

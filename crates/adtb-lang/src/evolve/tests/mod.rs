@@ -483,6 +483,8 @@ fn afters(src: &Source, text: &str) -> Vec<Source> {
                 .pop()
                 .expect("an operator takes a step")
                 .after
+                .source()
+                .clone()
         })
         .collect()
 }

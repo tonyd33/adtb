@@ -48,7 +48,6 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
         log: Arc::new(src.log.iter().map(LogM::of).collect()),
         logged: Arc::new(src.log.clone()),
         packages: Arc::new(src.packages.clone()),
-        memo: src.memo.clone(),
         parsed: src.parsed.clone(),
         ..Model::default()
     };
@@ -66,8 +65,10 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
             at.decl(&mut m, d)?;
         }
     }
-    m.rules =
-        Arc::new(rule_keys(&schema, &files).ok_or("a constraint the schema generates has no id")?);
+    m.rules = Arc::new(
+        rule_keys(&schema, &files, &|_| true)
+            .ok_or("a constraint the schema generates has no id")?,
+    );
     Ok(m)
 }
 

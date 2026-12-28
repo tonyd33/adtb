@@ -165,7 +165,7 @@ impl EngineCharge {
     fn measured() -> EngineCharge {
         let schema = crate::schema::build(&[]).expect("the engine's declarations build");
         let charged = |engine, stepped| {
-            let c = Compiled::new(&schema, bodies(&schema, None, Judged::Here, engine).0);
+            let c = Compiled::new(&schema, bodies(&schema, None, Judged::Here, engine, None).0);
             charged_by(|| {
                 program_ending(&c, stepped).expect("the engine's declarations normalise");
             })

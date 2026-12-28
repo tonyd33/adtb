@@ -77,6 +77,12 @@ impl Defaults {
         self.0.get(&f).map(|h| h.id)
     }
 
+    /// Returns whether each field has the default it has in `was`, by its id.
+    pub(super) fn same_ids(&self, was: &Defaults) -> bool {
+        let ids = |d: &Defaults| d.0.iter().map(|(&f, h)| (f, h.id)).collect::<Vec<_>>();
+        ids(self) == ids(was)
+    }
+
     /// Returns the value of each default.
     pub(super) fn values(&self) -> impl Iterator<Item = &Term> {
         self.0.values().map(|h| &h.value)

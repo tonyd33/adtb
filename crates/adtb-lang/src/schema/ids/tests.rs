@@ -13,7 +13,12 @@ fn index_key(clause: &str) -> ObjectKey {
     let parsed = crate::parse::parse_schema(&text, crate::parse::Options::default());
     let files = [(FileId::FIRST, parsed.ok().expect("the schema parses"))];
     let s = build(&files).unwrap_or_else(|ds| panic!("`{clause}` builds: {ds:?}"));
-    let objs = objects(&s, &files, Some(crate::evolve::ELEMENT_REFS));
+    let objs = objects(
+        &s,
+        &crate::schema::shared(&files),
+        Some(crate::evolve::ELEMENT_REFS),
+        &|_| true,
+    );
     let keys = keyed(&objs, &|slot| s.ids().slot_id(slot)).expect("every object has an id");
     let at = objs
         .iter()

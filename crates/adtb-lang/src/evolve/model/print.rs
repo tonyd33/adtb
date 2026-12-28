@@ -348,34 +348,36 @@ impl Model {
     ///
     /// Errors: why a declaration's text misprints the model.
     pub(super) fn printed(&self) -> Result<Vec<SourceDecl>, String> {
-        (0..self.decls.len())
-            .map(|i| {
-                let printed = self.print_mapped(i);
-                match printed.broken {
-                    Some(why) => Err(why.to_string()),
-                    None => Ok(SourceDecl {
-                        module: self.decls[i].module.clone(),
-                        text: printed.text,
-                    }),
-                }
-            })
-            .collect()
+        (0..self.decls.len()).map(|i| self.printed_at(i)).collect()
     }
 
-    /// Returns the write states as a schema takes them.
+    /// Returns declaration `i` as [`Model::printed`] does.
+    pub(super) fn printed_at(&self, i: usize) -> Result<SourceDecl, String> {
+        let printed = self.print_mapped(i);
+        match printed.broken {
+            Some(why) => Err(why.to_string()),
+            None => Ok(SourceDecl {
+                module: self.decls[i].module.clone(),
+                text: printed.text,
+            }),
+        }
+    }
+
+    /// Returns the write states as a schema takes them, those of enabled constructors left out.
     pub(super) fn schema_states(&self) -> schema::States {
         let mut states = schema::States::default();
+        let held = |s: &State| s.stage != schema::Stage::Enabled;
         for (
             &CtorOf {
                 relation: r,
                 ctor: c,
             },
             s,
-        ) in self.states.iter()
+        ) in self.states.iter().filter(|(_, s)| held(s))
         {
             states.set_relation(cat_rel(r), cat_ctor(c), s.stage);
         }
-        for (&c, s) in self.value_states.iter() {
+        for (&c, s) in self.value_states.iter().filter(|(_, s)| held(s)) {
             states.set_value(cat_ctor(c), s.stage);
         }
         states

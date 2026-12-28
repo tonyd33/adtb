@@ -1,8 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{self, Decl, RelationClause};
-use crate::schema::TypeName;
-use crate::span::FileId;
+use crate::schema::{File, TypeName};
 
 use super::key::{KeyKind, ObjectKey, Owner};
 use crate::ids::{FIRST_LOG_ID, Obj, Space};
@@ -46,7 +45,7 @@ pub fn is_named(kind: KeyKind) -> bool {
 /// Postconditions: each space's new ids follow declaration order; a set whose relation variable
 /// is not declared takes no id.
 pub fn named_ids(
-    files: &[(FileId, ast::SchemaFile)],
+    files: &[File],
     known: &BTreeMap<ObjectKey, u64>,
     next: &mut BTreeMap<Space, u64>,
     created: &mut BTreeSet<Obj>,
@@ -94,7 +93,7 @@ pub fn named_ids(
 }
 
 /// Returns the named objects of `files` in declaration order.
-fn listed(files: &[(FileId, ast::SchemaFile)]) -> Vec<Named> {
+fn listed(files: &[File]) -> Vec<Named> {
     let mut out: Vec<Named> = Vec::new();
     let push = |out: &mut Vec<Named>, kind, owner, name: &str| {
         out.push(Named {

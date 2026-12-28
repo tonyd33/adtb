@@ -4,8 +4,8 @@ use super::*;
 use crate::ast::FnBody;
 use crate::capability::{Reach, Refusal, Root, admit, scan};
 
-/// The reaches of every function and aggregate of a checked program, and what each calls, each
-/// through everything it calls, cycles included.
+/// The reaches of every function and aggregate of a checked program that reaches anything or calls
+/// another, and what each calls, each through everything it calls, cycles included.
 #[derive(Debug)]
 pub(crate) struct Judge<'a> {
     schema: &'a Schema,
@@ -17,17 +17,14 @@ impl<'a> Judge<'a> {
         let (schema, program) = (c.schema(), c.program());
         let mut scans = HashMap::new();
         for (i, def) in schema.functions.iter().enumerate() {
-            let scan = match &def.body {
-                FnBody::Host {
-                    deterministic: false,
-                    ..
-                } => (BTreeSet::from([Reach::Nondeterministic]), BTreeSet::new()),
-                _ => Default::default(),
-            };
-            scans.insert(Root::Function(FnId(i as u32)), scan);
-        }
-        for i in 0..schema.aggregates.len() {
-            scans.insert(Root::Aggregate(i), Default::default());
+            if let FnBody::Host {
+                deterministic: false,
+                ..
+            } = &def.body
+            {
+                let scan = (BTreeSet::from([Reach::Nondeterministic]), BTreeSet::new());
+                scans.insert(Root::Function(FnId(i as u32)), scan);
+            }
         }
         for body in program.roots() {
             let callee = match body {

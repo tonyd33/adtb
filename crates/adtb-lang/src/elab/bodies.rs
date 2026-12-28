@@ -122,15 +122,19 @@ impl<'s> Owner<'s> {
 /// Returns the program of every body of `schema`, each function and aggregate checked before
 /// the first body that names it, with the diagnostics of the bodies that do not check. With
 /// `record`, appends the schema objects each body names. `engine` says what is done with the
-/// uniques and indexes of the engine's own relation variables.
+/// uniques and indexes of the engine's own relation variables. With `only`, checks the bodies that
+/// file declares and what they name, and nothing of the engine's.
 pub(crate) fn bodies(
     schema: &Schema,
     record: Option<&mut Vec<FileRef>>,
     judged: Judged,
     engine: EngineIndexes,
+    only: Option<FileId>,
 ) -> (Program, Vec<FileDiag>) {
+    let takes = |file: FileId| only.is_none_or(|only| only == file);
     let mut b = Bodies {
         schema,
+        only,
         record,
         judged,
         program: Program {
@@ -152,26 +156,41 @@ pub(crate) fn bodies(
         terms: Terms::default(),
         demand: Rc::default(),
     };
-    for i in 0..schema.functions.len() {
+    for (i, _) in schema
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| takes(f.file))
+    {
         b.demand(Demanded::Function(FnId(i as u32)));
     }
-    for i in 0..schema.aggregates.len() {
+    for (i, _) in schema
+        .aggregates
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| takes(a.file))
+    {
         b.demand(Demanded::Aggregate(i as u32));
     }
     b.constraints();
     b.checks();
     b.domains();
-    if engine == EngineIndexes::Charged {
+    if engine == EngineIndexes::Charged && only.is_none() {
         b.charge_engine_indexes();
     }
-    for (i, r) in schema.relations.iter().enumerate() {
+    for (i, r) in schema
+        .relations
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| takes(r.file))
+    {
         b.relation(RelId(i as u32), r);
         if engine == EngineIndexes::Checked || !r.file.is_engine() {
             b.indexes(&Owner::relation(schema, RelId(i as u32)));
         }
     }
     for (i, f) in schema.functions.iter().enumerate() {
-        if let Some((file, _)) = &f.stored {
+        if let Some((file, _)) = f.stored.as_ref().filter(|(file, _)| takes(*file)) {
             b.indexes(&Owner::view(schema, FnId(i as u32), *file));
         }
     }
@@ -180,6 +199,8 @@ pub(crate) fn bodies(
 
 pub(super) struct Bodies<'s, 'r> {
     schema: &'s Schema,
+    /// The file whose bodies are walked, every one when `None`.
+    only: Option<FileId>,
     record: Option<&'r mut Vec<FileRef>>,
     judged: Judged,
     program: Program,
@@ -225,6 +246,11 @@ impl Demand {
 impl<'s> Bodies<'s, '_> {
     pub(super) fn schema(&self) -> &'s Schema {
         self.schema
+    }
+
+    /// Returns whether the bodies file `file` declares are walked.
+    pub(super) fn takes(&self, file: FileId) -> bool {
+        self.only.is_none_or(|only| only == file)
     }
 
     pub(super) fn refuse(&mut self, d: FileDiag) {
@@ -349,6 +375,9 @@ impl<'s> Bodies<'s, '_> {
     fn constraints(&mut self) {
         let schema = self.schema;
         for (i, con) in schema.constraint_defs() {
+            if !self.takes(con.file) {
+                continue;
+            }
             if let Some(tm) = self.run(con.module, Context::Schema, con.file, &mut |c| {
                 c.constraint(&con.query)
             }) {
@@ -360,6 +389,9 @@ impl<'s> Bodies<'s, '_> {
     fn checks(&mut self) {
         let schema = self.schema;
         for (i, chk) in schema.check_defs() {
+            if !self.takes(chk.file) {
+                continue;
+            }
             if let Some(tm) = self.run(chk.module, Context::Schema, chk.file, &mut |c| {
                 c.check_clause(chk.relation, chk.scope.named().cloned(), &chk.predicate)
             }) {
@@ -375,6 +407,7 @@ impl<'s> Bodies<'s, '_> {
                 base,
                 domain: Some(d),
             } = &t.kind
+                && self.takes(t.file)
             {
                 let mut var = None;
                 if let Some(tm) = self.run(t.module, Context::Schema, t.file, &mut |c| {

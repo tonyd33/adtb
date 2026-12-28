@@ -65,7 +65,7 @@ pub use resolved::{
     ResolvedField, ResolvedOp, Target,
 };
 pub(crate) use resolved::{Does, Reached};
-pub use rowmap::{CopiedField, FieldTaken, Merged, OpSteps, RowFn, RowMap, Step, Unnested};
+pub use rowmap::{After, CopiedField, FieldTaken, Merged, OpSteps, RowFn, RowMap, Step, Unnested};
 
 /// Returns the operator a fault the end of a migration finds is blamed on: the last operator after
 /// which the fault holds in every later state, `holds(k)` saying whether it holds in the state
@@ -86,6 +86,13 @@ pub struct State {
 pub struct SourceDecl {
     pub module: String,
     pub text: String,
+}
+
+impl SourceDecl {
+    /// Returns the text of the file the declaration makes, module header included.
+    fn file_text(&self) -> String {
+        format!("{}{}", header(&self.module), self.text)
+    }
 }
 
 /// Why a source gives no committed schema.

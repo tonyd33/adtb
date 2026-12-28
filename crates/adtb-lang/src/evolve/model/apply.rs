@@ -7,7 +7,6 @@ use super::*;
 use crate::ast::{CtorOperator, FieldOperator, MigrationFile, OperatorKind};
 use crate::canon::Names;
 use crate::evolve::grant::IdKind;
-use crate::evolve::memo::RelabelMemo;
 use crate::evolve::{
     Clause, Kept, Resolved, ResolvedBody, ResolvedCtor, ResolvedField, ResolvedOp,
 };
@@ -223,7 +222,7 @@ impl Migrated {
             let failed = |why: String| Err(vec![Diag::new(op.span, why)]);
             let stepped = match (steps, maps) {
                 (Some(Ok(steps)), _) if steps.is_empty() => Ok(vec![crate::evolve::Step::new(
-                    after.replay_source(),
+                    crate::evolve::After::of(after.clone()),
                     Vec::new(),
                     None,
                     after.step_images(),
@@ -239,7 +238,7 @@ impl Migrated {
                 (Some(Err(why)), _) | (None, Err(why)) => failed(why),
                 (None, Ok(maps)) => match &self.ops[k] {
                     Ok(resolved) => Ok(vec![crate::evolve::Step::new(
-                        after.replay_source(),
+                        crate::evolve::After::of(after.clone()),
                         maps,
                         Some(resolved.clone()),
                         after.step_images(),
@@ -288,7 +287,6 @@ impl Model {
         let module = m.module.text.as_str();
         let mut run = Run::new(m, text).new_text(new_text);
         let mut model = self.clone();
-        model.relabels = RelabelMemo::default();
         model.version += 1;
         model.lifted.clear();
         model.expecting(m);
@@ -344,7 +342,7 @@ impl Model {
                         next.keep(&model, kept);
                         next.rebind(&model);
                         if naming {
-                            next.name_copies(&mut run);
+                            next.name_copies(&model, &mut run);
                         }
                         steps.push(run.keep());
                         model = next;
@@ -370,10 +368,16 @@ impl Model {
                     }
                     Err(Fail::Broken(why)) => return Err(why),
                 }
-                afters.push(model.clone());
+                let next = m.operators.get(k + 1);
+                let mut after = model.clone();
+                if op.kind.only_adds() && next.is_some_and(|next| next.kind.only_adds()) {
+                    after.last = extend::LastBuild::default();
+                }
+                afters.push(after);
                 Ok(())
             })?;
         }
+        model.ahead.retain(|a| a.added == Added::Refused);
         let covered = model.refuse_gone(m, &mut ops, &afters)?;
         let mut uncarried: BTreeMap<usize, Vec<Diag>> = BTreeMap::new();
         for u in std::mem::take(&mut model.unstated) {

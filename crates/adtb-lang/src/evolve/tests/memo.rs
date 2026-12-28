@@ -90,7 +90,7 @@ fn a_memoised_build_equals_an_uncached_one_across_a_migration_walk() {
     let checked = || {
         (
             crate::sampled::BUILDS.checked(),
-            crate::sampled::MODEL_BUILDS.checked(),
+            crate::sampled::EXTENDED.checked(),
         )
     };
     let before = checked();
@@ -113,7 +113,7 @@ fn a_memoised_build_equals_an_uncached_one_across_a_migration_walk() {
     let after = checked();
     assert!(
         after.0 > before.0 && after.1 > before.1,
-        "the walk's migrations hit a source's memo and a model's: {before:?} then {after:?}"
+        "the walk's migrations hit a source's memo and extend a model's builds: {before:?} then {after:?}"
     );
 }
 

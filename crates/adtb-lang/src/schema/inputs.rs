@@ -59,7 +59,23 @@ impl Schema {
     ///
     /// Preconditions: the schema is one [`build_ahead`] returned.
     pub(crate) fn relabelled(&self, ids: AssignIds, states: &States) -> Schema {
-        let ids = ids(self);
+        self.clone().labelled(ids(self), states)
+    }
+
+    /// Returns the schema [`build_shared`] builds from `files`, those this schema was built from.
+    pub(crate) fn unlabelled(&self, files: &[File]) -> Schema {
+        self.clone()
+            .labelled(declared(self, files), &States::default())
+    }
+
+    /// Returns the schema with write states `states`.
+    pub(crate) fn with_states(self, states: &States) -> Schema {
+        let ids = (*self.ids).clone();
+        self.labelled(ids, states)
+    }
+
+    /// Returns the schema with catalog ids `ids` and write states `states`.
+    pub(crate) fn labelled(self, ids: CatalogIds, states: &States) -> Schema {
         let mut stages = BTreeMap::new();
         for (&(rel, ctor), &s) in &states.relations {
             if let (Some(r), Some(c)) = (ids.relation_of(rel), ids.ctor_of(ctor))
@@ -78,7 +94,7 @@ impl Schema {
             }
         }
         Schema {
-            defs: self.defs.clone(),
+            defs: self.defs,
             ids: Arc::new(ids),
             stages,
             value_stages,

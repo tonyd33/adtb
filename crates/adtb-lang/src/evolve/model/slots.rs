@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use super::decl::{cat_fn, cat_rel};
 use super::{ClauseM, Implied, Item, Model, ViewSlot};
 use crate::ids::Slot;
 use crate::schema::{FieldRef, ImpliedIndex, PRELUDE, Schema};
@@ -73,14 +74,22 @@ impl Model {
         out
     }
 
-    /// Returns each object of `schema` that a declaration of the model declares, with the id the
-    /// model holds for it.
-    pub(super) fn placed(&self, schema: &Schema) -> Vec<(Slot, u64)> {
+    /// Returns each object of `schema` that a declaration of the model `within` takes the file of
+    /// declares, with the id the model holds for it.
+    pub(super) fn placed(
+        &self,
+        schema: &Schema,
+        within: &dyn Fn(FileId) -> bool,
+    ) -> Vec<(Slot, u64)> {
         let mut out = Vec::new();
         let mut fields: BTreeMap<FieldRef, u64> = BTreeMap::new();
         let mut rels: BTreeMap<u64, RelId> = BTreeMap::new();
         let mut fns: BTreeMap<u64, FnId> = BTreeMap::new();
-        for (i, d) in self.decls.iter().enumerate() {
+        let taken = || {
+            let decls = self.decls.iter().enumerate();
+            decls.filter(|(i, _)| within(FileId::at(*i)))
+        };
+        for (i, d) in taken() {
             let found = Found::new(schema, FileId::at(i));
             match d.item {
                 Item::Type(t) => {
@@ -127,21 +136,27 @@ impl Model {
                 Item::Set(_) | Item::Store(_) | Item::Held(..) => {}
             }
         }
-        let field_id = |f: &FieldRef| fields.get(f).copied();
+        let ids = schema.ids();
+        let field_id = |f: &FieldRef| {
+            let outside = || ids.field_id(*f).map(u64::from);
+            fields.get(f).copied().or_else(outside)
+        };
         for (&r, &rel) in &rels {
             out.extend(self.clause_slots(schema, r, rel, &field_id));
         }
-        for d in &self.decls {
+        for (_, d) in taken() {
             match d.item {
                 Item::Set(s) => {
                     let set = &self.sets[&s];
-                    if let Some(&rel) = rels.get(&set.relation) {
+                    let outside = || ids.relation_of(cat_rel(set.relation));
+                    if let Some(rel) = rels.get(&set.relation).copied().or_else(outside) {
                         out.push((Slot::Set(rel, set.name.clone()), s));
                     }
                 }
                 Item::Store(v) => {
                     let st = &self.stores[&v];
-                    let Some(&f) = fns.get(&st.function) else {
+                    let outside = || ids.function_of(cat_fn(st.function));
+                    let Some(f) = fns.get(&st.function).copied().or_else(outside) else {
                         continue;
                     };
                     out.push((Slot::View(f), v));

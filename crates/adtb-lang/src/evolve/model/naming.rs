@@ -13,8 +13,8 @@ pub(super) struct PendingCopy {
     pub(super) from: Range<usize>,
     /// The names the last build that held it resolved in it, `None` when no build did.
     pub(super) names: Option<Names>,
-    /// Whether the declarations its operator left printed it.
-    pub(super) printed: bool,
+    /// The declaration that last printed it, `None` when none its operator left did.
+    pub(super) holder: Option<Item>,
 }
 
 /// The names of the migration's text that the operators applied so far copy into the
@@ -196,31 +196,32 @@ impl Model {
         self.print_mapped(i).fine().iter().map(fine).collect()
     }
 
-    /// Returns each of the copies `froms` of the migration's text the declarations hold, with
-    /// the first file holding it: whole, or a piece of a term copying part of it. Returns too
-    /// each declaration as printed, declaration `i` at index `i`.
+    /// Returns each of the copies `froms` of the migration's text the declarations at `among` hold,
+    /// with the first file holding it: whole, or a piece of a term copying part of it. Returns too
+    /// each of these declarations as printed.
     fn copies<'a>(
         &self,
+        among: impl IntoIterator<Item = usize>,
         froms: impl Iterator<Item = &'a Range<usize>>,
-    ) -> (Vec<Placed>, Vec<Printed>) {
-        let printed: Vec<_> = (0..self.decls.len())
-            .map(|i| self.print_mapped(i))
+    ) -> (Vec<Placed>, BTreeMap<FileId, Printed>) {
+        let printed: BTreeMap<_, _> = (among.into_iter())
+            .map(|i| (FileId::at(i), self.print_mapped(i)))
             .collect();
         let holds = |p: &Printed, from: &Range<usize>| {
             p.origins().iter().any(|Origin { copied: f, .. }| f == from)
                 || (p.fine().iter())
                     .any(|f| from.start <= f.copied.start && f.copied.end <= from.end)
         };
-        let at = |from: &Range<usize>| printed.iter().position(|p| holds(p, from));
-        let placed = |from: &Range<usize>| Some((from.clone(), FileId::at(at(from)?)));
+        let at = |from: &Range<usize>| printed.iter().find(|(_, p)| holds(p, from));
+        let placed = |from: &Range<usize>| Some((from.clone(), *at(from)?.0));
         let placed = froms.filter_map(placed).collect();
         (placed, printed)
     }
 
-    /// Name the copies of the migration's text the operator just applied made in the
+    /// Name the copies of the migration's text the operator just applied to `before` made in the
     /// declarations it leaves, and those of earlier operators still unnamed once those
     /// declarations resolve every name the copy's declaration writes.
-    pub(super) fn name_copies(&mut self, run: &mut Run) {
+    pub(super) fn name_copies(&mut self, before: &Model, run: &mut Run) {
         let mut made = run.copies().to_vec();
         made.dedup();
         let pending = self
@@ -228,13 +229,23 @@ impl Model {
             .pending
             .iter()
             .map(|PendingCopy { from: f, .. }| f);
-        let (placed, printed) = self.copies(made.iter().chain(pending));
+        let held = self.naming.pending.iter().filter_map(|p| p.holder);
+        let among = self.touched(before).map(|mut among| {
+            among.extend((self.decls.len().min(before.decls.len()))..self.decls.len());
+            among.extend(held.filter_map(|item| self.decl_at(item)));
+            among
+        });
+        let among = among.unwrap_or_else(|| (0..self.decls.len()).collect());
+        let (placed, printed) = self.copies(among, made.iter().chain(pending));
         let mut naming = std::mem::take(&mut self.naming);
-        let at = |from: &Range<usize>| placed.iter().any(|(f, _)| f == from);
+        let at = |from: &Range<usize>| {
+            let (_, file) = placed.iter().find(|(f, _)| f == from)?;
+            Some(self.decls[file.get() as usize].item)
+        };
         (naming.pending).extend(made.iter().map(|from| PendingCopy {
             from: from.clone(),
             names: None,
-            printed: at(from),
+            holder: at(from),
         }));
         naming.made.extend(made.iter().cloned());
         if let Ok((built, _)) = self.built(&[], &run.ahead(self)) {
@@ -258,6 +269,7 @@ impl Model {
             return;
         }
         let (placed, printed) = self.copies(
+            0..self.decls.len(),
             self.naming
                 .pending
                 .iter()
@@ -291,7 +303,7 @@ impl Model {
         naming: &mut Naming,
         built: &Built,
         placed: &[Placed],
-        printed: &[Printed],
+        printed: &BTreeMap<FileId, Printed>,
         made: &[Range<usize>],
         last: bool,
         new_text: bool,
@@ -300,7 +312,7 @@ impl Model {
         for PendingCopy {
             from,
             names: named,
-            printed: was_placed,
+            holder,
         } in std::mem::take(&mut naming.pending)
         {
             let Some(&(_, file)) = placed.iter().find(|(f, _)| *f == from) else {
@@ -309,7 +321,7 @@ impl Model {
                         naming.names.extend(names);
                         continue;
                     }
-                    None if was_placed => {
+                    None if holder.is_some() => {
                         "a later operator of the migration rewrites the declaration this operand was written into before any build named it, so its names do not resolve"
                     }
                     None => {
@@ -325,7 +337,7 @@ impl Model {
             let mut held = Names::default();
             harvest(&mut held, &names, &fine, &from);
             let h = format!("module {}\n", self.decls[file.get() as usize].module).len();
-            if new_text && unnamed(&names, &printed[file.get() as usize], h, &from) {
+            if new_text && unnamed(&names, &printed[&file], h, &from) {
                 let why = "an operator rewrote a name of this operand's text in the declarations without the text it copies, so its names do not resolve";
                 naming
                     .missing
@@ -344,7 +356,7 @@ impl Model {
                 kept.push(PendingCopy {
                     from,
                     names: Some(held),
-                    printed: was_placed,
+                    holder: Some(self.decls[file.get() as usize].item),
                 });
                 continue;
             }

@@ -57,34 +57,38 @@ impl Sampler {
 /// The hits of the build memo of a source.
 pub(crate) static BUILDS: Sampler = Sampler::new(0);
 
-/// The hits of the build memo of a migration's model.
-pub(crate) static MODEL_BUILDS: Sampler = Sampler::new(1);
+/// The builds of a migration's model that extend the one before.
+pub(crate) static EXTENDED: Sampler = Sampler::new(1);
 
 /// The uses of a logged migration's held replay.
 pub(crate) static REPLAYS: Sampler = Sampler::new(2);
 
-/// The hits of the relabels a migration run's model holds.
-pub(crate) static RELABELS: Sampler = Sampler::new(3);
+/// The declarations judged alone.
+pub(crate) static ALONE: Sampler = Sampler::new(3);
+
+/// The schemas of the steps of a migration's operators.
+pub(crate) static STEPS: Sampler = Sampler::new(4);
 
 /// Returns how many hits of each cache this process checked, by what a check of one compares.
-pub fn checked() -> [(&'static str, u64); 4] {
+pub fn checked() -> [(&'static str, u64); 5] {
     [
         (
             "a source's build memo hit checked against an uncached build",
             &BUILDS,
         ),
         (
-            "a model's build memo hit checked against an uncached build",
-            &MODEL_BUILDS,
+            "a model's build extending the one before checked against a build of the whole",
+            &EXTENDED,
         ),
         (
             "a held replay of a logged migration checked against the migration applied again",
             &REPLAYS,
         ),
         (
-            "a held relabel of a build checked against its build relabelled again",
-            &RELABELS,
+            "a declaration judged alone checked against the judging of the whole",
+            &ALONE,
         ),
+        ("a step's schema checked against its source's", &STEPS),
     ]
     .map(|(what, hits)| (what, hits.checked()))
 }

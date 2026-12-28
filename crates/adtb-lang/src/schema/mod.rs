@@ -36,6 +36,7 @@ use built_in::{BUILT_IN, BuiltIn};
 mod committed;
 pub use committed::Committed;
 mod engine;
+mod extend;
 mod ids;
 mod inputs;
 mod prelude;
@@ -449,10 +450,10 @@ pub struct SchemaDefs {
     pub modules: Vec<Arc<ModuleDef>>,
     pub types: Vec<Arc<TypeDef>>,
     pub relations: Vec<Arc<RelationDef>>,
-    pub functions: Vec<FunctionDef>,
-    pub constraints: Vec<ConstraintDef>,
-    pub checks: Vec<CheckDef>,
-    pub aggregates: Vec<AggregateDef>,
+    pub functions: Vec<Arc<FunctionDef>>,
+    pub constraints: Vec<Arc<ConstraintDef>>,
+    pub checks: Vec<Arc<CheckDef>>,
+    pub aggregates: Vec<Arc<AggregateDef>>,
     /// The `Principal` every module resolves: the schema's own, else the prelude's.
     pub principal: TypeId,
     /// The relation variables a later operator of the migration being applied adds, by module and
@@ -638,7 +639,7 @@ impl Schema {
         self.constraints
             .iter()
             .enumerate()
-            .map(|(i, c)| (ConstraintIdx::at(i), c))
+            .map(|(i, c)| (ConstraintIdx::at(i), &**c))
     }
 
     /// Returns every row check with its index, in declaration order.
@@ -646,7 +647,7 @@ impl Schema {
         self.checks
             .iter()
             .enumerate()
-            .map(|(i, c)| (CheckIdx::at(i), c))
+            .map(|(i, c)| (CheckIdx::at(i), &**c))
     }
 
     /// Returns what `f` sorts by among fields.
@@ -1412,7 +1413,10 @@ struct Builder<'a> {
     /// What the schema held, checked, before this builder.
     before: Before,
     diags: Vec<FileDiag>,
-    files: &'a [(FileId, ast::SchemaFile)],
+    files: &'a [File],
+    /// Files of the schema before this builder whose declarations take the place of the ones it
+    /// built from them.
+    again: &'a [File],
     /// Spans of `Span a` uses whose argument must be ordered, checked once every type is known.
     ordered_args: Vec<OrderedArg>,
     ahead: &'a [Ahead],
@@ -1424,6 +1428,14 @@ struct Before {
     types: usize,
     relations: usize,
     aggregates: usize,
+}
+
+/// A module file, shared by every schema built from it.
+pub type File = (FileId, Arc<ast::SchemaFile>);
+
+fn shared(files: &[(FileId, ast::SchemaFile)]) -> Vec<File> {
+    let shared = |(id, f): &(FileId, ast::SchemaFile)| (*id, Arc::new(f.clone()));
+    files.iter().map(shared).collect()
 }
 
 /// Build the schema the given module files declare, over the prelude.
@@ -1458,6 +1470,11 @@ pub fn build_ahead(
     files: &[(FileId, ast::SchemaFile)],
     ahead: &[Ahead],
 ) -> Result<Schema, Vec<FileDiag>> {
+    build_shared(&shared(files), ahead)
+}
+
+/// Build the schema as [`build_ahead`] does.
+pub(crate) fn build_shared(files: &[File], ahead: &[Ahead]) -> Result<Schema, Vec<FileDiag>> {
     build_over(&BUILT_IN, files, ahead)
 }
 
@@ -1477,7 +1494,7 @@ pub fn build_prelude_from(prelude: &str) -> Result<Schema, Vec<FileDiag>> {
 
 fn build_over(
     built_in: &BuiltIn,
-    files: &[(FileId, ast::SchemaFile)],
+    files: &[File],
     ahead: &[Ahead],
 ) -> Result<Schema, Vec<FileDiag>> {
     let mut b = Builder::over(built_in.defs()?, files, ahead);

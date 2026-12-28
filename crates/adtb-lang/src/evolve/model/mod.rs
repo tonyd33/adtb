@@ -17,6 +17,7 @@ mod clause;
 mod ctor;
 mod decl;
 mod defaults;
+mod extend;
 mod field;
 mod indexes;
 mod inverse;
@@ -145,9 +146,9 @@ pub(super) struct Model {
     arms_written: BTreeMap<u64, Result<Option<String>, String>>,
     /// The names of the text of the migration being applied that its operators copied.
     naming: naming::Naming,
-    memo: super::memo::BuiltMemo,
     parsed: super::memo::ParsedMemo,
-    relabels: super::memo::RelabelMemo,
+    /// The last build of declarations each object of which had its id, or took it by it.
+    last: extend::LastBuild,
 }
 
 /// A declaration held as its text: the name it is found by and its text without the module
@@ -591,12 +592,7 @@ impl Model {
             wanted: &dyn Fn(&Term) -> bool,
             f: &mut dyn FnMut(&mut Term),
         ) {
-            let any = |_, x: &T| {
-                let mut any = false;
-                x.terms(&mut |t| any = any || wanted(t));
-                any
-            };
-            of.where_mut(any).for_each(|(_, x)| x.terms_mut(f));
+            (of.where_mut(|_, x| x.any(wanted))).for_each(|(_, x)| x.terms_mut(f));
         }
         change(&mut self.types, wanted, f);
         change(&mut self.fields, wanted, f);
@@ -672,6 +668,13 @@ pub(super) fn fault(why: String) -> crate::span::Diag {
 /// What a declaration, a constructor or a field holds as written.
 trait Written {
     fn terms(&self, f: &mut dyn FnMut(&Term));
+
+    /// Returns whether `wanted` is true of one of the terms.
+    fn any(&self, wanted: &dyn Fn(&Term) -> bool) -> bool {
+        let mut any = false;
+        self.terms(&mut |t| any = any || wanted(t));
+        any
+    }
 
     /// Call `f` on each term [`Written::terms`] gives.
     ///

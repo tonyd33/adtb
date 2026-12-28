@@ -1346,6 +1346,9 @@ pub(super) fn delete_actions(b: &mut bodies::Bodies) -> BTreeMap<RelId, Tm> {
         let TypeDefKind::Sum { header, ctors, .. } = &t.kind else {
             continue;
         };
+        if !b.takes(t.file) {
+            continue;
+        }
         let mut err = |span: Span, msg: String| {
             b.refuse(FileDiag {
                 file: t.file,

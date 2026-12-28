@@ -695,7 +695,7 @@ impl<'a> Pinned<'a> {
                 let (_, steps) = logged
                     .stepped(*k)
                     .map_err(|f| failed(Some(o.text.clone()), f))?;
-                let after = steps.last().map(|s| s.after.clone());
+                let after = steps.last().map(|s| s.after.source().clone());
                 filled(steps.into_iter().flat_map(|s| s.maps)).zip(after)
             }
             Origin::Reverted(fill) => fill
@@ -794,7 +794,7 @@ fn reverted(logged: &Logged, k: usize, text: &str) -> R<Vec<Op>> {
             let r = a.clone();
             let fill = match r.op {
                 Resolved::Field(ResolvedField::Add { .. }) => {
-                    filled(s.maps).map(|f| (f, Rc::new(s.after.clone())))
+                    filled(s.maps).map(|f| (f, Rc::new(s.after.source().clone())))
                 }
                 _ => None,
             };

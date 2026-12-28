@@ -670,7 +670,16 @@ pub fn schema_refs(schema: &Schema) -> Vec<FileRef> {
         Some(&mut refs),
         Judged::Here,
         EngineIndexes::Charged,
+        None,
     );
+    refs
+}
+
+/// Returns every schema object the bodies file `file` declares name, as [`schema_refs`] does.
+pub(crate) fn refs_in(schema: &Schema, file: FileId) -> Vec<FileRef> {
+    let (engine, mut refs) = (EngineIndexes::Charged, Vec::new());
+    bodies(schema, Some(&mut refs), Judged::Here, engine, Some(file));
+    refs.retain(|r| r.file == file);
     refs
 }
 

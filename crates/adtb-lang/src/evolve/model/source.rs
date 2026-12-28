@@ -47,7 +47,7 @@ impl Model {
 
     /// Returns the source the model holds as [`Model::source`] does, with the relation variables
     /// the operators of the migration being applied add.
-    pub(super) fn replay_source(&self) -> Source {
+    pub(in crate::evolve) fn replay_source(&self) -> Source {
         let ahead = self
             .ahead
             .iter()

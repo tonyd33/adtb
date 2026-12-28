@@ -7,9 +7,7 @@ use super::*;
 /// # Panics
 ///
 /// When a built-in type or relation names `Principal`, which a schema may declare anew.
-pub(super) fn built_in_defs(
-    files: &[(FileId, ast::SchemaFile)],
-) -> Result<Arc<SchemaDefs>, Vec<FileDiag>> {
+pub(super) fn built_in_defs(files: &[File]) -> Result<Arc<SchemaDefs>, Vec<FileDiag>> {
     let none = SchemaDefs {
         modules: Vec::new(),
         types: Vec::new(),
@@ -30,7 +28,9 @@ pub(super) fn built_in_defs(
     let mut b = Builder::over(Arc::new(none), files, &[]);
     let d = b.collect();
     b.declare_tag_former();
-    b.schema.defs_mut().prelude = Some(Prelude::of(&b.schema));
+    let prelude = Prelude::of(&b.schema);
+    b.schema.defs_mut().prelude = Some(prelude);
+    b.schema.defs_mut().principal = prelude.principal();
     b.resolve(d);
     if !b.diags.is_empty() {
         return Err(b.diags);
@@ -61,7 +61,7 @@ impl<'a> Builder<'a> {
     /// Returns the builder of `files` after `defs`, whose declarations are checked.
     pub(super) fn over(
         defs: Arc<SchemaDefs>,
-        files: &'a [(FileId, ast::SchemaFile)],
+        files: &'a [File],
         ahead: &'a [Ahead],
     ) -> Builder<'a> {
         Builder {
@@ -79,6 +79,7 @@ impl<'a> Builder<'a> {
             },
             diags: Vec::new(),
             files,
+            again: &[],
             ahead,
             ordered_args: Vec::new(),
         }
@@ -96,7 +97,7 @@ pub(crate) fn type_name_taken(name: &str) -> Option<String> {
     }
 }
 
-impl Builder<'_> {
+impl<'a> Builder<'a> {
     pub(super) fn err(&mut self, file: FileId, span: Span, msg: impl Into<String>) {
         self.diags.push(FileDiag {
             file,
@@ -123,16 +124,15 @@ impl Builder<'_> {
         self.resolve(d);
     }
 
-    fn resolve(&mut self, d: Declared<'_>) {
-        let prelude = self.schema.prelude();
+    pub(super) fn resolve(&mut self, mut d: Declared<'a>) {
         self.declare_ahead();
-        self.schema.defs_mut().principal = match d.principal {
-            Some(PrincipalAt { def: id, .. }) => id,
-            None => prelude.principal(),
-        };
+        if let Some(PrincipalAt { def: id, .. }) = d.principal {
+            self.schema.defs_mut().principal = id;
+        }
         if !self.relation_heads(&d) {
             return;
         }
+        self.redeclare(&mut d);
         for &DeclaredIn {
             file,
             module,
@@ -141,7 +141,9 @@ impl Builder<'_> {
         {
             self.named_set(file, module, s);
         }
-        self.check_set_consistency();
+        if !d.sets.is_empty() {
+            self.check_set_consistency();
+        }
         for &DeclaredAs {
             file,
             module,
@@ -173,7 +175,8 @@ impl Builder<'_> {
         {
             self.fn_signature(file, module, id, f);
         }
-        for i in self.before.aggregates..self.schema.aggregates.len() {
+        let added = self.before.aggregates..self.schema.aggregates.len();
+        for i in added.chain(d.aggregates) {
             self.aggregate_signature(i);
         }
         for DeclaredIn {
@@ -325,7 +328,7 @@ impl Builder<'_> {
             "state field",
             a.state.iter().map(|f| (&f.name, &f.ty)),
         );
-        let def = &mut self.schema.defs_mut().aggregates[i];
+        let def = Arc::make_mut(&mut self.schema.defs_mut().aggregates[i]);
         def.params = params;
         def.result = result;
         def.state = Ty::Record(Fields::new(fields));
@@ -400,7 +403,7 @@ impl Builder<'_> {
         let result = self
             .resolve_type(file, &scope, &f.result, FnTypes::Allowed)
             .unwrap_or(Ty::Unit);
-        let def = &mut self.schema.defs_mut().functions[id.0 as usize];
+        let def = Arc::make_mut(&mut self.schema.defs_mut().functions[id.0 as usize]);
         def.type_params = tparams;
         def.params = params;
         def.result = result;
@@ -427,7 +430,7 @@ impl Builder<'_> {
                 let row = (**row).clone();
                 self.view_clauses(file, s, &row);
                 let indexes = self.view_indexes(file, s, &row);
-                let def = &mut self.schema.defs_mut().functions[f.0 as usize];
+                let def = Arc::make_mut(&mut self.schema.defs_mut().functions[f.0 as usize]);
                 def.stored = Some((file, s.clone()));
                 def.indexes = indexes;
             }
@@ -501,14 +504,14 @@ impl Builder<'_> {
                     Ok((rel, scope))
                 });
             match resolved {
-                Ok((relation, scope)) => self.schema.defs_mut().checks.push(CheckDef {
+                Ok((relation, scope)) => self.schema.defs_mut().checks.push(Arc::new(CheckDef {
                     name: c.name.text.clone(),
                     module,
                     relation,
                     scope,
                     predicate: c.predicate.clone(),
                     file,
-                }),
+                })),
                 Err(e) => self.err(file, c.on.span, e),
             }
         }
@@ -579,6 +582,9 @@ impl Builder<'_> {
     /// one field typed `Key r` of its own relation.
     fn check_key_cycles(&mut self) {
         let s = &self.schema;
+        if s.relations.len() == self.before.relations {
+            return;
+        }
         let held: Vec<Vec<(usize, &str)>> = s
             .relations
             .iter()
@@ -694,6 +700,16 @@ impl Builder<'_> {
                 }
             }
         }
+        if self.schema.relations.len() > self.before.relations {
+            self.check_self_keyed(&mut errs);
+        }
+        for (f, s, m) in errs {
+            self.err(f, s, m);
+        }
+    }
+
+    /// Refuse each relation over the element type of another whose key is its own `Key`.
+    fn check_self_keyed(&self, errs: &mut Vec<(FileId, Span, String)>) {
         let mut owner: HashMap<TypeId, RelId> = HashMap::new();
         for (i, r) in self.schema.relations.iter().enumerate() {
             let id = RelId(i as u32);
@@ -703,8 +719,7 @@ impl Builder<'_> {
                 owner.insert(r.elem_def, id);
             }
         }
-        let after = self.before.relations;
-        for (i, r) in self.schema.relations.iter().enumerate().skip(after) {
+        for (i, r) in self.schema.relations.iter().enumerate() {
             if let Some(&o) = owner.get(&r.elem_def)
                 && o.0 as usize != i
             {
@@ -719,9 +734,6 @@ impl Builder<'_> {
                     ),
                 ));
             }
-        }
-        for (f, s, m) in errs {
-            self.err(f, s, m);
         }
     }
 
@@ -773,26 +785,26 @@ struct DeclaredIn<'a, D> {
 
 /// A declaration of an object, by its file, the module of its file and its id.
 #[derive(Clone, Copy)]
-struct DeclaredAs<'a, I, D> {
-    file: FileId,
-    module: ModuleId,
-    id: I,
-    decl: &'a D,
+pub(super) struct DeclaredAs<'a, I, D> {
+    pub(super) file: FileId,
+    pub(super) module: ModuleId,
+    pub(super) id: I,
+    pub(super) decl: &'a D,
 }
 
 /// A relation declaration, by its file, the module of its file and the one it is declared in.
 #[derive(Clone, Copy)]
-struct DeclaredRelation<'a> {
-    file: FileId,
-    module: ModuleId,
-    declared_in: ModuleId,
-    id: RelId,
-    decl: &'a ast::RelationDecl,
+pub(super) struct DeclaredRelation<'a> {
+    pub(super) file: FileId,
+    pub(super) module: ModuleId,
+    pub(super) declared_in: ModuleId,
+    pub(super) id: RelId,
+    pub(super) decl: &'a ast::RelationDecl,
 }
 
 /// A type declared as `Principal`, and where.
 #[derive(Clone, Copy)]
-struct PrincipalAt {
+pub(super) struct PrincipalAt {
     def: TypeId,
     file: FileId,
     span: Span,
@@ -800,21 +812,23 @@ struct PrincipalAt {
 
 /// The declarations of the files, by kind, collected before the passes that resolve them.
 #[derive(Default)]
-struct Declared<'a> {
-    types: Vec<DeclaredAs<'a, TypeId, ast::TypeDecl>>,
+pub(super) struct Declared<'a> {
+    pub(super) types: Vec<DeclaredAs<'a, TypeId, ast::TypeDecl>>,
     /// Each relation with the module of its file and the module it is declared in.
-    relations: Vec<DeclaredRelation<'a>>,
+    pub(super) relations: Vec<DeclaredRelation<'a>>,
     checks: Vec<DeclaredIn<'a, ast::CheckDecl>>,
     sets: Vec<DeclaredIn<'a, ast::SetDecl>>,
-    fns: Vec<DeclaredAs<'a, FnId, ast::FnDecl>>,
+    /// The aggregates resolved again, by position.
+    pub(super) aggregates: Vec<usize>,
+    pub(super) fns: Vec<DeclaredAs<'a, FnId, ast::FnDecl>>,
     stores: Vec<DeclaredIn<'a, ast::StoreDecl>>,
     /// The user's `Principal` type and where it is declared.
-    principal: Option<PrincipalAt>,
+    pub(super) principal: Option<PrincipalAt>,
 }
 
 impl<'a> Builder<'a> {
     /// Declare every name of the files, so later passes may refer forward.
-    fn collect(&mut self) -> Declared<'a> {
+    pub(super) fn collect(&mut self) -> Declared<'a> {
         let mut d = Declared::default();
         for (file, sf) in self.files {
             let file = *file;
@@ -869,7 +883,7 @@ impl<'a> Builder<'a> {
             ast::Decl::Fn(f) => {
                 let id = FnId(self.schema.functions.len() as u32);
                 self.declare_fn(file, module, &f.name, ValueDef::Function(id));
-                self.schema.defs_mut().functions.push(FunctionDef {
+                self.schema.defs_mut().functions.push(Arc::new(FunctionDef {
                     name: f.name.text.clone(),
                     module,
                     type_params: Vec::new(),
@@ -881,7 +895,7 @@ impl<'a> Builder<'a> {
                     indexes: Vec::new(),
                     file,
                     span: f.span,
-                });
+                }));
                 d.fns.push(DeclaredAs {
                     file,
                     module,
@@ -892,12 +906,15 @@ impl<'a> Builder<'a> {
             ast::Decl::Constraint(c) => {
                 let id = self.schema.constraints.len() as u32;
                 self.declare_value(file, module, &c.name, ValueDef::Constraint(id));
-                self.schema.defs_mut().constraints.push(ConstraintDef {
-                    name: c.name.text.clone(),
-                    module,
-                    query: c.query.clone(),
-                    file,
-                });
+                self.schema
+                    .defs_mut()
+                    .constraints
+                    .push(Arc::new(ConstraintDef {
+                        name: c.name.text.clone(),
+                        module,
+                        query: c.query.clone(),
+                        file,
+                    }));
             }
             ast::Decl::Check(c) => {
                 let id = (self.schema.checks.len() + d.checks.len()) as u32;
@@ -911,15 +928,18 @@ impl<'a> Builder<'a> {
             ast::Decl::Aggregate(a) => {
                 let id = self.schema.aggregates.len() as u32;
                 self.declare_fn(file, module, &a.name, ValueDef::Aggregate(id));
-                self.schema.defs_mut().aggregates.push(AggregateDef {
-                    name: a.name.text.clone(),
-                    module,
-                    decl: (**a).clone(),
-                    params: Vec::new(),
-                    result: Ty::Unit,
-                    state: Ty::Unit,
-                    file,
-                });
+                self.schema
+                    .defs_mut()
+                    .aggregates
+                    .push(Arc::new(AggregateDef {
+                        name: a.name.text.clone(),
+                        module,
+                        decl: (**a).clone(),
+                        params: Vec::new(),
+                        result: Ty::Unit,
+                        state: Ty::Unit,
+                        file,
+                    }));
             }
             ast::Decl::Store(s) => d.stores.push(DeclaredIn {
                 file,

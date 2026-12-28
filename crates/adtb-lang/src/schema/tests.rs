@@ -164,7 +164,7 @@ fn a_module_the_engine_source_declares_is_an_engine_module_no_user_file_may_name
         .unwrap();
     let got = build_over(
         &BuiltIn::new(PRELUDE_SRC, &engine),
-        &[(FileId::FIRST, user)],
+        &[(FileId::FIRST, Arc::new(user))],
         &[],
     )
     .map(drop)

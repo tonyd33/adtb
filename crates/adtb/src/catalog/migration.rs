@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::rc::Rc;
 
 use adtb_lang::ast::{MigrationFile, OperatorKind};
 use adtb_lang::check::Compiled;
 use adtb_lang::depends;
-use adtb_lang::evolve::{self, Code, Migrated, Recorded, Resolved, RowMap, Source};
+use adtb_lang::evolve::{self, Code, Migrated, Recorded, Resolved, ResolvedBody, RowMap, Source};
 use adtb_lang::kernel;
 use adtb_lang::limit::Account;
 #[cfg(test)]
@@ -401,10 +402,14 @@ impl Catalog {
             .unwrap_or_default();
         let added = Added::by(self.schema(), stepped);
         let mut before: &Schema = self.schema();
-        let mut placed = vec![steps::placed(before, &data)];
+        let mut placed = vec![Rc::new(steps::placed(before, &data))];
         let mut why = Vec::new();
         let mut blamed = None;
-        for (op, steps) in stepped.ops() {
+        for (k, (op, steps)) in stepped.ops().enumerate() {
+            if steps.is_empty() {
+                placed.push(placed[k].clone());
+                continue;
+            }
             let held = why.len();
             for (step, schema) in steps {
                 why.extend(self.emptied(m, before, schema, &step.maps, &data)?);
@@ -431,7 +436,7 @@ impl Catalog {
             if blamed.is_none() && why.len() > held {
                 blamed = Some(operator_text(text, op));
             }
-            placed.push(steps::placed(before, &data));
+            placed.push(Rc::new(steps::placed(before, &data)));
         }
         let indexing = Indexing::new(self, &next, &readers)?;
         let admitted = match admit::admit(m.pager, next.schema(), rewritten, &indexing, data) {
@@ -928,7 +933,17 @@ impl Added {
         for (k, (_, steps)) in stepped.ops().enumerate() {
             for (step, b) in steps {
                 for id in constraints(b).difference(&constraints(a)) {
-                    added.constraints.entry(*id).or_insert(k);
+                    let by = stepped.adding(k, |_, step| {
+                        let applied = step.applied.as_ref().map(|r| &r.op);
+                        matches!(
+                            applied,
+                            Some(Resolved::Body(
+                                ResolvedBody::AddConstraint { constraint, .. }
+                                | ResolvedBody::AddCheck { constraint, .. },
+                            )) if *constraint == id.raw()
+                        )
+                    });
+                    added.constraints.entry(*id).or_insert(by);
                 }
                 for id in unique_ids(b).difference(&unique_ids(a)) {
                     let source = added
@@ -937,7 +952,14 @@ impl Added {
                         .filter(|(s, _)| step.is_image_of(*id, **s))
                         .map(|(_, by)| *by)
                         .min();
-                    added.uniques.entry(*id).or_insert(source.unwrap_or(k));
+                    let by = || {
+                        stepped.adding(k, |_, step| {
+                            let applied = step.applied.as_ref().map(|r| &r.op);
+                            matches!(applied, Some(Resolved::AddUnique { index, .. }) if *index == id.raw())
+                        })
+                    };
+                    let by = source.unwrap_or_else(by);
+                    added.uniques.entry(*id).or_insert(by);
                 }
                 a = b;
             }

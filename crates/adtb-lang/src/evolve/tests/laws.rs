@@ -874,7 +874,7 @@ fn lawful(src: &Source, text: &str, seen: &mut Seen) -> Option<Source> {
                     .unwrap_or_else(|ds| panic!("{text}\nan applied revert's steps fail: {ds:?}"));
                 seen.revert_steps += steps.len();
                 if m.operators.len() == 1 {
-                    let last = &steps.last().expect("a revert takes a step").after;
+                    let last = steps.last().expect("a revert takes a step").after.source();
                     assert_eq!(
                         (
                             &next.ids,
@@ -988,7 +988,9 @@ fn the_migrations_of_the_script_corpus_keep_their_laws() {
     };
     let mut seen = Seen::default();
     std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..SEARCHING).map(|_| scope.spawn(work)).collect();
+        let workers: Vec<_> = (0..SEARCHING)
+            .map(|_| scope.spawn(|| crate::sampled::checking_every_hit(work)))
+            .collect();
         for w in workers {
             let s = w.join().expect("a searching thread");
             seen.applied += s.applied;
