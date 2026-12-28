@@ -1,0 +1,24 @@
+# A field given twice is refused at its second place, in a record, a declared constructor, an
+# inferred one and one built at a written sum.
+migrate
+  module app
+  add module app
+  define fn shape (n: I64) -> Q | P { n: I64 } = if n > 0 then P { n: n } else Q
+
+error Invalid { detail: "field `x` is given twice" }
+  [{ x: 1, x: 2 }]
+
+error Invalid { detail: "field `value` is given twice" }
+  [Some { value: 1, value: 2 }]
+
+error Invalid { detail: "field `x` is given twice" }
+  [A { x: 1, x: 2 }]
+
+error Invalid { detail: "field `x` is given twice" }
+  [A { x: Zed, x: 2 }, A { x: Ann, x: 3 }]
+
+error Invalid { detail: "field `n` is given twice" }
+  [app::shape(1), P { n: 1, n: 2 }]
+
+error Invalid { detail: "field `n` is given twice" }
+  app::shape(1) == P { n: 1, n: 2 }

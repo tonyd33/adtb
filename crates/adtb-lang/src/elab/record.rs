@@ -40,15 +40,10 @@ impl Checker<'_> {
                     Some(Ty::Record(ws)) => Some(ws.to_vec()),
                     _ => None,
                 };
+                each_once(fs)?;
                 let mut out: Vec<(String, Placed)> = Vec::new();
                 let mut tys: Vec<(String, Ty)> = Vec::new();
                 for (name, e) in fs {
-                    if out.iter().any(|(n, _)| *n == name.text) {
-                        return Err(diag(
-                            name.span,
-                            format!("field `{}` is given twice", name.text),
-                        ));
-                    }
                     let o = match want
                         .as_ref()
                         .and_then(|ws| ws.iter().find(|(n, _)| *n == name.text))
@@ -265,6 +260,7 @@ impl Checker<'_> {
                 ));
             }
         };
+        each_once(&fields)?;
         let mut given = Vec::new();
         for (n, e) in &fields {
             given.push((&n.text, self.synth(e)?, e.span));
@@ -590,6 +586,7 @@ impl Checker<'_> {
                 return Err(diag(*s, "an elided record cannot be checked"));
             }
         };
+        each_once(&fs)?;
         let mut out = Vec::new();
         for (n, e) in &fs {
             let Some((_, fty)) = fields.iter().find(|(f, _)| *f == n.text) else {
@@ -605,6 +602,15 @@ impl Checker<'_> {
         }
         out.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(out)
+    }
+}
+
+/// Refuse a field `fs` gives twice.
+fn each_once(fs: &[(ast::Ident, Expr)]) -> R<()> {
+    let mut given = BTreeSet::new();
+    match fs.iter().find(|(n, _)| !given.insert(n.text.as_str())) {
+        Some((n, _)) => Err(diag(n.span, format!("field `{}` is given twice", n.text))),
+        None => Ok(()),
     }
 }
 
