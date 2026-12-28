@@ -1,0 +1,59 @@
+# Two values with no common type that hold anonymous sums are refused by their types, whichever side comes first.
+schema
+  module app
+  type Item = { id: Key items, qty: I64 }
+  type Tint { id: Key tints } = Light { n: I64 } | Dark { m: I64 }
+  type Colour = Red | Green
+  relation items : Item key id generate sequence
+  relation tints : Tint key id generate sequence computed glow: Option I64 = if True then Some { value: 7 } else None computed mark: I64 = held(7).h computed spot: I64 = { a: 7 }.a
+  fn held [a] (x: a) -> { h: a } = { h: x }
+  fn wrapd [a] (x: a) -> W { v: a } | N = W { v: x }
+  fn rec [a, b] (x: a, y: b) -> { a: a, b: b } = { a: x, b: y }
+error Invalid { detail: "expected N | W { v: Tint.Light }, found N | W { v: Zed }" }
+  from t in tints, l in tints.Light select [wrapd(l)] == [wrapd(Zed)]
+error Invalid { detail: "expected N | W { v: { a: Tint.Light, b: Zed } }, found N | W { v: { a: Tint, b: Zed } }" }
+  from t in tints, l in tints.Light select [wrapd({ a: l, b: Zed })] == [wrapd({ a: t, b: Zed })]
+error Invalid { detail: "expected N | W { v: { a: Tint, b: Zed } }, found N | W { v: { a: Tint.Light, b: Zed } }" }
+  from t in tints, l in tints.Light select [wrapd({ a: t, b: Zed })] == [wrapd({ a: l, b: Zed })]
+error Invalid { detail: "Set { a: Tint.Light, b: Zed } and Set { a: Tint, b: Zed } cannot be compared" }
+  from t in tints, l in tints.Light select [{ a: l, b: Zed }] == [{ a: t, b: Zed }]
+error Invalid { detail: "the branches of `if` have no common type: Set { a: Tint.Light, b: Ann | Zed } and Set { a: Tint, b: Ann | Zed }" }
+  from t in tints, l in tints.Light select if t.id == l.id then [{ a: l, b: Zed }] else [{ a: t, b: Ann }]
+error Invalid { detail: "the branches of `if` have no common type: Set { a: Key tints.Light, b: Ann | Zed } and Set { a: Key tints, b: Ann | Zed }" }
+  from t in tints, l in tints.Light select if t.id == l.id then [{ a: key l, b: Zed }] else [{ a: key t, b: Ann }]
+error Invalid { detail: "{ a: Tint.Light, b: Zed } and { a: Tint, b: Zed } cannot be compared" }
+  from t in tints, l in tints.Light select { a: l, b: Zed } == { a: t, b: Zed }
+error Invalid { detail: "Option.Some { a: Tint.Light, b: Zed } and Option.Some { a: Tint, b: Zed } cannot be compared" }
+  from t in tints, l in tints.Light select Some { value: { a: l, b: Zed } } == Some { value: { a: t, b: Zed } }
+error Invalid { detail: "expected Tint, found Zed" }
+  from t in tints, l in tints.Light select [Some { value: l }, Some { value: t }] == [Some { value: Zed }]
+error Invalid { detail: "{ a: Tint.Light, b: Zed } and { a: Tint, b: Zed } cannot be compared" }
+  from t in tints, l in tints.Light select rec(l, Zed) == rec(t, Zed)
+error Invalid { detail: "Set { a: Tint.Light, b: Ann | Zed } and Set { a: Tint, b: Ann | Zed } cannot be compared" }
+  from t in tints, l in tints.Light select [rec(l, Zed)] == [rec(t, Ann)]
+error Invalid { detail: "Set { a: Tint.Light, b: Ann | Zed } and Set { a: Tint, b: Ann | Zed } cannot be compared" }
+  from t in tints, l in tints.Light select [(if 1 == 1 then { a: l, b: Zed } else { a: l, b: Ann })] == [{ a: t, b: Zed }]
+error Invalid { detail: "expected N | W { v: Colour.Red }, found N | W { v: Zed }" }
+  { r: wrapd(Red) } == { r: wrapd(Zed) }
+error Invalid { detail: "expected N | W { v: I64 }, found N | W { v: Zed }" }
+  { r: wrapd(1) } == { r: wrapd(Zed) }
+error Invalid { detail: "N | W { v: I64 } and N | W { v: Zed } cannot be compared" }
+  wrapd(1) == wrapd(Zed)
+error Invalid { detail: "expected N | W { v: I64 }, found N | W { v: Zed }" }
+  [wrapd(1)] == [wrapd(Zed)]
+error Invalid { detail: "expected I64, found Zed" }
+  { r: 1 } == { r: Zed }
+error Invalid { detail: "expected N | W { v: I64 }, found N | W { v: Zed }" }
+  from a in [wrapd(1)] select if 1 == 1 then [a] else [wrapd(Zed)]
+error Invalid { detail: "the branches of `if` have no common type: N | W { v: I64 } and N | W { v: Zed }" }
+  from a in [wrapd(1)] select if 1 == 1 then a else wrapd(Zed)
+error Invalid { detail: "expected N | W { v: Item }, found N | W { v: Zed }" }
+  from i in items select if i.qty > 1 then [wrapd(i)] else [wrapd(Zed)]
+error Invalid { detail: "the arms have no common type: A { x: I64 } and A { x: Item }" }
+  from i in items select match i.qty | 1 -> A { x: 1 } | _ -> A { x: i }
+error Invalid { detail: "no `nope` in scope" }
+  from i in items select nope(match i.qty | 1 -> A { x: 1 } | _ -> A { x: i })
+error Invalid { detail: "the arms have no common type: A { x: I64 } and A { x: Item }" }
+  from i in items select held(match i.qty | 1 -> A { x: 1 } | _ -> A { x: i })
+error Invalid { detail: "expected N | W { v: Set Tint }, found N | W { v: Zed }" }
+  transact let w = update t in tints set match t | Light l -> l | Dark d -> d return { r: wrapd(w) } == { r: wrapd(Zed) }

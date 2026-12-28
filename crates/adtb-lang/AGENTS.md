@@ -60,11 +60,11 @@
   that joins two values so calls `Checker::join` or `beside` in both walks, and what decides a type
   from a term, as `Terms::replaces` does for the row an upsert binds, finds in the first walk where
   each write and value ends. `Checker::holds` fails as an internal error where the type found for a
-  place is narrower than the value the second walk puts there, which `front_fuzz` and
-  `crates/adtb-testkit/tests/differential/sum_joins.rs` report by the text. A type names its sum's
-  class and is written out when the walks are done, so a later join reaches a value read before it.
-  Only a constructor the text names and its class has not got yet leaves something untyped: the
-  first walk then runs again if the class has gained one since.
+  place is narrower than the value the second walk puts there and the two have a join, which
+  `front_fuzz` and `crates/adtb-testkit/tests/differential/sum_joins.rs` report by the text. A type
+  names its sum's class and is written out when the walks are done, so a later join reaches a value
+  read before it. Only a constructor the text names and its class has not got yet leaves something
+  untyped: the first walk then runs again if the class has gained one since.
 - Where the spend runs out inside a function that returns no `Result`, return an answer no later
   step trusts and let the next charge refuse the text: the item or body then fails with that
   refusal whatever else it found.

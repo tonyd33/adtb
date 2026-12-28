@@ -493,9 +493,10 @@ impl<'a> Checker<'a> {
     }
 
     /// Fail, as a defect of the walk that infers sums, where the type `found` for a place is
-    /// narrower than `ty`, that of a value it holds.
+    /// narrower than `ty`, that of a value it holds. Two types with no join are of an ill typed
+    /// text, which the check that places the value refuses.
     fn holds(&self, found: &Ty, ty: &Ty, span: Span) -> R<()> {
-        if subtype(self.schema, ty, found) {
+        if subtype(self.schema, ty, found) || join(self.schema, ty, found).is_none() {
             return Ok(());
         }
         let (found, ty) = (self.show(found), self.show(ty));

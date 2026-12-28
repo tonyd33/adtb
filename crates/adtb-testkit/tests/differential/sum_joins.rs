@@ -402,6 +402,50 @@ fn each_form_that_joins_two_sums_gives_one_holding_every_constructor_of_both() {
     }
 }
 
+/// Values no two of which have a common type but the anonymous constructors of different names.
+const APART: [&str; 6] = [
+    "1",
+    "\"t\"",
+    "Zed",
+    "Ann { m: 1 }",
+    "Ann { m: Zed }",
+    "[Zed]",
+];
+
+#[test]
+fn a_form_that_joins_values_of_no_common_type_is_no_defect_of_the_checker() {
+    let compiled = compiled(&migration());
+    let stride = if profile::every_case() { 1 } else { 3 };
+    let mut texts = Vec::new();
+    for holder in &HOLDERS {
+        for (i, j) in (0..36).map(|n| (n / 6, n % 6)).filter(|(i, j)| i != j) {
+            for (form, _) in FORMS {
+                let text = form.replace('L', "\u{1}").replace('R', "\u{2}");
+                let [l, r] = [i, j].map(|v| holder.value.replace('@', APART[v]));
+                texts.push(text.replace('\u{1}', &l).replace('\u{2}', &r));
+            }
+        }
+    }
+    let mut refused = 0;
+    let mut found = Vec::new();
+    for text in texts.iter().step_by(stride) {
+        let items = parse_adhoc(text, Options::default()).ok();
+        let items = items.unwrap_or_else(|ds| panic!("`{text}` does not parse: {ds:?}"));
+        match adhoc_checked(&compiled, text, &items) {
+            Ok(adhoc) => refused += usize::from(adhoc.is_none()),
+            Err(why) => found.push(why),
+        }
+    }
+    let shown = found.len().min(8);
+    assert!(
+        found.is_empty(),
+        "{} texts:\n{}",
+        found.len(),
+        found[..shown].join("\n")
+    );
+    assert!(refused >= 100, "{refused} texts are refused");
+}
+
 /// Texts that build a sum where they read an expression a relation declares, each with its type
 /// and what the text and the expression both hold.
 const DECLARED: [(&str, &str, &str); 4] = [
