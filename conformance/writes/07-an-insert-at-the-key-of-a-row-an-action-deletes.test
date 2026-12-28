@@ -1,0 +1,66 @@
+# A row inserted at the key of a row a cascade deletes replaces it, and its references are judged as any inserted row's. At the key of a row an action retags or clears, which is not deleted, an insert is a key violation.
+schema
+  module test
+  type M = { id: Key ms, n: I64 }
+  relation ms : M key id generate sequence
+  type V = { id: Key vs, m: Key ms on delete cascade, a: I64 }
+  relation vs : V key id generate sequence
+  type W = { id: Key ws, v: Key vs on delete cascade }
+  relation ws : W key id generate sequence
+  type X = { id: Key xs, v: Key vs on delete restrict }
+  relation xs : X key id generate sequence
+  type L { id: Key ls, owner: Option (Key ms) on delete clear }
+    = Active  { m: Key ms on delete retag Revoked {} }
+    | Revoked { why: Text }
+  relation ls : L key id generate sequence default Revoked.why = "gone"
+run
+  insert ms from (from k in [1, 2, 3] select { id: ms.key(k), n: k })
+  insert vs from (from k in [1, 2, 3] select { id: vs.key(k), m: ms.key(k), a: k })
+  insert ws from (from k in [1, 2] select { id: ws.key(k), v: vs.key(k) })
+  insert xs { id: xs.key(1), v: vs.key(1) }
+  insert ls from [Active { id: ls.key(1), owner: None, m: ms.key(3) },
+                  Revoked { id: ls.key(2), owner: Some { value: ms.key(3) }, why: "old" }]
+run
+  transact
+    let v = insert vs { id: vs.key(1), m: ms.key(2), a: 7 }
+    delete x in ms where x.n == 1
+    return v
+----
+V { id: vs.key(1), m: ms.key(2), a: 7 }
+query rowsort
+  vs
+----
+V { id: vs.key(1), m: ms.key(2), a: 7 }
+V { id: vs.key(2), m: ms.key(2), a: 2 }
+V { id: vs.key(3), m: ms.key(3), a: 3 }
+query
+  ws
+----
+W { id: ws.key(2), v: vs.key(2) }
+query
+  xs
+----
+X { id: xs.key(1), v: vs.key(1) }
+error Violated
+  (delete x in ms where x.n == 3, insert vs { id: vs.key(3), m: ms.key(3), a: 3 })
+error Violated
+  (delete x in ms where x.n == 3, insert vs { id: vs.key(3), m: ms.key(3), a: 8 })
+error Violated
+  (delete x in ms where x.n == 3, insert vs { id: vs.key(3), m: ms.key(9), a: 8 })
+error KeyViolation
+  (delete x in ms where x.n == 3, insert ls.Revoked { id: ls.key(1), owner: None, why: "new" })
+error KeyViolation
+  (delete x in ms where x.n == 3, insert ls.Revoked { id: ls.key(2), owner: None, why: "new" })
+run
+  (delete x in ms where x.n == 3, insert vs { id: vs.key(3), m: ms.key(2), a: 9 })
+query rowsort
+  vs
+----
+V { id: vs.key(1), m: ms.key(2), a: 7 }
+V { id: vs.key(2), m: ms.key(2), a: 2 }
+V { id: vs.key(3), m: ms.key(2), a: 9 }
+query rowsort
+  ls
+----
+Revoked { id: ls.key(1), owner: None, why: "gone" }
+Revoked { id: ls.key(2), owner: None, why: "old" }

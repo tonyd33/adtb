@@ -833,7 +833,10 @@ once:
 - a `restrict` field changes nothing.
 
 A row deleted by `cascade` is deleted, whatever other action also
-reaches it. A row the statement inserts, whose key has no row in the
+reaches it. A row the statement inserts at the key of a row `cascade`
+deletes stays, as a replacement of it (§1.4). The key is gone all the
+same, so the actions of the pre-state rows that name it run, and the
+inserted row's own references are judged as any inserted row's. A row the statement inserts, whose key has no row in the
 pre-state, is reached by no action: if it references a gone key it
 violates its reference constraint, whatever the action of the field.
 A row the statement replaces is judged by its new value in the same

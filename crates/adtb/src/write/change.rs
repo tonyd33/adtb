@@ -197,11 +197,11 @@ impl<R: Runtime> Stmt<'_, R> {
         let mut set = ChangeSet::new(self.rows_in());
         for e in written {
             match e {
-                Eff::Ins(r, v) => self.kept(&mut set, gone, r, v)?,
+                Eff::Ins(r, v) => set.insert(r, v)?,
                 Eff::Del(r, v) => set.delete(r, v)?,
                 Eff::Rep(r, v, n) => {
                     set.delete(r, v)?;
-                    self.kept(&mut set, gone, r, n)?;
+                    set.insert(r, n)?;
                 }
             }
         }
@@ -240,7 +240,7 @@ impl<R: Runtime> Stmt<'_, R> {
                     continue;
                 };
                 set.delete(r, u)?;
-                self.kept(&mut set, gone, r, new)?;
+                set.insert(r, new)?;
             }
         }
         for (r, k) in gone.iter() {
@@ -254,20 +254,6 @@ impl<R: Runtime> Stmt<'_, R> {
         }
         set.normalise();
         Ok(set)
-    }
-
-    /// Add row `v` of `rel` to the rows `set` inserts unless its key is in `gone`.
-    fn kept(
-        &self,
-        set: &mut ChangeSet,
-        gone: &BTreeSet<(RelId, Val)>,
-        rel: RelId,
-        v: Val,
-    ) -> Result<(), Error> {
-        if !gone.contains(&(rel, self.key_of(rel, &v)?)) {
-            set.insert(rel, v)?;
-        }
-        Ok(())
     }
 }
 

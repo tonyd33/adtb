@@ -153,11 +153,7 @@ impl Interpreter<'_> {
         };
         for x in e {
             match x {
-                Eff::Ins(r, v) | Eff::Rep(r, _, v) => {
-                    if !killed.contains(&(*r, &self.key_of(*r, v))) {
-                        add(&mut delta.plus, *r, v.clone());
-                    }
-                }
+                Eff::Ins(r, v) | Eff::Rep(r, _, v) => add(&mut delta.plus, *r, v.clone()),
                 Eff::Del(..) | Eff::Kill(..) => {}
             }
             if let Eff::Del(r, v) | Eff::Rep(r, v, _) = x {

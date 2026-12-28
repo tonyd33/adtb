@@ -873,7 +873,7 @@ The change set of a set of effects `E` is the union of its effects:
 
 ```text
 killed(E) = { (r, k) | kill(r, k) ∈ E }
-Δ⁺(r.C) = { v | ins(r, v) ∈ E or rep(r, _, v) ∈ E, tag v = C, (r, key_r v) ∉ killed(E) }
+Δ⁺(r.C) = { v | ins(r, v) ∈ E or rep(r, _, v) ∈ E, tag v = C }
 Δ⁻(r.C) = { v | del(r, v) ∈ E or rep(r, v, _) ∈ E, tag v = C }
         ∪ { v ∈ D(r.C) | (r, key_r v) ∈ killed(E) }
 ```
@@ -888,7 +888,8 @@ both. Several writes may reach one key; after the union
   is a replacement of that row: an update when the inserted row has
   the same constructor, a retag when it has another. A delete and an
   insert of the same key mean the same as the update or retag that
-  produces the inserted row;
+  produces the inserted row, whether the delete is explicit or derived
+  by `cascade`;
 - two different rows in `Δ⁺` with one key, two updates of one row to
   different values included, fail the statement with `KeyViolation`,
   reported at the statement boundary (§6.6);
@@ -939,7 +940,10 @@ into `r'.D` does, drawing from `γ`.
 Consequences, matching [writes.md §7.2](writes.md#72-when-an-action-runs):
 
 - a row whose key is in `G` is deleted, even when a `retag` or `clear`
-  action also reaches it: `kill` removes every inserted row of its key;
+  action also reaches it;
+- a row the statement inserts at a key in `G` stays, as the replacement
+  of the row `kill` deletes. The key is in `G` all the same, so the
+  actions of the pre-state rows that name it run;
 - several `clear` fields of one row, and a `retag` with `clear` header
   fields, give the row one new value;
 - a row the statement inserts, whose key has no row in `D`, is reached
