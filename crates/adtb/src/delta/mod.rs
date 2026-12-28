@@ -675,7 +675,7 @@ impl Compiler<'_> {
         });
         if whole {
             let (links, tail) = self.chain(q);
-            let t = self.ordered(links, tail, self.ty(q));
+            let t = self.ordered(links, tail, self.ty(q), 0);
             self.charge(t)?;
             terms.push((t, None, "the change".to_string()));
         } else {
@@ -732,7 +732,7 @@ impl Compiler<'_> {
                     plan,
                 }),
                 Err(plan::Error::Spent(spent)) => return Err(Unadmitted::Spent(spent)),
-                Err(e) => add(self.reason(&q.what, e).map_err(Unadmitted::Internal)?),
+                Err(e) => add(self.reason(&q, e).map_err(Unadmitted::Internal)?),
             }
         }
         Ok(if why.is_empty() { Ok(deltas) } else { Err(why) })
@@ -743,18 +743,27 @@ impl Compiler<'_> {
         self.written.charge(Pass::Delta, self.terms, t)
     }
 
-    /// Returns why `what` has no bounded check, for `e`; fails with an internal error as itself.
-    fn reason(&self, what: &str, e: plan::Error) -> Result<String, Broken> {
+    /// Returns why `q` has no bounded check, for `e`; fails with an internal error as itself.
+    fn reason(&mut self, q: &Query, e: plan::Error) -> Result<String, Broken> {
         match e.broken() {
             Ok(b) => Err(Broken::BoundedPlan(b)),
-            Err(e) => Ok(format!("{what}: {}", self.refusal(&e))),
+            Err(e) => {
+                let hint = match self.total.total(self.terms, q.term) {
+                    true => "",
+                    false => {
+                        ": a condition written after one that may fault does not connect them, so write the joining condition first"
+                    }
+                };
+                Ok(format!("{}: {}", q.what, self.refusal(&e, hint)))
+            }
         }
     }
 
-    fn refusal(&self, e: &plan::Error) -> String {
+    /// Returns `e` as a refusal states it, with `hint` where no field connects a read.
+    fn refusal(&self, e: &plan::Error, hint: &str) -> String {
         match e {
             plan::Error::Unbounded { rel, ctors, fields } if fields.is_empty() => format!(
-                "no field connects them to {}, so every row of it is read",
+                "no field connects them to {}, so every row of it is read{hint}",
                 self.scope_name(*rel, ctors)
             ),
             plan::Error::Unbounded { rel, ctors, fields } => format!(
@@ -807,7 +816,9 @@ impl Compiler<'_> {
         let new = self.b().for_(x, set, body, ty);
         let t = self.chosen(q, choices, f, new);
         let (links, tail) = self.chain(t);
-        (self.ordered(links, tail, self.ty(q)), d)
+        let changed = |l: &Link| matches!(l, Link::Gen(_, s) if *s == set);
+        let from = links.iter().position(changed).unwrap_or(0);
+        (self.ordered(links, tail, self.ty(q), from), d)
     }
 
     /// Returns `t` of the query's top level with `f` replaced by `new` and each alternative off
@@ -1009,8 +1020,9 @@ impl Compiler<'_> {
         }
         let injected = self.replace(q, &map);
         let (rest, tail) = self.chain(injected);
+        let from = links.len();
         links.extend(rest);
-        (self.ordered(links, tail, ty), input)
+        (self.ordered(links, tail, ty, from), input)
     }
 
     /// Returns key `t` with each row it reads through a key replaced by a generator over the
@@ -1128,80 +1140,94 @@ impl Compiler<'_> {
     /// that each reads a constructor set through an equality with the rows bound before it
     /// where one exists, those over a change set first.
     ///
-    /// A generator whose source is not a constructor set or a change set keeps the order of
-    /// the whole chain. A condition comes after every row it reads; a partial one also after
-    /// every condition and generator before it.
-    fn ordered(&mut self, links: Vec<Link>, tail: Tm, ty: Ty) -> Tm {
-        let mut gens: Vec<(Var, Tm)> = Vec::new();
-        let mut conds: Vec<Tm> = Vec::new();
-        let mut under = Vec::new();
-        for l in &links {
-            match l {
-                Link::Gen(v, s) => gens.push((*v, *s)),
+    /// The change can affect what `links` from `from` on give: none is put before a condition
+    /// among them written before it that may fault, so each fault a changed row causes is met. A
+    /// generator whose source is not a constructor set or a change set keeps the order of the
+    /// whole chain. A condition comes after every row it reads; one not scalar or not total also
+    /// after everything written before it.
+    fn ordered(&mut self, links: Vec<Link>, tail: Tm, ty: Ty, from: usize) -> Tm {
+        let n = links.len();
+        let (mut vars, mut fixed) = (Vec::new(), false);
+        let (mut late, mut faults) = (vec![false; n], vec![false; n]);
+        for (i, l) in links.iter().enumerate() {
+            match *l {
+                Link::Gen(v, s) => {
+                    vars.push(v);
+                    fixed |= self.source(s).is_none() && !self.is_input(s);
+                }
                 Link::Cond(c) => {
-                    conds.push(*c);
-                    under.push(gens.len());
+                    let total = self.total.total(self.terms, c);
+                    late[i] = !total || !self.facts.scalar(self.terms, c);
+                    faults[i] = !total && i >= from;
                 }
             }
         }
-        let vars: Vec<Var> = gens.iter().map(|(v, _)| *v).collect();
-        let fixed = gens
-            .iter()
-            .any(|(_, s)| self.source(*s).is_none() && !self.is_input(*s));
-        let partial: Vec<bool> = conds
-            .iter()
-            .map(|c| !(self.facts.scalar(self.terms, *c) && self.total.total(self.terms, *c)))
-            .collect();
-        // A total one first, as it may connect a generator to the rows before it.
-        let mut order = Vec::from_iter(0..conds.len());
-        order.sort_by_key(|i| partial[*i]);
         let mut placed: BTreeSet<Var> = BTreeSet::new();
-        let mut done = vec![false; conds.len()];
-        let mut steps: Vec<Link> = Vec::new();
-        let mut left = gens;
-        loop {
-            for &i in &order {
-                let free = self.facts.free(self.terms, conds[i]);
-                let ready = !done[i]
-                    && free.iter().all(|v| !vars.contains(v) || placed.contains(v))
-                    && (!partial[i]
-                        || !done[..i].contains(&false)
-                            && vars[..under[i]].iter().all(|v| placed.contains(v)));
-                if ready {
-                    done[i] = true;
-                    steps.push(Link::Cond(conds[i]));
+        let mut steps: Vec<usize> = Vec::new();
+        while steps.len() < n {
+            let left = |i: &usize| !steps.contains(i);
+            let stop = (0..n).find(|i| faults[*i] && left(i)).unwrap_or(n - 1);
+            let open = Vec::from_iter((0..=stop).filter(left));
+            let joined = |c: &mut Self, v: Var| {
+                (links[..=stop].iter())
+                    .any(|l| matches!(*l, Link::Cond(t) if c.connects(t, v, &vars, &placed)))
+            };
+            let mut best = (6, open[0]);
+            for &i in &open {
+                let rank = match links[i] {
+                    Link::Cond(c) => {
+                        let free = self.facts.free(self.terms, c);
+                        let ready = |v: &Var| !vars.contains(v) || placed.contains(v);
+                        let filled = |j: &usize| {
+                            matches!(links[*j], Link::Gen(_, all) if steps.iter().any(
+                                |k| matches!(links[*k], Link::Gen(_, s) if self.filled(s, all)),
+                            ))
+                        };
+                        let under = !late[i] || open.iter().take_while(|j| **j < i).all(filled);
+                        // One before it may still read a row bound only after it.
+                        match (free.iter().all(ready), under) {
+                            (true, true) => u8::from(late[i]),
+                            (true, false) => 5,
+                            (false, _) => 6,
+                        }
+                    }
+                    Link::Gen(_, s) if fixed || self.is_input(s) => 2,
+                    Link::Gen(v, _) if joined(self, v) => 3,
+                    Link::Gen(..) => 4,
+                };
+                if rank < best.0 {
+                    best = (rank, i);
                 }
             }
-            if left.is_empty() {
-                break;
+            if let Link::Gen(v, _) = links[best.1] {
+                placed.insert(v);
             }
-            let pick = if fixed {
-                0
-            } else {
-                left.iter()
-                    .position(|(_, s)| self.is_input(*s))
-                    .or_else(|| {
-                        left.iter().position(|(v, _)| {
-                            conds
-                                .iter()
-                                .enumerate()
-                                .any(|(i, c)| !done[i] && self.connects(*c, *v, &vars, &placed))
-                        })
-                    })
-                    .unwrap_or(0)
-            };
-            let (v, s) = left.remove(pick);
-            placed.insert(v);
-            steps.push(Link::Gen(v, s));
+            steps.push(best.1);
         }
         let mut out = tail;
-        for step in steps.into_iter().rev() {
-            out = match step {
+        for i in steps.into_iter().rev() {
+            out = match links[i] {
                 Link::Gen(v, s) => self.b().for_(v, s, out, ty.clone()),
                 Link::Cond(c) => self.guard(&[c], out, &ty),
             };
         }
         out
+    }
+
+    /// Returns whether `all` has a row wherever `some` does, each the source of a generator: both
+    /// read one state, or rows inserted now stand in the state, or rows deleted stood in the one
+    /// before.
+    fn filled(&self, some: Tm, all: Tm) -> bool {
+        let (Some(some), Some(all)) = (self.source(some), self.source(all)) else {
+            return false;
+        };
+        let stands = match some.origin {
+            Origin::State | Origin::Inserted => Origin::State,
+            Origin::Prior | Origin::Deleted => Origin::Prior,
+        };
+        some.rel == all.rel
+            && all.origin == stands
+            && some.ctors.iter().all(|c| all.ctors.contains(c))
     }
 
     /// Returns whether `src` is a set parameter of the change set.

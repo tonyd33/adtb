@@ -1,27 +1,34 @@
-# A condition that may fault is evaluated only where every binder before it holds a row, whichever
-# of them a statement changes.
+# A condition that may fault is evaluated for every binding the binders and conditions before it
+# leave, whatever a later one rejects, and for no other.
 schema
   module test
   type A = { id: I64, g: I64, n: I64 }
   relation accts : A key id index (g)
-  type B = { id: I64, g: I64 }
-  relation bs : B key id index (g)
-  relation cs : B key id index (g)
-  constraint c =
-    from b in bs, c in cs, a in accts
-    where c.g == a.g and 6 / a.n > 5 and b.g == a.g
-    select a.id
-  constraint d =
-    from b in bs, i in inserted(cs), p in prior(accts)
-    where i.g == p.g and 6 / p.n > 5 and b.g == p.g
-    select p.id
-run
-  insert accts { id: 1, g: 1, n: 0 }
-run
-  insert cs { id: 1, g: 1 }
+  relation apart : A key id index (g)
+  relation joined : A key id index (g)
+  relation bs : A key id index (g)
+  constraint before_a_filter = from a in accts where 6 / a.n > 5 and a.g == 9 select a.id
+  constraint before_a_binder = from a in apart where 6 / a.n > 5 from b in bs where b.g == a.g select a.id
+  constraint after_a_join = from a in joined, b in bs where b.g == a.g and 6 / a.n > 5 select a.id
+  constraint within = from b in bs where exists i in inserted(joined) where i.g == b.g and 6 / i.id > 0 and i.g == 7 select b.id
 error Faulted { fault: DivisionByZero }
-  insert bs { id: 1, g: 1 }
+  insert accts { id: 1, g: 1, n: 0 }
+error Faulted { fault: DivisionByZero }
+  insert apart { id: 1, g: 1, n: 0 }
+run
+  insert joined { id: 1, g: 1, n: 0 }
+run
+  insert bs { id: 1, g: 2, n: 0 }
+error Faulted { fault: DivisionByZero }
+  insert joined { id: 0, g: 2, n: 1 }
+error Faulted { fault: DivisionByZero }
+  insert bs { id: 2, g: 1, n: 0 }
+error Violated
+  transact
+    insert joined { id: 2, g: 3, n: 1 }
+    insert bs { id: 2, g: 3, n: 0 }
 query rowsort
-  from c in cs select c
+  (from a in joined select a.id) union (from b in bs select b.id + 10)
 ----
-B { id: 1, g: 1 }
+1
+11

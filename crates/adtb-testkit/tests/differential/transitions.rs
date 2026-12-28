@@ -76,17 +76,23 @@ fn drawn(rng: &mut Rng, branch: Branch) -> Drawn {
             if rng.below(2) == 0 {
                 conds.push(format!("c.n {} p.n", op(rng)));
             }
-            if rng.below(3) == 0 {
-                conds.push(faults);
-            }
             if rng.below(4) == 0 {
                 gens.push(format!("a in {}", scope(rng)));
                 conds.push(format!("a.{f} == c.{f}"));
             }
+            if rng.below(2) == 0 {
+                let on = *rng.pick(&["p", "c"]);
+                put(rng, &mut conds, format!("6 / {on}.n > 1"));
+            }
         }
         Branch::Exists => {
             let s = scope(rng);
-            conds.push(format!("exists c in {changed}({s}) where c.g == p.{f}"));
+            let mut inner = vec![format!("c.g == p.{f}")];
+            if rng.below(2) == 0 {
+                put(rng, &mut inner, "6 / c.n > 1".to_owned());
+            }
+            let inner = inner.join(" and ");
+            conds.push(format!("exists c in {changed}({s}) where {inner}"));
             conds.push(match rng.below(3) {
                 0 => format!("p.n {} 1", op(rng)),
                 1 => faults,
@@ -128,6 +134,13 @@ fn drawn(rng: &mut Rng, branch: Branch) -> Drawn {
         Branch::State => {
             gens = vec![format!("p in {r}")];
             conds.push(format!("p.{f} == 2"));
+            if rng.below(2) == 0 {
+                gens.push(format!("a in {}", scope(rng)));
+                conds.push(format!("a.g == p.{f}"));
+            }
+            if rng.below(4) > 0 {
+                put(rng, &mut conds, faults);
+            }
         }
     }
     if rng.below(2) == 0 {
@@ -142,6 +155,12 @@ fn drawn(rng: &mut Rng, branch: Branch) -> Drawn {
         ),
         prior: (branch != Branch::State).then_some(r),
     }
+}
+
+/// Put `cond` before, between or after `conds`.
+fn put(rng: &mut Rng, conds: &mut Vec<String>, cond: String) {
+    let at = rng.below(conds.len() as u64 + 1) as usize;
+    conds.insert(at, cond);
 }
 
 /// Returns a write of one to three rows, one of each key at most.
@@ -207,7 +226,7 @@ fn migration() -> String {
 #[test]
 fn a_transition_constraint_judges_the_rows_a_statement_leaves_alone_too() {
     let mut met: BTreeMap<(Branch, bool), usize> = BTreeMap::new();
-    let (mut refused, mut taken, mut unrelated) = (0, 0, 0);
+    let (mut refused, mut faulted, mut taken, mut unrelated) = (0, 0, 0, 0);
     let seeds = profile::sweep(SEEDS);
     let runs = seeds.clone().count();
     for seed in seeds {
@@ -266,6 +285,7 @@ fn a_transition_constraint_judges_the_rows_a_statement_leaves_alone_too() {
                     taken += 1;
                     unrelated += usize::from(before == rows && rows != Got::Rows(Vec::new()));
                 }
+                Got::Faulted => faulted += 1,
                 _ => refused += 1,
             }
         }
@@ -279,7 +299,8 @@ fn a_transition_constraint_judges_the_rows_a_statement_leaves_alone_too() {
         let n = met.get(&(branch, admitted)).copied().unwrap_or_default();
         profile::assert_reached(&format!("{branch:?}"), n, profile::share(SEEDS, 2));
     }
-    profile::assert_reached("statements refused", refused, runs / 4);
+    profile::assert_reached("statements refused", refused, runs / 8);
+    profile::assert_reached("statements that fault", faulted, runs / 8);
     profile::assert_reached("statements taken", taken, runs * 2);
     profile::assert_reached("statements that change nothing", unrelated, runs / 4);
 }

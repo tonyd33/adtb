@@ -123,7 +123,10 @@ impl Compiler<'_> {
                         elem,
                     }) => {
                         let mut own = within.guards.clone();
-                        own.extend(self.peel(body).0);
+                        // One written after a condition that may fault does not keep a changed row
+                        // from causing the fault.
+                        let conds = self.peel(body).0.into_iter();
+                        own.extend(conds.take_while(|c| self.total.total(self.terms, *c)));
                         out.push(Occurrence {
                             rel,
                             ctors,

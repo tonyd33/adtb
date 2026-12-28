@@ -398,6 +398,13 @@ Within the bound, a constraint may use:
   the group;
 - comparisons and functions applied to these.
 
+A condition that may fault is evaluated for every row the conditions
+before it leave, as a query evaluates it
+([queries.md §15.2](queries.md#152-evaluation-order)). A condition
+written after it therefore connects nothing written before it, and a
+constraint in which only such a condition does is refused:
+`6 / a.n > 5 and b.g == a.g` is written `b.g == a.g and 6 / a.n > 5`.
+
 Recursion (`fix`) is outside the bound. Other shapes are admitted when
 the bound above holds for them and refused otherwise.
 

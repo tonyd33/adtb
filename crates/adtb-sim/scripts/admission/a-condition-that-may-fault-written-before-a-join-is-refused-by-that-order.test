@@ -1,0 +1,35 @@
+# A check evaluates no condition ahead of one written before it that may fault. A constraint a
+# binder of which only a later condition joins is refused saying so, and admitted with the two
+# exchanged, or where the binder is over the relation the changed row is in.
+migrate
+  module app
+  add module app
+  add type A = { id: I64, g: I64, n: I64 }
+  add relation accts : A key id index (g)
+  add relation bs : A key id index (g)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: the change: no field connects them to app::accts, so every row of it is read: a condition written after one that may fault does not connect them, so write the joining condition first" } } }
+  module app
+  add constraint c = from i in inserted(bs), a in accts where 6 / i.n > 5 and i.g == a.g select a
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: changes to app::accts: no field connects them to app::bs, so every row of it is read: a condition written after one that may fault does not connect them, so write the joining condition first\nconstraint app::c is not admitted: changes to app::bs: no field connects them to app::accts, so every row of it is read: a condition written after one that may fault does not connect them, so write the joining condition first" } } }
+  module app
+  add constraint c = from a in accts, b in bs where 6 / a.n > 5 and b.g == a.g select a
+
+migrate
+  module app
+  add constraint one = from i in inserted(bs), a in accts where i.g == a.g and 6 / i.n > 5 select a
+  add constraint two = from a in accts, b in bs where b.g == a.g and 6 / a.n > 5 select a
+  add constraint same = from i in inserted(bs), b in bs where 6 / i.n > 7 and i.g == b.g select b
+
+run
+  insert accts { id: 1, g: 2, n: 0 }
+
+error Faulted { fault: DivisionByZero }
+  insert bs { id: 1, g: 1, n: 0 }
+
+error Faulted { fault: DivisionByZero }
+  insert bs { id: 1, g: 2, n: 1 }
+
+run
+  insert bs { id: 1, g: 1, n: 2 }
