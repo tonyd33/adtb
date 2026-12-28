@@ -18,7 +18,7 @@ use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, NormalProgram, NormalQuery};
 use crate::permission::ReadNeeds;
 use crate::reads::{Charge, ReadSet};
-use crate::schema::{Adder, Committed, FieldRef, Schema, Stage};
+use crate::schema::{AheadRelation, Committed, FieldRef, Schema, Stage};
 use crate::span::FileDiag;
 use crate::types::*;
 
@@ -109,7 +109,7 @@ struct Fill {
     /// The source the fill was written at.
     written: Source,
     /// What each relation the fill's schema takes as added later is at the later version.
-    ahead: Vec<Later>,
+    ahead: BTreeMap<Adder, Later>,
 }
 
 #[derive(Debug)]
@@ -222,12 +222,12 @@ impl<'a> Pinned<'a> {
 
     /// Returns this translation over terms of `from`, the schema of an operator's fill written
     /// at `fill_source` or the later version itself, to the same later version, where the
-    /// relation `from` takes as added later at `AheadId::at(i)` is `ahead[i]`.
+    /// relation `from` takes as one `by` adds later is `ahead[by]`.
     fn over<'b>(
         &self,
         from: &'b Schema,
         fill_source: Option<&'b Source>,
-        ahead: Vec<Later>,
+        ahead: BTreeMap<Adder, Later>,
     ) -> Pinned<'b>
     where
         'a: 'b,
@@ -344,7 +344,7 @@ impl<'a> Pinned<'a> {
             self.to.program().default_source(rel, i).ok_or_else(|| {
                 refused(None, format!("the default of `{name}` has no checked term"))
             })?;
-        let same = self.over(self.map.to, None, Vec::new());
+        let same = self.over(self.map.to, None, BTreeMap::new());
         let reads = crate::reads::of(&self.to, src).map_err(|_| {
             refused(
                 None,
@@ -711,35 +711,32 @@ impl<'a> Pinned<'a> {
     }
 
     /// Returns what each relation `fill`, the schema of the fill of operator `origin`, takes as
-    /// added later is at the later version, by its `AheadId` index.
-    fn ahead_at(&self, fill: &Schema, origin: &Origin) -> Vec<Later> {
-        (0..fill.ahead.len())
-            .map(|i| {
-                let a = AheadId::at(i);
-                let name = fill.ahead_relation(a).1.to_string();
-                let (Origin::Logged(m, _), Adder::Operator(k)) = (origin, fill.ahead_adder(a))
-                else {
-                    return Later::Unlinked(name);
-                };
-                let added = self
-                    .ops
-                    .iter()
-                    .find_map(|o| match (&o.from, o.touches.first()) {
-                        (
-                            Origin::Logged(i, j),
-                            Some((Does::Adds, Reached::Object(Space::Shared, relation))),
-                        ) if (*i, *j) == (*m, k) => Some(CatRelId::from_raw(*relation)),
-                        _ => None,
-                    });
-                let Some(added) = added else {
-                    return Later::Unlinked(name);
-                };
-                match self.map.to.ids().relation_of(added) {
-                    Some(rel) => Later::At(rel),
-                    None => Later::Lacked(name),
-                }
-            })
-            .collect()
+    /// added later is at the later version, by what adds it.
+    fn ahead_at(&self, fill: &Schema, origin: &Origin) -> BTreeMap<Adder, Later> {
+        let later = |a: &AheadRelation| {
+            let name = a.name.clone();
+            let (Origin::Logged(m, _), Adder::Operator(k)) = (origin, a.by) else {
+                return Later::Unlinked(name);
+            };
+            let added = self
+                .ops
+                .iter()
+                .find_map(|o| match (&o.from, o.touches.first()) {
+                    (
+                        Origin::Logged(i, j),
+                        Some((Does::Adds, Reached::Object(Space::Shared, relation))),
+                    ) if (*i, *j) == (*m, k) => Some(CatRelId::from_raw(*relation)),
+                    _ => None,
+                });
+            let Some(added) = added else {
+                return Later::Unlinked(name);
+            };
+            match self.map.to.ids().relation_of(added) {
+                Some(rel) => Later::At(rel),
+                None => Later::Lacked(name),
+            }
+        };
+        fill.ahead.iter().map(|a| (a.by, later(a))).collect()
     }
 
     /// Returns whether function `f` of the pin has the same code at the later version, and its

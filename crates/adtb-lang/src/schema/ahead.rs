@@ -2,17 +2,9 @@ use std::collections::BTreeSet;
 
 use super::{Ahead, Schema, SchemaDefs, Scope, TypeDefKind, TypeName, Unbound};
 use crate::ast;
+pub use crate::types::Adder;
 use crate::types::ModuleId;
-use crate::types::{AheadId, RelId, RelRef, Ty, TypeId};
-
-/// What adds a relation variable the migration being applied expects.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Adder {
-    /// The operator at this position of the migration.
-    Operator(usize),
-    /// The inverse at this index of the step at this position of a revert.
-    Inverse(usize, usize),
-}
+use crate::types::{RelId, RelRef, Ty, TypeId};
 
 /// Whether the operator that adds an expected relation variable has applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,11 +83,6 @@ impl Schema {
         })
     }
 
-    /// Returns what adds relation variable `id`.
-    pub fn ahead_adder(&self, id: AheadId) -> Adder {
-        self.ahead[id.index()].by
-    }
-
     /// Returns the refusal of a relation a later operator of the migration adds when a value of
     /// `ty` can hold a key of it.
     pub fn holds_no_ahead_key(&self, ty: &Ty) -> Result<(), String> {
@@ -113,7 +100,7 @@ impl Schema {
         ty: &Ty,
         defs: &mut BTreeSet<TypeId>,
         rels: &mut BTreeSet<RelId>,
-    ) -> Option<AheadId> {
+    ) -> Option<Adder> {
         let mut inner = |t: &Ty| self.ahead_held(t, defs, rels);
         match ty {
             Ty::Key {

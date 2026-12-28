@@ -181,10 +181,10 @@ impl Model {
                 enabling,
             },
         );
-        self.decls.push(Decl {
+        self.decls.push(Arc::new(Decl {
             module: module.to_string(),
             item: Item::Held(kind, key),
-        });
+        }));
         if let Ok(files) = self.files(&[]) {
             let known = self.named_keys();
             let given = named_ids(&files, &known, &mut self.next, &mut BTreeSet::new());
@@ -201,7 +201,7 @@ impl Model {
         match item {
             Item::Type(t) if !matches!(self.types[&t].body, TypeBody::New { .. }) => {
                 for c in self.ctors_of(t) {
-                    self.value_states.insert(
+                    Arc::make_mut(&mut self.value_states).insert(
                         c,
                         State {
                             stage: Stage::Enabled,
@@ -227,7 +227,7 @@ impl Model {
                         .value_states
                         .get(&ctor.raw())
                         .map_or(Stage::Enabled, |s| s.stage);
-                    self.states.insert(
+                    Arc::make_mut(&mut self.states).insert(
                         CtorOf {
                             relation: r,
                             ctor: ctor.raw(),
@@ -801,7 +801,7 @@ impl Model {
         };
         let target = match key {
             StateKey::Relation(r, c) => {
-                self.states.insert(
+                Arc::make_mut(&mut self.states).insert(
                     CtorOf {
                         relation: r,
                         ctor: c,
@@ -814,7 +814,7 @@ impl Model {
                 }
             }
             StateKey::Value(c) => {
-                self.value_states.insert(c, state);
+                Arc::make_mut(&mut self.value_states).insert(c, state);
                 Target::OfType { ctor: c }
             }
         };

@@ -1,4 +1,5 @@
 use super::*;
+use crate::schema::AheadRelation;
 
 const BASE: &str = r"
 module auth
@@ -412,9 +413,10 @@ fn ahead_per_step(s: &Source, text: &str) -> Vec<Vec<(String, bool)>> {
         .iter()
         .map(|step| {
             let schema = step.after.schema().unwrap_or_else(|e| panic!("{e:?}"));
-            let late = |i| schema.selects_late(RelRef::Ahead(AheadId::at(i)));
-            let names = schema.ahead.iter().map(|a| a.name.clone());
-            names.enumerate().map(|(i, n)| (n, late(i))).collect()
+            let late = |a: &AheadRelation| schema.selects_late(RelRef::Ahead(a.by));
+            (schema.ahead.iter())
+                .map(|a| (a.name.clone(), late(a)))
+                .collect()
         })
         .collect()
 }

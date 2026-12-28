@@ -174,11 +174,10 @@ impl Model {
                     .iter()
                     .flat_map(|c| self.ctors[c].fields.iter().flatten().copied())
                     .collect();
+                let printed: Vec<u64> = header.iter().chain(&own).copied().collect();
                 let mut held: BTreeMap<u64, &mut FieldM> = self
                     .fields
-                    .iter_mut()
-                    .filter(|(f, _)| header.contains(f) || own.contains(f))
-                    .map(|(&f, x)| (f, x))
+                    .where_mut(move |f, _| printed.contains(&f))
                     .collect();
                 let mut new_terms: Vec<&mut Term> = Vec::new();
                 if let TypeBody::New { base, domain, .. } =
@@ -372,11 +371,11 @@ impl Model {
                 ctor: c,
             },
             s,
-        ) in &self.states
+        ) in self.states.iter()
         {
             states.set_relation(cat_rel(r), cat_ctor(c), s.stage);
         }
-        for (&c, s) in &self.value_states {
+        for (&c, s) in self.value_states.iter() {
             states.set_value(cat_ctor(c), s.stage);
         }
         states

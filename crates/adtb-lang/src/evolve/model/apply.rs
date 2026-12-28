@@ -338,7 +338,7 @@ impl Model {
                         maps.push(m);
                         if let Resolved::AddRelation { relation, .. } = r.op {
                             next.mark(by, Added::As(relation));
-                            next.terms_mut(&mut |t| t.added(by, relation));
+                            next.hold_added(by, relation);
                             next.naming.added(by, relation);
                         }
                         next.keep(&model, kept);
@@ -405,7 +405,7 @@ impl Model {
             return Err("a clause naming what only the migration's end resolves".into());
         }
         if checks && ops.iter().all(Result::is_ok) {
-            model.log.push(LogM {
+            Arc::make_mut(&mut model.log).push(LogM {
                 number: model.version,
                 module: module.to_string(),
                 text: text.to_string(),
@@ -475,8 +475,8 @@ impl Model {
                 .iter()
                 .find(|d| matches!(d.item, Item::Constraint(x) | Item::Check(x) if x == id));
             let Some(d) = held else { continue };
-            if let std::collections::btree_map::Entry::Vacant(e) = self.denials.entry(id) {
-                e.insert(prior.denials[&id].clone());
+            if !self.denials.contains_key(&id) {
+                self.denials.insert(id, prior.denials[&id].clone());
                 self.decls.push(d.clone());
             }
         }
@@ -926,20 +926,18 @@ impl Model {
 
     /// Forget the write states and grants of objects that are gone.
     fn settle(&mut self) {
-        let mut states = std::mem::take(&mut self.states);
-        states.retain(
-            |CtorOf {
-                 relation: r,
-                 ctor: c,
-             },
-             _| {
-                (self.relations.contains_key(r) || self.stores.contains_key(r))
-                    && self.holds_ctor(*c)
-            },
-        );
-        self.states = states;
+        let gone = |CtorOf { relation, ctor }: &CtorOf| {
+            !(self.relations.contains_key(relation) || self.stores.contains_key(relation))
+                || !self.holds_ctor(*ctor)
+        };
+        let gone: Vec<CtorOf> = self.states.keys().copied().filter(gone).collect();
+        if !gone.is_empty() {
+            Arc::make_mut(&mut self.states).retain(|k, _| !gone.contains(k));
+        }
         let ctors = &self.ctors;
-        self.value_states.retain(|c, _| ctors.contains_key(c));
+        if !self.value_states.keys().all(|c| ctors.contains_key(c)) {
+            Arc::make_mut(&mut self.value_states).retain(|c, _| ctors.contains_key(c));
+        }
         let live = |k: IdKind, x: u64| match k {
             IdKind::Relation => self.relations.contains_key(&x) || self.stores.contains_key(&x),
             IdKind::Ctor => self.ctors.contains_key(&x),
@@ -1032,9 +1030,7 @@ impl Model {
     /// holds.
     fn named(&self) -> Vec<(String, Vec<Obj>)> {
         let mut out = Vec::new();
-        let printing = self.clone();
-        self.clone()
-            .terms_mut(&mut |t| out.extend(t.named(&printing)));
+        self.each_term(&mut |t| out.extend(t.named(self)));
         out
     }
 
@@ -1066,7 +1062,7 @@ impl Model {
                     let obj = Space::Shared.obj(t);
                     self.name(obj).filter(|n| before.name(obj) != Some(n))
                 };
-                let taken = |d: &Decl| crate::schema::type_name_taken(renamed(d.item)?);
+                let taken = |d: &Arc<Decl>| crate::schema::type_name_taken(renamed(d.item)?);
                 if let Some(why) = self.decls.iter().find_map(taken) {
                     return refuse(why);
                 }

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, CatTypeId};
 use crate::schema::{CtorRef, Schema, TypeDefKind};
@@ -13,7 +13,7 @@ pub struct Map<'a> {
     pub to: &'a Schema,
     /// What each relation the earlier version takes as added later is at the later version, by
     /// its `AheadId` index.
-    ahead: Vec<Later>,
+    ahead: BTreeMap<Adder, Later>,
 }
 
 /// What a relation the earlier version takes as added later is at the later version.
@@ -73,12 +73,12 @@ pub enum Part {
 
 impl<'a> Map<'a> {
     pub fn new(from: &'a Schema, to: &'a Schema) -> Map<'a> {
-        Map::over(from, to, Vec::new())
+        Map::over(from, to, BTreeMap::new())
     }
 
-    /// Returns the map from `from` to `to` where the relation `from` takes as added later at
-    /// `AheadId::at(i)` is `ahead[i]`.
-    pub(super) fn over(from: &'a Schema, to: &'a Schema, ahead: Vec<Later>) -> Map<'a> {
+    /// Returns the map from `from` to `to` where the relation `from` takes as one `by` adds
+    /// later is `ahead[by]`.
+    pub(super) fn over(from: &'a Schema, to: &'a Schema, ahead: BTreeMap<Adder, Later>) -> Map<'a> {
         Map { from, to, ahead }
     }
 
@@ -251,7 +251,7 @@ impl<'a> Map<'a> {
             Ty::Key {
                 rel: RelRef::Ahead(a),
                 ctors,
-            } => match (&self.ahead[a.index()], ctors) {
+            } => match (&self.ahead[a], ctors) {
                 (_, KeyCtors::Late(sel)) => {
                     let (_, name) = self.from.ahead_relation(*a);
                     return Err(Loss::Unlinked(format!("{name}.{sel}")));

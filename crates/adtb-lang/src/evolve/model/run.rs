@@ -851,8 +851,10 @@ impl Model {
     /// id `schema`, built from `files`, gives it. These are the objects no operator makes, which
     /// take their ids at the first build that has them.
     fn adopt(&mut self, schema: &Schema, files: &[(FileId, ast::SchemaFile)]) {
-        self.rules = rule_keys(schema, files)
-            .expect("a schema the model adopts holds the id of every constraint it generates");
+        self.rules = Arc::new(
+            rule_keys(schema, files)
+                .expect("a schema the model adopts holds the id of every constraint it generates"),
+        );
         let ids = schema.ids();
         for i in 0..self.decls.len() {
             let Item::Relation(r) = self.decls[i].item else {

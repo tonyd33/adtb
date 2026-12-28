@@ -9,26 +9,21 @@ pub struct TypeId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RelId(pub u32);
 
-/// A relation variable a later operator of the migration being applied adds, by its position in
-/// the schema's list of them.
+/// What adds a relation variable the migration being applied expects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct AheadId(u32);
-
-impl AheadId {
-    pub(crate) fn at(i: usize) -> AheadId {
-        AheadId(i as u32)
-    }
-
-    pub(crate) fn index(self) -> usize {
-        self.0 as usize
-    }
+pub enum Adder {
+    /// The operator at this position of the migration.
+    Operator(usize),
+    /// The inverse at this index of the step at this position of a revert.
+    Inverse(usize, usize),
 }
 
 /// The relation variable a key type names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RelRef {
     Declared(RelId),
-    Ahead(AheadId),
+    /// The one a later operator of the migration being applied adds, by what adds it.
+    Ahead(Adder),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

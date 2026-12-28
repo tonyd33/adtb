@@ -419,7 +419,7 @@ impl Model {
                 {
                     let by = Adder::Inverse(s, j);
                     self.mark(by, Added::As(r));
-                    self.terms_mut(&mut |t| t.added(by, r));
+                    self.hold_added(by, r);
                 }
                 recreate(&mut again, &removed, &held, &self.ids_now());
                 if stepping {
@@ -878,7 +878,7 @@ impl Model {
         for (s, state) in states {
             match (s, state) {
                 (StateKey::Relation(r, c), Some(v)) => {
-                    self.states.insert(
+                    Arc::make_mut(&mut self.states).insert(
                         CtorOf {
                             relation: r,
                             ctor: c,
@@ -887,16 +887,16 @@ impl Model {
                     );
                 }
                 (StateKey::Relation(r, c), None) => {
-                    self.states.remove(&CtorOf {
+                    Arc::make_mut(&mut self.states).remove(&CtorOf {
                         relation: r,
                         ctor: c,
                     });
                 }
                 (StateKey::Value(c), Some(v)) => {
-                    self.value_states.insert(c, v);
+                    Arc::make_mut(&mut self.value_states).insert(c, v);
                 }
                 (StateKey::Value(c), None) => {
-                    self.value_states.remove(&c);
+                    Arc::make_mut(&mut self.value_states).remove(&c);
                 }
             }
         }
@@ -1074,7 +1074,7 @@ impl Model {
                     if let Resolved::AddRelation { relation, .. } = &r.op {
                         let relation = *relation;
                         self.mark(Adder::Operator(k), Added::As(relation));
-                        self.terms_mut(&mut |t| t.added(Adder::Operator(k), relation));
+                        self.hold_added(Adder::Operator(k), relation);
                     }
                     self.rebind(&before);
                     match sub.keep() {

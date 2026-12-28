@@ -29,6 +29,7 @@ mod print;
 mod reselect;
 mod revert;
 mod run;
+mod shared;
 mod slots;
 mod source;
 mod structural;
@@ -41,6 +42,7 @@ pub(super) use apply::Migrated;
 use decl::{cat_ctor, cat_field, cat_rel, cat_type};
 use naming::Holder;
 pub(super) use revert::{Replay, logged_file, replay};
+use shared::Shared;
 pub(in crate::evolve) use term::Term;
 use term::{Fine, Origin};
 
@@ -80,29 +82,29 @@ pub(super) struct Model {
     modules: BTreeSet<String>,
     installed: BTreeSet<String>,
     /// The declarations in source order; declaration `i` prints file `i`.
-    decls: Vec<Decl>,
-    types: BTreeMap<u64, TypeM>,
-    ctors: BTreeMap<u64, CtorM>,
-    fields: BTreeMap<u64, FieldM>,
-    relations: BTreeMap<u64, RelM>,
-    sets: BTreeMap<u64, SetM>,
+    decls: Vec<Arc<Decl>>,
+    types: Shared<TypeM>,
+    ctors: Shared<CtorM>,
+    fields: Shared<FieldM>,
+    relations: Shared<RelM>,
+    sets: Shared<SetM>,
     /// Functions and aggregates.
-    functions: BTreeMap<u64, Body>,
+    functions: Shared<Body>,
     /// Constraints and checks.
-    denials: BTreeMap<u64, Body>,
+    denials: Shared<Body>,
     /// Stored views, by the id of the relation variable each holds.
-    stores: BTreeMap<u64, StoreM>,
-    states: BTreeMap<CtorOf, State>,
-    value_states: BTreeMap<u64, State>,
+    stores: Shared<StoreM>,
+    states: Arc<BTreeMap<CtorOf, State>>,
+    value_states: Arc<BTreeMap<u64, State>>,
     grants: Vec<LogGrant>,
     next: BTreeMap<Space, u64>,
     version: u64,
     /// The log: each migration's number, module, text and count of operators.
-    log: Vec<LogM>,
+    log: Arc<Vec<LogM>>,
     /// Each relation variable an operator of the migration being applied adds.
     ahead: Vec<AheadM>,
     /// The packages and release data an `install` or `adopt tzdb` may name, by file.
-    packages: BTreeMap<String, String>,
+    packages: Arc<BTreeMap<String, String>>,
     /// The grants a structural operator of the migration being applied could not carry, which
     /// a later grant of it must state.
     unstated: Vec<crate::evolve::carry::Unstated>,
@@ -119,13 +121,13 @@ pub(super) struct Model {
     held_ids: BTreeMap<ObjectKey, u64>,
     /// The id of each constraint the schema generates, by its key, as the last build the model
     /// adopted gave it.
-    rules: BTreeMap<ObjectKey, u64>,
+    rules: Arc<BTreeMap<ObjectKey, u64>>,
     /// Each unique and index the operator being applied gave a new id as the image of others,
     /// with their ids.
     images: BTreeMap<u64, Vec<u64>>,
     /// The log as the source the model was lifted from holds it, with the source before each
     /// migration.
-    logged: Vec<super::Logged>,
+    logged: Arc<Vec<super::Logged>>,
     /// While the operators being applied replay a logged migration as an inverse, the id each
     /// object the inverse created again takes, by the id it had.
     replaying: Option<inverse::Recreated>,
@@ -424,7 +426,7 @@ impl Model {
             *n += 1;
             *n - 1
         };
-        for rel in self.relations.values_mut() {
+        for (_, rel) in self.relations.where_mut(|_, rel| rel.lacks_id()) {
             rel.identify(&mut fresh, images);
         }
         self.next = next;
@@ -517,13 +519,20 @@ impl Model {
     /// Returns whether a declaration holds a name of dropped objects no operator added again.
     fn dropped_names(&self) -> bool {
         let mut dropped = false;
-        self.clone().terms_mut(&mut |t| dropped |= t.dropped());
+        self.each_term(&mut |t| dropped |= t.dropped());
         dropped || self.relations.values().any(RelM::names_gone)
     }
 
     /// Hold each name of an object `before` held and this model does not by the object's key,
     /// and each such name whose key this model holds by the object of that key.
     fn rebind(&mut self, before: &Model) {
+        let held = |o: Obj| o.id < FIRST_LOG_ID || self.holds(o);
+        let loose = |t: &Term| t.dropped() || !t.objects().all(held);
+        let mut any = false;
+        self.each_term(&mut |t| any |= loose(t));
+        if !any && !(self.relations.values()).any(|rel| rel.loose_scopes(&held)) {
+            return;
+        }
         let was: BTreeMap<Obj, ObjectKey> = before
             .named_keys()
             .into_iter()
@@ -538,7 +547,11 @@ impl Model {
             })
             .collect();
         let live: BTreeSet<Obj> = now.values().copied().collect();
-        self.terms_mut(&mut |t| t.rebind(&was, &now, &|o| live.contains(&o)));
+        let live = |o: Obj| live.contains(&o);
+        let held = |o: Obj| o.id < FIRST_LOG_ID || live(o);
+        self.terms_where(&|t| t.dropped() || !t.objects().all(held), &mut |t| {
+            t.rebind(&was, &now, &live);
+        });
         let reach = |o: Obj| match o {
             Obj {
                 space: Space::Set,
@@ -546,37 +559,52 @@ impl Model {
             } => before.set_reach(s),
             Obj { id: c, .. } => vec![c],
         };
-        for rel in self.relations.values_mut() {
-            rel.rebind_scopes(&was, &now, &|o| live.contains(&o), &reach);
+        for (_, rel) in (self.relations).where_mut(|_, rel| rel.loose_scopes(&held)) {
+            rel.rebind_scopes(&was, &now, &live, &reach);
         }
     }
 
+    /// Hold each name of the relation variable `by` adds by `relation`, its id.
+    fn hold_added(&mut self, by: Adder, relation: u64) {
+        self.terms_where(&|t| t.waits_for(by), &mut |t| t.added(by, relation));
+    }
+
     /// Call `f` on every term of every declaration.
-    fn terms_mut(&mut self, f: &mut dyn FnMut(&mut Term)) {
-        for t in self.types.values_mut() {
-            if let TypeBody::New { base, domain, .. } = &mut t.body {
-                f(base);
-                domain.iter_mut().for_each(&mut *f);
-            }
+    fn each_term(&self, f: &mut dyn FnMut(&Term)) {
+        fn each<T: Written + Clone>(of: &Shared<T>, f: &mut dyn FnMut(&Term)) {
+            of.values().for_each(|x| x.terms(f));
         }
-        for x in self.fields.values_mut() {
-            f(&mut x.ty);
-            x.action.iter_mut().for_each(&mut *f);
+        each(&self.types, f);
+        each(&self.fields, f);
+        each(&self.relations, f);
+        each(&self.sets, f);
+        each(&self.functions, f);
+        each(&self.denials, f);
+        each(&self.stores, f);
+    }
+
+    /// Call `f` on every term of each declaration, constructor and field holding one `wanted` is
+    /// true of.
+    fn terms_where(&mut self, wanted: &dyn Fn(&Term) -> bool, f: &mut dyn FnMut(&mut Term)) {
+        fn change<T: Written + Clone>(
+            of: &mut Shared<T>,
+            wanted: &dyn Fn(&Term) -> bool,
+            f: &mut dyn FnMut(&mut Term),
+        ) {
+            let any = |_, x: &T| {
+                let mut any = false;
+                x.terms(&mut |t| any = any || wanted(t));
+                any
+            };
+            of.where_mut(any).for_each(|(_, x)| x.terms_mut(f));
         }
-        for r in self.relations.values_mut() {
-            f(&mut r.ty);
-            r.clause_terms_mut(f);
-            r.defaults.each_value_mut(f);
-        }
-        for s in self.sets.values_mut() {
-            s.members.iter_mut().for_each(&mut *f);
-        }
-        for b in self.functions.values_mut().chain(self.denials.values_mut()) {
-            f(&mut b.rest);
-        }
-        for s in self.stores.values_mut() {
-            f(&mut s.rest);
-        }
+        change(&mut self.types, wanted, f);
+        change(&mut self.fields, wanted, f);
+        change(&mut self.relations, wanted, f);
+        change(&mut self.sets, wanted, f);
+        change(&mut self.functions, wanted, f);
+        change(&mut self.denials, wanted, f);
+        change(&mut self.stores, wanted, f);
     }
 
     /// Returns the name stored view `v` prints: its function's now, or as written once the
@@ -639,4 +667,69 @@ pub(super) fn fault(why: String) -> crate::span::Diag {
         crate::span::Span::default(),
         format!("the migration model fails: {why}"),
     )
+}
+
+/// What a declaration, a constructor or a field holds as written.
+trait Written {
+    fn terms(&self, f: &mut dyn FnMut(&Term));
+
+    /// Call `f` on each term [`Written::terms`] gives.
+    ///
+    /// Preconditions:
+    /// - `f` changes only what the names it holds resolve to, never the term's pieces.
+    fn terms_mut(&mut self, f: &mut dyn FnMut(&mut Term));
+}
+
+/// Implement [`Written`] for each type, `$x` one of it, by the iterators over its terms.
+macro_rules! written {
+    ($($of:ty: $x:ident => $terms:expr, $terms_mut:expr;)*) => {
+        $(impl Written for $of {
+            fn terms(&self, f: &mut dyn FnMut(&Term)) {
+                let $x = self;
+                $terms.for_each(f);
+            }
+
+            fn terms_mut(&mut self, f: &mut dyn FnMut(&mut Term)) {
+                let $x = self;
+                $terms_mut.for_each(f);
+            }
+        })*
+    };
+}
+
+written! {
+    FieldM: x => [&x.ty].into_iter().chain(&x.action), [&mut x.ty].into_iter().chain(&mut x.action);
+    SetM: x => x.members.iter(), x.members.iter_mut();
+    Body: x => [&x.rest].into_iter(), [&mut x.rest].into_iter();
+    StoreM: x => [&x.rest].into_iter(), [&mut x.rest].into_iter();
+}
+
+impl Written for TypeM {
+    fn terms(&self, f: &mut dyn FnMut(&Term)) {
+        if let TypeBody::New { base, domain, .. } = &self.body {
+            f(base);
+            domain.iter().for_each(f);
+        }
+    }
+
+    fn terms_mut(&mut self, f: &mut dyn FnMut(&mut Term)) {
+        if let TypeBody::New { base, domain, .. } = &mut self.body {
+            f(base);
+            domain.iter_mut().for_each(f);
+        }
+    }
+}
+
+impl Written for RelM {
+    fn terms(&self, f: &mut dyn FnMut(&Term)) {
+        f(&self.ty);
+        self.clause_terms(f);
+        self.defaults.values().for_each(f);
+    }
+
+    fn terms_mut(&mut self, f: &mut dyn FnMut(&mut Term)) {
+        f(&mut self.ty);
+        self.clause_terms_mut(f);
+        self.defaults.each_value_mut(f);
+    }
 }

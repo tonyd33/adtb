@@ -26,28 +26,28 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
     let mut m = Model {
         modules: src.modules.clone(),
         installed: src.installed.clone(),
-        states: src
-            .states
-            .iter()
-            .map(|(&(r, c), &s)| {
-                let at = CtorOf {
-                    relation: r.raw(),
-                    ctor: c.raw(),
-                };
-                (at, s)
-            })
-            .collect(),
-        value_states: src
-            .value_states
-            .iter()
-            .map(|(&c, &s)| (c.raw(), s))
-            .collect(),
+        states: Arc::new(
+            (src.states.iter())
+                .map(|(&(r, c), &s)| {
+                    let at = CtorOf {
+                        relation: r.raw(),
+                        ctor: c.raw(),
+                    };
+                    (at, s)
+                })
+                .collect(),
+        ),
+        value_states: Arc::new(
+            (src.value_states.iter())
+                .map(|(&c, &s)| (c.raw(), s))
+                .collect(),
+        ),
         grants: src.grants.clone(),
         next: src.next.clone(),
         version: src.version,
-        log: src.log.iter().map(LogM::of).collect(),
-        logged: src.log.clone(),
-        packages: src.packages.clone(),
+        log: Arc::new(src.log.iter().map(LogM::of).collect()),
+        logged: Arc::new(src.log.clone()),
+        packages: Arc::new(src.packages.clone()),
         memo: src.memo.clone(),
         parsed: src.parsed.clone(),
         ..Model::default()
@@ -66,7 +66,8 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
             at.decl(&mut m, d)?;
         }
     }
-    m.rules = rule_keys(&schema, &files).ok_or("a constraint the schema generates has no id")?;
+    m.rules =
+        Arc::new(rule_keys(&schema, &files).ok_or("a constraint the schema generates has no id")?);
     Ok(m)
 }
 
@@ -208,10 +209,10 @@ impl<'a> Lifting<'a> {
             }
             AstDecl::Store(s) => Item::Store(self.store(m, s)?),
         };
-        m.decls.push(Decl {
+        m.decls.push(Arc::new(Decl {
             module: self.module.to_string(),
             item,
-        });
+        }));
         Ok(())
     }
 

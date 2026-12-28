@@ -170,7 +170,7 @@ impl Walk<'_, '_> {
                             format!("the default of `{name}` has no term"),
                         ));
                     };
-                    let same = self.p.over(self.map.to, None, Vec::new());
+                    let same = self.p.over(self.map.to, None, BTreeMap::new());
                     self.spliced.union(self.p.default_reads(rel, i, name)?);
                     let mut w = Walk::new(&same, normal.valid().shared(), None);
                     let x = w.tm(out, t, None)?;

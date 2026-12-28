@@ -228,7 +228,7 @@ impl Builder<'_> {
                         name: a.relation.clone(),
                         by: a.by,
                     });
-                    Some(RelRef::Ahead(AheadId::at(defs.ahead.len() - 1)))
+                    Some(RelRef::Ahead(a.by))
                 }
             };
             if let (true, Some(rel)) = (a.typed, rel) {

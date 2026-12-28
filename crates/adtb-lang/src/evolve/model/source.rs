@@ -17,7 +17,7 @@ impl Model {
             placed,
             modules: self.modules.clone(),
             installed: self.installed.clone(),
-            packages: self.packages.clone(),
+            packages: (*self.packages).clone(),
             grants: self.grants.clone(),
             states: self
                 .states
@@ -38,7 +38,7 @@ impl Model {
                 .map(|(&c, &s)| (cat_ctor(c), s))
                 .collect(),
             version: self.version,
-            log: self.logged.clone(),
+            log: (*self.logged).clone(),
             next: self.next.clone(),
             parsed: self.parsed.clone(),
             ..Source::default()

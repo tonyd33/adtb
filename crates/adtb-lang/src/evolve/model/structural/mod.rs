@@ -234,14 +234,14 @@ impl Model {
             for &(owner, stage) in stages {
                 let state = State { stage, since };
                 match owner {
-                    Some(r) => self.states.insert(
+                    Some(r) => Arc::make_mut(&mut self.states).insert(
                         CtorOf {
                             relation: r,
                             ctor: p,
                         },
                         state,
                     ),
-                    None => self.value_states.insert(p, state),
+                    None => Arc::make_mut(&mut self.value_states).insert(p, state),
                 };
             }
         }
@@ -265,7 +265,7 @@ impl Model {
                 self.drop_ctor(t, s);
             }
         }
-        for rel in self.relations.values_mut() {
+        for (_, rel) in (self.relations).where_mut(|_, rel| rel.names_gone()) {
             rel.reach_images(sources, made);
         }
     }

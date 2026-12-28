@@ -215,7 +215,7 @@ impl Model {
             since: self.version,
         };
         for &r in &rels {
-            self.states.insert(
+            Arc::make_mut(&mut self.states).insert(
                 CtorOf {
                     relation: r,
                     ctor: c,
@@ -223,7 +223,7 @@ impl Model {
                 declared,
             );
         }
-        self.value_states.insert(c, declared);
+        Arc::make_mut(&mut self.value_states).insert(c, declared);
         let built = match self.build_adopting(&[], &run.ahead(self)) {
             Ok(b) => b,
             Err(ds) => return unbuilt(&ds),

@@ -350,7 +350,11 @@ fn a_key_of_a_later_relation_whose_selection_resolves_at_its_migration_end_is_lo
         .expect("u")
         .ty
         .clone();
-    let map = Map::over(&from, &from, vec![Later::At(RelId(0))]);
+    let map = Map::over(
+        &from,
+        &from,
+        BTreeMap::from([(Adder::Operator(0), Later::At(RelId(0)))]),
+    );
     assert_eq!(Err(Loss::Unlinked("later.Gold".to_string())), map.ty(&u));
 }
 

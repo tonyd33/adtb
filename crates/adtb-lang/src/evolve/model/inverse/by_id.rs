@@ -389,7 +389,7 @@ impl Model {
         }
     }
 
-    fn holds(&self, obj: Obj) -> bool {
+    pub(in crate::evolve::model) fn holds(&self, obj: Obj) -> bool {
         let Obj { space, id } = obj;
         let clauses = || self.relations.values().flat_map(|r| &r.clauses);
         match space {

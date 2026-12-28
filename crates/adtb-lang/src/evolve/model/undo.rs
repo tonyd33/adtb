@@ -161,7 +161,8 @@ impl Model {
 
     /// Drop the unique or index of id `id`. Returns false when no relation variable holds it.
     fn drop_index_id(&mut self, id: u64) -> bool {
-        self.relations.values_mut().any(|r| r.remove_index_id(id))
+        let holds = |_, r: &RelM| r.holds_index(id);
+        (self.relations.where_mut(holds)).any(|(_, r)| r.remove_index_id(id))
     }
 
     /// Remove constructor `ctor` with its arms as the inverse of adding it, then, with `record`,
@@ -520,7 +521,10 @@ impl Model {
                 merged.insert(Space::Field.obj(f), Space::Field.obj(holder));
             }
         }
-        self.terms_mut(&mut |x| x.remap(&merged));
+        self.terms_where(
+            &|x| x.objects().any(|o| merged.contains_key(&o)),
+            &mut |x| x.remap(&merged),
+        );
         self.place_field(t, None, holder);
         let fill_text = if others.is_empty() {
             None

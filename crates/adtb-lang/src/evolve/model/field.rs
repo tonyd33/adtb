@@ -367,7 +367,10 @@ impl Model {
         if bare {
             self.ctors.get_mut(&owner).expect("the constructor").fields = None;
         }
-        for r in self.relations.values_mut() {
+        let holds = |_, r: &RelM| {
+            r.implied.contains_key(&Implied::Field(f)) || r.indexes().any(|(_, h)| h.names_field(f))
+        };
+        for (_, r) in self.relations.where_mut(holds) {
             r.implied.remove(&Implied::Field(f));
             r.reimage_where(|h| h.names_field(f));
         }

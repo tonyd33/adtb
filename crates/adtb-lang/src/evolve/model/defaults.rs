@@ -463,7 +463,8 @@ impl Model {
 
     /// Drop the default of each field of `fields` in every relation variable.
     pub(super) fn forget_defaults(&mut self, fields: &[u64]) {
-        for rel in self.relations.values_mut() {
+        let holds = |_, rel: &RelM| fields.iter().any(|f| rel.defaults.0.contains_key(f));
+        for (_, rel) in self.relations.where_mut(holds) {
             rel.defaults.0.retain(|f, _| !fields.contains(f));
         }
     }

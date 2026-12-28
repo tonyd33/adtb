@@ -1153,6 +1153,38 @@ impl RelM {
         self.clauses.each_term_mut(&mut |t| f(t));
     }
 
+    /// Call `f` on each term of each clause.
+    pub(super) fn clause_terms(&self, f: &mut dyn FnMut(&Term)) {
+        for c in &self.clauses.list {
+            match c {
+                ClauseM::Key { fields, .. } => fields.iter().for_each(&mut *f),
+                ClauseM::Computed { ty, expr, .. } => [ty, expr].into_iter().for_each(&mut *f),
+                ClauseM::Index(_) | ClauseM::Volatile => {}
+            }
+        }
+        for e in self.clauses.held.iter().flat_map(|h| &h.elems) {
+            f(&e.term);
+        }
+    }
+
+    /// Returns whether a scope names an object not `live`, or one the migration dropped.
+    pub(super) fn loose_scopes(&self, live: &dyn Fn(Obj) -> bool) -> bool {
+        (self.clauses.held.iter())
+            .any(|h| h.names_gone_set() || h.objects().into_iter().any(|o| !live(o)))
+    }
+
+    /// Returns whether a key, generator, unique, index or computed field has no id.
+    pub(super) fn lacks_id(&self) -> bool {
+        self.clauses.list.iter().any(|c| match c {
+            ClauseM::Key { id, generate, .. } => {
+                id.is_none() || matches!(generate, Some((_, None)))
+            }
+            ClauseM::Index(x) => x.id().is_none(),
+            ClauseM::Computed { id, .. } => id.is_none(),
+            ClauseM::Volatile => false,
+        })
+    }
+
     /// Hold each scope part of an object no longer `live` by the key `was` gives it, reaching
     /// the constructors `reach` gives it, and each dropped part whose key `now` holds by the
     /// object of that key.
@@ -1315,7 +1347,7 @@ impl Model {
             return Cow::Borrowed(self);
         }
         let mut m = self.clone();
-        for rel in m.relations.values_mut() {
+        for (_, rel) in m.relations.where_mut(|_, rel| any(rel)) {
             let gone: BTreeSet<usize> = rel
                 .indexes()
                 .filter(|(_, h)| gone(h))

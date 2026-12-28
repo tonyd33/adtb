@@ -575,6 +575,12 @@ impl Term {
         }
     }
 
+    /// Returns whether the term holds a name of the relation variable `by` adds.
+    pub(super) fn waits_for(&self, by: Adder) -> bool {
+        let waits = |p: &Piece| matches!(p, Piece::Added { by: k, .. } if *k == by);
+        self.0.iter().any(waits)
+    }
+
     /// Hold each name of the relation variable `by` adds by `relation`, its id.
     pub(super) fn added(&mut self, by: Adder, relation: u64) {
         for p in &mut self.0 {

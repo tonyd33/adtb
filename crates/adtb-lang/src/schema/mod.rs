@@ -456,7 +456,7 @@ pub struct SchemaDefs {
     /// The `Principal` every module resolves: the schema's own, else the prelude's.
     pub principal: TypeId,
     /// The relation variables a later operator of the migration being applied adds, by module and
-    /// name, with what adds each; `AheadId::at(i)` names entry `i`.
+    /// name, with what adds each.
     pub ahead: Vec<AheadRelation>,
     /// The relation variables the migration being applied adds with their type: a reference
     /// type's selection of their constructors resolves when it ends.
@@ -599,8 +599,10 @@ impl Schema {
     }
 
     /// Returns the module and name of the relation variable a later operator of the migration adds.
-    pub fn ahead_relation(&self, id: AheadId) -> (ModuleId, &str) {
-        let AheadRelation { module, name, .. } = &self.ahead[id.index()];
+    pub fn ahead_relation(&self, by: Adder) -> (ModuleId, &str) {
+        let AheadRelation { module, name, .. } = (self.ahead.iter())
+            .find(|a| a.by == by)
+            .expect("a key names a relation variable the schema expects");
         (*module, name)
     }
 
@@ -614,7 +616,7 @@ impl Schema {
     }
 
     /// Returns the refusal of a read through a key of relation `a`.
-    fn added_later(&self, a: AheadId) -> String {
+    fn added_later(&self, a: Adder) -> String {
         let (_, name) = self.ahead_relation(a);
         format!("`{name}` is added by a later operator of this migration")
     }
@@ -731,21 +733,21 @@ impl Schema {
     }
 
     /// Returns the relation variable `name` names among those a later operator adds.
-    fn relation_ahead(&self, module: ModuleId, name: &ast::QName) -> Option<AheadId> {
+    fn relation_ahead(&self, module: ModuleId, name: &ast::QName) -> Option<Adder> {
         let m = match &name.module {
             Some(m) => self.module_named(&m.text)?,
             None => module,
         };
         self.ahead
             .iter()
-            .position(
+            .find(
                 |AheadRelation {
                      module: am,
                      name: n,
                      ..
                  }| *am == m && *n == name.name.text,
             )
-            .map(AheadId::at)
+            .map(|a| a.by)
     }
 
     pub fn lookup_relation(&self, module: ModuleId, name: &ast::QName) -> Result<RelId, String> {
