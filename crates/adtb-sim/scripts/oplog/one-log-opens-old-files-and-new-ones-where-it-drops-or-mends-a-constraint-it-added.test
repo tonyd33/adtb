@@ -1,0 +1,59 @@
+# An open that applies several migrations judges the admission of a constraint only where it stands
+# after the last of them, so the log that opens an old file creates a new one: a constraint a later
+# migration drops, restates or gives its index refuses none before it. One that stands at the end is
+# refused at the migration that adds it, before that migration applies.
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::grows is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::us)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
+  module app
+  add module app
+  add type B = { id: I64, n: I64 }
+  add relation us : B key id
+  module app
+  add constraint grows = from a in us, p in prior(us) where key a == key p and a.n <= p.n select a
+  module app
+  add constraint other = from a in us where a.n == 7 select a
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::pairs is not admitted: changes to app::us: index (n) in app::us is missing" } } }
+  module app
+  add constraint pairs = from a in us, b in us where a.n == b.n and a.id < b.id select a
+
+migrate
+  module app
+  add constraint grows = from a in us, p in prior(us) where key a == key p and a.n <= p.n select a
+  add constraint shrinks = from a in us, p in prior(us) where key a == key p and a.n >= p.n + 9 select a
+  add constraint pairs = from a in us, b in us where a.n == b.n and a.id < b.id select a
+  module app
+  add type C = { id: I64 }
+  add relation cs : C key id
+  module app
+  drop constraint grows
+  drop constraint shrinks
+  add constraint shrinks = from n in inserted(us), p in prior(us) where key n == key p and n.n >= p.n + 9 select n
+  add index (n) in us
+
+reopen
+
+run
+  insert us from [{ id: 1, n: 5 }, { id: 2, n: 6 }]
+  update u in us where u.id == 1 set B { u with n: 4 }
+
+error Violated { constraint: "app::shrinks", report: 1 rows, redacted: 0 }
+  update u in us where u.id == 1 set B { u with n: 40 }
+
+error Violated { constraint: "app::pairs", report: 1 rows, redacted: 0 }
+  update u in us where u.id == 1 set B { u with n: 6 }
+
+migrate stored refused NotAdmitted { detail: "constraint app::grows is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::us)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" }
+  module app
+  add constraint grows = from a in us, p in prior(us) where key a == key p and a.n <= p.n - 9 select a
+
+migrate
+  module app
+  add constraint grows = from a in us, p in prior(us) where key a == key p and a.n <= p.n - 9 select a
+  module app
+  add type D = { id: I64 }
+  add relation ds : D key id
+  module app
+  drop constraint grows
+
+run
+  update u in us where u.id == 1 set B { u with n: -40 }

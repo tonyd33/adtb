@@ -35,7 +35,7 @@ pub(super) fn migrate<R: Runtime>(
 ) -> Result<(), OpenError> {
     let stored = catalog.source().log().len();
     let deployed = catalog.committed_deployed(pager, txns).map_err(corrupt)?;
-    for text in log.migrations.iter().skip(stored) {
+    for (at, text) in log.migrations.iter().enumerate().skip(stored) {
         let version = catalog.source().version() + 1;
         let refused = move |reason| OpenError::MigrationRefused { version, reason };
         let decls = catalog.source().decls().iter().map(|d| d.text.as_str());
@@ -55,6 +55,7 @@ pub(super) fn migrate<R: Runtime>(
                 role: super::OWNER_ROLE,
                 principal: &principal,
                 commit: &commit,
+                later: &log.migrations[at + 1..],
             };
             catalog.migrate_by(pager, txns, text, &mut account, author)
         } else {

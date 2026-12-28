@@ -304,6 +304,16 @@ every failure, not only the first:
 | Code identity | a host function is redefined while a live bundle pins a version with a different code for it, or dropped while a live bundle pins a version that holds it (§7.1) |
 | Privilege | the principal may not append the operators ([security.md](security.md#3-grants)) |
 
+An open that applies several migrations, and an `apply migrations` of
+several, refuses a migration for the admission of a constraint only
+when the constraint is not admitted after the last of them either. One
+that a later migration of the set drops, restates or gives its missing
+index refuses none before it, and until then no statement runs. So one
+log makes a new file and brings an old one up to date. A set that is
+stopped between the two by another refusal leaves a file that a set
+going on past that point opens
+([embedding.md §2.1](embedding.md#21-open)).
+
 A reference cycle is declared within one migration: each type of the
 cycle may name, as `Key r`, a relation variable added after it. When
 the type of that relation variable is added in the same migration, a

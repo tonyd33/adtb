@@ -12,6 +12,7 @@ use adtb_lang::limit::Purse;
 use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::schema::{Schema, Stage};
+use adtb_lang::signature::replay_one;
 use adtb_lang::textual::{self, Form, key_names};
 use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, Ty, TypeId};
@@ -23,7 +24,7 @@ use crate::delta::{self, AdmissionError};
 use crate::exec::{self, conv, from_stored_row};
 use crate::key::{CtorId, Value};
 use crate::mvcc::{Scope, Transactions};
-use crate::plan::{HeapId, repr};
+use crate::plan::{self, HeapId, repr};
 use crate::runtime::Runtime;
 use adtb_store::storage::{Pager, Stamp};
 
@@ -53,6 +54,21 @@ struct MigratedTo {
     dormant: Vec<Dormant>,
     /// The stamps of its `Commit` row and of its ledger descriptor, of those it writes.
     stamps: Vec<Stamp>,
+}
+
+/// What a refusal of a constraint a file holds, and an earlier build admitted, says beside why.
+pub(crate) const SOUND: &str = "the file is sound: a log ending with a migration that drops or restates the constraint opens it";
+
+/// Returns the qualified name of each constraint and check of `compiled`, whose normal program is
+/// `normal`, without an index-bounded incremental check over `over`; `None` when it has none or
+/// judging one fails.
+fn unadmitted<E>(
+    compiled: &Compiled,
+    normal: Result<NormalProgram, E>,
+    over: &plan::Catalog,
+) -> Option<BTreeSet<String>> {
+    let why = delta::refusals(compiled.committed(), &normal.ok()?, over).ok()?;
+    Some(why.into_iter().map(|r| r.constraint).collect())
 }
 
 impl Catalog {
@@ -254,7 +270,13 @@ impl Catalog {
         let old = self.checking();
         let changed = depends::changed(old, compiled);
         let rewritten = change::rewritten(old.committed(), compiled.committed(), &changed);
-        let normal = self.admits(compiled, texts, &rewritten, account)?;
+        let normal = self.admits(
+            Judged { compiled, texts },
+            &rewritten,
+            account,
+            &next.source,
+            author.map_or(&[], |a| a.later),
+        )?;
         let prepared = Prepared {
             next,
             operators,
@@ -293,14 +315,17 @@ impl Catalog {
     /// Refuse the schema of `compiled`, whose index element texts are `texts`, when
     /// a constraint of it has no index-bounded incremental check over the heaps
     /// [`Catalog::heap_ids`] assigns a migration rewriting the relations `rewritten` names, and
-    /// its indexes; each reason. Returns the normal program of `compiled`. `account` pays for what
-    /// that costs more than the same of the schema the catalog holds.
+    /// its indexes; each reason. Leave out a constraint that the schema after the migrations
+    /// `later`, which the open goes on to apply to `source`, drops or admits. Returns the normal
+    /// program of `compiled`. `account` pays for what that costs more than the same of the schema
+    /// the catalog holds.
     fn admits(
         &self,
-        compiled: &Compiled,
-        texts: &ElementTexts,
+        Judged { compiled, texts }: Judged<'_>,
         rewritten: &BTreeSet<CatRelId>,
         account: &mut Account<'_>,
+        source: &Source,
+        later: &[String],
     ) -> Result<NormalProgram, Error> {
         let (schema, program) = (compiled.committed(), compiled.program());
         let (held, over) = (self.checking().clone(), self.plan());
@@ -320,22 +345,12 @@ impl Catalog {
             .and_then(|()| kernel::validate_normal(schema, normal.terms(), &normal.roots()))
             .map_err(|e| Error::from(Broken::IllTyped(e)))?;
         admit::reports(schema, &normal)?;
-        let ids = self.heap_ids(schema, rewritten)?;
-        let heaps: BTreeMap<(RelId, u32), HeapId> = ids
-            .into_iter()
-            .map(|(rc, id)| (rc, HeapId::from_raw(u64::from(id))))
-            .collect();
-        let specs = indexes(schema, texts);
-        for spec in specs.values() {
+        for spec in indexes(schema, texts).values() {
             index_keys(schema, Some(&normal), spec, &self.hosts)?;
         }
-        let catalog = planned(schema, specs.values(), &heaps);
-        let admitted = move || {
-            // The pass before this one is credited with normalising it.
-            if let Ok(normal) = norm::program(&held) {
-                drop(delta::refusals(held.committed(), &normal, &over));
-            }
-        };
+        let catalog = self.planned_after(schema, texts, rewritten)?;
+        // The pass before this one is credited with normalising it.
+        let admitted = move || drop(unadmitted(&held, norm::program(&held), &over));
         let why = account.pay(admitted, || delta::refusals(schema, &normal, &catalog));
         let why = why.map_err(|e| match e {
             AdmissionError::Broken(b) => Error::from(Broken::Admission(b)),
@@ -349,16 +364,62 @@ impl Catalog {
         if why.is_empty() || !account.is_new() {
             return Ok(normal);
         }
+        let stored = || {
+            let held = self.checking();
+            unadmitted(held, norm::new_program(held), &self.plan())
+        };
+        let ends = (!later.is_empty()).then(|| {
+            let held = || {
+                later.iter().for_each(|_| drop(self.source.check_new()));
+                drop(stored());
+            };
+            account.repeat(held, || self.unadmitted_after(source, later))
+        });
+        let ends = ends.flatten();
+        let stands = |r: &Refusal| ends.as_ref().is_none_or(|e| e.contains(&r.constraint));
+        let why: Vec<Refusal> = why.into_iter().filter(stands).collect();
+        if why.is_empty() {
+            return Ok(normal);
+        }
+        let stored = stored().unwrap_or_default();
+        let sound = why.iter().any(|r| stored.contains(&r.constraint));
+        let why = why.into_iter().map(
+            |Refusal {
+                 constraint: c,
+                 detail,
+             }| format!("constraint {c} is not admitted: {detail}"),
+        );
         Err(Error::Refused(
-            why.into_iter()
-                .map(
-                    |Refusal {
-                         constraint: c,
-                         detail,
-                     }| format!("constraint {c} is not admitted: {detail}"),
-                )
-                .collect(),
+            why.chain(sound.then(|| SOUND.to_owned())).collect(),
         ))
+    }
+
+    /// Returns what [`unadmitted`] does of the schema the migrations `later` leave of `source`;
+    /// `None` when one does not apply or charging them runs out.
+    fn unadmitted_after(&self, source: &Source, later: &[String]) -> Option<BTreeSet<String>> {
+        let to = later.iter().try_fold(source.clone(), |to, text| {
+            replay_one(&to, to.version() + 1, text).ok()
+        })?;
+        let compiled = to.check_new().ok()?;
+        let to = Checked::new(to, compiled).ok()?;
+        let every = to.schema().ids().relation_ids().map(|(_, id)| id).collect();
+        let over = self.planned_after(to.schema(), &to.texts, &every).ok()?;
+        unadmitted(&to.compiled, norm::new_program(&to.compiled), &over)
+    }
+
+    /// Returns the planner's description of `schema`, whose index element texts are `texts`, once a
+    /// migration that rewrites the relations `rewritten` names is built over this catalog.
+    fn planned_after(
+        &self,
+        schema: &Schema,
+        texts: &ElementTexts,
+        rewritten: &BTreeSet<CatRelId>,
+    ) -> Result<plan::Catalog, Error> {
+        let heaps: BTreeMap<(RelId, u32), HeapId> = (self.heap_ids(schema, rewritten)?)
+            .into_iter()
+            .map(|(rc, id)| (rc, HeapId::from_raw(u64::from(id))))
+            .collect();
+        Ok(planned(schema, indexes(schema, texts).values(), &heaps))
     }
 
     /// Returns the catalog of `next`, the source after migration `file` of `text`, as `m.x`

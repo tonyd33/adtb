@@ -934,10 +934,7 @@ impl fmt::Display for OpenError {
             OpenError::PastLimits { object } => {
                 write!(f, "{object} expands past this build's limits")
             }
-            OpenError::NotAdmitted { detail } => write!(
-                f,
-                "{detail}\nthe file is sound: a log ending with a migration that drops or restates the constraint opens it"
-            ),
+            OpenError::NotAdmitted { detail } => write!(f, "{detail}\n{}", crate::catalog::SOUND),
             OpenError::Io(e) => write!(f, "{e}"),
         }
     }

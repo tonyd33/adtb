@@ -224,8 +224,12 @@ earlier build admitted and this one does not
 such constraint and why it is not admitted. The file is sound and is
 left as it was. An open whose log goes on, after the file's own, with
 migrations that drop or restate each such constraint applies them and
-succeeds; a tool that opens the file with its own log alone, `adtb
-serve` and `adtb migrate` among them, fails with the same error.
+succeeds, as it does for a new file created from that log
+([evolution.md §3.2](evolution.md#32-checks-at-apply)). One whose log
+goes on without doing so fails with `MigrationRefused`, whose reason
+names the constraint and says that the file is sound. A tool that opens
+the file with its own log alone, `adtb serve` and `adtb migrate` among
+them, fails with `NotAdmitted`.
 
 `FormatTooNew` is returned by a release older than the one that last
 finalized the file's format ([catalog.md](catalog.md#122-upgrades-and-downgrade));

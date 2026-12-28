@@ -16,6 +16,15 @@ migrate refused MigrationRefused { version: 2, reason: Rejected { reason: Schema
   module app
   add constraint c = from a in accts, b in bs where 6 / a.n > 5 and b.g == a.g select a
 
+# Where no join is written after a condition that may fault, the refusal advises no other order.
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: the change: no field connects them to app::accts, so every row of it is read" } } }
+  module app
+  add constraint c = from a in accts, i in inserted(bs) where a.g == i.g + 1 select a
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: the change: no field connects them to app::accts, so every row of it is read" } } }
+  module app
+  add constraint c = from i in inserted(bs), a in accts where 6 / i.n > 5 and i.g < a.g select a
+
 migrate
   module app
   add constraint one = from i in inserted(bs), a in accts where i.g == a.g and 6 / i.n > 5 select a

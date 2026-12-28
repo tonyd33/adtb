@@ -230,6 +230,8 @@ pub(crate) struct Author<'a> {
     pub(crate) role: &'a str,
     pub(crate) principal: &'a str,
     pub(crate) commit: CommitRow<'a>,
+    /// The texts of the migrations its open applies after it, in order.
+    pub(crate) later: &'a [String],
 }
 
 /// A migration's rewrite of the rows of user relations: each row it deletes, of `before`, the

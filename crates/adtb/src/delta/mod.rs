@@ -748,14 +748,34 @@ impl Compiler<'_> {
         match e.broken() {
             Ok(b) => Err(Broken::BoundedPlan(b)),
             Err(e) => {
-                let hint = match self.total.total(self.terms, q.term) {
-                    true => "",
-                    false => {
+                let hint = match self.joined_late(q.term, false) {
+                    false => "",
+                    true => {
                         ": a condition written after one that may fault does not connect them, so write the joining condition first"
                     }
                 };
                 Ok(format!("{}: {}", q.what, self.refusal(&e, hint)))
             }
+        }
+    }
+
+    /// Returns whether `t`, met after a condition that may fault when `late`, compares two values
+    /// by a total `==` after one.
+    fn joined_late(&mut self, t: Tm, late: bool) -> bool {
+        match self.terms.kind(t).form() {
+            Form::If(c, a, _) => {
+                let total = self.total.total(self.terms, c);
+                late && total && matches!(self.terms.kind(c).as_prim(), Some((Prim::Eq, _)))
+                    || self.joined_late(a, late || !total)
+            }
+            Form::For(_, _, body) | Form::Let(_, _, body) => self.joined_late(body, late),
+            Form::One(_)
+            | Form::Empty
+            | Form::Union(..)
+            | Form::Case(..)
+            | Form::LetBang(..)
+            | Form::Block(..)
+            | Form::Whole => false,
         }
     }
 
