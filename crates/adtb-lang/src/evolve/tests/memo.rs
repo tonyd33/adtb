@@ -188,31 +188,6 @@ fn a_failed_build_does_not_disturb_the_memo() {
     assert_eq!(held, builds_uncached(&src));
 }
 
-fn numbered(src: &Source, n: usize) -> Source {
-    let mut out = src.clone();
-    out.modules.insert(format!("spare{n}"));
-    out
-}
-
-#[test]
-fn the_memo_keeps_the_most_recently_used_builds_up_to_its_bound() {
-    let src = base();
-    src.built().unwrap();
-    let first = numbered(&src, 0);
-    first.built().unwrap();
-    for n in 1..memo::BOUND - 1 {
-        numbered(&src, n).built().unwrap();
-    }
-    assert_eq!(memo::BOUND, src.memo.len());
-    src.built().unwrap();
-    numbered(&src, memo::BOUND).built().unwrap();
-    assert_eq!(memo::BOUND, src.memo.len());
-    assert!(src.memo.get(&src.inputs()).is_some());
-    assert!(src.memo.get(&first.inputs()).is_none());
-    builds_uncached(&first);
-    assert_eq!(memo::BOUND, src.memo.len());
-}
-
 #[test]
 fn the_memo_does_not_show_in_a_sources_debug_output() {
     let src = apply(&base(), WALK[0]);
@@ -227,13 +202,11 @@ fn a_second_build_of_a_source_is_served_from_the_memo() {
     let src = base();
     src.built().unwrap();
     let held = src.memo.get(&src.inputs()).unwrap().schema().clone();
-    let entries = src.memo.len();
     src.built().unwrap();
     assert!(Arc::ptr_eq(
         &held,
         src.memo.get(&src.inputs()).unwrap().schema()
     ));
-    assert_eq!(entries, src.memo.len());
 }
 
 #[test]

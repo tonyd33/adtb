@@ -1,11 +1,8 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use super::*;
 use crate::schema::File;
-
-/// The most schemas one memo holds.
-pub(super) const BOUND: usize = 32;
 
 /// The inputs of a build of declarations before their ids are relabelled: the declarations,
 /// declaration `i` file `i`, every user module, and the relation variables a later operator of
@@ -119,26 +116,19 @@ struct Built {
     built: Prebuilt,
 }
 
-/// A bounded memo of builds by their inputs, most recently used first.
-///
-/// A source and its clones share one, and so do the models lifted from it and their clones.
+/// The last build, by its inputs. A source and its clones share one.
 #[derive(Clone, Debug, Default)]
-pub(super) struct BuiltMemo(Shared<VecDeque<Built>>);
+pub(super) struct BuiltMemo(Shared<Option<Built>>);
 
 impl BuiltMemo {
     pub(super) fn get(&self, inputs: &BuildInputs) -> Option<Prebuilt> {
-        let mut entries = self.0.entries();
-        let at = entries.iter().position(|b| b.inputs == *inputs)?;
-        let hit = entries.remove(at)?;
-        let built = hit.built.clone();
-        entries.push_front(hit);
-        Some(built)
+        let held = self.0.entries();
+        let hit = held.as_ref().filter(|b| b.inputs == *inputs)?;
+        Some(hit.built.clone())
     }
 
     pub(super) fn put(&self, inputs: BuildInputs, built: Prebuilt) {
-        let mut entries = self.0.entries();
-        entries.push_front(Built { inputs, built });
-        entries.truncate(BOUND);
+        *self.0.entries() = Some(Built { inputs, built });
     }
 
     /// Returns the build of `inputs`, from the memo or built through `parsed` and kept.
@@ -157,11 +147,6 @@ impl BuiltMemo {
         let built = inputs.build(parsed)?;
         self.put(inputs, built.clone());
         Ok(built)
-    }
-
-    #[cfg(test)]
-    pub(super) fn len(&self) -> usize {
-        self.0.entries().len()
     }
 }
 

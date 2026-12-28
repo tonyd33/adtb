@@ -1,4 +1,3 @@
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -42,43 +41,15 @@ pub(super) fn built(step: &Step, op: &Operator, text: &str) -> Result<Option<Sch
 
 /// Each operator of a migration in order with its steps, each step with the schema [`built`]
 /// returns for it, a step it folds left out, and the step of an operator that only adds left out
-/// before another that only adds: it moves no row, and the next holds what it adds.
+/// before another: it moves no row, and the next holds what it adds.
 pub(super) struct Stepped<'a> {
-    ops: Vec<Op<'a>>,
-}
-
-struct Op<'a> {
-    op: &'a Operator,
-    steps: Vec<(&'a Step, Schema)>,
-    /// The step left out for the next, with its schema once asked for.
-    folded: Option<(&'a Step, OnceCell<Option<Schema>>)>,
-}
-
-impl Op<'_> {
-    /// Returns the schema after the operator, `None` when it takes no step that builds.
-    fn after(&self) -> Option<&Schema> {
-        let folded = || {
-            let (step, schema) = self.folded.as_ref()?;
-            schema.get_or_init(|| step.after.schema().ok()).as_ref()
-        };
-        self.steps.last().map(|(_, s)| s).or_else(folded)
-    }
+    ops: Vec<(&'a Operator, Vec<(&'a Step, Schema)>)>,
 }
 
 impl<'a> Stepped<'a> {
     /// Returns each operator in order with its steps.
     pub(super) fn ops(&self) -> impl Iterator<Item = (&'a Operator, &[(&'a Step, Schema)])> + '_ {
-        self.ops.iter().map(|o| (o.op, o.steps.as_slice()))
-    }
-
-    /// Returns the position of the operator the next step of operator `k` holds that `adds` is
-    /// true of, given each step left out before it with its operator; `k` when there is none.
-    pub(super) fn adding(&self, k: usize, adds: impl Fn(&Operator, &Step) -> bool) -> usize {
-        let folded = self.ops[..k].iter().enumerate().rev();
-        let mut folded = folded.map_while(|(j, o)| Some((j, o.op, o.folded.as_ref()?.0)));
-        folded
-            .find(|(_, op, step)| adds(op, step))
-            .map_or(k, |(j, ..)| j)
+        self.ops.iter().map(|(op, steps)| (*op, steps.as_slice()))
     }
 }
 
@@ -137,7 +108,7 @@ impl Stepped<'_> {
         let mut was: Vec<BTreeSet<CatCtorId>> =
             rows.iter().map(|(c, _)| BTreeSet::from([*c])).collect();
         let mut held = vec![false; self.ops.len()];
-        for (k, Op { steps, .. }) in self.ops.iter().enumerate().rev() {
+        for (k, (_, steps)) in self.ops.iter().enumerate().rev() {
             let after = self.after(k).unwrap_or(before);
             held[k] = collide(after, &ids, &was);
             for (i, (step, _)) in steps.iter().enumerate().rev() {
@@ -165,7 +136,10 @@ impl Stepped<'_> {
 
     /// Returns the schema after operator `k`, the last of a step before it when it has none.
     fn after(&self, k: usize) -> Option<&Schema> {
-        self.ops[..=k].iter().rev().find_map(Op::after)
+        self.ops[..=k]
+            .iter()
+            .rev()
+            .find_map(|(_, steps)| steps.last().map(|(_, s)| s))
     }
 
     /// Returns the schema before operator `k`, when a step before it has one.
@@ -269,30 +243,28 @@ pub(super) fn stepped<'a>(
         }
         .into());
     }
-    let mut ops = Vec::with_capacity(steps.len());
-    for (k, (op, steps)) in file.operators.iter().zip(steps).enumerate() {
-        let steps = steps
-            .as_ref()
-            .map_err(|ds| Error::Refused(ds.iter().map(|d| d.message.clone()).collect()))?;
-        let next = file.operators.get(k + 1);
-        let folds = op.kind.only_adds() && next.is_some_and(|next| next.kind.only_adds());
-        let mut held = Op {
-            op,
-            steps: Vec::new(),
-            folded: None,
-        };
-        match steps.as_slice() {
-            [step] if folds => held.folded = Some((step, OnceCell::new())),
-            steps => {
-                for step in steps {
-                    if let Some(schema) = built(step, op, text)? {
-                        held.steps.push((step, schema));
-                    }
+    let ops = file
+        .operators
+        .iter()
+        .zip(steps)
+        .enumerate()
+        .map(|(k, (op, steps))| {
+            let steps = steps
+                .as_ref()
+                .map_err(|ds| Error::Refused(ds.iter().map(|d| d.message.clone()).collect()))?;
+            let mut out = Vec::new();
+            let next = file.operators.get(k + 1);
+            if op.kind.only_adds() && next.is_some_and(|next| next.kind.only_adds()) {
+                return Ok((op, out));
+            }
+            for step in steps {
+                if let Some(schema) = built(step, op, text)? {
+                    out.push((step, schema));
                 }
             }
-        }
-        ops.push(held);
-    }
+            Ok((op, out))
+        })
+        .collect::<Result<_, Error>>()?;
     Ok(Stepped { ops })
 }
 

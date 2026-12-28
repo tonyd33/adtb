@@ -441,7 +441,7 @@ impl std::ops::Deref for Schema {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AheadRelation {
     pub module: ModuleId,
-    pub name: String,
+    pub name: Arc<str>,
     pub by: Adder,
 }
 
@@ -746,7 +746,7 @@ impl Schema {
                      module: am,
                      name: n,
                      ..
-                 }| *am == m && *n == name.name.text,
+                 }| *am == m && **n == *name.name.text,
             )
             .map(|a| a.by)
     }

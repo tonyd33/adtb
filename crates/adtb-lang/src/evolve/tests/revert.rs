@@ -415,7 +415,7 @@ fn ahead_per_step(s: &Source, text: &str) -> Vec<Vec<(String, bool)>> {
             let schema = step.after.schema().unwrap_or_else(|e| panic!("{e:?}"));
             let late = |a: &AheadRelation| schema.selects_late(RelRef::Ahead(a.by));
             (schema.ahead.iter())
-                .map(|a| (a.name.clone(), late(a)))
+                .map(|a| (a.name.to_string(), late(a)))
                 .collect()
         })
         .collect()

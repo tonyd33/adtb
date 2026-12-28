@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::collections::btree_map;
 use std::sync::Arc;
 
 /// Objects by catalog id, each shared by every version of the map that holds it as it is.
@@ -42,8 +41,8 @@ impl<T: Clone> Shared<T> {
         }
     }
 
-    pub(super) fn iter(&self) -> Iter<'_, T> {
-        Iter(self.0.iter())
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&u64, &T)> {
+        self.0.iter().map(|(id, x)| (id, &**x))
     }
 
     pub(super) fn keys(&self) -> impl Iterator<Item = &u64> {
@@ -82,26 +81,6 @@ impl<T: Clone> Shared<T> {
             }
         }
         was.next().is_none().then_some(out)
-    }
-}
-
-/// The entries of a [`Shared`], by id.
-pub(super) struct Iter<'a, T>(btree_map::Iter<'a, u64, Arc<T>>);
-
-impl<'a, T> Iterator for Iter<'a, T> {
-    type Item = (&'a u64, &'a T);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.0.next().map(|(id, x)| (id, &**x))
-    }
-}
-
-impl<'a, T: Clone> IntoIterator for &'a Shared<T> {
-    type Item = (&'a u64, &'a T);
-    type IntoIter = Iter<'a, T>;
-
-    fn into_iter(self) -> Iter<'a, T> {
-        self.iter()
     }
 }
 

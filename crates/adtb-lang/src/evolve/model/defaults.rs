@@ -493,7 +493,7 @@ impl Model {
     /// variable and the field, with its value, in the relation variables' and the fields' order.
     pub(super) fn defaults_of(&self, fields: &[u64]) -> Vec<FieldDefault> {
         let mut out = Vec::new();
-        for (&r, rel) in &self.relations {
+        for (&r, rel) in self.relations.iter() {
             for &f in fields {
                 if let Some(h) = rel.defaults.0.get(&f) {
                     out.push(FieldDefault {

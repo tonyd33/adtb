@@ -388,7 +388,7 @@ impl Built {
                      module: am,
                      name: n,
                      ..
-                 }| *am == m && *n == name.text,
+                 }| *am == m && **n == *name.text,
             );
             if let Some(AheadRelation { by, .. }) = found
                 && !self
@@ -464,18 +464,14 @@ impl Built {
         check::judge_file(&self.schema, file)
     }
 
-    /// Returns the errors of checking the schema.
-    pub(super) fn errors(&self) -> Vec<FileDiag> {
-        judged_in_migration(&self.schema).err().unwrap_or_default()
-    }
-
     /// Returns the errors of checking the schema in a file `read` takes at a name that denotes
     /// no value, type or constructor of the schema from its file's module.
     ///
     /// Errors: `Fail::Broken` naming an error of such a file whose span lies outside it.
     pub(super) fn unbound(&self, read: impl Fn(FileId) -> bool) -> Res<Vec<FileDiag>> {
         let mut out = Vec::new();
-        for d in self.errors().into_iter().filter(|d| read(d.file)) {
+        let errors = judged_in_migration(&self.schema).err().unwrap_or_default();
+        for d in errors.into_iter().filter(|d| read(d.file)) {
             if self.names_nothing(&d)? {
                 out.push(d);
             }
@@ -716,7 +712,7 @@ impl Model {
             return;
         }
         let mut gave = Vec::new();
-        for (&r, rel) in &self.relations {
+        for (&r, rel) in self.relations.iter() {
             for (k, held) in rel.indexes() {
                 let Some(id) = held.id() else {
                     continue;

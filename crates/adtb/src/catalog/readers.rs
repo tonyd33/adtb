@@ -230,9 +230,8 @@ struct Changes {
 }
 
 impl Changes {
-    /// Record what the step from `a` to `b` of operator `op` changes, `adding` giving the operator
-    /// that adds the constraint or check of a name `b` has and `a` lacks.
-    fn add(&mut self, op: usize, a: &Schema, b: &Schema, adding: impl Fn(&str) -> usize) {
+    /// Record what the step from `a` to `b` of operator `op` changes.
+    fn add(&mut self, op: usize, a: &Schema, b: &Schema) {
         let ids = b.ids().declared();
         for (r, rid) in ids.relation_ids() {
             let Some(was) = relation(a, rid) else {
@@ -299,8 +298,7 @@ impl Changes {
                 .collect()
         };
         for name in names(b).difference(&names(a)) {
-            let by = adding(&name.name);
-            self.added.entry(name.clone()).or_insert(by);
+            self.added.entry(name.clone()).or_insert(op);
         }
         let named = |m, name: &str, id, check| Dropped {
             id,
@@ -359,13 +357,7 @@ fn changes(source: &Source, schema: &Schema, stepped: &Stepped) -> Result<Change
     let mut changes = Changes::default();
     for (i, (op, steps)) in stepped.ops().enumerate() {
         for (step, schema) in steps {
-            changes.add(i, before, schema, |name| {
-                stepped.adding(i, |op, _| match &op.kind {
-                    OperatorKind::AddConstraint(c) => c.name.text == name,
-                    OperatorKind::AddCheck(c) => c.name.text == name,
-                    _ => false,
-                })
-            });
+            changes.add(i, before, schema);
             if matches!(op.kind, OperatorKind::DropUnique(..)) {
                 let source = before_source.map_or(source, After::source);
                 changes.drop_uniques(i, source, before, schema)?;

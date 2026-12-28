@@ -138,10 +138,8 @@ impl Model {
             }
             m.relift_at(&built, i, &[]).ok()?;
         }
-        let stale = |id: &u64| !built.schema().ids().is_rule(*id);
-        if m.rules.values().any(stale) {
-            Arc::make_mut(&mut m.rules).retain(|_, id| !stale(id));
-        }
+        let rules = rule_keys(built.schema(), &built.files, &|_| true)?;
+        m.rules = Arc::new(rules);
         m.last.hold(&m, &[], &built);
         Some(m)
     }

@@ -195,7 +195,8 @@ impl<'a> Builder<'a> {
     }
 
     fn declare_ahead(&mut self) {
-        for a in self.ahead {
+        let waits = |a: &&Ahead| a.typed || a.state != AheadState::Declared;
+        for a in self.ahead.iter().filter(waits) {
             let Some(module) = self.schema.module_named(&a.module) else {
                 continue;
             };
@@ -211,9 +212,9 @@ impl<'a> Builder<'a> {
                     continue;
                 }
             }
-            let values = &self.schema.module(module).values;
-            let named = values.contains_key(&*a.relation);
-            let declared = match values.get(&*a.relation) {
+            let value = self.schema.module(module).values.get(&*a.relation);
+            let named = value.is_some();
+            let declared = match value {
                 Some(&ValueDef::Relation(rel)) => Some(RelRef::Declared(rel)),
                 _ => None,
             };
@@ -228,7 +229,7 @@ impl<'a> Builder<'a> {
                     }
                     defs.ahead.push(AheadRelation {
                         module,
-                        name: a.relation.to_string(),
+                        name: a.relation.clone(),
                         by: a.by,
                     });
                     Some(RelRef::Ahead(a.by))

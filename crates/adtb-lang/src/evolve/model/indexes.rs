@@ -1529,7 +1529,7 @@ impl Model {
     /// names, in relation variable and clause order, a clause's scope before its elements.
     pub(super) fn named_gone(&self) -> Vec<NamedGone> {
         let mut out = Vec::new();
-        for (&r, rel) in &self.relations {
+        for (&r, rel) in self.relations.iter() {
             for (at, h) in rel.indexes() {
                 let mut named: Vec<(Vec<ObjectKey>, &'static str, String)> = Vec::new();
                 for p in h.scope.parts() {

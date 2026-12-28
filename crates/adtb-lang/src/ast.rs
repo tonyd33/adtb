@@ -860,9 +860,8 @@ pub enum OperatorKind {
 }
 
 impl OperatorKind {
-    /// Returns whether the operator does nothing but add a declaration, a clause or a grant: its
-    /// step moves no row, and every other object is after it as it was. False for an operator that
-    /// may hold others.
+    /// Returns whether the operator does nothing but add a declaration, an index or a grant, and none
+    /// that a row may break: its step moves no row, and every other object is after it as it was.
     pub fn only_adds(&self) -> bool {
         matches!(
             self,
@@ -870,12 +869,9 @@ impl OperatorKind {
                 | Self::AddType(_)
                 | Self::AddRelation(_)
                 | Self::AddSet(_)
-                | Self::AddUnique(..)
                 | Self::AddIndex { .. }
                 | Self::DefineFn(_)
                 | Self::DefineAggregate(_)
-                | Self::AddConstraint(_)
-                | Self::AddCheck(_)
                 | Self::Store(_)
                 | Self::Grant(_)
         )

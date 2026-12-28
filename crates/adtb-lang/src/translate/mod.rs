@@ -714,7 +714,7 @@ impl<'a> Pinned<'a> {
     /// added later is at the later version, by what adds it.
     fn ahead_at(&self, fill: &Schema, origin: &Origin) -> BTreeMap<Adder, Later> {
         let later = |a: &AheadRelation| {
-            let name = a.name.clone();
+            let name = a.name.to_string();
             let (Origin::Logged(m, _), Adder::Operator(k)) = (origin, a.by) else {
                 return Later::Unlinked(name);
             };

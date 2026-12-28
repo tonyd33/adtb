@@ -4,7 +4,7 @@ use std::rc::Rc;
 use adtb_lang::ast::{MigrationFile, OperatorKind};
 use adtb_lang::check::Compiled;
 use adtb_lang::depends;
-use adtb_lang::evolve::{self, Code, Migrated, Recorded, Resolved, ResolvedBody, RowMap, Source};
+use adtb_lang::evolve::{self, Code, Migrated, Recorded, Resolved, RowMap, Source};
 use adtb_lang::kernel;
 use adtb_lang::limit::Account;
 #[cfg(test)]
@@ -933,17 +933,7 @@ impl Added {
         for (k, (_, steps)) in stepped.ops().enumerate() {
             for (step, b) in steps {
                 for id in constraints(b).difference(&constraints(a)) {
-                    let by = stepped.adding(k, |_, step| {
-                        let applied = step.applied.as_ref().map(|r| &r.op);
-                        matches!(
-                            applied,
-                            Some(Resolved::Body(
-                                ResolvedBody::AddConstraint { constraint, .. }
-                                | ResolvedBody::AddCheck { constraint, .. },
-                            )) if *constraint == id.raw()
-                        )
-                    });
-                    added.constraints.entry(*id).or_insert(by);
+                    added.constraints.entry(*id).or_insert(k);
                 }
                 for id in unique_ids(b).difference(&unique_ids(a)) {
                     let source = added
@@ -952,14 +942,7 @@ impl Added {
                         .filter(|(s, _)| step.is_image_of(*id, **s))
                         .map(|(_, by)| *by)
                         .min();
-                    let by = || {
-                        stepped.adding(k, |_, step| {
-                            let applied = step.applied.as_ref().map(|r| &r.op);
-                            matches!(applied, Some(Resolved::AddUnique { index, .. }) if *index == id.raw())
-                        })
-                    };
-                    let by = source.unwrap_or_else(by);
-                    added.uniques.entry(*id).or_insert(by);
+                    added.uniques.entry(*id).or_insert(source.unwrap_or(k));
                 }
                 a = b;
             }
