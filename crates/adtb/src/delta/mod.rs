@@ -19,9 +19,11 @@ mod polarity;
 mod reads;
 #[cfg(test)]
 mod tests;
+mod unchanged;
 
 pub(crate) use admission::{AdmissionError, refusals};
 pub(crate) use broken::Broken;
+pub(crate) use unchanged::unchanged;
 
 /// The rows of a constructor set that a delta query reads from the change set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -175,6 +177,9 @@ pub(super) fn compile(
     let mut transitions = HashMap::new();
     let mut found = Vec::new();
     let mut refused = Vec::new();
+    let mut total = Totality::new(schema, RootKind::Constraint)
+        .with_aggregates(normal.terms(), normal.aggregate_parts());
+    let mut written = Written::default();
     for NamedDenial { of, name, body } in named {
         let outside = polarity::non_monotone(schema, terms, body);
         if !outside.is_empty() {
@@ -194,6 +199,22 @@ pub(super) fn compile(
             &mut reads,
         );
         let whole = unchanged(schema, terms, body);
+        let priors: BTreeSet<String> = (found_transitions.iter())
+            .filter(|(_, x)| x.transition == Transition::Prior)
+            .map(|(_, x)| scope_name(schema, x.rel, &ctors_or_all(schema, x.rel, &x.ctors)))
+            .collect();
+        if !priors.is_empty() {
+            (written.charge(Pass::Delta, terms, whole)).map_err(Unadmitted::Spent)?;
+            if !unchanged::empty_by_form(schema, terms, &mut total, whole) {
+                refused.extend(priors.into_iter().map(|r| Refusal {
+                    constraint: name.clone(),
+                    detail: format!(
+                        "a statement that changes nothing may violate it, as it reads `prior({r})`: range over `inserted({r})` for the rows a statement changes"
+                    ),
+                }));
+                continue;
+            }
+        }
         let mut vars = HashMap::new();
         let mut own = Vec::new();
         for (at, transition) in found_transitions {
@@ -215,11 +236,10 @@ pub(super) fn compile(
         schema,
         terms,
         facts: Facts::default(),
-        total: Totality::new(schema, RootKind::Constraint)
-            .with_aggregates(normal.terms(), normal.aggregate_parts()),
+        total,
         transitions,
         inputs: BTreeMap::new(),
-        written: Written::default(),
+        written,
     };
     let mut built = Vec::new();
     for (of, name, t, reads, whole) in found {
@@ -298,6 +318,12 @@ pub(crate) fn denials(schema: &Schema, normal: &NormalProgram) -> Result<Vec<Nam
             None => Err(Broken::NoDenial(name)),
         })
         .collect()
+}
+
+/// Returns `s`, the constructors a read of `r` keeps, every one of `r` when it is `None`.
+fn ctors_or_all(schema: &Schema, r: RelId, s: &Option<CtorSet>) -> CtorSet {
+    let every = || 0..schema.ty(schema.relation(r).elem_def).ctors().len() as u32;
+    s.clone().unwrap_or_else(|| every().collect())
 }
 
 /// Returns the qualified name of `r`, with the constructor set `ctors` when it is not every
@@ -502,19 +528,6 @@ impl Compiler<'_> {
         self.terms.ty(t).clone()
     }
 
-    fn all_ctors(&self, r: RelId) -> CtorSet {
-        let n = self
-            .schema
-            .ty(self.schema.relation(r).elem_def)
-            .ctors()
-            .len() as u32;
-        (0..n).collect()
-    }
-
-    fn ctors_or_all(&self, r: RelId, s: &Option<CtorSet>) -> CtorSet {
-        s.clone().unwrap_or_else(|| self.all_ctors(r))
-    }
-
     fn scope_name(&self, r: RelId, ctors: &CtorSet) -> String {
         scope_name(self.schema, r, ctors)
     }
@@ -573,7 +586,7 @@ impl Compiler<'_> {
         if let Some((r, s)) = kind.as_rel() {
             return Some(Source {
                 rel: r,
-                ctors: self.ctors_or_all(r, s),
+                ctors: ctors_or_all(self.schema, r, s),
                 origin: Origin::State,
                 elem,
             });
@@ -598,7 +611,7 @@ impl Compiler<'_> {
         };
         Some(Source {
             rel: *r,
-            ctors: self.ctors_or_all(*r, s),
+            ctors: ctors_or_all(self.schema, *r, s),
             origin,
             elem,
         })
@@ -637,7 +650,7 @@ impl Compiler<'_> {
         Some(Input {
             var: v,
             rel: *r,
-            ctors: self.ctors_or_all(*r, s),
+            ctors: ctors_or_all(self.schema, *r, s),
             part,
         })
     }
@@ -1303,7 +1316,7 @@ impl Compiler<'_> {
         let hits = b.for_(z, plus_set, hit, set_ty);
         let kept = b.is_empty(hits);
         let guarded = self.guard_inside(body, kept, &ty);
-        let selected = (*ctors != self.all_ctors(rel)).then(|| ctors.clone());
+        let selected = (*ctors != ctors_or_all(self.schema, rel, &None)).then(|| ctors.clone());
         let mut b = self.b();
         let src = b.rel(rel, selected);
         let state = b.for_(y, src, guarded, ty.clone());
@@ -1358,7 +1371,7 @@ impl Compiler<'_> {
         };
         if let Some((y, src, body)) = each
             && let Kind::Rel(rel, s) = self.kind(src)
-            && let Some(why) = self.overlap(y, rel, &self.ctors_or_all(rel, &s), body)
+            && let Some(why) = self.overlap(y, rel, &ctors_or_all(self.schema, rel, &s), body)
         {
             out.push(why);
         }
@@ -1501,22 +1514,6 @@ impl Compiler<'_> {
             self.scope_name(rel, ctors)
         ))
     }
-}
-
-/// Returns `t` with every transition it reads bound to the empty change: `inserted` and
-/// `deleted` empty, and `prior(R)` as `R`.
-pub(crate) fn unchanged(schema: &Schema, terms: &mut Terms, t: Tm) -> Tm {
-    terms.substitute(schema, t, |terms, at, _| {
-        let Kind::Transition(x, r, s) = terms.kind(at).clone() else {
-            return None;
-        };
-        let ty = terms.ty(at).clone();
-        let mut b = Build::new(schema, terms);
-        Some(match x {
-            Transition::Prior => b.rel(r, s),
-            Transition::Inserted | Transition::Deleted => b.empty_set(ty),
-        })
-    })
 }
 
 /// Returns the stored fields an index's clause names, or `None` if one of its elements is no

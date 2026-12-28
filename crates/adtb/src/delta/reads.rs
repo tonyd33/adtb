@@ -184,7 +184,7 @@ impl Compiler<'_> {
                 let ctors = ctors.committed().cloned();
                 out.push(Occurrence {
                     rel,
-                    ctors: self.ctors_or_all(rel, &ctors),
+                    ctors: super::ctors_or_all(self.schema, rel, &ctors),
                     origin: Origin::State,
                     node: t,
                     elem: self.ty(t),

@@ -118,7 +118,10 @@ constraint, `inserted(R)` is the rows a statement inserts into `R`,
 all of `R` before the statement. An update shows up as its old row in
 `deleted` and its new row in `inserted`, with the same key; a retag
 from one constructor to another shows up in `deleted` of the first and
-`inserted` of the second.
+`inserted` of the second. To compare a row with what it was, range over
+`inserted(R)` and `prior(R)`: a constraint over `R` and `prior(R)` also
+judges the rows a statement leaves alone, and is refused unless it can
+never select one of them.
 
 `no_uncancel` selects bookings retagged from `Cancelled` back to
 `Held`, so a cancelled booking stays cancelled:

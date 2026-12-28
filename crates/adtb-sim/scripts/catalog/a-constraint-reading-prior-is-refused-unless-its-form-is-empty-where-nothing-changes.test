@@ -1,0 +1,95 @@
+# A constraint that reads `prior` is admitted only when its form shows it returns nothing where a
+# statement changes nothing, and refused naming each such read otherwise.
+migrate
+  module app
+  add module app
+  add type R = { x: I64, y: I64 }
+  add type T { id: Key ts, n: I64 } = A { r: R } | B
+  add relation ts : T key id generate sequence index (n)
+  add type P = { a: I64, b: I64, n: I64 }
+  add relation ps : P key (a, b) index (n) index (a)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+  module app
+  add constraint c = from a in ts, p in prior(ts) where key a == key p and a.n <= p.n select a
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts.A)`: range over `inserted(app::ts.A)` for the rows a statement changes" } } }
+  module app
+  add constraint c = from p in prior(ts.A) where p.n == 3 select p
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+  module app
+  add constraint c = from p in prior(ts) where not exists a in ts where key a == key p select p
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+  module app
+  add constraint c = from a in ts, p in prior(ts) where key a == key p and a.n + 1 != p.n select a
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+  module app
+  add constraint c = from a in ts, p in prior(ts) where key a == key p and 1 / a.n > 1 and a.n != p.n select a
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ps)`: range over `inserted(app::ps)` for the rows a statement changes" } } }
+  module app
+  add constraint c = from a in ps, p in prior(ps) where a.a == p.a and a.n != p.n select a
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+  module app
+  add constraint c = from a in ps, p in prior(ts) where a.n == p.n and a.n != p.n and a.a != p.n select a
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ps)`: range over `inserted(app::ps)` for the rows a statement changes" } } }
+  module app
+  add constraint c = (from a in ts where a.n == 9 select a.n) union (from n in inserted(ps), p in prior(ps) where n.a == p.a select n.n)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ps)`: range over `inserted(app::ps)` for the rows a statement changes\nconstraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::ts)`: range over `inserted(app::ts)` for the rows a statement changes" } } }
+  module app
+  add constraint c = (from p in prior(ts) where p.n == 1 select p.n) union (from p in prior(ps) where p.n == 1 select p.n)
+
+# Each of these is admitted.
+migrate
+  module app
+  add constraint c = from n in inserted(ts), p in prior(ts) where key n == key p and n.n <= p.n select n
+  drop constraint c
+
+migrate
+  module app
+  add constraint c = from p in prior(ts) where exists d in deleted(ps) where d.n == p.n select p
+  drop constraint c
+
+migrate
+  module app
+  add constraint c = from a in ts, p in prior(ts) where a.n != p.n and key a == key p and 1 / a.n > 1 select a
+  drop constraint c
+
+migrate
+  module app
+  add constraint c = from a in ts.A, p in prior(ts.A) where key a == key p and (a.r.x < p.r.x or a.r.y > p.r.y) select a
+  drop constraint c
+
+migrate
+  module app
+  add constraint c = from a in ps, p in prior(ps) where key a == key p and a.n > p.n select a
+  drop constraint c
+
+migrate
+  module app
+  add constraint c = from a in ps, p in prior(ps) where key a == key p and a.n != p.n select a
+  drop constraint c
+
+migrate
+  module app
+  add constraint c = (from a in ts, p in prior(ts) where key a == key p and a.n != p.n select a.n) union (from n in inserted(ps), p in prior(ps) where n.a == p.a select n.n)
+  drop constraint c
+
+migrate
+  module app
+  add constraint grows = from n in inserted(ps), p in prior(ps) where key n == key p and n.n <= p.n select n
+
+run
+  insert ps from [P { a: 1, b: 1, n: 1 }, P { a: 1, b: 2, n: 1 }]
+
+run
+  update p in ps where p.b == 1 set P { p with n: 2 }
+
+error Violated { constraint: "app::grows", report: 1 rows, redacted: 0 }
+  update p in ps where p.b == 2 set P { p with n: 0 }

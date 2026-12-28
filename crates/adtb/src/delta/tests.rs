@@ -7,7 +7,7 @@ fn compiling_checks_over_transitions_only_adds_terms_to_the_arena() {
         "type Event = { id: Key events }
 relation events : Event key id generate sequence
 constraint append_only = from e in deleted(events) select e
-constraint grown = from p in prior(events) where not exists n in events where n.id == p.id select p
+constraint grown = from d in deleted(events), p in prior(events) where d.id == p.id select p
 ",
     );
     let mut terms = f.normal.terms().clone();

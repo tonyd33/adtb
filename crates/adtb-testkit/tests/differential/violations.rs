@@ -17,6 +17,9 @@ use adtb_testkit::common::sleep;
 
 use super::*;
 
+#[path = "transitions.rs"]
+mod transitions;
+
 const DECLS: &str = r"type Code = new Text where scalar_len(self) > 1
 type Owner = { id: Key owners, name: Text, quota: I64 }
 type Thing { id: Key things, owner: Key owners }

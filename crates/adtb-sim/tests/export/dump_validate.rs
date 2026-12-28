@@ -9,8 +9,8 @@ use std::sync::OnceLock;
 use adtb::runtime::OpKind;
 use adtb::testing::dump;
 use adtb::{
-    ArchiveTarget, CallOptions, Database, Error, FatalReason, Log, OpenOptions, RejectReason,
-    RestorePoint, Value, restore_in,
+    ArchiveTarget, CallOptions, Database, Error, FatalReason, Fault, Log, OpenOptions,
+    RejectReason, RestorePoint, Value, restore_in,
 };
 use adtb_lang::schema::Schema;
 use adtb_lang::textual::{print_document, read_document};
@@ -37,7 +37,7 @@ add constraint named = from u in users where u.name == "" select u
 add constraint kept = from e in deleted(shapes) select e
 add constraint mixed =
   from u in users where u.name == "x" or exists d in deleted(users) where d.id == u.id select u
-add constraint was = from p in prior(pins) where p.id > 100 select p
+add constraint even = from s in shapes.Square where 6 / s.side > 6 select s
 "#;
 const ROWS: &str = r#"transact
   insert users { id: users.key(1), name: "ann" }
@@ -232,10 +232,7 @@ fn a_dump_violating_any_constraint_form_is_refused_with_its_violation_and_leaves
         r#"Circle { name: "z", r: 0 }"#,
         r#"User { id: users.key(4), name: "" }"#,
     );
-    let (x, late) = (
-        r#"User { id: users.key(5), name: "x" }"#,
-        r#"Pin { id: 101, owner: users.key(1), email: Email("a@b") }"#,
-    );
+    let x = r#"User { id: users.key(5), name: "x" }"#;
     let long = format!(
         "User {{ id: users.key(6), name: \"{}\" }}",
         "y".repeat(20_000)
@@ -274,9 +271,11 @@ fn a_dump_violating_any_constraint_form_is_refused_with_its_violation_and_leaves
             violated("app::mixed", rows("app::users", &[x])),
         ),
         (
-            "a constraint reading prior",
-            one(PINS, late),
-            violated("app::was", rows("app::pins", &[late])),
+            "a constraint whose query faults over a row",
+            one(SQUARES, r#"Square { name: "f", side: 0 }"#),
+            RejectReason::Faulted {
+                fault: Fault::DivisionByZero,
+            },
         ),
         (
             "an index key too large",

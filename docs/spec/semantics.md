@@ -1148,8 +1148,14 @@ Every constraint holds at every statement boundary:
 D valid ∧ run(s, σ) = (res, Δ*, D*)  ⟹  D* valid
 ```
 
-because `run` refuses every statement whose transition violates a
-constraint (§6.6). No constraint is checked inside a statement, and none
+`run` refuses every statement whose transition violates a constraint
+(§6.6). A constraint that holds on that transition could still fail on
+the empty change of `D*`, which `valid` asks of it, so a schema holds
+only constraints for which it does not: none reads `inserted` or
+`deleted` under negation or inside an aggregate, so emptying them
+returns no new row, and one that reads `prior` returns nothing on the
+empty change of any state, by its form
+([constraints.md §6.2](constraints.md#62-checking)). No constraint is checked inside a statement, and none
 is deferred to commit.
 
 ### 7.4 Incremental checks

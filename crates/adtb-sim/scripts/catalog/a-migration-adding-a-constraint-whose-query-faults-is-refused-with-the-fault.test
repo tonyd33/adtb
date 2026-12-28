@@ -1,0 +1,14 @@
+# A constraint whose query faults over the rows is a violation stating the fault in the refusal of
+# the migration that adds it.
+migrate
+  module app
+  add module app
+  add type R = { id: Key rs, n: I64 }
+  add relation rs : R key id generate sequence
+
+run
+  insert rs { n: 0 }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constraint also = from o in rs where 2 / o.n > 1 select o", detail: "constraint app::also is violated by its query faults with DivisionByZero" } } }
+  module app
+  add constraint also = from o in rs where 2 / o.n > 1 select o

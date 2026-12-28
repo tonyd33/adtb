@@ -4,7 +4,7 @@ use adtb_lang::kernel::{CaseArm, Kind, Prim, Terms, Tm, Transition, Var};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
-use super::scope_name;
+use super::{ctors_or_all, scope_name};
 
 /// The positions a read can sit in, relative to the query's result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -87,7 +87,8 @@ impl Walk<'_> {
                 self.visit(b, at);
             }
             Kind::If(c, a, b) => {
-                let cond = match (self.truth(a), self.truth(b)) {
+                let truth = |t| literal(self.schema, self.terms, t);
+                let cond = match (truth(a), truth(b)) {
                     (_, Some(false)) | (Some(true), _) => at,
                     (Some(false), _) | (_, Some(true)) => at.negated(),
                     _ => at.both(),
@@ -169,14 +170,7 @@ impl Walk<'_> {
             Transition::Deleted => "deleted",
             Transition::Prior => return,
         };
-        let ctors = s.unwrap_or_else(|| {
-            let n = self
-                .schema
-                .ty(self.schema.relation(r).elem_def)
-                .ctors()
-                .len() as u32;
-            (0..n).collect()
-        });
+        let ctors = ctors_or_all(self.schema, r, &s);
         let place = if at.aggregated {
             "inside an aggregate"
         } else if at.down {
@@ -192,17 +186,16 @@ impl Walk<'_> {
             self.out.push(why);
         }
     }
+}
 
-    /// Returns the truth `t` always has when it is a constant: `false` for the empty set.
-    fn truth(&self, t: Tm) -> Option<bool> {
-        let true_ = self.schema.engine_ctors().bool_true();
-        let kind = self.terms.kind(t);
-        if kind.is_empty_set() {
-            return Some(false);
-        }
-        let (ctor, fields) = kind.as_ctor()?;
-        (fields.is_empty()
-            && matches!(self.terms.ty(t), Ty::Data { def, .. } if *def == true_.def()))
-        .then_some(ctor == true_.index())
+/// Returns the truth `t` always has when it is a constant: `false` for the empty set.
+pub(super) fn literal(schema: &Schema, terms: &Terms, t: Tm) -> Option<bool> {
+    let true_ = schema.engine_ctors().bool_true();
+    let kind = terms.kind(t);
+    if kind.is_empty_set() {
+        return Some(false);
     }
+    let (ctor, fields) = kind.as_ctor()?;
+    (fields.is_empty() && matches!(terms.ty(t), Ty::Data { def, .. } if *def == true_.def()))
+        .then_some(ctor == true_.index())
 }

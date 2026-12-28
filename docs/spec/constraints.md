@@ -481,6 +481,40 @@ constraint once =
 --   `inserted(app::accounts)` is read under negation
 ```
 
+A constraint is evaluated over the whole transition, the rows the
+statement leaves alone included, so one that reads `prior(R)` could be
+violated by a statement that changes nothing it reads. It is admitted
+only when its form shows that it returns nothing there. Take
+`inserted` and `deleted` as empty and `prior(R)` as `R`. Then each
+branch of the constraint, a side of a `union` or of an `if`, must meet one of these before it evaluates an expression
+that can fault:
+
+- it ranges over `inserted(S)` or `deleted(S)`, or has a condition
+  `exists` over such a range;
+- it ranges over two rows `a` and `b` of one relation variable, has the
+  condition `key a == key b`, and has a condition `a.f != b.f`, `a.f < b.f` or `a.f > b.f` on one
+  field, or one path of fields, of both.
+
+A condition here is one operand of the `and`s of a `where`; an `or` of
+such comparisons counts as one. Any other constraint that reads `prior` is
+refused as above, naming the constraint and each such read. Range over
+`inserted(R)` in place of `R` to judge only the rows a statement
+changes:
+
+```adt fragment
+constraint grows =
+  from a in accounts, p in prior(accounts)
+  where key a == key p and a.balance <= p.balance
+  select a
+-- refused: a row the statement leaves alone has its own balance
+
+constraint grows =
+  from n in inserted(accounts), p in prior(accounts)
+  where key n == key p and n.balance <= p.balance
+  select n
+-- admitted: only a row the statement inserts or updates is judged
+```
+
 Rulings: derived/transition/change-visible, write/primitive/delta, constraint/admit/transition-negation/monotone-only
 
 ## 7. Checking and violation reports
