@@ -9997,7 +9997,7 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       if (eof) ADVANCE(24);
       ADVANCE_MAP(
         '!', 9,
-        '"', 2,
+        '"', 1,
         '%', 59,
         '(', 31,
         ')', 33,
@@ -10026,6 +10026,13 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       if (('a' <= lookahead && lookahead <= 'z')) ADVANCE(26);
       END_STATE();
     case 1:
+      if ((!eof && lookahead == 00)) ADVANCE(1);
+      if (lookahead == '"') ADVANCE(25);
+      if (lookahead == '\\') ADVANCE(12);
+      if (lookahead != 0 &&
+          lookahead != '\n') ADVANCE(1);
+      END_STATE();
+    case 2:
       if (lookahead == '!') ADVANCE(9);
       if (lookahead == ',') ADVANCE(39);
       if (lookahead == '.') ADVANCE(8);
@@ -10036,16 +10043,8 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       if (lookahead == '\t' ||
           lookahead == '\n' ||
           lookahead == '\r' ||
-          lookahead == ' ') SKIP(1);
+          lookahead == ' ') SKIP(2);
       if (('a' <= lookahead && lookahead <= 'z')) ADVANCE(26);
-      END_STATE();
-    case 2:
-      if (lookahead == '"') ADVANCE(25);
-      if (lookahead == '\\') ADVANCE(12);
-      if (lookahead != 0 &&
-          lookahead != '\n' &&
-          lookahead != 0x17f &&
-          lookahead != 0x212a) ADVANCE(2);
       END_STATE();
     case 3:
       ADVANCE_MAP(
@@ -10070,7 +10069,7 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
     case 4:
       if (lookahead == '0') ADVANCE(4);
       if (lookahead == '1') ADVANCE(6);
-      if (lookahead == '}') ADVANCE(2);
+      if (lookahead == '}') ADVANCE(1);
       if (lookahead == 'D' ||
           lookahead == 'd') ADVANCE(15);
       if (('2' <= lookahead && lookahead <= '9') ||
@@ -10088,7 +10087,7 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       END_STATE();
     case 6:
       if (lookahead == '0') ADVANCE(21);
-      if (lookahead == '}') ADVANCE(2);
+      if (lookahead == '}') ADVANCE(1);
       if (('1' <= lookahead && lookahead <= '9') ||
           ('A' <= lookahead && lookahead <= 'F') ||
           ('a' <= lookahead && lookahead <= 'f')) ADVANCE(20);
@@ -10114,16 +10113,16 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
           lookahead == '\\' ||
           lookahead == 'n' ||
           lookahead == 'r' ||
-          lookahead == 't') ADVANCE(2);
+          lookahead == 't') ADVANCE(1);
       END_STATE();
     case 13:
       if (lookahead == '{') ADVANCE(5);
       END_STATE();
     case 14:
-      if (lookahead == '}') ADVANCE(2);
+      if (lookahead == '}') ADVANCE(1);
       END_STATE();
     case 15:
-      if (lookahead == '}') ADVANCE(2);
+      if (lookahead == '}') ADVANCE(1);
       if (('0' <= lookahead && lookahead <= '7')) ADVANCE(20);
       if (lookahead == '8' ||
           lookahead == '9' ||
@@ -10131,37 +10130,37 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
           ('a' <= lookahead && lookahead <= 'f')) ADVANCE(18);
       END_STATE();
     case 16:
-      if (lookahead == '}') ADVANCE(2);
+      if (lookahead == '}') ADVANCE(1);
       if (('0' <= lookahead && lookahead <= '9') ||
           ('A' <= lookahead && lookahead <= 'F') ||
           ('a' <= lookahead && lookahead <= 'f')) ADVANCE(22);
       END_STATE();
     case 17:
-      if (lookahead == '}') ADVANCE(2);
+      if (lookahead == '}') ADVANCE(1);
       if (('0' <= lookahead && lookahead <= '9') ||
           ('A' <= lookahead && lookahead <= 'F') ||
           ('a' <= lookahead && lookahead <= 'f')) ADVANCE(14);
       END_STATE();
     case 18:
-      if (lookahead == '}') ADVANCE(2);
+      if (lookahead == '}') ADVANCE(1);
       if (('0' <= lookahead && lookahead <= '9') ||
           ('A' <= lookahead && lookahead <= 'F') ||
           ('a' <= lookahead && lookahead <= 'f')) ADVANCE(16);
       END_STATE();
     case 19:
-      if (lookahead == '}') ADVANCE(2);
+      if (lookahead == '}') ADVANCE(1);
       if (('0' <= lookahead && lookahead <= '9') ||
           ('A' <= lookahead && lookahead <= 'F') ||
           ('a' <= lookahead && lookahead <= 'f')) ADVANCE(17);
       END_STATE();
     case 20:
-      if (lookahead == '}') ADVANCE(2);
+      if (lookahead == '}') ADVANCE(1);
       if (('0' <= lookahead && lookahead <= '9') ||
           ('A' <= lookahead && lookahead <= 'F') ||
           ('a' <= lookahead && lookahead <= 'f')) ADVANCE(19);
       END_STATE();
     case 21:
-      if (lookahead == '}') ADVANCE(2);
+      if (lookahead == '}') ADVANCE(1);
       if (('0' <= lookahead && lookahead <= '9') ||
           ('A' <= lookahead && lookahead <= 'F') ||
           ('a' <= lookahead && lookahead <= 'f')) ADVANCE(20);
@@ -10174,7 +10173,7 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
     case 23:
       if (eof) ADVANCE(24);
       ADVANCE_MAP(
-        '"', 2,
+        '"', 1,
         '(', 31,
         ')', 33,
         '+', 47,
@@ -14593,7 +14592,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [1760] = {.lex_state = 3, .external_lex_state = 77},
   [1761] = {.lex_state = 3, .external_lex_state = 151},
   [1762] = {.lex_state = 3, .external_lex_state = 150},
-  [1763] = {.lex_state = 1, .external_lex_state = 61},
+  [1763] = {.lex_state = 2, .external_lex_state = 61},
   [1764] = {.lex_state = 0, .external_lex_state = 161},
   [1765] = {.lex_state = 3, .external_lex_state = 169},
   [1766] = {.lex_state = 23, .external_lex_state = 61, .reserved_word_set_id = 1},
@@ -14605,7 +14604,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [1772] = {.lex_state = 0, .external_lex_state = 161},
   [1773] = {.lex_state = 0, .external_lex_state = 61},
   [1774] = {.lex_state = 0, .external_lex_state = 167},
-  [1775] = {.lex_state = 1, .external_lex_state = 61},
+  [1775] = {.lex_state = 2, .external_lex_state = 61},
   [1776] = {.lex_state = 0, .external_lex_state = 152},
   [1777] = {.lex_state = 0, .external_lex_state = 152},
   [1778] = {.lex_state = 0, .external_lex_state = 173},
@@ -15009,7 +15008,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [2176] = {.lex_state = 0, .external_lex_state = 192},
   [2177] = {.lex_state = 0, .external_lex_state = 61},
   [2178] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
-  [2179] = {.lex_state = 1, .external_lex_state = 150},
+  [2179] = {.lex_state = 2, .external_lex_state = 150},
   [2180] = {.lex_state = 0, .external_lex_state = 193},
   [2181] = {.lex_state = 23, .external_lex_state = 61},
   [2182] = {.lex_state = 0, .external_lex_state = 61},
@@ -15112,7 +15111,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [2279] = {.lex_state = 0, .external_lex_state = 61},
   [2280] = {.lex_state = 0, .external_lex_state = 61},
   [2281] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
-  [2282] = {.lex_state = 1, .external_lex_state = 150},
+  [2282] = {.lex_state = 2, .external_lex_state = 150},
   [2283] = {.lex_state = 0, .external_lex_state = 61},
   [2284] = {.lex_state = 0, .external_lex_state = 61},
   [2285] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
@@ -15131,7 +15130,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [2298] = {.lex_state = 0, .external_lex_state = 61},
   [2299] = {.lex_state = 0, .external_lex_state = 61},
   [2300] = {.lex_state = 3, .external_lex_state = 61},
-  [2301] = {.lex_state = 1, .external_lex_state = 61},
+  [2301] = {.lex_state = 2, .external_lex_state = 61},
   [2302] = {.lex_state = 23, .external_lex_state = 61},
   [2303] = {.lex_state = 0, .external_lex_state = 61},
   [2304] = {.lex_state = 0, .external_lex_state = 195},
@@ -15256,7 +15255,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [2423] = {.lex_state = 0, .external_lex_state = 61},
   [2424] = {.lex_state = 0, .external_lex_state = 61},
   [2425] = {.lex_state = 0, .external_lex_state = 61},
-  [2426] = {.lex_state = 1, .external_lex_state = 61},
+  [2426] = {.lex_state = 2, .external_lex_state = 61},
   [2427] = {.lex_state = 0, .external_lex_state = 61},
   [2428] = {.lex_state = 0, .external_lex_state = 61},
   [2429] = {.lex_state = 0, .external_lex_state = 61},
@@ -16127,7 +16126,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3294] = {.lex_state = 3, .external_lex_state = 61},
   [3295] = {.lex_state = 0, .external_lex_state = 61},
   [3296] = {.lex_state = 0, .external_lex_state = 61},
-  [3297] = {.lex_state = 1, .external_lex_state = 61},
+  [3297] = {.lex_state = 2, .external_lex_state = 61},
   [3298] = {.lex_state = 0, .external_lex_state = 61},
   [3299] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [3300] = {.lex_state = 3, .external_lex_state = 61},
@@ -16193,7 +16192,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3360] = {.lex_state = 0, .external_lex_state = 61},
   [3361] = {.lex_state = 3, .external_lex_state = 61},
   [3362] = {.lex_state = 23, .external_lex_state = 61},
-  [3363] = {.lex_state = 1, .external_lex_state = 61},
+  [3363] = {.lex_state = 2, .external_lex_state = 61},
   [3364] = {.lex_state = 0, .external_lex_state = 61},
   [3365] = {.lex_state = 3, .external_lex_state = 61},
   [3366] = {.lex_state = 0, .external_lex_state = 61},
@@ -16215,7 +16214,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3382] = {.lex_state = 23, .external_lex_state = 61},
   [3383] = {.lex_state = 0, .external_lex_state = 61},
   [3384] = {.lex_state = 0, .external_lex_state = 209},
-  [3385] = {.lex_state = 1, .external_lex_state = 61},
+  [3385] = {.lex_state = 2, .external_lex_state = 61},
   [3386] = {.lex_state = 23, .external_lex_state = 61},
   [3387] = {.lex_state = 0, .external_lex_state = 78},
   [3388] = {.lex_state = 23, .external_lex_state = 61},
@@ -16224,7 +16223,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3391] = {.lex_state = 3, .external_lex_state = 61},
   [3392] = {.lex_state = 0, .external_lex_state = 61},
   [3393] = {.lex_state = 0, .external_lex_state = 61},
-  [3394] = {.lex_state = 1, .external_lex_state = 61},
+  [3394] = {.lex_state = 2, .external_lex_state = 61},
   [3395] = {.lex_state = 0, .external_lex_state = 212},
   [3396] = {.lex_state = 0, .external_lex_state = 61},
   [3397] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
@@ -16286,7 +16285,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3453] = {.lex_state = 23, .external_lex_state = 61},
   [3454] = {.lex_state = 0, .external_lex_state = 61},
   [3455] = {.lex_state = 23, .external_lex_state = 61},
-  [3456] = {.lex_state = 1, .external_lex_state = 61},
+  [3456] = {.lex_state = 2, .external_lex_state = 61},
   [3457] = {.lex_state = 0, .external_lex_state = 61},
   [3458] = {.lex_state = 0, .external_lex_state = 61},
   [3459] = {.lex_state = 0, .external_lex_state = 61},
@@ -16306,13 +16305,13 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3473] = {.lex_state = 0, .external_lex_state = 61},
   [3474] = {.lex_state = 0, .external_lex_state = 61},
   [3475] = {.lex_state = 0, .external_lex_state = 61},
-  [3476] = {.lex_state = 1, .external_lex_state = 61},
+  [3476] = {.lex_state = 2, .external_lex_state = 61},
   [3477] = {.lex_state = 23, .external_lex_state = 61},
   [3478] = {.lex_state = 0, .external_lex_state = 210},
   [3479] = {.lex_state = 23, .external_lex_state = 61},
   [3480] = {.lex_state = 0, .external_lex_state = 61},
   [3481] = {.lex_state = 23, .external_lex_state = 61},
-  [3482] = {.lex_state = 1, .external_lex_state = 61},
+  [3482] = {.lex_state = 2, .external_lex_state = 61},
   [3483] = {.lex_state = 0, .external_lex_state = 61},
   [3484] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [3485] = {.lex_state = 0, .external_lex_state = 61},
@@ -16361,7 +16360,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3528] = {.lex_state = 0, .external_lex_state = 61},
   [3529] = {.lex_state = 0, .external_lex_state = 61},
   [3530] = {.lex_state = 23, .external_lex_state = 61},
-  [3531] = {.lex_state = 1, .external_lex_state = 61},
+  [3531] = {.lex_state = 2, .external_lex_state = 61},
   [3532] = {.lex_state = 0, .external_lex_state = 61},
   [3533] = {.lex_state = 0, .external_lex_state = 61},
   [3534] = {.lex_state = 0, .external_lex_state = 61},
@@ -16381,12 +16380,12 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3548] = {.lex_state = 0, .external_lex_state = 61},
   [3549] = {.lex_state = 0, .external_lex_state = 61},
   [3550] = {.lex_state = 0, .external_lex_state = 61},
-  [3551] = {.lex_state = 1, .external_lex_state = 61},
+  [3551] = {.lex_state = 2, .external_lex_state = 61},
   [3552] = {.lex_state = 0, .external_lex_state = 61},
   [3553] = {.lex_state = 23, .external_lex_state = 61},
   [3554] = {.lex_state = 23, .external_lex_state = 61},
   [3555] = {.lex_state = 0, .external_lex_state = 61},
-  [3556] = {.lex_state = 1, .external_lex_state = 61},
+  [3556] = {.lex_state = 2, .external_lex_state = 61},
   [3557] = {.lex_state = 0, .external_lex_state = 61},
   [3558] = {.lex_state = 0, .external_lex_state = 61},
   [3559] = {.lex_state = 0, .external_lex_state = 169},
@@ -16431,7 +16430,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3598] = {.lex_state = 0, .external_lex_state = 61},
   [3599] = {.lex_state = 23, .external_lex_state = 61},
   [3600] = {.lex_state = 23, .external_lex_state = 61},
-  [3601] = {.lex_state = 1, .external_lex_state = 61},
+  [3601] = {.lex_state = 2, .external_lex_state = 61},
   [3602] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [3603] = {.lex_state = 0, .external_lex_state = 61},
   [3604] = {.lex_state = 0, .external_lex_state = 61},
@@ -16449,11 +16448,11 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3616] = {.lex_state = 0, .external_lex_state = 61},
   [3617] = {.lex_state = 0, .external_lex_state = 61},
   [3618] = {.lex_state = 0, .external_lex_state = 61},
-  [3619] = {.lex_state = 1, .external_lex_state = 61},
+  [3619] = {.lex_state = 2, .external_lex_state = 61},
   [3620] = {.lex_state = 0, .external_lex_state = 61},
   [3621] = {.lex_state = 23, .external_lex_state = 61},
   [3622] = {.lex_state = 0, .external_lex_state = 61},
-  [3623] = {.lex_state = 1, .external_lex_state = 61},
+  [3623] = {.lex_state = 2, .external_lex_state = 61},
   [3624] = {.lex_state = 0, .external_lex_state = 61},
   [3625] = {.lex_state = 0, .external_lex_state = 61},
   [3626] = {.lex_state = 23, .external_lex_state = 61},
@@ -16489,7 +16488,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3656] = {.lex_state = 23, .external_lex_state = 61},
   [3657] = {.lex_state = 0, .external_lex_state = 61},
   [3658] = {.lex_state = 23, .external_lex_state = 61},
-  [3659] = {.lex_state = 1, .external_lex_state = 61},
+  [3659] = {.lex_state = 2, .external_lex_state = 61},
   [3660] = {.lex_state = 0, .external_lex_state = 208},
   [3661] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [3662] = {.lex_state = 23, .external_lex_state = 61},
@@ -16504,14 +16503,14 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3671] = {.lex_state = 0, .external_lex_state = 61},
   [3672] = {.lex_state = 0, .external_lex_state = 61},
   [3673] = {.lex_state = 3, .external_lex_state = 61},
-  [3674] = {.lex_state = 1, .external_lex_state = 61},
+  [3674] = {.lex_state = 2, .external_lex_state = 61},
   [3675] = {.lex_state = 0, .external_lex_state = 61},
   [3676] = {.lex_state = 0, .external_lex_state = 61},
-  [3677] = {.lex_state = 1, .external_lex_state = 61},
+  [3677] = {.lex_state = 2, .external_lex_state = 61},
   [3678] = {.lex_state = 0, .external_lex_state = 61},
   [3679] = {.lex_state = 23, .external_lex_state = 61},
   [3680] = {.lex_state = 0, .external_lex_state = 61},
-  [3681] = {.lex_state = 1, .external_lex_state = 61},
+  [3681] = {.lex_state = 2, .external_lex_state = 61},
   [3682] = {.lex_state = 0, .external_lex_state = 61},
   [3683] = {.lex_state = 0, .external_lex_state = 61},
   [3684] = {.lex_state = 23, .external_lex_state = 61},
@@ -16546,18 +16545,18 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3713] = {.lex_state = 0, .external_lex_state = 61},
   [3714] = {.lex_state = 0, .external_lex_state = 61},
   [3715] = {.lex_state = 23, .external_lex_state = 61},
-  [3716] = {.lex_state = 1, .external_lex_state = 61},
+  [3716] = {.lex_state = 2, .external_lex_state = 61},
   [3717] = {.lex_state = 0, .external_lex_state = 61},
   [3718] = {.lex_state = 0, .external_lex_state = 61},
   [3719] = {.lex_state = 0, .external_lex_state = 213},
   [3720] = {.lex_state = 0, .external_lex_state = 61},
   [3721] = {.lex_state = 23, .external_lex_state = 61},
   [3722] = {.lex_state = 0, .external_lex_state = 61},
-  [3723] = {.lex_state = 1, .external_lex_state = 61},
+  [3723] = {.lex_state = 2, .external_lex_state = 61},
   [3724] = {.lex_state = 0, .external_lex_state = 61},
   [3725] = {.lex_state = 23, .external_lex_state = 61},
   [3726] = {.lex_state = 0, .external_lex_state = 61},
-  [3727] = {.lex_state = 1, .external_lex_state = 61},
+  [3727] = {.lex_state = 2, .external_lex_state = 61},
   [3728] = {.lex_state = 23, .external_lex_state = 61},
   [3729] = {.lex_state = 0, .external_lex_state = 61},
   [3730] = {.lex_state = 0, .external_lex_state = 61},
@@ -16569,7 +16568,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3736] = {.lex_state = 0, .external_lex_state = 61},
   [3737] = {.lex_state = 23, .external_lex_state = 61},
   [3738] = {.lex_state = 0, .external_lex_state = 61},
-  [3739] = {.lex_state = 1, .external_lex_state = 61},
+  [3739] = {.lex_state = 2, .external_lex_state = 61},
   [3740] = {.lex_state = 0, .external_lex_state = 61},
   [3741] = {.lex_state = 0, .external_lex_state = 61},
   [3742] = {.lex_state = 0, .external_lex_state = 61},
@@ -16582,10 +16581,10 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3749] = {.lex_state = 23, .external_lex_state = 61},
   [3750] = {.lex_state = 0, .external_lex_state = 61},
   [3751] = {.lex_state = 23, .external_lex_state = 61},
-  [3752] = {.lex_state = 1, .external_lex_state = 61},
+  [3752] = {.lex_state = 2, .external_lex_state = 61},
   [3753] = {.lex_state = 0, .external_lex_state = 61},
   [3754] = {.lex_state = 23, .external_lex_state = 61},
-  [3755] = {.lex_state = 1, .external_lex_state = 61},
+  [3755] = {.lex_state = 2, .external_lex_state = 61},
   [3756] = {.lex_state = 23, .external_lex_state = 61},
   [3757] = {.lex_state = 0, .external_lex_state = 61},
   [3758] = {.lex_state = 23, .external_lex_state = 61},
@@ -16600,41 +16599,41 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3767] = {.lex_state = 0, .external_lex_state = 61},
   [3768] = {.lex_state = 0, .external_lex_state = 61},
   [3769] = {.lex_state = 23, .external_lex_state = 61},
-  [3770] = {.lex_state = 1, .external_lex_state = 61},
+  [3770] = {.lex_state = 2, .external_lex_state = 61},
   [3771] = {.lex_state = 23, .external_lex_state = 61},
-  [3772] = {.lex_state = 1, .external_lex_state = 61},
+  [3772] = {.lex_state = 2, .external_lex_state = 61},
   [3773] = {.lex_state = 23, .external_lex_state = 61},
   [3774] = {.lex_state = 0, .external_lex_state = 61},
   [3775] = {.lex_state = 0, .external_lex_state = 188},
-  [3776] = {.lex_state = 1, .external_lex_state = 61},
+  [3776] = {.lex_state = 2, .external_lex_state = 61},
   [3777] = {.lex_state = 23, .external_lex_state = 61},
-  [3778] = {.lex_state = 1, .external_lex_state = 61},
+  [3778] = {.lex_state = 2, .external_lex_state = 61},
   [3779] = {.lex_state = 23, .external_lex_state = 61},
   [3780] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [3781] = {.lex_state = 0, .external_lex_state = 61},
-  [3782] = {.lex_state = 1, .external_lex_state = 61},
+  [3782] = {.lex_state = 2, .external_lex_state = 61},
   [3783] = {.lex_state = 23, .external_lex_state = 61},
-  [3784] = {.lex_state = 1, .external_lex_state = 61},
+  [3784] = {.lex_state = 2, .external_lex_state = 61},
   [3785] = {.lex_state = 23, .external_lex_state = 61},
-  [3786] = {.lex_state = 1, .external_lex_state = 61},
+  [3786] = {.lex_state = 2, .external_lex_state = 61},
   [3787] = {.lex_state = 23, .external_lex_state = 61},
-  [3788] = {.lex_state = 1, .external_lex_state = 61},
+  [3788] = {.lex_state = 2, .external_lex_state = 61},
   [3789] = {.lex_state = 23, .external_lex_state = 61},
-  [3790] = {.lex_state = 1, .external_lex_state = 61},
+  [3790] = {.lex_state = 2, .external_lex_state = 61},
   [3791] = {.lex_state = 23, .external_lex_state = 61},
-  [3792] = {.lex_state = 1, .external_lex_state = 61},
+  [3792] = {.lex_state = 2, .external_lex_state = 61},
   [3793] = {.lex_state = 23, .external_lex_state = 61},
-  [3794] = {.lex_state = 1, .external_lex_state = 61},
+  [3794] = {.lex_state = 2, .external_lex_state = 61},
   [3795] = {.lex_state = 23, .external_lex_state = 61},
-  [3796] = {.lex_state = 1, .external_lex_state = 61},
+  [3796] = {.lex_state = 2, .external_lex_state = 61},
   [3797] = {.lex_state = 23, .external_lex_state = 61},
-  [3798] = {.lex_state = 1, .external_lex_state = 61},
+  [3798] = {.lex_state = 2, .external_lex_state = 61},
   [3799] = {.lex_state = 23, .external_lex_state = 61},
-  [3800] = {.lex_state = 1, .external_lex_state = 61},
+  [3800] = {.lex_state = 2, .external_lex_state = 61},
   [3801] = {.lex_state = 23, .external_lex_state = 61},
-  [3802] = {.lex_state = 1, .external_lex_state = 61},
+  [3802] = {.lex_state = 2, .external_lex_state = 61},
   [3803] = {.lex_state = 23, .external_lex_state = 61},
-  [3804] = {.lex_state = 1, .external_lex_state = 61},
+  [3804] = {.lex_state = 2, .external_lex_state = 61},
   [3805] = {.lex_state = 23, .external_lex_state = 61},
   [3806] = {.lex_state = 23, .external_lex_state = 61},
   [3807] = {.lex_state = 23, .external_lex_state = 61},
@@ -16751,7 +16750,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [3918] = {.lex_state = 23, .external_lex_state = 61},
   [3919] = {.lex_state = 0, .external_lex_state = 61},
   [3920] = {.lex_state = 0, .external_lex_state = 61},
-  [3921] = {.lex_state = 1, .external_lex_state = 61},
+  [3921] = {.lex_state = 2, .external_lex_state = 61},
   [3922] = {.lex_state = 0, .external_lex_state = 61},
   [3923] = {.lex_state = 3, .external_lex_state = 61},
   [3924] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
@@ -16875,7 +16874,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [4042] = {.lex_state = 23, .external_lex_state = 61},
   [4043] = {.lex_state = 0, .external_lex_state = 61},
   [4044] = {.lex_state = 0, .external_lex_state = 61},
-  [4045] = {.lex_state = 1, .external_lex_state = 61},
+  [4045] = {.lex_state = 2, .external_lex_state = 61},
   [4046] = {.lex_state = 23, .external_lex_state = 61},
   [4047] = {.lex_state = 0, .external_lex_state = 61},
   [4048] = {.lex_state = 0, .external_lex_state = 61},
@@ -16923,7 +16922,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [4090] = {.lex_state = 0, .external_lex_state = 61},
   [4091] = {.lex_state = 23, .external_lex_state = 61},
   [4092] = {.lex_state = 0, .external_lex_state = 61},
-  [4093] = {.lex_state = 1, .external_lex_state = 61},
+  [4093] = {.lex_state = 2, .external_lex_state = 61},
   [4094] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [4095] = {.lex_state = 0, .external_lex_state = 61},
   [4096] = {.lex_state = 0, .external_lex_state = 61},
@@ -16979,7 +16978,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [4146] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [4147] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [4148] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
-  [4149] = {.lex_state = 1, .external_lex_state = 61},
+  [4149] = {.lex_state = 2, .external_lex_state = 61},
   [4150] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [4151] = {.lex_state = 0, .external_lex_state = 61},
   [4152] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
@@ -17000,7 +16999,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [4167] = {.lex_state = 23, .external_lex_state = 61},
   [4168] = {.lex_state = 0, .external_lex_state = 61},
   [4169] = {.lex_state = 0, .external_lex_state = 61},
-  [4170] = {.lex_state = 1, .external_lex_state = 61},
+  [4170] = {.lex_state = 2, .external_lex_state = 61},
   [4171] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [4172] = {.lex_state = 0, .external_lex_state = 61},
   [4173] = {.lex_state = 23, .external_lex_state = 61},
@@ -17018,7 +17017,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [4185] = {.lex_state = 0, .external_lex_state = 61},
   [4186] = {.lex_state = 0, .external_lex_state = 61},
   [4187] = {.lex_state = 23, .external_lex_state = 61},
-  [4188] = {.lex_state = 1, .external_lex_state = 61},
+  [4188] = {.lex_state = 2, .external_lex_state = 61},
   [4189] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [4190] = {.lex_state = 0, .external_lex_state = 61},
   [4191] = {.lex_state = 23, .external_lex_state = 61},
@@ -17035,7 +17034,7 @@ static const TSLexerMode ts_lex_modes[STATE_COUNT] = {
   [4202] = {.lex_state = 0, .external_lex_state = 213},
   [4203] = {.lex_state = 0, .external_lex_state = 61},
   [4204] = {.lex_state = 0, .external_lex_state = 61},
-  [4205] = {.lex_state = 1, .external_lex_state = 61},
+  [4205] = {.lex_state = 2, .external_lex_state = 61},
   [4206] = {.lex_state = 0, .external_lex_state = 61, .reserved_word_set_id = 1},
   [4207] = {.lex_state = 0, .external_lex_state = 61},
   [4208] = {.lex_state = 0, .external_lex_state = 61},

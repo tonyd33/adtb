@@ -161,12 +161,60 @@
                   "value": "[^\"\\\\\\n]"
                 },
                 {
+                  "type": "STRING",
+                  "value": "ſ"
+                },
+                {
+                  "type": "STRING",
+                  "value": "K"
+                },
+                {
                   "type": "PATTERN",
                   "value": "\\\\[\"\\\\nrt]"
                 },
                 {
                   "type": "PATTERN",
                   "value": "\\\\u\\{0*([0-9a-fA-F]{1,3}|[0-9a-cA-CeEfF][0-9a-fA-F]{3}|[dD][0-7][0-9a-fA-F]{2}|[1-9a-fA-F][0-9a-fA-F]{4}|10[0-9a-fA-F]{4})\\}"
+                }
+              ]
+            }
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "\u0000"
+                },
+                {
+                  "type": "REPEAT",
+                  "content": {
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "PATTERN",
+                        "value": "[^\"\\\\\\n]"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "ſ"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "K"
+                      },
+                      {
+                        "type": "PATTERN",
+                        "value": "\\\\[\"\\\\nrt]"
+                      },
+                      {
+                        "type": "PATTERN",
+                        "value": "\\\\u\\{0*([0-9a-fA-F]{1,3}|[0-9a-cA-CeEfF][0-9a-fA-F]{3}|[dD][0-7][0-9a-fA-F]{2}|[1-9a-fA-F][0-9a-fA-F]{4}|10[0-9a-fA-F]{4})\\}"
+                      }
+                    ]
+                  }
                 }
               ]
             }

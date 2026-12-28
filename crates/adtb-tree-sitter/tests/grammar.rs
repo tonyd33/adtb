@@ -245,6 +245,29 @@ fn the_grammar_agrees_with_adtb_lang_on_fuzzed_texts() {
     assert_reached("fuzz texts adtb-lang accepts", accepted, texts.len() / 4);
 }
 
+/// The characters of one text of the sweep over every character.
+const TOGETHER: usize = 256;
+
+#[test]
+fn the_grammar_agrees_with_adtb_lang_on_every_character_of_a_text_and_a_comment() {
+    let refused = ['"', '\\', '\n'];
+    let held: Vec<char> = (char::MIN..=char::MAX)
+        .filter(|c| !refused.contains(c))
+        .collect();
+    let of = |cs: &[char]| {
+        let cs: String = cs.iter().collect();
+        Text {
+            name: format!("{:?} on", cs.chars().next()),
+            text: format!("-- {}\n\"{cs}\"\n", cs.replace('\n', "")),
+        }
+    };
+    let texts: Vec<Text> = held.chunks(TOGETHER).map(of).collect();
+    let accepted = agree("character", &texts, 4000);
+    assert_eq!(accepted, texts.len(), "texts adtb-lang accepts");
+    let alone: Vec<Text> = refused.iter().map(|c| of(&[*c])).collect();
+    assert_eq!(agree("refused character", &alone, refused.len()), 0);
+}
+
 #[test]
 fn the_scanner_declares_the_externals_of_the_grammar_in_order() {
     let src = root().join("tools/tree-sitter-adtb/src");

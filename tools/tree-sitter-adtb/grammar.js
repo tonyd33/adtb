@@ -36,6 +36,17 @@ const commaSep = (rule) => optional(commaSep1(rule));
 
 const PREC = { shift: 20 };
 
+// A character or an escape of a text but NUL. The generated lexer leaves NUL, U+017F and U+212A out
+// of a class as wide as this one, and NUL out of any choice beside it.
+const TEXT_CHAR = choice(
+  /[^"\\\n]/,
+  '\u017f',
+  '\u212a',
+  /\\["\\nrt]/,
+  // A \u{...} escape names one Unicode scalar value.
+  /\\u\{0*([0-9a-fA-F]{1,3}|[0-9a-cA-CeEfF][0-9a-fA-F]{3}|[dD][0-7][0-9a-fA-F]{2}|[1-9a-fA-F][0-9a-fA-F]{4}|10[0-9a-fA-F]{4})\}/,
+);
+
 module.exports = grammar({
   name: 'adtb',
 
@@ -126,16 +137,7 @@ module.exports = grammar({
       expr($),
     ),
 
-    text: () => token(seq(
-      '"',
-      repeat(choice(
-        /[^"\\\n]/,
-        /\\["\\nrt]/,
-        // A \u{...} escape names one Unicode scalar value.
-        /\\u\{0*([0-9a-fA-F]{1,3}|[0-9a-cA-CeEfF][0-9a-fA-F]{3}|[dD][0-7][0-9a-fA-F]{2}|[1-9a-fA-F][0-9a-fA-F]{4}|10[0-9a-fA-F]{4})\}/,
-      )),
-      '"',
-    )),
+    text: () => token(seq('"', repeat(TEXT_CHAR), repeat(seq('\x00', repeat(TEXT_CHAR))), '"')),
     lower: () => /[a-z][A-Za-z0-9_]*/,
     upper: () => /[A-Z][A-Za-z0-9_]*/,
 
