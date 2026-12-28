@@ -26,6 +26,7 @@ use adtb_testkit::corpus::{self, Script};
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::fuzz::{self, Kind};
 use adtb_testkit::{Rng, profile};
+use pinned::{LETS, Pinned, law_bundles};
 
 #[path = "differential/calls.rs"]
 mod calls;
@@ -37,6 +38,8 @@ mod memory;
 mod migration_searches;
 #[path = "differential/migrations.rs"]
 mod migrations;
+#[path = "differential/pinned.rs"]
+mod pinned;
 #[path = "differential/schemas.rs"]
 mod schemas;
 #[path = "differential/sum_joins.rs"]
@@ -1256,206 +1259,6 @@ fn walked(seed: u64, w: &Walk) -> Option<String> {
     .unwrap_or_else(|p| Some(format!("panics: {}", panic_message(&*p))))
 }
 
-/// A bundle of the pinned-query law, pinned at the version before a migration.
-struct Pinned {
-    name: String,
-    text: String,
-    registration: Registration,
-    /// The query it registers, by its position among the case's, else none for the bundle whose
-    /// one transaction writes every row of a constructor relation again unchanged.
-    query: Option<(usize, String)>,
-}
-
-/// Returns the bundles of the pinned-query law at the version `log` leaves that translate to the
-/// version `to` leaves: one for each query of `case` that checks there, and one for each
-/// constructor relation of module `app` whose transaction writes each of its rows again, by
-/// upsert, as a value stating its every field.
-fn law_bundles(log: &[String], to: &[String], case: &Case) -> Result<Vec<Pinned>, String> {
-    use adtb_lang::parse::{Options, parse_adhoc};
-    let replayed = |log: &[String]| {
-        let source = adtb_lang::signature::replay(log.iter().map(String::as_str))
-            .map_err(|e| format!("the log does not replay: {e:?}"))?;
-        let compiled = source
-            .check()
-            .map_err(|e| format!("the version does not check: {e:?}"))?;
-        Ok::<_, String>((source, compiled))
-    };
-    let (source, compiled) = replayed(log)?;
-    let schema = compiled.schema();
-    let later = replayed(to)?;
-    let translates = |body: &str| {
-        let p = adtb_lang::translate::Pinned::new(schema, &source, &later.1, &later.0, false);
-        let p = match p {
-            Ok(p) => p,
-            Err(Refused::Untranslatable(_)) => return false,
-            Err(e) => panic!("the translation to the later version fails: {e:?}"),
-        };
-        normal(&compiled, body).is_some_and(|(q, reads)| match p.query(&q, &reads) {
-            Ok(_) => true,
-            Err(Refused::Untranslatable(_)) => false,
-            Err(e) => panic!("`{body}` fails to translate: {e:?}"),
-        })
-    };
-    let hash = migrations::hex(&adtb::version_hash(&source).expect("the log resolves"));
-    let header = |name: &str| {
-        format!(
-            "bundle {name} pins {} ({hash}) edition \"2026-10\"\nimport app\n",
-            log.len()
-        )
-    };
-    let committed = compiled.clone().commit().expect("a replayed log settles");
-    let mut texts = Vec::new();
-    for (i, q) in case.queries.iter().enumerate() {
-        let body = q.text();
-        let Ok(items) = parse_adhoc(&body, Options::default()).ok() else {
-            continue;
-        };
-        let Some(adhoc) = adhoc_checked(&committed, &body, &items)? else {
-            continue;
-        };
-        let [item] = adhoc.items() else {
-            continue;
-        };
-        let ty = schema.show_ty(adhoc.terms().ty(*item));
-        let indented = body.replace('\n', "\n  ");
-        let item = format!("query q () -> {ty} =\n  {indented}\n");
-        if !translates(&item) {
-            continue;
-        }
-        let name = format!("law{i}-1.0");
-        let text = format!("{}{item}", header(&name));
-        texts.push((name, text, Some((i, body))));
-    }
-    for (j, write) in rewrites(schema, &case.load).into_iter().enumerate() {
-        let item = format!("txn w () -> I64 =\n  transact\n    {write}\n");
-        if !translates(&item) {
-            continue;
-        }
-        if item.contains("let w") {
-            LETS.fetch_add(1, Ordering::Relaxed);
-            // Its delete leaves a dead row, after which each vacuum plans every bundle again.
-            if profile::deep(1) == 1 {
-                continue;
-            }
-        }
-        let name = format!("put{j}-1.0");
-        let text = format!("{}{item}", header(&name));
-        texts.push((name, text, None));
-    }
-    texts
-        .into_iter()
-        .map(|(name, text, query)| {
-            let registration = Registration::bundle(&text)
-                .map_err(|e| format!("`{text}` is no bundle file: {e:?}"))?;
-            Ok(Pinned {
-                name,
-                text,
-                registration,
-                query,
-            })
-        })
-        .collect()
-}
-
-/// Returns the normal form of the one query or transaction of bundle body `item`, which imports
-/// module `app`, over `compiled`, with its read set.
-fn normal(
-    compiled: &adtb_lang::check::Compiled<adtb_lang::schema::Schema>,
-    item: &str,
-) -> Option<(adtb_lang::norm::NormalQuery, adtb_lang::reads::ReadSet)> {
-    use adtb_lang::parse::{Options, parse_bundle_body};
-    use adtb_lang::signature::{self, Item};
-    let text = format!("import app\n{item}");
-    let (imports, items) = parse_bundle_body(&text, Options::default()).ok().ok()?;
-    let vis = signature::visible(compiled.schema(), &imports).ok()?;
-    let calls =
-        signature::calls(compiled, &vis, &adtb_lang::check::InScope, &imports, &items).ok()?;
-    let (normal, src) = match &calls.first()?.item {
-        Item::Query(_, q) => (
-            sound(item, adtb_lang::norm::query(compiled, q))?,
-            q.source(),
-        ),
-        Item::Txn(_, t) => (sound(item, adtb_lang::norm::txn(compiled, t))?, t.source()),
-        Item::Fn(..) => return None,
-    };
-    let reads = adtb_lang::reads::of(compiled, src)
-        .unwrap_or_else(|_| panic!("the read set of `{item}` passes its limit"));
-    Some((normal, reads))
-}
-
-/// Returns, for each constructor relation of module `app` in `schema`, blocks that leave its rows
-/// as they are and return 0: an upsert of each row as a value stating its every field, and, when
-/// `load` inserts a row of it, that row deleted and inserted again by a `let`, as [`reinserted`].
-fn rewrites(schema: &adtb_lang::schema::Schema, load: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    for r in &schema.relations {
-        if schema.module(r.module).name != "app" {
-            continue;
-        }
-        let t = schema.ty(r.elem_def);
-        let record = matches!(
-            t.kind,
-            adtb_lang::schema::TypeDefKind::Sum { record: true, .. }
-        );
-        for c in t.ctors() {
-            let names: Vec<&str> = t
-                .header()
-                .iter()
-                .chain(&c.fields)
-                .map(|f| f.name.as_str())
-                .collect();
-            let fields: Vec<String> = names.iter().map(|f| format!("{f}: x.{f}")).collect();
-            let rel = if record {
-                r.name.clone()
-            } else {
-                format!("{}.{}", r.name, c.name)
-            };
-            out.push(format!(
-                "insert {rel} from (from x in {rel} select {{ {} }}) unless conflict on key else update old set new
-    return 0",
-                fields.join(", ")
-            ));
-            out.extend(load.iter().find_map(|w| reinserted(&rel, &names, w)));
-        }
-    }
-    out
-}
-
-/// Returns the block that deletes the row `write` inserts into `rel` and inserts it again, each of
-/// its fields `names` but the key given by a match, and returns how many of the row's fields the
-/// row its `let` binds does not hold; `None` when `write` inserts into another relation.
-fn reinserted(rel: &str, names: &[&str], write: &str) -> Option<String> {
-    let row = write
-        .strip_prefix(&format!("insert {rel} {{ id: "))?
-        .strip_suffix(" }")?;
-    let mut starts: Vec<(usize, usize, &str)> = (names.iter().filter(|f| **f != "id"))
-        .map(|f| {
-            let field = format!(", {f}: ");
-            let at = (row.find(&field)).unwrap_or_else(|| panic!("`{write}` states no `{f}`"));
-            (at, at + field.len(), *f)
-        })
-        .collect();
-    starts.sort_unstable();
-    let ends = starts.iter().map(|s| s.0).chain([row.len()]);
-    let key = &row[..ends.clone().next().expect("a row ends")];
-    let fields: Vec<(&str, &str)> = (starts.iter().zip(ends.clone().skip(1)))
-        .map(|(&(_, from, f), to)| (f, &row[from..to]))
-        .collect();
-    let given: String = (fields.iter())
-        .map(|(f, v)| {
-            format!(", {f}: match max(1 for y in {rel}) | None -> {v} | Some s -> (if s.value > 0 then {v} else {v})")
-        })
-        .collect();
-    let lost: String = (fields.iter())
-        .map(|(f, _)| format!(" + count(1 for z in {rel} where z.id == {key} and z.{f} != w.{f})"))
-        .collect();
-    Some(format!(
-        "delete d in {rel} where d.id == {key}
-    let w = insert {rel} {{ id: {key}{given} }}
-    return 0{lost}"
-    ))
-}
-
 /// Returns each row of `rows`, its value debug printed, sorted.
 fn rows_of(rows: adtb::DynRows) -> Result<Vec<String>, Error> {
     let mut out = rows
@@ -1592,7 +1395,7 @@ fn pinned_law(seed: u64, w: &Walk, k: usize) -> Option<String> {
     } else {
         &w.steps[k - 1].written
     };
-    let mut laws = match law_bundles(&log[..=k], &log[..k + 2], before) {
+    let mut laws = match law_bundles(&log[..=k], &log[..k + 2], before, &step.operators) {
         Ok(laws) => laws,
         Err(e) => return Some(e),
     };
@@ -1719,9 +1522,6 @@ fn carried(
     })
 }
 
-/// The transactions translated that read the row their `let` binds.
-static LETS: AtomicUsize = AtomicUsize::new(0);
-
 /// Returns where a transaction of `rewrites`, each writing rows again unchanged, changes the rows
 /// of the relations `names` on `db`.
 fn rewritten(db: &Database<SimRuntime>, rewrites: &[&Pinned], names: &[String]) -> Option<String> {
@@ -1839,10 +1639,10 @@ const STEERED_QUERIES: usize = 12;
 type Drawn = (u64, usize, Vec<Operator>);
 
 /// Returns migrations, each a seed of a walk of [`STEERED_STEPS`] migrations and its index there,
-/// drawing each operator of `ops` `want` times. The operators fewest migrations draw go first, each
+/// drawing each operator of `ops` as often as it says. The operators fewest migrations draw go first, each
 /// by the migration drawing the most operators still short, a first migration before a second
 /// and a lower seed first. Fails when the search finds fewer.
-fn steered(ops: &[Operator], want: usize) -> Vec<(u64, usize)> {
+fn steered(ops: &[(Operator, usize)]) -> Vec<(u64, usize)> {
     let mut drawn: Vec<Drawn> = Vec::new();
     for seed in 0..TAKE_BACK_SEARCH {
         let w = walk_of(seed, STEERED_STEPS, 0, &[]);
@@ -1850,18 +1650,18 @@ fn steered(ops: &[Operator], want: usize) -> Vec<(u64, usize)> {
     }
     let mut counts = vec![0; ops.len()];
     let mut order: Vec<usize> = (0..ops.len()).collect();
-    order.sort_by_key(|&i| drawn.iter().filter(|d| d.2.contains(&ops[i])).count());
+    order.sort_by_key(|&i| drawn.iter().filter(|d| d.2.contains(&ops[i].0)).count());
     let short = |d: &Drawn, counts: &[usize]| -> Vec<usize> {
         (0..ops.len())
-            .filter(|&j| counts[j] < want && d.2.contains(&ops[j]))
+            .filter(|&j| counts[j] < ops[j].1 && d.2.contains(&ops[j].0))
             .collect()
     };
     let mut out = Vec::new();
     for i in order {
-        while counts[i] < want {
+        while counts[i] < ops[i].1 {
             let Some(d) = drawn
                 .iter()
-                .filter(|d| d.2.contains(&ops[i]) && !out.contains(&(d.0, d.1)))
+                .filter(|d| d.2.contains(&ops[i].0) && !out.contains(&(d.0, d.1)))
                 .max_by_key(|d| (short(d, &counts).len(), Reverse(d.1), Reverse(d.0)))
             else {
                 break;
@@ -1872,8 +1672,8 @@ fn steered(ops: &[Operator], want: usize) -> Vec<(u64, usize)> {
             out.push((d.0, d.1));
         }
     }
-    for (op, &n) in ops.iter().zip(&counts) {
-        profile::assert_reached(&format!("a migration drawing {op:?}"), n, want);
+    for ((op, want), &n) in ops.iter().zip(&counts) {
+        profile::assert_reached(&format!("a migration drawing {op:?}"), n, *want);
     }
     out
 }
@@ -1887,7 +1687,12 @@ fn schema_operators_keep_their_laws() {
         .filter(|&op| translated_across(op) < floor)
         .collect();
     let mut found = Vec::new();
-    for (seed, k) in steered(&lacking, floor) {
+    let wanted: Vec<(Operator, usize)> = (lacking.into_iter())
+        .filter(|&op| op != Operator::AddField)
+        .map(|op| (op, floor))
+        .chain([(Operator::AddField, 3 * floor)])
+        .collect();
+    for (seed, k) in steered(&wanted) {
         let w = walk_of(seed, k + 1, STEERED_QUERIES, &[]);
         let broken = panic::catch_unwind(AssertUnwindSafe(|| pinned_law(seed, &w, k)))
             .unwrap_or_else(|p| Some(format!("panics: {}", panic_message(&*p))));
@@ -1919,6 +1724,11 @@ fn schema_operators_keep_their_laws() {
         "a pinned transaction that reads the row its `let` binds",
         LETS.load(Ordering::Relaxed),
         20,
+    );
+    profile::assert_reached(
+        "the form uniting, listing or comparing whole rows translated least",
+        pinned::least_formed(),
+        2,
     );
 }
 

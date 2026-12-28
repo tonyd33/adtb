@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use crate::capability::RootKind;
 use crate::evolve::Failed;
 use crate::kernel::{Build, Terms, Tm, Var};
+use crate::norm::Totality;
 use crate::schema::{DefaultValue, Schema};
 use crate::translate::walk::{CaseArm, Spliced};
 use crate::types::*;
@@ -53,27 +55,13 @@ impl Walk<'_, '_> {
             if given.gives(&n) {
                 continue;
             }
-            let value = match site {
-                Some(s) => {
-                    let lacked = Lacked {
-                        def: *to,
-                        k,
-                        name: &n,
-                        ty: &fty,
-                    };
-                    self.missing(out, s, &lacked, &mut given)?
-                }
-                None => {
-                    let id = map::field_id(self.map.to, *to, k, &n);
-                    return Err(refused(
-                        self.p.blame_field(id, true),
-                        format!(
-                            "it builds `{}` without field `{n}`, outside a write",
-                            self.p.ctor_name(*def, ctor)
-                        ),
-                    ));
-                }
+            let lacked = Lacked {
+                def: *to,
+                k,
+                name: &n,
+                ty: &fty,
             };
+            let value = self.missing(out, site, &lacked, &mut given)?;
             given.give(n, value);
         }
         Ok(self.value(out, given, k, ty))
@@ -102,16 +90,17 @@ impl Walk<'_, '_> {
 
     /// Returns the value of field `lacked` that a write at `site` of a value with the fields
     /// `given` lacks: the replaced row's when it has the field's constructor, else the
-    /// relation's default, else the fill of the operator that added the field.
+    /// relation's default, else the fill of the operator that added the field. At no site, the
+    /// fill.
     pub(super) fn missing(
         &mut self,
         out: &mut Terms,
-        site: Site,
+        site: Option<Site>,
         lacked: &Lacked<'_>,
         given: &mut Fields,
     ) -> R<Tm> {
-        let fallback = self.fallback(out, site.rel, lacked, given)?;
-        let Some(old) = site.old else {
+        let fallback = self.fallback(out, site.map(|s| s.rel), lacked, given)?;
+        let Some(old) = site.and_then(|s| s.old) else {
             return Ok(fallback);
         };
         let (def, k, name, fty) = (lacked.def, lacked.k, lacked.name, lacked.ty);
@@ -146,21 +135,24 @@ impl Walk<'_, '_> {
 
     /// Returns the value of field `lacked` that a write into `rel` of a value with the fields
     /// `given` lacks when no replaced row gives it: the relation's default, else the fill of the
-    /// operator that added the field.
+    /// operator that added the field. With no `rel`, the fill, refused when two values of one row
+    /// may differ or it may fault.
     fn fallback(
         &mut self,
         out: &mut Terms,
-        rel: RelId,
+        rel: Option<RelId>,
         lacked: &Lacked<'_>,
         given: &mut Fields,
     ) -> R<Tm> {
         let (def, k, name) = (lacked.def, lacked.k, lacked.name);
-        let r = self.map.to.relation(rel);
         let td = self.map.to.ty(def);
         let filled = td.field(td.ctor_at(k), name);
-        let default = r.defaults.iter().position(|d| Some(d.field) == filled);
-        if let Some(i) = default {
-            return match &r.defaults[i].value {
+        let default = rel.and_then(|rel| {
+            let of = &self.map.to.relation(rel).defaults;
+            Some((rel, of.iter().position(|d| Some(d.field) == filled)?))
+        });
+        if let Some((rel, i)) = default {
+            return match &self.map.to.relation(rel).defaults[i].value {
                 DefaultValue::Generate(g) => Ok(self.b(out).fresh(*g, rel)),
                 DefaultValue::Expr(_) => {
                     let normal = self.p.normal()?;
@@ -192,6 +184,17 @@ impl Walk<'_, '_> {
                 format!("it writes no `{name}`, which has no default and no fill"),
             ));
         };
+        if rel.is_none()
+            && !Totality::new(&fun.schema, RootKind::Fill)
+                .copyable(fun.query.terms(), fun.query.body())
+        {
+            return Err(refused(
+                Some(op),
+                format!(
+                    "it compares, groups, counts or builds a value without `{name}`, whose fill may fault or vary"
+                ),
+            ));
+        }
         let blamed = |f: Failed<Untranslatable>| {
             f.map_refused(|u| Untranslatable {
                 operator: u.operator.or_else(|| Some(op.clone())),

@@ -1,0 +1,119 @@
+# A live bundle that unites, lists, compares, groups or counts whole values, or inserts several
+# rows at once, runs across a field added since its pin: two values that differ only in that field
+# are one value to it.
+seed 106
+log
+  module shop
+  add module shop
+  add type Price = { sku: Text, cents: I64 }
+  add type Order { id: Key orders, who: Text } = Paid { quoted: Price } | Open
+  add relation orders : Order key id generate sequence
+  add type Kept = { id: Key archive, cents: I64 }
+  add relation archive : Kept key id generate sequence
+bundle web-1.0 pins 1 edition "2026-10"
+  import shop
+  query merged () -> Set Price = (from o in orders.Paid select o.quoted) union [Price { sku: "a", cents: 1 }]
+  query many () -> I64 = count(p for p in ((from o in orders.Paid select o.quoted) union [Price { sku: "a", cents: 1 }]))
+  query rows () -> I64 = count(o for o in (orders.Paid union orders.Open))
+  query same () -> Set { a: Key orders, b: Key orders } =
+    from o in orders.Paid, q in orders.Paid where o.quoted == q.quoted and key o < key q select { a: key o, b: key q }
+  query listed () -> I64 = count(o for o in (from o in orders, q in [o, o] select q))
+  query itself () -> I64 = count(1 for o in orders, q in orders where o == q)
+  query grouped () -> Set { sku: Text, n: I64 } =
+    from o in orders.Paid group o by o.quoted into g select { sku: g.key.sku, n: count(o for o in g) }
+  query stated () -> I64 = count(1 for o in orders.Paid where o.quoted == Price { sku: "a", cents: 1 })
+  txn copy () -> I64 =
+    transact
+      insert archive from (from p in (from o in orders.Paid select o.quoted) select { cents: p.cents })
+      return 1
+  txn several () -> I64 =
+    transact
+      insert orders from [Open { id: orders.key(8), who: "x" }, Paid { id: orders.key(9), who: "y", quoted: { sku: "z", cents: 9 } }]
+      return 1
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import shop
+  query merged () -> Set Price = (from o in orders.Paid select o.quoted) union [Price { sku: "a", cents: 1 }]
+  query many () -> I64 = count(p for p in ((from o in orders.Paid select o.quoted) union [Price { sku: "a", cents: 1 }]))
+  query rows () -> I64 = count(o for o in (orders.Paid union orders.Open))
+  query same () -> Set { a: Key orders, b: Key orders } =
+    from o in orders.Paid, q in orders.Paid where o.quoted == q.quoted and key o < key q select { a: key o, b: key q }
+  query listed () -> I64 = count(o for o in (from o in orders, q in [o, o] select q))
+  query itself () -> I64 = count(1 for o in orders, q in orders where o == q)
+  query grouped () -> Set { sku: Text, n: I64 } =
+    from o in orders.Paid group o by o.quoted into g select { sku: g.key.sku, n: count(o for o in g) }
+  query stated () -> I64 = count(1 for o in orders.Paid where o.quoted == Price { sku: "a", cents: 1 })
+  txn copy () -> I64 =
+    transact
+      insert archive from (from p in (from o in orders.Paid select o.quoted) select { cents: p.cents })
+      return 1
+  txn several () -> I64 =
+    transact
+      insert orders from [Open { id: orders.key(8), who: "x" }, Paid { id: orders.key(9), who: "y", quoted: { sku: "z", cents: 9 } }]
+      return 1
+migrate
+  module shop
+  add field Price.currency: Text fill "USD"
+  add field Order.Paid.tip: I64 fill 5
+  add field Order.seen: Bool fill false
+
+run
+  insert orders from [
+    Paid { id: orders.key(1), who: "ann", seen: true, tip: 0, quoted: { sku: "a", cents: 1, currency: "USD" } },
+    Paid { id: orders.key(2), who: "bo", seen: true, tip: 0, quoted: { sku: "a", cents: 1, currency: "EUR" } },
+    Paid { id: orders.key(3), who: "cy", seen: true, tip: 1, quoted: { sku: "b", cents: 2, currency: "EUR" } },
+    Open { id: orders.key(4), who: "di", seen: true }]
+
+call web-1.0 1 rowsort
+----
+Price { sku: "a", cents: 1 }
+Price { sku: "b", cents: 2 }
+
+call web-1.0 2 rowsort
+----
+2
+
+call web-1.0 3 rowsort
+----
+4
+
+call web-1.0 4 rowsort
+----
+{ a: orders.key(1), b: orders.key(2) }
+
+call web-1.0 5 rowsort
+----
+4
+
+call web-1.0 6 rowsort
+----
+4
+
+call web-1.0 7 rowsort
+----
+{ sku: "a", n: 2 }
+{ sku: "b", n: 1 }
+
+call web-1.0 8 rowsort
+----
+2
+
+call web-1.0 9 committed
+----
+1
+
+query rowsort
+  from a in archive select a.cents
+----
+1
+2
+
+call web-1.0 10 committed
+----
+1
+
+query rowsort
+  from o in orders.Paid where key o == orders.key(9) select { seen: o.seen, tip: o.tip, quoted: o.quoted }
+----
+{ seen: False, tip: 5, quoted: Price { sku: "z", cents: 9, currency: "USD" } }

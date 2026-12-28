@@ -65,6 +65,14 @@
   names its sum's class and is written out when the walks are done, so a later join reaches a value
   read before it. Only a constructor the text names and its class has not got yet leaves something
   untyped: the first walk then runs again if the class has gained one since.
+- A term translated from a pin holds values of the later version, and a set may hold two that the
+  pin knows as one. Only what tells them apart rebuilds them: `Walk::compared` of
+  `crates/adtb-lang/src/translate/walk.rs` names the operands a kind compares, groups, orders or
+  counts, and `Walk::known` of `crates/adtb-lang/src/translate/walk_known.rs` gives each field the
+  pin lacks its fill, never a constant, since a group's key may be stored. A new kind that counts
+  or compares is named there. `values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it` of
+  `crates/adtb-testkit/tests/differential/pinned.rs` and the pinned law beside it search for one
+  that is not.
 - Where the spend runs out inside a function that returns no `Result`, return an answer no later
   step trusts and let the next charge refuse the text: the item or body then fails with that
   refusal whatever else it found.

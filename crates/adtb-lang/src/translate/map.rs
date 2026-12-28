@@ -328,8 +328,8 @@ impl<'a> Map<'a> {
 
     /// Refuse a type a value of which does not carry whole to the later version: one reaching a
     /// field the later version lacks, and when `exact`, one the later version adds or a
-    /// constructor it lacks, or, when `ordered`, one whose constructors or fields are ordered
-    /// otherwise.
+    /// constructor it lacks, or, when `ordered`, one whose constructors or fields of the earlier
+    /// version are ordered otherwise.
     pub fn whole(&self, ty: &Ty, exact: bool, ordered: bool) -> Result<(), Loss> {
         self.whole_in(ty, exact, ordered, false, &mut BTreeSet::new())
     }
@@ -562,7 +562,11 @@ impl<'a> Map<'a> {
                     added: true,
                 });
             }
-            if ordered && images != later {
+            if ordered
+                && !images
+                    .iter()
+                    .eq(later.iter().filter(|n| images.contains(n)))
+            {
                 return Err(Loss::Order(def));
             }
         }

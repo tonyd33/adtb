@@ -1,0 +1,44 @@
+# A union of rows without a field added since the pin, and a count of it, evaluate no fill. A
+# comparison of values without it is refused where the fill may fault, since no call of a live
+# bundle fails for a change of the schema.
+seed 107
+log
+  module shop
+  add module shop
+  add type Price = { sku: Text, cents: I64 }
+  add type Order = { id: Key orders, quoted: Price }
+  add relation orders : Order key id generate sequence
+bundle same-1.0 pins 1 edition "2026-10"
+  import shop
+  query n () -> I64 = count(1 for o in orders, q in orders where o.quoted == q.quoted)
+bundle united-1.0 pins 1 edition "2026-10"
+  import shop
+  query n () -> I64 = count(o for o in (orders union (from o in orders where o.quoted.cents == 0 select o)))
+reopen
+
+bundle same-1.0 pins 1 edition "2026-10"
+  import shop
+  query n () -> I64 = count(1 for o in orders, q in orders where o.quoted == q.quoted)
+bundle united-1.0 pins 1 edition "2026-10"
+  import shop
+  query n () -> I64 = count(o for o in (orders union (from o in orders where o.quoted.cents == 0 select o)))
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add field Price.share: I64 fill match | Price p -> 100 / p.cents", detail: "bundle same-1.0 pins 1: `n` has no translation: it compares, groups, counts or builds a value without `share`, whose fill may fault or vary" } } }
+  module shop
+  add field Price.share: I64 fill match | Price p -> 100 / p.cents
+
+bundle united-1.0 pins 1 edition "2026-10"
+  import shop
+  query n () -> I64 = count(o for o in (orders union (from o in orders where o.quoted.cents == 0 select o)))
+migrate
+  module shop
+  add field Price.share: I64 fill match | Price p -> 100 / p.cents
+
+run
+  insert orders from [
+    { id: orders.key(1), quoted: { sku: "a", cents: 0, share: 1 } },
+    { id: orders.key(2), quoted: { sku: "a", cents: 0, share: 2 } },
+    { id: orders.key(3), quoted: { sku: "b", cents: 4, share: 1 } }]
+
+call united-1.0 1
+----
+3

@@ -20,6 +20,8 @@ mod fill;
 use fill::Fields;
 #[path = "walk_keys.rs"]
 mod keys;
+#[path = "walk_known.rs"]
+mod known;
 
 /// Where a term is the value a write stores: the relation written, at the later version, and
 /// the row it replaces, when it replaces one.
@@ -493,7 +495,7 @@ impl<'p, 'a> Walk<'p, 'a> {
     fn kind(&mut self, out: &mut Terms, t: Tm, site: Option<Site>) -> R<Tm> {
         let kind = self.src.kind(t).clone();
         let src_ty = self.src.ty(t).clone();
-        self.compared(&kind, &src_ty)?;
+        let known = self.compared(&kind, &src_ty)?;
         let kind = match kind {
             Kind::Var(v) if self.rows.contains_key(&v) => {
                 return Err(refused(
@@ -522,7 +524,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 self.map
                     .shown(elem(&src_ty))
                     .map_err(|l| self.p.lost(&l, "reads a file of"))?;
-                self.generic(out, &kind, site)?
+                self.generic(out, &kind, site, &known)?
             }
             Kind::Insert(rel, rows) => {
                 let (to, rows) = self.rows_into(out, rel, rows)?;
@@ -531,7 +533,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             Kind::Replace(rel, rows, f) => return self.replace(out, rel, rows, f),
             Kind::Restrict(..) => {
                 let only = site.map(|s| Site { only: Some(t), ..s });
-                self.generic(out, &kind, only)?
+                self.generic(out, &kind, only, &known)?
             }
             Kind::Upsert {
                 rel,
@@ -611,7 +613,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 {
                     self.probed.insert(*v);
                 }
-                self.generic(out, &other, site)?
+                self.generic(out, &other, site, &known)?
             }
         };
         if let Kind::Deref { key, reference, .. } = kind {
@@ -692,12 +694,19 @@ impl<'p, 'a> Walk<'p, 'a> {
         Ok(set)
     }
 
-    /// Returns `kind` with its children, variables and named objects at the later version.
+    /// Returns `kind` with its children, variables and named objects at the later version, each
+    /// child of `known` as the pin knows its value.
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
-    fn generic(&mut self, out: &mut Terms, kind: &Kind, site: Option<Site>) -> R<Kind> {
+    fn generic(
+        &mut self,
+        out: &mut Terms,
+        kind: &Kind,
+        site: Option<Site>,
+        known: &[Tm],
+    ) -> R<Kind> {
         let carried = carries(kind);
         let bound = if let Kind::Let(v, ..) = kind {
             self.stored.get(v).map(|&rel| Site {
@@ -710,12 +719,12 @@ impl<'p, 'a> Walk<'p, 'a> {
         };
         let mut children = Vec::new();
         for (i, (c, keeps)) in kind.children().into_iter().zip(carried).enumerate() {
-            let at = if i == 0 && bound.is_some() {
-                bound
-            } else {
-                site.filter(|_| keeps)
-            };
-            children.push(self.tm(out, c, at)?);
+            let at = (bound.filter(|_| i == 0)).or_else(|| site.filter(|_| keeps));
+            let x = self.tm(out, c, at)?;
+            children.push(match known.contains(&c) {
+                true => self.known(out, self.src.ty(c), x)?,
+                false => x,
+            });
             if let (Kind::Let(v, ..), [value]) = (kind, &children[..]) {
                 self.let_var(out, *v, *value)?;
             }
@@ -903,18 +912,23 @@ impl<'p, 'a> Walk<'p, 'a> {
             })
     }
 
-    /// Refuse a comparison, grouping, ordering or union of values that do not carry whole, a
-    /// count, fold, `top`, `take` or `only` of a set whose elements may merge at the pin, and a
-    /// print or parse, of type `ty`, of values whose text differs at the later version.
+    /// Returns the children of `kind` that it compares, groups, orders, counts or folds and whose
+    /// values the later version may tell apart where the pin does not.
+    ///
+    /// Fail when the later version lacks a field of one of these, when an argument of a call does
+    /// not carry whole and exactly, and when `kind` prints, or parses as `ty`, values whose text
+    /// differs at the later version.
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
-    fn compared(&self, kind: &Kind, ty: &Ty) -> R<()> {
-        let check = |t: Tm, ordered: bool| {
-            self.map
-                .whole(self.src.ty(t), true, ordered)
-                .map_err(|l| self.p.lost(&l, "compares"))
+    fn compared(&self, kind: &Kind, ty: &Ty) -> R<Vec<Tm>> {
+        let mut known = Vec::new();
+        let mut check = |t: Tm, ordered: bool| {
+            if self.merges(self.src.ty(t), ordered, "compares")? {
+                known.push(t);
+            }
+            Ok(())
         };
         let shown = |ty: &Ty, what| self.map.shown(ty).map_err(|l| self.p.lost(&l, what));
         match kind {
@@ -925,30 +939,32 @@ impl<'p, 'a> Walk<'p, 'a> {
             Kind::Prim(Prim::Print, xs) => shown(self.src.ty(xs[0]), "prints"),
             Kind::Prim(Prim::Parse, _) => shown(ty, "parses"),
             Kind::Group { by, .. } => check(*by, false),
-            Kind::Union(a, _) => check(*a, false),
             Kind::Top { keys, source, .. } => {
-                self.distinct(*source)?;
-                keys.iter().try_for_each(|&(k, _)| check(k, true))
+                keys.iter().try_for_each(|&(k, _)| check(k, true))?;
+                self.distinct(*source, &mut known)
             }
             Kind::Present {
                 keys, source, take, ..
             } => {
+                keys.iter().try_for_each(|&(k, _)| check(k, true))?;
                 if take.is_some() {
-                    self.distinct(*source)?;
+                    self.distinct(*source, &mut known)?;
                 }
-                keys.iter().try_for_each(|&(k, _)| check(k, true))
+                Ok(())
             }
             Kind::Agg {
                 op, body, source, ..
             } => {
-                self.distinct(*source)?;
                 match op {
-                    Agg::Min | Agg::Max => check(*body, true),
-                    Agg::Count | Agg::Sum | Agg::Avg | Agg::User(_) => Ok(()),
+                    Agg::Min | Agg::Max => check(*body, true)?,
+                    Agg::Count | Agg::Sum | Agg::Avg | Agg::User(_) => {}
                 }
+                self.distinct(*source, &mut known)
             }
-            Kind::Only(x) => self.distinct(*x),
-            Kind::Call { args, .. } => args.iter().try_for_each(|&x| check(x, false)),
+            Kind::Only(x) => self.distinct(*x, &mut known),
+            Kind::Call { args, .. } => args.iter().try_for_each(|&x| {
+                (self.map.whole(self.src.ty(x), true, false)).map_err(|l| self.p.lost(&l, "passes"))
+            }),
             Kind::Prim(
                 Prim::Add
                 | Prim::Sub
@@ -1028,6 +1044,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::Restrict(..)
             | Kind::EmptySet
             | Kind::Singleton(..)
+            | Kind::Union(..)
             | Kind::For(..)
             | Kind::IsEmpty(..)
             | Kind::Exists(..)
@@ -1049,23 +1066,34 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::LetBang(..)
             | Kind::Block(..)
             | Kind::Transact(..) => Ok(()),
-        }
+        }?;
+        Ok(known)
     }
 
-    /// Refuse `set` when two of its elements may be one value at the pin: its elements do not
-    /// carry whole or, for rows read from one relation, their keys do not.
-    fn distinct(&self, set: Tm) -> R<()> {
-        let ty = match forms::rows_of(self.src, set) {
-            Some(rel) => Ty::Record(
-                (self.map.from.relation(rel).key.iter())
-                    .map(|f| (f.clone(), key_field_ty(self.map.from, rel, f)))
-                    .collect(),
-            ),
-            None => elem(self.src.ty(set)).clone(),
-        };
-        self.map
-            .whole(&ty, true, false)
-            .map_err(|l| self.p.lost(&l, "counts the values of"))
+    /// Returns whether two values of `ty` the later version tells apart may be one at the pin.
+    ///
+    /// Fail, saying that it `what` them, when the later version lacks a field of one or, when
+    /// `ordered`, orders them otherwise.
+    fn merges(&self, ty: &Ty, ordered: bool, what: &str) -> R<bool> {
+        (self.map.whole(ty, false, ordered)).map_err(|l| self.p.lost(&l, what))?;
+        Ok(self.map.whole(ty, true, false).is_err())
+    }
+
+    /// Add `set` to `known` when two of its elements may be one value at the pin: its elements
+    /// may and, for rows read from one relation, their keys may.
+    fn distinct(&self, set: Tm, known: &mut Vec<Tm>) -> R<()> {
+        if let Some(rel) = forms::rows_of(self.src, set)
+            && (self.map.from.relation(rel).key.iter()).all(|f| {
+                let ty = key_field_ty(self.map.from, rel, f);
+                self.map.whole(&ty, true, false).is_ok()
+            })
+        {
+            return Ok(());
+        }
+        if self.merges(elem(self.src.ty(set)), false, "counts the values of")? {
+            known.push(set);
+        }
+        Ok(())
     }
 
     /// Refuse a write into `rel` of a constructor of `rows`, a set of rows, that is enabled at
@@ -1201,64 +1229,26 @@ impl<'p, 'a> Walk<'p, 'a> {
             if !self.gains(e, site) {
                 return Ok(x);
             }
-            let to_elem = self.ty(e)?;
-            let v = out.var("row", to_elem);
-            let row = self.b(out).var(v);
-            let one = self.whole_row(out, e, row, site)?;
-            let set = out.ty(x).clone();
-            let mut b = self.b(out);
-            let body = b.singleton(one, set.clone());
-            return Ok(b.for_(v, x, body, set));
+            return self.each(out, x, |w, out, row| w.whole_row(out, e, row, Some(site)));
         }
         if !self.gains(&ty, site) {
             return Ok(x);
         }
-        self.whole_row(out, &ty, x, site)
+        self.whole_row(out, &ty, x, Some(site))
     }
 
-    /// Returns whether `ty` is the element type of the relation `site` writes and one of its
-    /// constructors gained a field since the pin.
+    /// Returns whether `ty` is the element type of the relation `site` writes and its values hold
+    /// other fields or constructors at the later version.
     fn gains(&self, ty: &Ty, site: Site) -> bool {
-        let Ty::Data { def, .. } = ty else {
-            return false;
-        };
-        if self.map.def(*def) != Some(self.map.to.relation(site.rel).elem_def) {
-            return false;
-        }
-        let names = |schema: &Schema, def: TypeId, c: u32| -> Vec<String> {
-            let t = schema.ty(def);
-            t.header()
-                .iter()
-                .chain(
-                    t.ctors()
-                        .get(c as usize)
-                        .into_iter()
-                        .flat_map(|k| &k.fields),
-                )
-                .map(|f| f.name.clone())
-                .collect()
-        };
         let to = self.map.to.relation(site.rel).elem_def;
-        Map::ctor_set(self.map.from, ty)
-            .unwrap_or_default()
-            .into_iter()
-            .any(|c| {
-                let Some(k) = self.map.ctor(*def, c) else {
-                    return false;
-                };
-                let images: Vec<String> = names(self.map.from, *def, c)
-                    .iter()
-                    .filter_map(|f| self.map.field(*def, Some(c), f))
-                    .collect();
-                names(self.map.to, to, k)
-                    .iter()
-                    .any(|n| !images.contains(n))
-            })
+        matches!(ty, Ty::Data { def, .. } if self.map.def(*def) == Some(to))
+            && self.map.whole(ty, true, false).is_err()
     }
 
     /// Returns `x`, a value of `ty` at the later version, as a match on its constructor whose
-    /// every arm rebuilds the value from its fields of the pin and the fields it lacks.
-    fn whole_row(&mut self, out: &mut Terms, ty: &Ty, x: Tm, site: Site) -> R<Tm> {
+    /// every arm rebuilds the value from its fields of the pin, each as the pin knows it when `x`
+    /// is stored at no `site`, and the fields it lacks.
+    fn whole_row(&mut self, out: &mut Terms, ty: &Ty, x: Tm, site: Option<Site>) -> R<Tm> {
         let Ty::Data { def, args, .. } = ty else {
             unreachable!("a stored row is of a declared type");
         };
@@ -1279,11 +1269,12 @@ impl<'p, 'a> Walk<'p, 'a> {
                 arms.push(CaseArm {
                     ctor: k,
                     var: y,
-                    body: self.b(out).unreachable(to_ty.clone()),
+                    body: self.b(out).var(y),
                 });
                 continue;
             };
-            if let Some(Kind::Restrict(_, kept)) = site.only.map(|r| self.src.kind(r))
+            if let Some(Kind::Restrict(_, kept)) =
+                site.and_then(|s| s.only).map(|r| self.src.kind(r))
                 && !kept.contains(&c)
             {
                 arms.push(CaseArm {
@@ -1295,11 +1286,14 @@ impl<'p, 'a> Walk<'p, 'a> {
             }
             let y_tm = self.b(out).var(y);
             let mut given = Fields::default();
-            for (f, _) in Map::fields(self.map.from, *def, args, c) {
+            for (f, fty) in Map::fields(self.map.from, *def, args, c) {
                 let Some(image) = self.map.field(*def, Some(c), &f) else {
                     continue;
                 };
-                let value = self.b(out).field(y_tm, image.clone());
+                let mut value = self.b(out).field(y_tm, image.clone());
+                if site.is_none() {
+                    value = self.known(out, &fty, value)?;
+                }
                 given.give(image, value);
             }
             for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {
@@ -1367,6 +1361,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                     arms: arms.to_vec(),
                 },
                 site,
+                &[],
             )?;
             let ty = self.ty_of(t, &src_ty)?;
             return Ok(self.b(out).rebuilt(kind, &ty));

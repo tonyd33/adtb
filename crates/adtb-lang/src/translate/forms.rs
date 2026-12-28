@@ -176,13 +176,15 @@ pub(super) fn probed_rows(terms: &Terms, probed: &HashSet<Var>, t: Tm) -> Option
 }
 
 /// Returns the relation `set` holds only rows read from: the relation, a constructor relation of
-/// it, a comprehension over one that yields its bound row, or a `top` of one.
+/// it, a comprehension over one that yields its bound row, a `top` of one, or a union of two of
+/// one relation.
 pub(super) fn rows_of(terms: &Terms, set: Tm) -> Option<RelId> {
     match terms.kind(set) {
         Kind::Rel(r, _) | Kind::Transition(_, r, _) => Some(*r),
         Kind::Restrict(x, _) => rows_of(terms, *x),
         Kind::For(v, source, body) => rows_of(terms, *source).filter(|_| yields(terms, *body, *v)),
         Kind::Top { source, .. } => rows_of(terms, *source),
+        Kind::Union(a, b) => rows_of(terms, *a).filter(|&r| rows_of(terms, *b) == Some(r)),
         Kind::Var(..)
         | Kind::Const(..)
         | Kind::Prim(..)
@@ -203,7 +205,6 @@ pub(super) fn rows_of(terms: &Terms, set: Tm) -> Option<RelId> {
         | Kind::Try(..)
         | Kind::EmptySet
         | Kind::Singleton(..)
-        | Kind::Union(..)
         | Kind::IsEmpty(..)
         | Kind::Exists(..)
         | Kind::Agg { .. }

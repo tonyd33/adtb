@@ -1386,6 +1386,14 @@ the inverses of the operators between `v` and the current version, and
 its writes are mapped forward through the operators. Results are
 encoded at `v`: constructor names and wire tags are those of `v`.
 
+A value at `v` holds the fields of `v` and no other. Two values that the
+current version tells apart only by fields added after `v` are one value
+to the bundle: they are equal, group and order as one, and a set of `v`,
+a `union` and a list among them, holds them once. So a count of values
+read out of a field may be smaller than the count at the current
+version. Rows of one relation stay apart, since their keys do, unless
+the field was added to the type of a key field.
+
 Definitions under pinning:
 
 - A pinned bundle evaluates the schema functions, aggregates and
@@ -1411,7 +1419,7 @@ Definitions under pinning:
 | split | rows of the new constructors mapped back through the inverse merge |
 | merge | rows of the merged constructor split back by the discriminator |
 | nest, unnest | the old shape |
-| add field | rows without the field; its writes take the field as §7.4 states |
+| add field | rows and values without the field, those that differ in it alone as one; its writes take the field as §7.4 states |
 | drop field | refused at apply if it reads the field (§7.2); otherwise unchanged |
 | move field up | the field on its old constructor; its writes of other constructors take the field as §7.4 states |
 | move field down | the header field on the constructors that keep it; refused at apply if it reads the field of the others |
@@ -1445,6 +1453,13 @@ criterion is decided by these forms; a query has no translation when:
 - it reads a field that a lossy operator drops for the rows it reads;
 - it reads or writes a constructor that a split with non-invertible
   routing replaces;
+- it compares, groups, orders, counts or folds values lacking a field
+  added since, or builds one outside a write, and the field's fill is not
+  total ([semantics.md §3.4](semantics.md#34-totality)) or varies between
+  two evaluations; a `union`, a list and a count of the rows of one
+  relation translate whatever the fill;
+- it compares keys whose value reaches a field added since: a key names
+  one row;
 - its translation across the operator does not type check.
 
 A query reads a field as [security.md §3.3](security.md#33-field-lists)

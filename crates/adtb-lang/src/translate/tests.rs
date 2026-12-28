@@ -25,7 +25,6 @@ rename relation users to people
 rename field User.name to display
 ";
 
-const ADD_SEATS: &str = "module auth\nadd field Tier.Paid.seats: I32 fill 1\n";
 const ADD_VERIFIED: &str = "module auth\nadd field Identity.EmailPass.verified: Bool fill false\n";
 const ADD_GOLD: &str = "module auth\nadd constructor Tier.Gold\nenable Tier.Gold\n";
 const DEPRECATE_FREE: &str = "module auth\ndeprecate Tier.Free\n";
@@ -629,56 +628,17 @@ fn a_read_of_a_dropped_field_is_refused_naming_the_drop() {
 }
 
 #[test]
-fn a_count_of_values_that_gained_a_field_is_refused_and_a_count_of_rows_translates() {
+fn a_parameter_reaching_a_removed_constructor_is_refused() {
     let (op, reason) = refused_across(
-        &[V1, ADD_SEATS],
-        1,
-        "query q () -> I64 = count(t for t in (from u in users select u.tier))",
+        &[V1, ADD_GOLD, DEPRECATE_FREE, REMOVE_FREE],
+        2,
+        "query q (t: Tier) -> Set Text = from u in users select u.name",
     );
-    assert_eq!("add field Tier.Paid.seats: I32 fill 1", op);
+    assert_eq!("remove constructor Tier.Free", op);
     assert_eq!(
-        "it counts the values of `Tier` whole, and its field `seats` differs",
+        "it takes a parameter of `Tier.Free`, which the current version lacks",
         reason
     );
-    translated(
-        &[V1, ADD_SEATS],
-        1,
-        "query q () -> I64 = count(u for u in users)",
-    )
-    .expect("a count of rows translates");
-}
-
-#[test]
-fn a_comparison_of_values_that_gained_a_field_is_refused() {
-    let (op, reason) = refused_across(
-        &[V1, ADD_SEATS],
-        1,
-        "query q () -> Set Text = from u in users where u.tier == Paid select u.name",
-    );
-    assert_eq!("add field Tier.Paid.seats: I32 fill 1", op);
-    assert_eq!(
-        "it compares `Tier` whole, and its field `seats` differs",
-        reason
-    );
-}
-
-#[test]
-fn a_parameter_or_comparison_reaching_a_removed_constructor_is_refused() {
-    let log = [V1, ADD_GOLD, DEPRECATE_FREE, REMOVE_FREE];
-    for (body, want) in [
-        (
-            "query q (t: Tier) -> Set Text = from u in users select u.name",
-            "it takes a parameter of `Tier.Free`, which the current version lacks",
-        ),
-        (
-            "query q () -> Set Text = from u in users where u.tier == Gold select u.name",
-            "it compares `Tier.Free`, which the current version lacks",
-        ),
-    ] {
-        let (op, reason) = refused_across(&log, 2, body);
-        assert_eq!("remove constructor Tier.Free", op, "{body}");
-        assert_eq!(want, reason, "{body}");
-    }
 }
 
 #[test]
@@ -721,37 +681,6 @@ fn a_parameter_reaching_a_type_under_two_narrowings_checks_both() {
         "it takes a parameter of `Identity` whole, and its field `verified` differs",
         reason
     );
-}
-
-const SHOP: &str = r"module auth
-add module auth
-add type Price = { sku: Text, cents: I64 }
-add relation prices : Price key sku
-add type Order = { id: Key orders, quoted: Price }
-add relation orders : Order key id generate sequence
-";
-const ADD_CURRENCY: &str = "module auth\nadd field Price.currency: Text fill \"USD\"\n";
-
-#[test]
-fn a_count_of_rows_read_out_of_a_field_is_refused_and_one_of_filtered_rows_translates() {
-    let log = [SHOP, ADD_CURRENCY];
-    for body in [
-        "query n () -> I64 = count(p for p in (from o in orders select o.quoted))",
-        "query n () -> I64 = count(p for p in (from o in orders, p in [o.quoted] select p))",
-    ] {
-        let (op, reason) = refused_across(&log, 1, body);
-        assert_eq!("add field Price.currency: Text fill \"USD\"", op, "{body}");
-        assert_eq!(
-            "it counts the values of `Price` whole, and its field `currency` differs", reason,
-            "{body}"
-        );
-    }
-    translated(
-        &log,
-        1,
-        "query n () -> I64 = count(p for p in (from p in prices where p.cents > 0 select p))",
-    )
-    .expect("a count of filtered rows translates");
 }
 
 #[test]
