@@ -154,6 +154,8 @@ pub struct Source {
     pub ahead: Vec<Expected>,
     memo: memo::BuiltMemo,
     parsed: memo::ParsedMemo,
+    /// The model of the declarations, when the migration that left them gave one.
+    lifted: Option<Arc<model::Model>>,
 }
 
 impl Source {

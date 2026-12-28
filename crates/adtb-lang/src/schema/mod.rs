@@ -1454,8 +1454,8 @@ pub fn build(files: &[(FileId, ast::SchemaFile)]) -> Result<Committed, Vec<FileD
 /// A relation variable a later operator of the migration being applied adds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ahead {
-    module: String,
-    relation: String,
+    module: Arc<str>,
+    relation: Arc<str>,
     /// Whether the migration also adds the relation variable's type.
     typed: bool,
     state: AheadState,

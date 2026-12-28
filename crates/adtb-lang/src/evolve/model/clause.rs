@@ -44,13 +44,20 @@ impl Model {
     /// it. Returns the file of the declaration.
     pub(super) fn relift(&mut self, built: &Built, item: Item) -> Res<FileId> {
         let i = self.decl_at(item).expect("a declared item");
+        let fine = self.origins_at(i);
+        self.relift_at(built, i, &fine)
+    }
+
+    /// Lift declaration `i` again from `built` as [`Model::relift`] does, each piece copying the
+    /// range of the migration's text `fine` gives it.
+    pub(super) fn relift_at(&mut self, built: &Built, i: usize, fine: &[Fine]) -> Res<FileId> {
         let file = FileId::at(i);
         let Some(d) = built.decl(file) else {
             return broken("a declaration the model printed does not parse");
         };
         let names = built.names(file);
         let ahead = built.ahead_ranges(file);
-        let (module, fine) = (self.decls[i].module.clone(), self.origins_at(i));
+        let module = self.decls[i].module.clone();
         Lifting::new(
             built.schema(),
             file,
@@ -59,7 +66,7 @@ impl Model {
             &ahead,
             &module,
         )
-        .copying(&fine)
+        .copying(fine)
         .decl(self, d)
         .map_err(Fail::Broken)?;
         self.decls.pop();

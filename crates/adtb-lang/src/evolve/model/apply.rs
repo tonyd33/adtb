@@ -6,10 +6,12 @@ use super::structural::Restructured;
 use super::*;
 use crate::ast::{CtorOperator, FieldOperator, MigrationFile, OperatorKind};
 use crate::canon::Names;
+use crate::check::{Compiled, check_schema};
 use crate::evolve::grant::IdKind;
 use crate::evolve::{
     Clause, Kept, Resolved, ResolvedBody, ResolvedCtor, ResolvedField, ResolvedOp,
 };
+use crate::schema::Schema;
 use crate::span::{Diag, FileDiag, FileId, Span};
 
 /// An operator as it was resolved before it applied, with the image it left when it is
@@ -38,6 +40,8 @@ pub(in crate::evolve) struct Migrated {
     afters: Vec<Model>,
     /// Whether the result checks.
     checks: bool,
+    /// The result checked, until taken.
+    compiled: Option<Compiled<Schema>>,
     /// The names of the migration's text, when they were asked for, or the copies a later
     /// operator rewrote before they were named.
     names: Option<Result<Names, Vec<Diag>>>,
@@ -203,6 +207,18 @@ impl Migrated {
         self.model.replay_source()
     }
 
+    /// Returns the declarations the migration leaves with their checked program, once, `None` when
+    /// they do not check as declaration text does.
+    pub(in crate::evolve) fn take_compiled(&mut self) -> Option<Compiled<Schema>> {
+        self.compiled.take()
+    }
+
+    /// Returns the model [`lift::source`] gives of the source the migration leaves, `None` when only
+    /// lifting every declaration tells it.
+    pub(in crate::evolve) fn lifted(&self) -> Option<Arc<Model>> {
+        self.model.lifted_after(&self.start).map(Arc::new)
+    }
+
     /// Returns the operators resolved.
     pub(in crate::evolve) fn resolved(&self) -> Vec<ResolvedOp> {
         self.ops.iter().flatten().cloned().collect()
@@ -304,7 +320,11 @@ impl Model {
                 let by = Adder::Operator(k);
                 model.mark(by, Added::Applying);
                 run.begin(k, op.span);
-                let mut next = model.clone();
+                let copies = std::mem::take(&mut model.naming);
+                let mut next = Model {
+                    naming: copies,
+                    ..model.clone()
+                };
                 next.images.clear();
                 let renames = matches!(
                     op.kind,
@@ -349,6 +369,8 @@ impl Model {
                         ops.push(Ok(r));
                     }
                     Err(Fail::Refused(why)) => {
+                        // Nothing names the text of a migration that is refused.
+                        model.naming = next.naming;
                         inputs.push(None);
                         maps.push(Ok(Vec::new()));
                         steps.push(None);
@@ -356,8 +378,8 @@ impl Model {
                         model.mark(by, Added::Refused);
                         if let Some((name, kind)) = crate::evolve::expected::poisons(&op.kind) {
                             model.ahead.push(AheadM {
-                                module: module.to_string(),
-                                name: name.to_string(),
+                                module: module.into(),
+                                name: name.into(),
                                 typed: false,
                                 by,
                                 added: Added::Refused,
@@ -369,7 +391,9 @@ impl Model {
                     Err(Fail::Broken(why)) => return Err(why),
                 }
                 let next = m.operators.get(k + 1);
+                let copies = std::mem::take(&mut model.naming);
                 let mut after = model.clone();
+                model.naming = copies;
                 if op.kind.only_adds() && next.is_some_and(|next| next.kind.only_adds()) {
                     after.last = extend::LastBuild::default();
                 }
@@ -391,8 +415,16 @@ impl Model {
         }
         let late = run.take_late();
         let mut unresolved = late.iter().any(|(_, l)| matches!(l, Late::Unresolved));
-        let checks = (late.is_empty() || model.resolve_late(&late, &mut ops, &mut unresolved)?)
-            && model.checks();
+        let resolved = late.is_empty() || model.resolve_late(&late, &mut ops, &mut unresolved)?;
+        let compiled = if resolved && !model.dropped_names() {
+            let built = model.schema(&[]).ok();
+            built.and_then(|schema| check_schema(schema).ok())
+        } else {
+            None
+        };
+        let checks = compiled.is_some() || resolved && model.checks();
+        // A name a refused operator would have declared is poisoned in the source.
+        let poisons_nothing = model.ahead.is_empty();
         if checks && !rekeyed.is_empty() {
             let Ok((built, _)) = model.built(&[], &[]) else {
                 return Err("declarations that check and do not build".into());
@@ -432,6 +464,7 @@ impl Model {
             steps,
             afters,
             checks,
+            compiled: compiled.filter(|_| poisons_nothing),
             names,
             uncarried,
             covered,
@@ -1119,7 +1152,7 @@ impl Model {
 /// Refuse a rekey of `relation` whose relation's own type keeps a field typed by its key outside
 /// the new key.
 fn rekey_leaves_no_old_reference(
-    schema: &crate::schema::Schema,
+    schema: &Schema,
     module: &str,
     relation: &ast::QName,
     span: Span,

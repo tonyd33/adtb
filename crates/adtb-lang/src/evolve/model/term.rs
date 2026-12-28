@@ -138,8 +138,8 @@ impl Piece {
                 .ahead
                 .iter()
                 .find(|a| a.by == *by)
-                .map_or(written, |a| &a.name)
-                .clone(),
+                .map_or(written.as_str(), |a| &a.name)
+                .to_string(),
             Piece::Name {
                 ids, written, pun, ..
             } => {

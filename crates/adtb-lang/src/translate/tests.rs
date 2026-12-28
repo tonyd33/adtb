@@ -330,8 +330,8 @@ fn a_key_of_a_later_relation_whose_selection_resolves_at_its_migration_end_is_lo
     .ok()
     .expect("parses");
     let ahead = crate::schema::Ahead::new(
-        "m".to_string(),
-        "later".to_string(),
+        "m".into(),
+        "later".into(),
         true,
         crate::schema::AheadState::Pending,
         Adder::Operator(0),

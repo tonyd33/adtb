@@ -203,17 +203,17 @@ impl<'a> Builder<'a> {
             match a.kind {
                 AheadKind::Relation => {}
                 AheadKind::Type => {
-                    defs.poisoned_types.insert((module, a.relation.clone()));
+                    defs.poisoned_types.insert((module, a.relation.to_string()));
                     continue;
                 }
                 AheadKind::Function => {
-                    defs.poisoned.insert((module, a.relation.clone()));
+                    defs.poisoned.insert((module, a.relation.to_string()));
                     continue;
                 }
             }
             let values = &self.schema.module(module).values;
-            let named = values.contains_key(&a.relation);
-            let declared = match values.get(&a.relation) {
+            let named = values.contains_key(&*a.relation);
+            let declared = match values.get(&*a.relation) {
                 Some(&ValueDef::Relation(rel)) => Some(RelRef::Declared(rel)),
                 _ => None,
             };
@@ -224,11 +224,11 @@ impl<'a> Builder<'a> {
                 AheadState::Pending | AheadState::UnlessDeclared | AheadState::Refused => {
                     let defs = self.schema.defs_mut();
                     if a.state == AheadState::Refused {
-                        defs.poisoned.insert((module, a.relation.clone()));
+                        defs.poisoned.insert((module, a.relation.to_string()));
                     }
                     defs.ahead.push(AheadRelation {
                         module,
-                        name: a.relation.clone(),
+                        name: a.relation.to_string(),
                         by: a.by,
                     });
                     Some(RelRef::Ahead(a.by))

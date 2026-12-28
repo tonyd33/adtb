@@ -26,7 +26,7 @@ impl Model {
     /// Returns whether a module declares a type `Principal` or a refused operator of the
     /// migration being applied would have.
     pub(super) fn names_principal(&self) -> bool {
-        let refused = |a: &AheadM| a.kind == AheadKind::Type && a.name == PRINCIPAL;
+        let refused = |a: &AheadM| a.kind == AheadKind::Type && *a.name == *PRINCIPAL;
         !self.principals().is_empty() || self.ahead.iter().any(refused)
     }
 

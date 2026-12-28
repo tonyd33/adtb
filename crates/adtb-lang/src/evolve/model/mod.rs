@@ -166,8 +166,8 @@ struct HeldM {
 /// operator of it would have declared, by `kind`.
 #[derive(Clone, Debug)]
 struct AheadM {
-    module: String,
-    name: String,
+    module: Arc<str>,
+    name: Arc<str>,
     typed: bool,
     by: Adder,
     added: Added,
@@ -184,8 +184,8 @@ impl AheadM {
             by,
         } = e.parts();
         AheadM {
-            module: module.to_string(),
-            name: name.to_string(),
+            module: module.into(),
+            name: name.into(),
             typed,
             by,
             added: Added::Not,

@@ -12,18 +12,49 @@ use crate::schema::{CtorRef, Schema, ValueDef};
 use crate::span::{FileId, Span};
 use crate::types::*;
 
-/// Returns the model of `src`, each object taking the id `src` gives it.
+/// Returns the model of `src`, each object taking the id `src` gives it: the one `src` holds, or
+/// every declaration lifted.
 pub(super) fn source(src: &Source) -> Result<Model, String> {
-    let show = |ds: Vec<crate::span::FileDiag>| {
-        ds.into_iter()
-            .map(|d| d.diag.message)
-            .collect::<Vec<_>>()
-            .join("; ")
+    let Some(held) = &src.lifted else {
+        return lifted(src);
     };
-    let schema = src.schema().map_err(show)?;
-    let names = src.names().map_err(show)?;
-    let files = src.files().map_err(show)?;
-    let mut m = Model {
+    let held = Model {
+        decls: held.decls.clone(),
+        types: held.types.clone(),
+        ctors: held.ctors.clone(),
+        fields: held.fields.clone(),
+        relations: held.relations.clone(),
+        sets: held.sets.clone(),
+        functions: held.functions.clone(),
+        denials: held.denials.clone(),
+        stores: held.stores.clone(),
+        rules: held.rules.clone(),
+        last: held.last.clone(),
+        ..outside(src)
+    };
+    #[cfg(any(test, feature = "testing"))]
+    if crate::sampled::LIFTED.due() {
+        let shown = |m: &Model| {
+            let maps = (&m.types, &m.ctors, &m.fields, &m.relations, &m.sets);
+            format!(
+                "{:?} {maps:?} {:?}",
+                m.decls,
+                (&m.functions, &m.denials, &m.stores, &m.rules)
+            )
+        };
+        let whole = lifted(src).expect("a source that holds its model lifts");
+        assert_eq!(
+            shown(&whole),
+            shown(&held),
+            "a source's model is every declaration lifted"
+        );
+    }
+    Ok(held)
+}
+
+/// Returns the model of what `src` holds beside its declarations.
+fn outside(src: &Source) -> Model {
+    Model {
         modules: src.modules.clone(),
         installed: src.installed.clone(),
         states: Arc::new(
@@ -50,7 +81,20 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
         packages: Arc::new(src.packages.clone()),
         parsed: src.parsed.clone(),
         ..Model::default()
+    }
+}
+
+fn lifted(src: &Source) -> Result<Model, String> {
+    let show = |ds: Vec<crate::span::FileDiag>| {
+        ds.into_iter()
+            .map(|d| d.diag.message)
+            .collect::<Vec<_>>()
+            .join("; ")
     };
+    let schema = src.schema().map_err(show)?;
+    let names = src.names().map_err(show)?;
+    let files = src.files().map_err(show)?;
+    let mut m = outside(src);
     for (file, sf) in &files {
         let text = src.file_text(*file);
         for d in &sf.decls {
@@ -70,6 +114,36 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
             .ok_or("a constraint the schema generates has no id")?,
     );
     Ok(m)
+}
+
+impl Model {
+    /// Returns the model [`source`] gives of the source this model is, from `start`, one it gave, by
+    /// lifting what changed since. Returns `None` when an object of `start` is gone or was renamed.
+    pub(super) fn lifted_after(&self, start: &Model) -> Option<Model> {
+        let touched = self.touched(start)?;
+        let held = self.decls.iter().zip(&start.decls).all(|(a, b)| a == b);
+        let mut again = touched.iter().take_while(|&&i| i < start.decls.len());
+        let kept = |&i: &usize| start.printed_at(i) == self.printed_at(i);
+        (held && again.all(kept)).then_some(())?;
+        let (built, _) = self.built(&[], &[]).ok()?;
+        let mut m = Model {
+            naming: naming::Naming::default(),
+            last: extend::LastBuild::default(),
+            ..self.clone()
+        };
+        for &i in &touched {
+            if let Item::Relation(r) = m.decls[i].item {
+                m.relations.remove(&r);
+            }
+            m.relift_at(&built, i, &[]).ok()?;
+        }
+        m.last = self.last.clone();
+        let stale = |id: &u64| !built.schema().ids().is_rule(*id);
+        if m.rules.values().any(stale) {
+            Arc::make_mut(&mut m.rules).retain(|_, id| !stale(id));
+        }
+        Some(m)
+    }
 }
 
 /// One declaration being lifted from a built schema whose ids are the model's.

@@ -66,6 +66,12 @@ impl<T: Clone> Shared<T> {
             .map(|(&id, x)| (id, Arc::make_mut(x)))
     }
 
+    /// Returns whether `other` holds object `id` as this map does.
+    pub(super) fn same(&self, other: &Shared<T>, id: u64) -> bool {
+        let (a, b) = (self.0.get(&id), other.0.get(&id));
+        a.zip(b).is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    }
+
     /// Returns the id of each object this map holds and `before` does not hold as it is, then of
     /// each `before` holds and this map does not.
     pub(super) fn changed(&self, before: &Shared<T>) -> Vec<u64> {

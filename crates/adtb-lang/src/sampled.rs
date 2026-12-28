@@ -69,8 +69,11 @@ pub(crate) static ALONE: Sampler = Sampler::new(3);
 /// The schemas of the steps of a migration's operators.
 pub(crate) static STEPS: Sampler = Sampler::new(4);
 
+/// The models a source holds of its declarations.
+pub(crate) static LIFTED: Sampler = Sampler::new(5);
+
 /// Returns how many hits of each cache this process checked, by what a check of one compares.
-pub fn checked() -> [(&'static str, u64); 5] {
+pub fn checked() -> [(&'static str, u64); 6] {
     [
         (
             "a source's build memo hit checked against an uncached build",
@@ -89,6 +92,10 @@ pub fn checked() -> [(&'static str, u64); 5] {
             &ALONE,
         ),
         ("a step's schema checked against its source's", &STEPS),
+        (
+            "a source's model checked against its declarations lifted",
+            &LIFTED,
+        ),
     ]
     .map(|(what, hits)| (what, hits.checked()))
 }

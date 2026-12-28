@@ -605,8 +605,8 @@ impl Model {
         self.ahead
             .iter()
             .filter_map(|e| {
-                let (module, relation, state) = match e.added {
-                    Added::Not => (e.module.clone(), e.name.clone(), AheadState::Pending),
+                let (relation, state) = match e.added {
+                    Added::Not => (e.name.clone(), AheadState::Pending),
                     Added::Refused if e.kind != AheadKind::Relation => {
                         return Some(Ahead::refused(
                             e.module.clone(),
@@ -615,17 +615,19 @@ impl Model {
                             e.by,
                         ));
                     }
-                    Added::Refused => (e.module.clone(), e.name.clone(), AheadState::Refused),
-                    Added::Applying => {
-                        (e.module.clone(), e.name.clone(), AheadState::UnlessDeclared)
+                    Added::Refused => (e.name.clone(), AheadState::Refused),
+                    Added::Applying => (e.name.clone(), AheadState::UnlessDeclared),
+                    Added::As(r) => {
+                        let name = &m.relations.get(&r)?.name;
+                        let name = if *name == *e.name {
+                            e.name.clone()
+                        } else {
+                            name.as_str().into()
+                        };
+                        (name, AheadState::Declared)
                     }
-                    Added::As(r) => (
-                        m.module_of(Space::Shared.obj(r))?.to_string(),
-                        m.relations.get(&r)?.name.clone(),
-                        AheadState::Declared,
-                    ),
                 };
-                Some(Ahead::new(module, relation, e.typed, state, e.by))
+                Some(Ahead::new(e.module.clone(), relation, e.typed, state, e.by))
             })
             .collect()
     }
@@ -857,7 +859,7 @@ impl Model {
             .expect("a schema the model adopts holds the id of every constraint it generates");
         if built.given.is_none() {
             self.rules = Arc::new(rules);
-        } else if rules.iter().any(|(k, id)| self.rules.get(k) != Some(id)) {
+        } else if built.given.as_ref().is_some_and(|given| !given.is_empty()) {
             let held = Arc::make_mut(&mut self.rules);
             held.extend(rules);
             held.retain(|_, id| ids.is_rule(*id));

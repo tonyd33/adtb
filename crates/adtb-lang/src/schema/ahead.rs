@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use super::{Ahead, Schema, SchemaDefs, Scope, TypeDefKind, TypeName, Unbound};
 use crate::ast;
@@ -34,8 +35,8 @@ impl Ahead {
     /// Returns the relation variable `relation` of module `module`, which `by` adds, `typed`
     /// when the migration also adds its type.
     pub fn new(
-        module: String,
-        relation: String,
+        module: Arc<str>,
+        relation: Arc<str>,
         typed: bool,
         state: AheadState,
         by: Adder,
@@ -52,12 +53,22 @@ impl Ahead {
 
     /// Returns whether it is named `name`.
     pub(crate) fn names(&self, name: &ast::Ident) -> bool {
-        self.relation == name.text
+        *self.relation == *name.text
     }
 
     /// Returns what adds it.
     pub(crate) fn by(&self) -> Adder {
         self.by
+    }
+
+    /// Returns whether its operator has not added it.
+    pub(crate) fn is_pending(&self) -> bool {
+        self.state == AheadState::Pending
+    }
+
+    /// Returns whether its operator has added it.
+    pub(crate) fn is_added(&self) -> bool {
+        self.state == AheadState::Declared
     }
 
     /// Returns whether `now` is this entry once its operator adds it, where this one waits for it:
@@ -77,7 +88,7 @@ impl Ahead {
 
     /// Returns the type or function `name` of module `module`, which the operator `by` would
     /// have declared had the migration not refused it.
-    pub fn refused(module: String, name: String, kind: AheadKind, by: Adder) -> Ahead {
+    pub fn refused(module: Arc<str>, name: Arc<str>, kind: AheadKind, by: Adder) -> Ahead {
         Ahead {
             kind,
             ..Ahead::new(module, name, false, AheadState::Refused, by)

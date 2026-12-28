@@ -188,15 +188,19 @@ impl Model {
         for (k, d) in added.iter().enumerate() {
             new.push((FileId::at(first + k), parsed(d)?));
         }
-        let mut moved = last.of.awaiting(&last.ahead, ahead, &new)?;
-        if (new.iter()).any(|(_, f)| matches!(f.decls[..], [ast::Decl::Set(_)])) {
+        let ends = ahead.is_empty() && last.ahead.iter().all(Ahead::is_added);
+        let mut moved = match ends {
+            true => BTreeSet::new(),
+            false => last.of.awaiting(&last.ahead, ahead, &new)?,
+        };
+        if ends || (new.iter()).any(|(_, f)| matches!(f.decls[..], [ast::Decl::Set(_)])) {
             moved.extend(last.built.schema.selecting_late());
         }
         for file in moved.into_iter().filter(|f| (f.get() as usize) < first) {
             again.insert(file, self.text(file.get() as usize)?);
         }
         let states = self.schema_states();
-        if again.is_empty() && added.is_empty() {
+        if again.is_empty() && added.is_empty() && last.ahead.len() == ahead.len() {
             let mut built = last.built.clone();
             built.schema = built.schema.with_states(&states);
             built.given = Some(BTreeSet::new());
@@ -242,6 +246,9 @@ impl Model {
     /// as one a later operator adds and `now` as one `new` adds, `None` when the two differ
     /// otherwise.
     fn awaiting(&self, was: &[Ahead], now: &[Ahead], new: &[File]) -> Option<BTreeSet<FileId>> {
+        if was.is_empty() && now.iter().all(Ahead::is_pending) {
+            return Some(BTreeSet::new());
+        }
         (was.len() == now.len()).then_some(())?;
         let mut items = BTreeSet::new();
         for (was, now) in was.iter().zip(now).filter(|(was, now)| was != now) {

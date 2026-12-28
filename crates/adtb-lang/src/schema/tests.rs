@@ -745,8 +745,8 @@ fn a_key_of_a_relation_a_later_operator_adds_has_the_form_of_the_empty_record() 
     .ok()
     .unwrap();
     let ahead = Ahead::new(
-        "m".to_string(),
-        "later".to_string(),
+        "m".into(),
+        "later".into(),
         false,
         AheadState::Pending,
         Adder::Operator(0),
@@ -783,8 +783,8 @@ relation qs : Q (Key later) key k",
     .ok()
     .unwrap();
     let ahead = Ahead::new(
-        "m".to_string(),
-        "later".to_string(),
+        "m".into(),
+        "later".into(),
         false,
         AheadState::Pending,
         Adder::Operator(0),

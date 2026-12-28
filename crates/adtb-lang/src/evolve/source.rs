@@ -56,6 +56,7 @@ impl Source {
             decls,
             ids: BTreeMap::new(),
             placed: Placed::default(),
+            lifted: None,
             ..self.clone()
         };
         if let (Ok(built), Ok(files)) = (out.built(), out.files()) {
@@ -211,11 +212,25 @@ impl Source {
         new_text: bool,
         naming: bool,
     ) -> Result<Migrating, Failed> {
-        let got = model::migrated(self, m, text, kept, new_text, naming).map_err(Failed::Broken)?;
+        let mut got =
+            model::migrated(self, m, text, kept, new_text, naming).map_err(Failed::Broken)?;
         let refusals = got.refusals(m);
         let mut next = got.source();
         next.settled();
-        let checked = next.check_new();
+        let checked = match got.take_compiled() {
+            Some(compiled) => {
+                #[cfg(any(test, feature = "testing"))]
+                if crate::sampled::STEPS.due() {
+                    let own = next.schema().expect("a source whose model checks builds");
+                    assert!(
+                        own == *compiled.schema(),
+                        "a model checks its source's schema"
+                    );
+                }
+                Ok(compiled)
+            }
+            None => next.check_new(),
+        };
         let failing = got.applies().then(|| got.failing_steps(m)).flatten();
         if got.applies()
             && failing.is_none()
@@ -228,9 +243,11 @@ impl Source {
                 m.operators.clone(),
                 Arc::new(Source {
                     memo: memo::BuiltMemo::default(),
+                    lifted: None,
                     ..self.clone()
                 }),
             );
+            next.lifted = got.lifted();
             next.log.push(match got.names() {
                 Some(Ok(names)) => logged.resolved_as(got.resolved(), names.clone()),
                 Some(Err(_)) | None => logged,

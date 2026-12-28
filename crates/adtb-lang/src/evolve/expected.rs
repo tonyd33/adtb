@@ -88,8 +88,8 @@ impl Source {
                     (Added::Not, _) => (e.module.clone(), e.relation.clone(), AheadState::Pending),
                     (Added::Refused, _) if e.kind != AheadKind::Relation => {
                         return Some(schema::Ahead::refused(
-                            e.module.clone(),
-                            e.relation.clone(),
+                            e.module.as_str().into(),
+                            e.relation.as_str().into(),
                             e.kind,
                             e.by,
                         ));
@@ -107,7 +107,13 @@ impl Source {
                         (named.module, named.name, AheadState::Declared)
                     }
                 };
-                Some(schema::Ahead::new(module, relation, e.typed, state, e.by))
+                Some(schema::Ahead::new(
+                    module.into(),
+                    relation.into(),
+                    e.typed,
+                    state,
+                    e.by,
+                ))
             })
             .collect()
     }

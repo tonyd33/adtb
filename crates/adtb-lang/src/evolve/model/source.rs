@@ -59,8 +59,8 @@ impl Model {
                     Added::As(r) => expected::Added::As(cat_rel(r)),
                 };
                 crate::evolve::Expected::added(
-                    a.module.clone(),
-                    a.name.clone(),
+                    a.module.to_string(),
+                    a.name.to_string(),
                     a.typed,
                     a.by,
                     added,

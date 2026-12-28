@@ -1475,7 +1475,13 @@ impl Model {
                 .find_map(|id| prior.index_text(r, id))
                 .unwrap_or_else(|| self.clause_text(rel, &rel.clauses[at]))
         };
-        for (&r, rel) in &self.relations {
+        let as_was = |r: u64| {
+            let t = self.relation_type(r);
+            self.relations.same(&prior.relations, r)
+                && t.is_some_and(|t| self.types.same(&prior.types, t))
+        };
+        let changed = |r: &u64| !self.images.is_empty() || !as_was(*r);
+        for (&r, rel) in self.relations.iter().filter(|(r, _)| changed(r)) {
             for (at, h) in rel.indexes() {
                 let Some(NamedApart { first: f, other: g }) =
                     h.elems.iter().find_map(|e| e.names_apart(self))
@@ -1497,7 +1503,7 @@ impl Model {
                 ));
             }
         }
-        for (&r, rel) in &self.relations {
+        for (&r, rel) in self.relations.iter().filter(|(r, _)| changed(r)) {
             if self.unlifted.contains(&Item::Relation(r)) {
                 continue;
             }
