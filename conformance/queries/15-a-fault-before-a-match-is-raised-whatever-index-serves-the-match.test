@@ -1,0 +1,30 @@
+# A condition that faults on a row raises its fault though a match after it yields nothing for the
+# row, whatever index serves the match.
+schema
+  module test
+  type Status = Draft | Sent { at: I64 }
+  type T = { id: Key ts, n: I64, m: I64, st: Status }
+  relation ts : T key id generate sequence
+    index (n)
+    index (st.Sent.at)
+run
+  insert ts { id: ts.key(1), n: 5, m: 1, st: Sent { at: 1 } }
+  insert ts { id: ts.key(2), n: 6, m: 0, st: Sent { at: 2 } }
+  insert ts { id: ts.key(3), n: 6, m: 1, st: Draft }
+error Faulted
+  from t in ts where 10 / t.m > 1
+  from y in (match t.st | Sent s -> (if t.n == 5 then [1] else []) | Draft -> []) select y
+error Faulted
+  from t in ts where 10 / t.m > 1
+  from y in (match t.st | Sent s -> (if s.at == 1 then [1] else []) | Draft -> []) select y
+error Faulted
+  from t in ts
+  from y in (match t.st
+    | Sent s -> (if 10 / t.m > 1 then (match t.st | Sent r -> (if t.n == 5 then [1] else []) | Draft -> []) else [])
+    | Draft -> [])
+  select y
+query rowsort
+  from t in ts
+  from y in (match t.st | Sent s -> (if t.n == 5 then (if 10 / t.m > 1 then [1] else []) else []) | Draft -> []) select y
+----
+1

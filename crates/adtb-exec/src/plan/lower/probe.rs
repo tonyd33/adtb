@@ -1,19 +1,20 @@
 use std::collections::HashMap;
 
-use adtb_lang::kernel::{CaseArm, Form, IndexFieldAt, Kind, PathStep, Prim, Tm, Var};
+use adtb_lang::kernel::{CaseArm, IndexFieldAt, Kind, PathStep, Prim, Tm, Var};
 use adtb_lang::limit::{self, Pass};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, Fields, RelId, RelRef, Ty};
 
-use super::movable::EqualSides;
+use super::movable::{After, EqualSides};
 use super::{
     Access, BuildKey, EqualKey, Fixed, Fixes, HEAP_ROWS, IndexProbe, Limit, Movable, Moved,
     PLAN_NODES, PROBE_COST, PROBE_ROWS, Planner, QueryCx, Scope, Slot, Span, chain, erase,
     is_nothing, nothing, prepend, union,
 };
+use crate::plan::catalog::Entering;
 use crate::plan::{
-    Broken, Build, BuildId, Chain, Element, End, Error, IndexDesc, Lookup, Pipeline, RangeBound,
-    Route, Source, Spine, Step,
+    Broken, Build, BuildId, Chain, Element, End, Error, Lookup, Pipeline, RangeBound, Route,
+    Source, Spine, Step,
 };
 
 /// The rows `var` of the constructors `ctors` of relation `rel`.
@@ -182,36 +183,28 @@ impl Planner<'_> {
     fn arm_equalities(
         &mut self,
         rel: RelId,
-        t: Tm,
+        t: After,
         x: Var,
         arms: &mut HashMap<Var, Vec<PathStep>>,
         out: &mut Fixes,
     ) {
-        match self.kind(t).form() {
-            Form::For(_, src, _) if self.rel_source(src).is_none() => {
-                self.arm_equalities(rel, src, x, arms, out);
-            }
-            Form::Case(scrutinee, cases) => {
-                let Some(body) = self.live_arm(scrutinee, cases, x, arms, Planner::is_empty_set)
-                else {
-                    return;
-                };
-                let (conds, rest) = self.peel(body);
-                let prefix = self.total_prefix(&conds);
-                for (_, cond) in prefix.iter() {
-                    self.cond_equalities(rel, cond, x, arms, out);
-                }
-                self.arm_equalities(rel, rest, x, arms, out);
-            }
-            Form::For(..)
-            | Form::Empty
-            | Form::One(_)
-            | Form::Union(..)
-            | Form::If(..)
-            | Form::Let(..)
-            | Form::LetBang(..)
-            | Form::Block(..)
-            | Form::Whole => {}
+        let Kind::Case {
+            scrutinee,
+            arms: cases,
+        } = self.first_kind(&t)
+        else {
+            return;
+        };
+        let Some(body) = self.live_arm(scrutinee, &cases, x, arms, Planner::is_empty_set) else {
+            return;
+        };
+        let (conds, rest) = self.peel(body);
+        let prefix = self.total_prefix(&conds);
+        for (_, cond) in prefix.iter() {
+            self.cond_equalities(rel, cond, x, arms, out);
+        }
+        if let Some(rest) = prefix.after(rest) {
+            self.arm_equalities(rel, rest, x, arms, out);
         }
     }
 
@@ -290,7 +283,7 @@ impl Planner<'_> {
             Element::Field(f) => {
                 matches!(fixed.path.as_deref(), Some([PathStep::Field(g)]) if g == f)
             }
-            Element::Derived { index, element } => {
+            Element::Derived { index, element } | Element::Through { index, element } => {
                 let (x0, f) = &self.normal.index_fields()[&IndexFieldAt {
                     of: rel,
                     index: *index,
@@ -355,14 +348,22 @@ impl Planner<'_> {
             return None;
         }
         let mut fixed: Vec<(Option<Slot>, Fixes)> = Vec::new();
-        let mut in_arms = Vec::new();
+        let (mut in_arms, mut through) = (Vec::new(), Vec::new());
         for (slot, c) in prefix.iter() {
             match self.equality(rel, &c, x, &HashMap::new()) {
                 Some(pairs) => fixed.push((Some(slot), pairs)),
-                None => self.cond_equalities(rel, c, x, &mut HashMap::new(), &mut in_arms),
+                None => {
+                    let mut arms = HashMap::new();
+                    self.cond_equalities(rel, c, x, &mut arms, &mut in_arms);
+                    through.extend(arms.into_values());
+                }
             }
         }
-        self.arm_equalities(rel, rest, x, &mut HashMap::new(), &mut in_arms);
+        if let Some(rest) = prefix.after(rest) {
+            let mut arms = HashMap::new();
+            self.arm_equalities(rel, rest, x, &mut arms, &mut in_arms);
+            through.extend(arms.into_values());
+        }
         if !in_arms.is_empty() {
             fixed.push((None, in_arms));
         }
@@ -378,10 +379,20 @@ impl Planner<'_> {
             return None;
         }
         let mut best: Option<((bool, usize, bool), IndexProbe)> = None;
-        for index in &self.catalog.relation(rel).indexes {
-            if !ctors.iter().all(|c| index.ctors.contains(c)) {
+        for desc in &self.catalog.relation(rel).indexes {
+            let Some(entering) = desc.entering(ctors, |index, field| {
+                let at = IndexFieldAt {
+                    of: rel,
+                    index,
+                    field,
+                };
+                let path = &self.normal.index_fields()[&at].1.path;
+                (path.iter().rposition(|s| matches!(s, PathStep::Ctor(_))))
+                    .is_some_and(|k| through.iter().any(|p| p.starts_with(&path[..=k])))
+            }) else {
                 continue;
-            }
+            };
+            let index = entering.desc();
             let mut key = Vec::new();
             for e in &index.elements {
                 let found = fixed
@@ -430,7 +441,7 @@ impl Planner<'_> {
             let rank = (full && index.unique, key.len(), range.is_some());
             if best.as_ref().is_none_or(|b| rank > b.0) {
                 let probe = IndexProbe {
-                    index: index.clone(),
+                    index: entering,
                     key,
                     range,
                     used,
@@ -527,7 +538,7 @@ impl Planner<'_> {
             } = probe;
             let left = prefix.without(&used)?;
             let then = Then { conds: &left, rest };
-            let routes = self.routes(rows, &index.ctors, then, q, &sc.clone().times(n))?;
+            let routes = self.routes(rows, &index.desc().ctors, then, q, &sc.clone().times(n))?;
             let key = key.into_iter().map(Moved::place).collect();
             let ends = self.index_ends(&index, key, range, x, routes);
             return Ok(union(
@@ -638,15 +649,16 @@ impl Planner<'_> {
     /// Returns the ends probing `index`: one routing to every route, or one per route.
     fn index_ends(
         &mut self,
-        index: &IndexDesc,
+        index: &Entering,
         key: Vec<Tm>,
         range: Option<Span>,
         x: Var,
         routes: Vec<Route>,
     ) -> Vec<End> {
+        let index = index.desc().id;
         let end = |routes| match range {
             Some(Span { lo, hi }) => End::Range {
-                index: index.id,
+                index,
                 key: key.clone(),
                 lo,
                 hi,
@@ -654,7 +666,7 @@ impl Planner<'_> {
                 routes,
             },
             None => End::Index {
-                index: index.id,
+                index,
                 key: key.clone(),
                 var: x,
                 routes,
@@ -828,7 +840,7 @@ impl Planner<'_> {
         let left = prefix.without(&used)?;
         let inner = sc.clone().times(n);
         let then = Then { conds: &left, rest };
-        let routes = self.routes(rows, &index.ctors, then, q, &inner)?;
+        let routes = self.routes(rows, &index.desc().ctors, then, q, &inner)?;
         let key = key
             .into_iter()
             .map(|k| self.here(k.place(), sc))

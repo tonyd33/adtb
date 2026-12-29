@@ -1,5 +1,5 @@
 use super::{IndexDef, Schema, ScopePart};
-use crate::ast::{CtorSel, Expr, ExprKind};
+use crate::ast::{CtorSel, Expr, ExprKind, Ident};
 use crate::ids::Rule;
 use crate::types::RelId;
 
@@ -156,4 +156,34 @@ pub fn field_path(e: &Expr) -> Option<String> {
         ExprKind::Select(x, CtorSel::One(c)) => Some(format!("{}.{}", field_path(x)?, c.text)),
         _ => None,
     }
+}
+
+/// A step of a path from a field.
+pub(crate) enum Seg<'e> {
+    Field(&'e Ident),
+    Ctor(&'e Ident),
+}
+
+/// Returns the root field and the steps after it of `e` when it is a path of fields that selects a constructor.
+pub(crate) fn ctor_path(e: &Expr) -> Option<(&Ident, Vec<Seg<'_>>)> {
+    let mut segs = Vec::new();
+    let mut at = e;
+    let root = loop {
+        match &at.kind {
+            ExprKind::Field(x, f) => {
+                segs.push(Seg::Field(f));
+                at = x;
+            }
+            ExprKind::Select(x, CtorSel::One(c)) => {
+                segs.push(Seg::Ctor(c));
+                at = x;
+            }
+            ExprKind::Name(q) if q.module.is_none() => break &q.name,
+            _ => return None,
+        }
+    };
+    segs.reverse();
+    segs.iter()
+        .any(|s| matches!(s, Seg::Ctor(_)))
+        .then_some((root, segs))
 }

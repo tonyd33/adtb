@@ -26,6 +26,7 @@ pub fn reserved_module(name: &str) -> bool {
 mod tests;
 
 mod names;
+pub(crate) use names::{Seg, ctor_path};
 pub use names::{canonical_unique_name, field_path};
 
 mod ahead;
@@ -292,6 +293,12 @@ impl IndexDef {
             ast::ExprKind::Name(q) if self.stored[k] => Some(&q.name.text),
             _ => None,
         }
+    }
+
+    /// Returns whether element `k` is a path through a constructor of a value-level sum. A row
+    /// that does not hold each constructor such a path names has no entry in the index.
+    pub fn through_ctor(&self, k: usize) -> bool {
+        self.fields.get(k).is_some_and(|e| ctor_path(e).is_some())
     }
 
     /// Returns the tokens of field `k`, joined by spaces.

@@ -1,0 +1,29 @@
+# A constraint whose conditions keep only the rows of a constructor is admitted by an index with a
+# path through it.
+migrate
+  module app
+  add module app
+  add type Status = Draft | Paid { ref: I64 }
+  add type T = { id: Key ts, n: I64, st: Status }
+  add relation ts : T key id generate sequence
+    index (n, st.Paid.ref)
+  add constraint one_paid =
+    from a in ts from b in ts
+    where a.n == b.n and a.id != b.id
+      and (match a.st | Paid p -> true | Draft -> false)
+      and (match b.st | Paid p -> true | Draft -> false)
+    select a
+
+run
+  insert ts { id: ts.key(1), n: 5, st: Draft }
+
+run
+  insert ts { id: ts.key(2), n: 5, st: Paid { ref: 1 } }
+
+error Violated { constraint: "app::one_paid", report: 2 rows, redacted: 0 }
+  insert ts { id: ts.key(3), n: 5, st: Paid { ref: 2 } }
+
+# One that joins rows of every constructor on the field before the path is not.
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::one is not admitted: changes to app::ts: index (n) in app::ts is missing" } } }
+  module app
+  add constraint one = from a in ts from b in ts where a.n == b.n and a.id != b.id select a

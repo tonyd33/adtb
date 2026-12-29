@@ -21,7 +21,7 @@ import Known (past);
 import TestGate (tested);
 
 ends = [
-  (r"adtb-lang/src/elab/mod\.rs$", "ctor_path"),
+  (r"adtb-lang/src/schema/names\.rs$", "ctor_path"),
   (r"adtb-lang/src/elab/bodies\.rs$", "run"),
   (r"adtb-lang/src/elab/write\.rs$", "cascade_closure"),
   (r"adtb-lang/src/norm/mod\.rs$", "spine"),

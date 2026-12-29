@@ -25,6 +25,10 @@ pub(super) struct Slot {
     at: usize,
 }
 
+/// A set term evaluated only once every condition before it held, each scalar and total: a row it
+/// gives no results for may be left unread.
+pub(super) struct After(Tm);
+
 /// A list of conditions and its prefix that is scalar and total, which alone a plan may move
 /// into builds, keys, index keys, unswitching or flattening.
 pub(super) struct Movable {
@@ -37,6 +41,15 @@ impl Movable {
     /// Returns the condition at position `i` of the list, when it is in the prefix.
     pub(super) fn get(&self, i: usize) -> Option<Moved> {
         (i < self.prefix).then(|| Moved(self.conds[i]))
+    }
+
+    fn whole(&self) -> bool {
+        self.prefix == self.conds.len()
+    }
+
+    /// Returns `rest`, evaluated after the conditions of the list, when each is in the prefix.
+    pub(super) fn after(&self, rest: Tm) -> Option<After> {
+        self.whole().then_some(After(rest))
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (Slot, Moved)> + '_ {
@@ -96,8 +109,7 @@ impl Planner<'_> {
     /// Returns `t`, evaluated after every condition of `prefix`, as a term a plan may evaluate
     /// before them, when every condition of the list is in `prefix` and `t` is scalar and total.
     pub(super) fn after_prefix(&mut self, prefix: &Movable, t: Tm) -> Option<Moved> {
-        let whole = prefix.prefix == prefix.conds.len();
-        (whole && self.scalar(t) && self.total(t)).then_some(Moved(t))
+        (prefix.whole() && self.scalar(t) && self.total(t)).then_some(Moved(t))
     }
 
     /// Returns `t`, a part of `_of` or a term built from its parts, as a term a plan may move,
@@ -123,6 +135,18 @@ impl Planner<'_> {
             let (build, probe) = (self.part(c, b)?, self.part(c, p)?);
             fits(self, &build, &probe).then_some(EqualSides { build, probe })
         })
+    }
+
+    /// Returns the kind of the first term `t` evaluates: `t`, or under comprehensions over no
+    /// constructor relation, the source of the innermost.
+    pub(super) fn first_kind(&self, t: &After) -> Kind {
+        let kind = self.kind(t.0);
+        if let Kind::For(_, src, _) = kind
+            && self.rel_source(src).is_none()
+        {
+            return self.first_kind(&After(src));
+        }
+        kind
     }
 
     pub(super) fn moved_kind(&self, m: &Moved) -> Kind {

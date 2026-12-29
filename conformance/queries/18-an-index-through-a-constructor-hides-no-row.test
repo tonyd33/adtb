@@ -1,0 +1,72 @@
+# An index over a field and a path through a constructor of a value-level sum hides no row that
+# holds another constructor from a read, a write or a constraint by the field.
+schema
+  module test
+  type Status = Draft | Sent { at: I64 } | Paid { at: I64, ref: I64 }
+  type T = { id: Key ts, n: I64, o: Option I64, st: Status }
+  relation ts : T key id generate sequence
+    index (n, st.Paid.ref)
+    index (n, st.Sent.at)
+    unique (o, st.Sent.at)
+  type N = { id: I64, n: I64 }
+  relation ns : N key id
+run
+  insert ts { id: ts.key(1), n: 5, o: None, st: Draft }
+  insert ts { id: ts.key(2), n: 5, o: Some { value: 1 }, st: Paid { at: 1, ref: 2 } }
+  insert ts { id: ts.key(3), n: 5, o: Some { value: 1 }, st: Sent { at: 3 } }
+  insert ts { id: ts.key(4), n: 6, o: Some { value: 2 }, st: Draft }
+  insert ns from [N { id: 1, n: 5 }, N { id: 2, n: 7 }]
+query rowsort
+  from t in ts where t.n == 5 select value(t.id)
+----
+1
+2
+3
+query rowsort
+  from t in ts where t.n > 4 and t.n < 6 select value(t.id)
+----
+1
+2
+3
+query rowsort
+  from t in ts where t.o == Some { value: 1 } select value(t.id)
+----
+2
+3
+query rowsort
+  from n in ns, t in ts where t.n == n.n select value(t.id)
+----
+1
+2
+3
+query rowsort
+  from n in ns select { n: n.id, rows: count(t for t in ts where t.n == n.n), any: exists t in ts where t.n == n.n }
+----
+{ n: 1, rows: 3, any: True }
+{ n: 2, rows: 0, any: False }
+query rowsort
+  from t in ts, x in (match t.st | Paid p -> if t.n == 5 then [p.ref] else [] | Sent s -> [] | Draft -> []) select x
+----
+2
+query rowsort
+  from t in ts where t.n == 5 and (match t.st | Paid p -> p.at == 1 | Sent s -> false | Draft -> false) select value(t.id)
+----
+2
+query rowsort
+  from t in ts, x in (match t.st | Paid p -> if t.n == 5 then [p.ref] else [] | Sent s -> [] | Draft -> if t.n == 5 then [0] else []) select x
+----
+0
+2
+run
+  update t in ts where t.n == 5 set T { t with n: 8 }
+query rowsort
+  from t in ts select t.n
+----
+6
+8
+run
+  delete t in ts where t.n == 8
+query rowsort
+  from t in ts select value(t.id)
+----
+4

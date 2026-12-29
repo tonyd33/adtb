@@ -168,7 +168,9 @@ impl<'a> Describe<'a> {
             .iter()
             .map(|e| match e {
                 Element::Field(f) => f.clone(),
-                Element::Derived { index, element } => format!("#{index}.{element}"),
+                Element::Derived { index, element } | Element::Through { index, element } => {
+                    format!("#{index}.{element}")
+                }
             })
             .collect();
         let served = if self.from_heaps.contains(&i) {

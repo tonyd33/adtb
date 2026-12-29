@@ -14,8 +14,8 @@ use crate::limit::{self, Pass};
 use crate::resolve::{Scope, Visible};
 use crate::schema::{
     self, Committed, CtorField, DefaultValue, FN_RELATION, FN_TYPE_ARGUMENT, FieldRef, FnTypes,
-    PRELUDE, Schema, TypeDefKind, TypeMode, TypeName, TypeScope, ValueDef, ctor, ctor_fields,
-    ctor_names, elem, held_fields, join, occurs_in_field, restrict, subtype,
+    PRELUDE, Schema, Seg, TypeDefKind, TypeMode, TypeName, TypeScope, ValueDef, ctor, ctor_fields,
+    ctor_names, ctor_path, elem, held_fields, join, occurs_in_field, restrict, subtype,
 };
 use crate::span::{Diag, DiagKind, FileDiag, FileId, Span};
 use crate::types::*;
@@ -1288,12 +1288,6 @@ impl Checker<'_> {
     }
 }
 
-enum Seg<'e> {
-    Field(&'e ast::Ident),
-    Ctor(&'e ast::Ident),
-}
-
-/// Returns the root field and the steps after it of `e` when it is a path of fields that selects a constructor.
 /// Returns the name a path of field and constructor steps starts from.
 fn path_root(e: &ast::Expr) -> Option<&ast::Ident> {
     match &e.kind {
@@ -1301,27 +1295,4 @@ fn path_root(e: &ast::Expr) -> Option<&ast::Ident> {
         ast::ExprKind::Name(q) if q.module.is_none() => Some(&q.name),
         _ => None,
     }
-}
-
-fn ctor_path(e: &ast::Expr) -> Option<(&ast::Ident, Vec<Seg<'_>>)> {
-    let mut segs = Vec::new();
-    let mut at = e;
-    let root = loop {
-        match &at.kind {
-            ast::ExprKind::Field(x, f) => {
-                segs.push(Seg::Field(f));
-                at = x;
-            }
-            ast::ExprKind::Select(x, ast::CtorSel::One(c)) => {
-                segs.push(Seg::Ctor(c));
-                at = x;
-            }
-            ast::ExprKind::Name(q) if q.module.is_none() => break &q.name,
-            _ => return None,
-        }
-    };
-    segs.reverse();
-    segs.iter()
-        .any(|s| matches!(s, Seg::Ctor(_)))
-        .then_some((root, segs))
 }

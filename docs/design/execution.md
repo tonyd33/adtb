@@ -47,13 +47,13 @@ Preconditions:
   - `indexes` lists the indexes the planner may use, the key index
     included. A quarantined key index may be absent from `indexes` while
     `key_index` still names it. Each `IndexDesc` has its id, its constructor set, sorted,
-    its fields in key order, each a field every constructor of the set
-    has, whether it is `unique`, and whether it is `ordered`: a B-link
-    tree, which a probe may fix a proper prefix of. A hash index is not
-    ordered.
+    its elements in key order, whether it is `unique`, and whether it is
+    `ordered`: a B-link tree, which a probe may fix a proper prefix of.
+    A hash index is not ordered. An element is a field every constructor
+    of the set has, a computed field or another expression of the row, or
+    a path through a constructor of a value-level sum, which leaves out
+    rows ([indexes.md §6.1](indexes.md#61-indexes-on-value-level-sum-fields)).
   - Heap ids are distinct, and so are index ids.
-- An index whose key holds an expression or a path through a
-  value-level sum is not in `catalog`; the planner uses none (§5).
 
 A root may hold an `AtApart` (kernel.md §3), the `at` block of a
 registered call translated to a later version or pinned at a version
@@ -83,6 +83,11 @@ Postconditions:
   parameters' values is an outcome
   [../spec/semantics.md](../spec/semantics.md) allows `root`, whatever
   `options` holds.
+- Every probe of `p` is of an index with an entry for each row the read
+  wants: the index covers the constructors read, and for each path
+  through a constructor among its elements, whether the probe fixes it
+  or not, a match or a condition of `root` that yields nothing for a row
+  of another constructor stands after total conditions only.
 - `Err(UserCode(name))` when `root` calls the Wasm or host function, or
   uses the user-defined aggregate, `name`: plans do not hold user code
   yet (§5).

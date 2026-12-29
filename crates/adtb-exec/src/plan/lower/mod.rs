@@ -11,7 +11,7 @@ use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{CtorSet, Fields, KeyCtors, RelId, Ty};
 
-use super::catalog::{Catalog, IndexDesc};
+use super::catalog::{Catalog, Entering};
 use super::terms::Facts;
 use super::validate::{Judges, validate};
 use super::*;
@@ -312,7 +312,7 @@ struct BuildKey {
 /// An index probe: the index, the values of its leading fields, the bounds of the next one, and
 /// the conditions the values replace.
 struct IndexProbe {
-    index: IndexDesc,
+    index: Entering,
     key: Vec<Moved>,
     range: Option<Span>,
     used: Vec<Slot>,
@@ -336,7 +336,8 @@ struct Limit {
 
 impl IndexProbe {
     fn unique(&self) -> bool {
-        self.index.unique && self.key.len() == self.index.elements.len()
+        let index = self.index.desc();
+        index.unique && self.key.len() == index.elements.len()
     }
 }
 

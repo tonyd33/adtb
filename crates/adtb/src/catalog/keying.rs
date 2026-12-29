@@ -196,7 +196,7 @@ fn derived<'n>(
 ) -> Result<Derived<'n>, exec::Error> {
     match e {
         Element::Field(f) => Ok(Derived::Path(vec![PathStep::Field(f.clone())])),
-        Element::Derived { index, element } => {
+        Element::Derived { index, element } | Element::Through { index, element } => {
             let missing = || exec::Broken::NoNormal {
                 index: *index,
                 element: *element,

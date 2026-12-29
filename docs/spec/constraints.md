@@ -398,6 +398,12 @@ Within the bound, a constraint may use:
   the group;
 - comparisons and functions applied to these.
 
+An index with an element that is a path through a constructor of a
+value-level sum, as `index (n, status.Paid.ref)`, holds only the rows
+with that constructor. It covers a correlation on `n` only where the
+constraint keeps no row of another constructor, by a match or a
+condition on `status`; otherwise the constraint needs `index (n)`.
+
 A condition that may fault is evaluated for every row the conditions
 before it leave, as a query evaluates it
 ([queries.md §15.2](queries.md#152-evaluation-order)). A condition

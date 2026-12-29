@@ -65,7 +65,7 @@ pub(super) fn index_program<'s>(
     let derived = specs.any(|s| {
         s.elements
             .iter()
-            .any(|e| matches!(e, plan::Element::Derived { .. }))
+            .any(|e| !matches!(e, plan::Element::Field(_)))
     });
     if !derived {
         return Ok(None);

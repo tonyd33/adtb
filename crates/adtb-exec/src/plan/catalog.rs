@@ -40,9 +40,22 @@ pub struct IndexDesc {
 pub enum Element {
     /// A field every constructor of the index has.
     Field(String),
-    /// Element `element` of the relation's declared index `index`: a path into a value-level sum
-    /// field, a computed field, or another expression of the row.
+    /// Element `element` of the relation's declared index `index`, a computed field or another
+    /// expression of the row.
     Derived { index: usize, element: usize },
+    /// Element `element` of the relation's declared index `index`, a path through a constructor of
+    /// a value-level sum. A row that holds another constructor there has no entry in the index.
+    Through { index: usize, element: usize },
+}
+
+/// An index with an entry for every row a read wants, as [`IndexDesc::entering`] found it.
+#[derive(Clone, Debug)]
+pub(super) struct Entering(IndexDesc);
+
+impl Entering {
+    pub(super) fn desc(&self) -> &IndexDesc {
+        &self.0
+    }
 }
 
 impl IndexDesc {
@@ -52,9 +65,25 @@ impl IndexDesc {
             .iter()
             .map(|e| match e {
                 Element::Field(f) => Some(f.as_str()),
-                Element::Derived { .. } => None,
+                Element::Derived { .. } | Element::Through { .. } => None,
             })
             .collect()
+    }
+
+    /// Returns the index for a read of rows of `ctors` to probe, or `None` when a row the read
+    /// wants may have no entry in it. `holds` returns whether each row wanted holds every
+    /// constructor on the path that is element `element` of declared index `index`.
+    pub(super) fn entering(
+        &self,
+        ctors: &CtorSet,
+        mut holds: impl FnMut(usize, usize) -> bool,
+    ) -> Option<Entering> {
+        let every = ctors.iter().all(|c| self.ctors.contains(c))
+            && self.elements.iter().all(|e| match e {
+                Element::Field(_) | Element::Derived { .. } => true,
+                Element::Through { index, element } => holds(*index, *element),
+            });
+        every.then(|| Entering(self.clone()))
     }
 }
 
@@ -187,6 +216,10 @@ pub fn declared_elements(i: usize, def: &IndexDef) -> Vec<Element> {
     (0..def.fields.len())
         .map(|k| match def.stored_field(k) {
             Some(f) => Element::Field(f.to_owned()),
+            None if def.through_ctor(k) => Element::Through {
+                index: i,
+                element: k,
+            },
             None => Element::Derived {
                 index: i,
                 element: k,

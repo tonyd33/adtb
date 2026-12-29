@@ -618,7 +618,7 @@ impl Lower<'_> {
             .iter()
             .map(|e| match e {
                 Element::Field(f) => row_place(self.schema(), rel, ctor, f).map(Some),
-                Element::Derived { .. } => Ok(None),
+                Element::Derived { .. } | Element::Through { .. } => Ok(None),
             })
             .collect::<Result<_, _>>()?;
         self.fetched.insert((index, ctor), key_at.clone());
