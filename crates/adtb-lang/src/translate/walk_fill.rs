@@ -191,7 +191,7 @@ impl Walk<'_, '_> {
             return Err(refused(
                 Some(op),
                 format!(
-                    "it compares, groups, counts or builds a value without `{name}`, whose fill may fault or vary"
+                    "it compares, groups, counts, copies or builds a value without `{name}`, whose fill may fault or vary"
                 ),
             ));
         }

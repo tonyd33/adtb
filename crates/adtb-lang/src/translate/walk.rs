@@ -1239,14 +1239,23 @@ impl<'p, 'a> Walk<'p, 'a> {
         let ty = self.src.ty(t).clone();
         if let Ty::Set(e) | Ty::NonEmpty(e) = &ty {
             if !self.gains(e, site) {
-                return Ok(x);
+                return self.inserted(out, &ty, x, site);
             }
             return self.each(out, x, |w, out, row| w.whole_row(out, e, row, Some(site)));
         }
         if !self.gains(&ty, site) {
-            return Ok(x);
+            return self.inserted(out, &ty, x, site);
         }
         self.whole_row(out, &ty, x, Some(site))
+    }
+
+    /// Returns `x`, a value of `ty` at the pin stored at `site`, as the pin knows it when it
+    /// replaces no row and is no key, since the rows of an insert are a set.
+    fn inserted(&mut self, out: &mut Terms, ty: &Ty, x: Tm, site: Site) -> R<Tm> {
+        match (site.old, ty) {
+            (Some(_), _) | (_, Ty::Key { .. }) => Ok(x),
+            _ => self.known(out, ty, x),
+        }
     }
 
     /// Returns whether `ty` is the element type of the relation `site` writes and its values hold
@@ -1303,9 +1312,10 @@ impl<'p, 'a> Walk<'p, 'a> {
                     continue;
                 };
                 let mut value = self.b(out).field(y_tm, image.clone());
-                if site.is_none() {
-                    value = self.known(out, &fty, value)?;
-                }
+                value = match site {
+                    Some(site) => self.inserted(out, &fty, value, site)?,
+                    None => self.known(out, &fty, value)?,
+                };
                 given.give(image, value);
             }
             for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {

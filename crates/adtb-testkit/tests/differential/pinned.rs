@@ -327,34 +327,59 @@ fn reinserted(rel: &str, names: &[&str], write: &str) -> Option<String> {
 /// field, and one constructor of theirs gains one too.
 const SHOP: &str = "module app
 add module app
-add type Price = { sku: I64, cents: I64 }
-add type Tier = Free | Paid { price: Price } | Trial { days: I64 }
+add type Price ordered = { sku: I64, cents: I64 }
+add type Tier ordered = Free | Paid { price: Price } | Trial { days: I64 }
 add type Order { id: Key orders, quoted: Price } = Placed { tier: Tier } | Kept { note: I64 }
 add relation orders : Order key id generate sequence
+add type Held = { id: Key helds, quoted: Price }
+add relation helds : Held key id generate sequence
+add type Named = { sku: I64, cents: I64, quoted: Price }
+add relation nameds : Named key (sku, cents)
 ";
+
+/// An operator whose fill would decide the order of two values of `Tier` before `days` does.
+const DECIDES: &str = "module app
+add field Tier.rank: I64 fill match
+  | Free _ -> 0
+  | Paid _ -> 0
+  | Trial t -> (if t.days == 0 then 1 else 0)
+";
+
+/// The inserts of a value of each row, of which the pin knows some as one: by a generated key, by a
+/// key the value gives and with a conflict branch.
+const COPIES: [&str; 3] = [
+    "insert helds from (from o in orders select { quoted: o.quoted })",
+    "insert nameds from (from o in orders select { sku: o.quoted.sku, cents: o.quoted.cents, quoted: o.quoted })",
+    "insert nameds from (from o in orders select { sku: o.quoted.sku, cents: o.quoted.cents, quoted: o.quoted }) unless conflict on key else update old set new",
+];
 
 /// The operators the nested search crosses, together.
 const WIDENS: &str = "module app
 add field Price.currency: I64 fill match | Price p -> p.cents
-add field Tier.Trial.ends: I64 fill 3
+add field Tier.base: I64 fill 3
+add field Tier.Trial.ends: I64 fill match | Trial t -> t.days
 add field Order.Placed.seen: I64 fill 1
 rename field Price.sku to code
 rename constructor Tier.Paid to Bought
 ";
 
-/// Queries that unite, list, compare, group and count values of `orders` that lose a field at the
-/// pin.
-const NESTED: [&str; 10] = [
+/// Queries that unite, list, compare, group, count and order values of `orders` that lose a field at
+/// the pin, the last over what [`COPIES`] writes.
+const NESTED: [&str; 14] = [
     "from o in orders select o.quoted",
     "(from o in orders select o.quoted) union (from o in orders.Placed select o.quoted)",
     "count(p for p in (from o in orders select o.quoted))",
-    "max(p.cents for p in (from o in orders select o.quoted))",
+    "max(p.cents for p in (from o in orders select o.quoted) where p != Price { sku: 1, cents: 1 })",
     "count(p for p in ((from o in orders select o.quoted) union [Price { sku: 1, cents: 1 }]))",
     "from o in orders, q in orders where o.quoted == q.quoted select { a: key o, b: key q }",
     "from o in orders.Placed, q in orders.Placed where o.tier == q.tier select { a: key o, b: key q }",
     "from o in orders.Placed, q in orders.Placed where o.tier != q.tier select { a: key o, b: key q }",
     "from o in orders group o by o.quoted into g select { sku: g.key.sku, n: count(x for x in g) }",
     "from o in orders, p in [o.quoted, Price { sku: 1, cents: 1 }] select p",
+    "max(o.tier for o in orders.Placed)",
+    "from o in orders.Placed, q in orders.Placed where o.tier < q.tier select { a: key o, b: key q }",
+    "from t in (top 5 by (o.tier, key o) (from o in orders.Placed select o)) select key t",
+    "count(h for h in helds) * 100 + count(n for n in nameds)",
 ];
 
 /// Returns the writes of `rows` drawn from `rng`, over a domain small enough that values repeat:
@@ -372,14 +397,14 @@ fn drawn(rng: &mut Rng, rows: u64) -> [Vec<String>; 2] {
         let (quoted, held) = (price(), price());
         let (days, own) = (rng.below(2), rng.below(3));
         let tier = match rng.below(4) {
-            0 => ("Free".to_owned(), "Free".to_owned()),
+            0 => ("Free".to_owned(), format!("Free {{ base: {own} }}")),
             1 => (
                 format!("Paid {{ price: {} }}", held.0),
-                format!("Bought {{ price: {} }}", held.1),
+                format!("Bought {{ base: {own}, price: {} }}", held.1),
             ),
             _ => (
                 format!("Trial {{ days: {days} }}"),
-                format!("Trial {{ days: {days}, ends: {own} }}"),
+                format!("Trial {{ base: {own}, days: {days}, ends: {own} }}"),
             ),
         };
         let (at, now) = match rng.below(4) {
@@ -419,8 +444,10 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
             .map(|(i, q)| {
                 let ty = match i {
                     0 | 1 | 9 => "Set Price",
-                    2 | 4 => "I64",
+                    2 | 4 | 13 => "I64",
+                    12 => "Set (Key orders.Placed)",
                     3 => "Option I64",
+                    10 => "Option Tier",
                     8 => "Set { sku: I64, n: I64 }",
                     _ => "Set { a: Key orders, b: Key orders }",
                 };
@@ -428,12 +455,14 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
             })
             .collect();
         let bundle = Registration::bundle(format!(
-            "bundle nested-1.0 pins 1 ({hash}) edition \"2026-10\"\nimport app\n{queries}"
+            "bundle nested-1.0 pins 1 ({hash}) edition \"2026-10\"\nimport app\n{queries}txn copy () -> I64 = transact\n  {}\n  return 1\n",
+            COPIES.join("\n  ")
         ))
         .expect("a bundle file");
         let want = process(&mut sim, |rt| {
             let db = open(rt, &log[..1]);
             write(&db, &pin);
+            write(&db, &COPIES.map(str::to_owned));
             let want = NESTED.map(|q| ad_hoc(&db, q).unwrap_or_else(|| panic!("`{q}` fails")));
             close(db);
             want
@@ -449,6 +478,8 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
                 .unwrap_or_else(|e| panic!("seed {seed}: a whole form is refused: {e:?}"));
             write(&db, &later);
             let nested = db.registered("nested-1.0").expect("it is served");
+            let copied = nested.call(NESTED.len() as u32 + 1, &[], &CallOptions::default());
+            assert!(matches!(copied, Ok(Called::Committed(_))), "{copied:?}");
             let got = std::array::from_fn(|i| {
                 match nested.call(i as u32 + 1, &[], &CallOptions::default()) {
                     Ok(Called::Rows(rows)) => rows_of(rows.value),
@@ -463,4 +494,52 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
         assert_eq!(want.map(Ok), got, "seed {seed}, over {later:?}");
     }
     profile::assert_reached("a value that is another's at the pin alone", merged, 2);
+}
+
+#[test]
+fn an_order_a_new_fields_fill_would_decide_is_refused_across_it() {
+    let replayed = |log: &[&str]| {
+        let source = adtb_lang::signature::replay(log.iter().copied()).expect("the log replays");
+        let compiled = source.check().expect("the version checks");
+        (source, compiled)
+    };
+    let ((source, compiled), later) = (replayed(&[SHOP]), replayed(&[SHOP, DECIDES]));
+    let p =
+        adtb_lang::translate::Pinned::new(compiled.schema(), &source, &later.1, &later.0, false)
+            .expect("the versions are of one log");
+    for (body, ordered) in [
+        (
+            "query q () -> Option Tier = max(o.tier for o in orders.Placed)",
+            true,
+        ),
+        (
+            "query q () -> Option Tier = min(o.tier for o in orders.Placed)",
+            true,
+        ),
+        (
+            "query q () -> Set Order.Placed = top 1 by (o.tier, key o) (from o in orders.Placed select o)",
+            true,
+        ),
+        (
+            "query q () -> Set { t: Tier, k: Key orders } = from o in orders.Placed select { t: o.tier, k: key o } order by (o.tier, key o)",
+            true,
+        ),
+        (
+            "query q () -> Bool = exists o in orders.Placed, q in orders.Placed where o.tier <= q.tier",
+            true,
+        ),
+        (
+            "query q () -> Bool = exists o in orders.Placed, q in orders.Placed where o.tier == q.tier",
+            false,
+        ),
+    ] {
+        let (q, reads) = normal(&compiled, body).unwrap_or_else(|| panic!("`{body}` checks"));
+        let refused = match p.query(&q, &reads) {
+            Ok(_) => None,
+            Err(Refused::Untranslatable(u)) => Some(u.reason),
+            Err(e) => panic!("`{body}` fails to translate: {e:?}"),
+        };
+        let why = "it orders values without `rank`, which stands before a field it knows and whose fill reads the value";
+        assert_eq!(ordered.then(|| why.to_owned()), refused, "{body}");
+    }
 }

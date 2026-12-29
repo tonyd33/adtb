@@ -1402,7 +1402,10 @@ to the bundle: they are equal, group and order as one, and a set of `v`,
 a `union` and a list among them, holds them once. So a count of values
 read out of a field may be smaller than the count at the current
 version. Rows of one relation stay apart, since their keys do, unless
-the field was added to the type of a key field.
+the field was added to the type of a key field. An insert, and an
+insert with a conflict branch, of values read holds the values of `v`:
+those that are one there write one row, whose fields added after `v`
+take their fill at any depth.
 
 Definitions under pinning:
 
@@ -1464,7 +1467,8 @@ criterion is decided by these forms; a query has no translation when:
 - it reads or writes a constructor that a split with non-invertible
   routing replaces;
 - it compares, groups, orders, counts or folds values lacking a field
-  added since, or builds one outside a write, and the field's fill is not
+  added since, inserts a copy of one held in a field, or builds one
+  outside a write, and the field's fill is not
   total ([semantics.md §3.4](semantics.md#34-totality)) or varies between
   two evaluations; a `union`, a list and a count of the rows of one
   relation translate whatever the fill;
