@@ -124,7 +124,8 @@ add constructor Identity.Apple { sub: Text }
 After the objects its row lists, every operator creates the implied
 index of each reference field that has none and that, once the
 operator applies, no key, unique or index leads with over every
-constructor holding the field: relation variables in id order, and
+constructor holding the field, whether or not it has a path through a
+constructor: relation variables in id order, and
 within one the fields in the order `add relation` gives its implied
 indexes. So `drop index (h, id) in ts` creates the implied index of
 `h` when the only other index leading with `h` is `index (h) in ts.A`
@@ -132,6 +133,16 @@ and `B` holds `h` too, and an `add field` of a reference field to a
 type that two relation variables hold creates an implied index for
 each. An implied index that a later operator's key, unique or index
 covers is dropped.
+
+A reference field that only uniques and indexes with a path through a
+constructor lead with over every constructor holding it has an implied
+index too ([constraints.md §2.1](constraints.md#21-keys-uniques-and-references)).
+It takes no next id: its id is 3221225472, which is 3 * 2^30, plus the id of
+the generated constraint of the reference, so a unique or index declared or
+dropped beside it moves no other index's id. An operator that leaves the
+field another index that serves it drops this one with its row of
+`catalog::indexes`, and the id returns with the index when the field needs it
+again. No other id is given twice.
 
 Then every operator creates the generated constraint (§2.3) of each
 key, unique, reference field and domain that has none: relation

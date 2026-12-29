@@ -23,7 +23,7 @@ use super::fresh::{self, Occurrences};
 use super::held::{HeldTerm, HeldTerms, Planning, Runs};
 use super::input::{self, Input, Local, temp_key};
 use super::keyed::KeyRow;
-use super::schema::{FoundBy, RefField, Rel};
+use super::schema::{RefField, Rel};
 use super::violation::{Violations, refuse, violate_key};
 use super::{Broken, Counts, Database, Done, Error, Rejection, TermKind, Txn};
 use adtb_sys::lock::Lock;
@@ -1142,8 +1142,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
 
     /// Returns each row of `rel` the statement's reads see in which a field of `fields`, by
     /// constructor, names a key of `keys`, each with its target, found by probing the field's
-    /// index, or by one scan of the constructors holding a field no index finds them by. The rows
-    /// are held in the statement's grant, by key.
+    /// index. The rows are held in the statement's grant, by key.
     pub(super) fn referring(
         &self,
         rel: RelId,
@@ -1155,22 +1154,15 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         let mut out: Referring = self.grant.held();
         for (c, fs) in fields.iter().enumerate() {
             for f in fs {
-                let index = match f.found {
-                    FoundBy::Index(index) => index,
-                    FoundBy::Scan => continue,
-                    FoundBy::Unindexed => {
-                        return Err(Broken::ReferenceUnindexed {
-                            relation: r.qualified.clone(),
-                            field: f.name.clone(),
-                        }
-                        .into());
-                    }
-                };
                 let targets = keys.iter().filter(|(t, _)| *t == f.target).map(|(_, k)| k);
                 let at = (!f.header).then_some(c);
                 if !probed.insert((at, f.name.as_str())) {
                     continue;
                 }
+                let index = f.index.ok_or_else(|| Broken::ReferenceUnindexed {
+                    relation: r.qualified.clone(),
+                    field: f.name.clone(),
+                })?;
                 let routes = if f.header {
                     r.routes(r.all_ctors())
                 } else {
@@ -1197,21 +1189,6 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     }
                 }
             }
-            let scanned = |f: &&&RefField| matches!(f.found, FoundBy::Scan);
-            if !fs.iter().any(|f| scanned(&f)) {
-                continue;
-            }
-            self.each_row(rel, Some(&[c as u32]), |c, v| -> Result<(), Error> {
-                for f in fs.iter().filter(scanned) {
-                    if let Some(k) = f.names(&v)?
-                        && keys.contains(&(f.target, k))
-                    {
-                        out.insert(self.key_of(rel, &v)?, (c, v))?;
-                        break;
-                    }
-                }
-                Ok(())
-            })?;
         }
         Ok(out)
     }

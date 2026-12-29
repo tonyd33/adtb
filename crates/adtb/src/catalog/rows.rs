@@ -6,7 +6,7 @@ use adtb_lang::canon::canonical_term;
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
 use adtb_lang::ids::{
-    CatIndexId, CatRelId, CatalogIds, EngineRel, ImpliedId, Rule, SetId, engine_ctor as k,
+    BESIDE, CatIndexId, CatRelId, CatalogIds, EngineRel, ImpliedId, Rule, SetId, engine_ctor as k,
     engine_rel,
 };
 use adtb_lang::kernel::{IndexFieldAt, PathStep};
@@ -232,8 +232,13 @@ impl<'r> Before<'r> {
         };
         let id = |(c, row): &StoredRow| row[at[*c as usize].id].clone();
         let held: HashSet<Value> = after.iter().map(id).collect();
+        let indexes = engine_relation(schema, engine_rel::INDEXES);
+        // The id of an index a reference has beside one with a path comes back with it, so its row
+        // goes.
+        let returns =
+            |id: &Value| r == indexes && matches!(id, Value::I64(n) if *n >= BESIDE.cast_signed());
         let gone: HashSet<Value> = (before.iter().map(id))
-            .filter(|id| !held.contains(id))
+            .filter(|id| !held.contains(id) && !returns(id))
             .collect();
         if gone.is_empty() {
             return Ok(out);

@@ -81,9 +81,10 @@ impl Schema {
                 value_stages.insert((c.def(), c.index()), s);
             }
         }
+        let ids = Arc::new(besides(&self, ids));
         Schema {
             defs: self.defs,
-            ids: Arc::new(ids),
+            ids,
             stages,
             value_stages,
             temps: BTreeMap::new(),

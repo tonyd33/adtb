@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ast::{self, Decl, RelationClause};
 use crate::ids::PRINCIPAL;
 use crate::schema::{
-    Atom, CtorRef, FieldRef, File, IndexDef, Ref, Schema, ScopePart, Tree, TypeDefKind, ValueDef,
-    tree,
+    Atom, CtorRef, FieldRef, File, IndexDef, Ref, ReferenceIndex, Schema, ScopePart, Tree,
+    TypeDefKind, ValueDef, tree,
 };
 use crate::span::{FileId, Span};
 use crate::types::*;
@@ -12,8 +12,8 @@ use crate::types::*;
 use super::key::{KeyKind, KeyName, ObjectKey, Owner, Part};
 use super::named::anonymous_row;
 use crate::ids::{
-    ADDED_FIELDS, CatRelId, CatTypeId, CatalogIds, FIRST_ADDED_CTOR, FIRST_LOG_ID, RELATIONS, Rule,
-    Slot, Space, TYPES,
+    ADDED_FIELDS, BESIDE, CatRelId, CatTypeId, CatalogIds, FIRST_ADDED_CTOR, FIRST_LOG_ID,
+    RELATIONS, Rule, Slot, Space, TYPES,
 };
 
 /// What holds an object, before the ids of the objects are known.
@@ -778,6 +778,30 @@ pub(crate) fn declared(schema: &Schema, files: &[File]) -> CatalogIds {
         let n = next.entry(slot.space()).or_insert(FIRST_LOG_ID);
         ids.set(&slot, *n);
         *n += 1;
+    }
+    ids
+}
+
+/// Returns `ids`, the ids of `schema`, with that of the index of each reference field that
+/// [`ReferenceIndex::Beside`] serves: [`BESIDE`] plus the id of the constraint of the reference.
+pub(crate) fn besides(schema: &Schema, mut ids: CatalogIds) -> CatalogIds {
+    let stale: Vec<Slot> = (ids.implied_ids())
+        .filter(|i| i.id.raw() >= BESIDE)
+        .map(|i| Slot::Implied(i.rel, i.field))
+        .collect();
+    stale.iter().for_each(|s| ids.forget(s));
+    for at in 0..schema.relations.len() {
+        let rel = RelId(at as u32);
+        let of = |ix: &IndexDef| (0..ix.fields.len()).any(|k| ix.through_ctor(k));
+        if !schema.relation(rel).indexes.iter().any(of) {
+            continue;
+        }
+        for f in schema.reference_fields(rel) {
+            let rule = ids.rule_id(Rule::Reference(rel, f.field_ref()));
+            if let (ReferenceIndex::Beside, Some(rule)) = (f.index, rule) {
+                ids.set(&Slot::Implied(rel, f.field_ref()), BESIDE + rule.raw());
+            }
+        }
     }
     ids
 }

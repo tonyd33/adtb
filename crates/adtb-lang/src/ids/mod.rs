@@ -348,6 +348,10 @@ pub struct SetId<'a> {
     pub id: CatSetId,
 }
 
+/// What the id of an index beside one with a path adds to that of the reference it serves. The
+/// index ids below it are those the log counts and those of key indexes held for a pending drop.
+pub const BESIDE: u64 = 3 << 30;
+
 /// An index a relation variable's reference field implies, with its catalog id.
 #[derive(Clone, Copy, Debug)]
 pub struct ImpliedId {

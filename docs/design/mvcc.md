@@ -798,10 +798,9 @@ need their own locks:
   ([../spec/constraints.md](../spec/constraints.md)). The checks of
   [maintenance.md](maintenance.md) need no locks of their own.
 - A reference check reads its target, and a retag's recheck of
-  referrers reads the referring range, or the heaps of the constructors
-  holding the field when no index serves the reference; a concurrent
-  insert of a referrer typed by the old constructor and the retag
-  conflict through those reads.
+  referrers reads the referring range; a concurrent insert of a
+  referrer typed by the old constructor and the retag conflict through
+  those reads.
 
 ### 8.2 SIREAD locks
 

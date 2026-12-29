@@ -149,7 +149,7 @@ naming both.
 Each reference field has an implied index on that field, over the
 constructors of the relation variable that hold the field, unless a
 declared key, unique or index ranging over at least those constructors
-has the field as its leading field. The engine builds and maintains the implied index as it does a
+has the field as its leading field and an entry for every row. The engine builds and maintains the implied index as it does a
 declared one, and the catalog lists it as implied by its reference
 ([catalog.md §2.2](catalog.md#22-relation-variables-named-sets-and-indexes)).
 It is the index through which a reference is within the bound of §5:
@@ -159,13 +159,7 @@ implied one was omitted for brings the implied index back.
 
 A declared unique or index with a path through a constructor, as
 `unique (owner, status.Paid.ref)`, holds no entry for a row of another
-constructor. Where only such ones lead with the field, no index holds
-every referrer: a statement that deletes or moves a target finds them
-by reading every row of the constructors that hold the field, a number
-of times that does not grow with the targets, save that a cascade reads
-them again for each step of its chain. The statement has then read the
-inserts of such rows that run beside it, whatever target they name
-(§8). Declaring `index (owner)` beside it avoids both.
+constructor, so the field keeps its implied index beside it.
 
 ```adt fragment
 type Account = { id: Key accounts, owner: Key users }

@@ -1,5 +1,5 @@
-# Where no index holds every row naming a target, a delete of the target and a concurrent insert of
-# a row naming it do not both commit, and an index declared later that holds them all is probed.
+# Where the unique leading with a reference has a path some rows lack, a delete of the target and a
+# concurrent insert of a row naming it do not both commit, before and after the unique goes.
 migrate
   module app
   add module app

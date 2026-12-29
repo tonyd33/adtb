@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use adtb_lang::ids::{
-    CatRelId, EngineRel, Stored, engine_ctor as k, engine_field, engine_rel, held_id,
+    BESIDE, CatRelId, EngineRel, Stored, engine_ctor as k, engine_field, engine_rel, held_id,
 };
 use adtb_lang::kernel::{Build, Terms};
 use adtb_lang::schema::{Committed, Generator, Schema};
@@ -1205,13 +1205,21 @@ fn fill<R: Runtime>(
     let kept = paired(schema, &codec, read(grants)?, parsed.logged).ok_or_else(|| damaged(IDS))?;
     let mut held = rows_of(schema, &KEYED, read)?;
     if e.catalog_version == NO_HISTORY {
-        let fields = engine_relation(schema, engine_rel::FIELDS);
-        // The fields of a version 9 follow one another: that of `Position`, then that of
-        // `HistoryForgotten`.
-        let first = engine_field::POSITION_HISTORY.raw().cast_signed();
-        let new = first..first + 2;
-        let added = |v: &Val| matches!(v.fields(), Ok([Val::Int(id), ..]) if new.contains(id));
-        (held.get_mut(&fields).into_iter()).for_each(|rows| rows.retain(|v| !added(v)));
+        // What version 9 added: the field of `Position`, then that of `HistoryForgotten`, and each
+        // index beside one with a path.
+        let first = engine_field::POSITION_HISTORY.raw();
+        for (rel, new) in [
+            (engine_rel::FIELDS, first..first + 2),
+            (engine_rel::INDEXES, BESIDE..u64::MAX),
+        ] {
+            let old = |v: &Val| match v.fields() {
+                Ok([Val::Int(id), ..]) => !new.contains(&id.cast_unsigned()),
+                _ => true,
+            };
+            held.entry(engine_relation(schema, rel))
+                .or_default()
+                .retain(old);
+        }
     }
     if on(&parsed.schema, schema, parsed.ids) != held {
         return Err(damaged(IDS));

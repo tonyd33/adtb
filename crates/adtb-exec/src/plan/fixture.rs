@@ -8,7 +8,7 @@ use adtb_lang::kernel::Tm;
 use adtb_lang::norm::{self, NormalAdhoc, NormalProgram, NormalQuery};
 use adtb_lang::parse::{Options, parse_adhoc, parse_example, parse_schema, parse_type};
 use adtb_lang::resolve::Visible;
-use adtb_lang::schema::{Committed, Schema, ValueDef, build};
+use adtb_lang::schema::{Committed, ReferenceIndex, Schema, ValueDef, build};
 use adtb_lang::span::FileId;
 use adtb_lang::types::{RelId, Ty};
 
@@ -159,7 +159,11 @@ pub fn catalog(schema: &Schema) -> Catalog {
                 ordered: true,
             });
         }
-        for implied in schema.implied_indexes(rel) {
+        let of_reference = [ReferenceIndex::Implied, ReferenceIndex::Beside];
+        for implied in schema.reference_fields(rel) {
+            if !of_reference.contains(&implied.index) {
+                continue;
+            }
             let Some(id) = ids.implied_id(rel, implied.field_ref()) else {
                 assert!(
                     schema.module(r.module).engine,

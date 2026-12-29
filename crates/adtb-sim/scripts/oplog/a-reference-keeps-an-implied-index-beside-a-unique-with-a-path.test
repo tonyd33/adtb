@@ -1,0 +1,88 @@
+# The implied index of a reference beside a unique with a path through a constructor takes its id
+# from the reference and none of the count, so that a later index keeps the id it has where the
+# reference has no index beside it. It goes with the unique, and comes back with it.
+migrate
+  module app
+  add module app
+  add type Status = Draft | Paid { ref: Text }
+  add type Tenant = { id: Key tenants, name: I64 }
+  add relation tenants : Tenant key id generate sequence
+  add type Invoice = { id: Key invoices, tenant: Key tenants, status: Status }
+  add relation invoices : Invoice key id generate sequence
+    unique (tenant, status.Paid.ref)
+
+migrate
+  module app
+  add index (name) in tenants
+
+query rowsort
+  from i in catalog::indexes where value(i.id) >= 1024 select { i: value(i.id), c: i.clause }
+----
+{ i: 1024, c: "key id" }
+{ i: 1025, c: "key id" }
+{ i: 1026, c: "unique (tenant, status.Paid.ref)" }
+{ i: 1027, c: "index (name)" }
+{ i: 3221226499, c: "index (tenant) in Invoice" }
+
+run
+  insert tenants { id: tenants.key(1), name: 7 }
+  insert invoices { id: invoices.key(1), tenant: tenants.key(1), status: Draft }
+
+error Violated { constraint: "app::invoices.Invoice.tenant", report: 1 rows, redacted: 0 }
+  delete t in tenants
+
+migrate
+  module app
+  drop unique (tenant, status.Paid.ref) in invoices
+
+query rowsort
+  from i in catalog::indexes where value(i.id) >= 1024 select { i: value(i.id), c: i.clause, d: i.dropped }
+----
+{ i: 1024, c: "key id", d: None }
+{ i: 1025, c: "key id", d: None }
+{ i: 1026, c: "unique (tenant, status.Paid.ref)", d: Some { value: migrations.key(3) } }
+{ i: 1027, c: "index (name)", d: None }
+{ i: 1028, c: "index (tenant) in Invoice", d: None }
+
+query
+  from t in tenants where t.name == 7 select t.name
+----
+7
+
+error Violated { constraint: "app::invoices.Invoice.tenant", report: 1 rows, redacted: 0 }
+  delete t in tenants
+
+migrate
+  module app
+  add unique (tenant, status.Paid.ref) in invoices
+
+query rowsort
+  from i in catalog::indexes where value(i.id) >= 1024 select { i: value(i.id), c: i.clause, d: i.dropped }
+----
+{ i: 1024, c: "key id", d: None }
+{ i: 1025, c: "key id", d: None }
+{ i: 1026, c: "unique (tenant, status.Paid.ref)", d: Some { value: migrations.key(3) } }
+{ i: 1027, c: "index (name)", d: None }
+{ i: 1028, c: "index (tenant) in Invoice", d: Some { value: migrations.key(4) } }
+{ i: 1029, c: "unique (tenant, status.Paid.ref)", d: None }
+{ i: 3221226499, c: "index (tenant) in Invoice", d: None }
+
+error Violated { constraint: "app::invoices.Invoice.tenant", report: 1 rows, redacted: 0 }
+  delete t in tenants
+
+reopen
+
+query
+  from t in tenants where t.name == 7 select t.name
+----
+7
+
+command
+  verify
+----
+
+run
+  dump to "d"
+
+restore d to copy.adt
+----

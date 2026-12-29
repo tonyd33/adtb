@@ -55,7 +55,7 @@ pub(crate) use ids::{ElementRefs, objects};
 pub use ids::{
     KeyKind, Object, ObjectKey, Owner, anonymous_row, is_named, keyed, named_ids, placing,
 };
-use ids::{declared, engine};
+use ids::{besides, declared, engine};
 pub use inputs::{States, build_with};
 pub use names::RuleName;
 pub use prelude::{Prelude, ctor};
@@ -1240,17 +1240,18 @@ pub struct ReferenceField {
 }
 
 /// The index of a relation variable that leads with a reference field and holds an entry for every
-/// row that has the field, if one does.
+/// row that has the field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReferenceIndex {
     Key,
     /// The declared index at this position among the relation's indexes.
     Declared(usize),
-    /// The field's implied index.
+    /// The field's implied index, where no declared one leads with the field over every constructor
+    /// holding it.
     Implied,
-    /// No index: each declared one that leads with the field over every constructor holding it has
-    /// a path through a constructor, and the field has no implied index beside it.
-    Unserved,
+    /// The field's implied index, where each declared one that does has a path through a
+    /// constructor. It takes no id of the count.
+    Beside,
 }
 
 impl ReferenceField {
@@ -1305,8 +1306,8 @@ impl Schema {
     }
 
     /// Returns the index each reference field of `rel` implies, header fields first, then each
-    /// constructor's own in declaration order; a field whose constructors a declared key,
-    /// unique or index leading with it covers implies none.
+    /// constructor's own in declaration order, but those of [`ReferenceIndex::Beside`]; a field
+    /// whose constructors a declared key, unique or index leading with it covers implies none.
     pub fn implied_indexes(&self, rel: RelId) -> Vec<ImpliedIndex> {
         self.reference_fields(rel)
             .into_iter()
@@ -1374,8 +1375,7 @@ impl Schema {
     }
 
     /// Returns the key, else the first declared unique or index of `rel` that has `field` as its
-    /// leading field and an entry for every row of `ctors`, else the implied index, or no index
-    /// when one with a path through a constructor stands in the implied one's place.
+    /// leading field and an entry for every row of `ctors`, else the implied index.
     fn leading(&self, rel: RelId, field: &str, ctors: &CtorSet) -> ReferenceIndex {
         let r = self.relation(rel);
         if r.key.first().is_some_and(|k| k == field) {
@@ -1394,7 +1394,7 @@ impl Schema {
             if !(0..ix.fields.len()).any(|k| ix.through_ctor(k)) {
                 return ReferenceIndex::Declared(i);
             }
-            out = ReferenceIndex::Unserved;
+            out = ReferenceIndex::Beside;
         }
         out
     }
@@ -1538,7 +1538,8 @@ fn build_over(
         return Err(b.diags);
     }
     b.schema.defs_mut().engine_ctors = Some(EngineCtors::of(&b.schema));
-    b.schema.ids = Arc::new(declared(&b.schema, files));
+    let ids = declared(&b.schema, files);
+    b.schema.ids = Arc::new(besides(&b.schema, ids));
     Ok(b.schema)
 }
 

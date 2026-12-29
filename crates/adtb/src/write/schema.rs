@@ -29,18 +29,9 @@ pub(super) struct RefField {
     /// The field is an `Option` of the key.
     pub optional: bool,
     pub action: OnDelete,
-    pub found: FoundBy,
-}
-
-/// How the rows that name a target in a reference field are found.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum FoundBy {
-    /// By an index leading with the field that has an entry for every row with the field.
-    Index(IndexId),
-    /// By a scan of the constructors with the field, as no index holds every such row.
-    Scan,
-    /// The relation variable is one of an engine module, which has no index for its references.
-    Unindexed,
+    /// An index leading with the field that has an entry for every row with it; `None` only for a
+    /// relation variable of an engine module.
+    pub index: Option<IndexId>,
 }
 
 impl RefField {
@@ -146,16 +137,9 @@ fn refs(schema: &Committed, rel: RelId, c: u32, indexes: &[IndexDesc]) -> Vec<Re
             let index = match f.index {
                 ReferenceIndex::Key => ids.key_id(rel),
                 ReferenceIndex::Declared(i) => ids.index_id(rel, i),
-                ReferenceIndex::Implied => ids.implied_id(rel, f.field_ref()),
-                ReferenceIndex::Unserved => None,
-            };
-            let index = index
-                .map(IndexId::of)
-                .filter(|id| indexes.iter().any(|d| d.id == *id));
-            let found = match (index, f.index) {
-                (Some(id), _) => FoundBy::Index(id),
-                (None, ReferenceIndex::Unserved) => FoundBy::Scan,
-                (None, _) => FoundBy::Unindexed,
+                ReferenceIndex::Implied | ReferenceIndex::Beside => {
+                    ids.implied_id(rel, f.field_ref())
+                }
             };
             RefField {
                 field: f.field_ref(),
@@ -165,7 +149,9 @@ fn refs(schema: &Committed, rel: RelId, c: u32, indexes: &[IndexDesc]) -> Vec<Re
                 ctors: f.target_ctors,
                 optional: f.optional,
                 action: f.on_delete,
-                found,
+                index: index
+                    .map(IndexId::of)
+                    .filter(|id| indexes.iter().any(|d| d.id == *id)),
                 name: f.field,
             }
         })
