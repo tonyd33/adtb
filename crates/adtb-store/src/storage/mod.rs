@@ -80,7 +80,6 @@ pub use header::FILE_FORMAT;
 #[cfg(any(test, feature = "testing"))]
 pub use header::set_formats;
 pub use ids::{Life, Lsn, Pid};
-pub use lives::Lived;
 pub use order::{Opening, Ordered, Orders};
 #[cfg(any(test, feature = "testing"))]
 pub use page::seal;

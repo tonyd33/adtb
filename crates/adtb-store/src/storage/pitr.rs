@@ -13,7 +13,7 @@ use super::block::{LogImage, LogProblem, LogSource, Mode, Slot, batch_at, scan};
 use super::digest::hex;
 use super::log::{FileSource, parse_segment, segment_name};
 use super::record::Record;
-use super::{Life, Lsn, Position};
+use super::{Lsn, Position};
 
 /// The state a restore yields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,13 +40,12 @@ pub struct Reached {
     pub at: u64,
 }
 
-/// The log a restore writes: where it ends, and the blocks of the batch it cuts short.
-struct Cut {
-    end: Lsn,
-    life: Life,
-    ended: Lsn,
-    at: u64,
-    batch: Option<(Lsn, Vec<u8>)>,
+impl Reached {
+    /// Returns where a log cut at no record ends.
+    fn whole(end: Position, at: u64) -> Reached {
+        let ended = end.lsn;
+        Reached { end, ended, at }
+    }
 }
 
 fn damaged() -> BackupError {
@@ -85,7 +84,7 @@ pub(super) fn replay<R: Runtime>(
         archive: dest.to_owned(),
         end: m.end,
     };
-    refuse_forked(fs, &runs, m, to)?;
+    refuse_forked(fs, &runs, m, last, to)?;
     for holds in [true, false] {
         let mut later = false;
         for dir in runs.iter().rev() {
@@ -129,10 +128,15 @@ pub(super) fn replay<R: Runtime>(
 
 /// Fail with [`BackupError::Forked`] when two of `runs` hold the last block of the log of the backup
 /// and other bytes of a segment from there on, unless `to` names a position before that segment.
-fn refuse_forked<R: Runtime>(fs: &mut Fs<R>, runs: &[String], m: &Manifest, to: Point) -> Io<()> {
-    let (segment, block) = (m.header.segment_size, m.header.log_block as usize);
-    let byte = m.end.lsn.get() - 1;
-    let last = byte - byte % segment;
+///
+/// Precondition: the segment starting at `last` holds that block.
+fn refuse_forked<R: Runtime>(
+    fs: &mut Fs<R>,
+    runs: &[String],
+    m: &Manifest,
+    last: u64,
+    to: Point,
+) -> Io<()> {
     let mut past: BTreeMap<u64, (String, &String)> = BTreeMap::new();
     for dir in runs {
         let mut held = match published(fs, dir) {
@@ -147,8 +151,8 @@ fn refuse_forked<R: Runtime>(fs: &mut Fs<R>, runs: &[String], m: &Manifest, to: 
             continue;
         };
         let path = format!("{dir}/{}-{hash}", segment_name(last));
-        let own = Some((m.end.life, m.end.lsn));
-        if life_before(fs, &path, last, m.end.lsn.get(), block)? != own {
+        let block = m.header.log_block as usize;
+        if life_before(fs, &path, last, m.end.lsn, block)? != Some(m.end.life) {
             continue;
         }
         for (base, hash) in held {
@@ -262,11 +266,7 @@ fn cut<R: Runtime>(
     extended: bool,
 ) -> Io<Reached> {
     if !extended && to == Point::Latest {
-        return Ok(Reached {
-            end: m.end,
-            ended: m.end.lsn,
-            at: ended_at(m),
-        });
+        return Ok(Reached::whole(m.end, ended_at(m)));
     }
     let mut files = BTreeMap::new();
     let mut out = open_segments(fs, log_dir, &mut files).and_then(|()| {
@@ -284,27 +284,19 @@ fn cut<R: Runtime>(
         let closed = fs.close(&file);
         out = out.and_then(|cut| closed.map(|()| cut));
     }
-    let cut = out?;
+    let (reached, batch) = out?;
     let segment = m.header.segment_size;
-    if let Some((start, blocks)) = &cut.batch {
-        write_log(fs, log_dir, segment, *start, blocks)?;
-    }
+    let start = reached.end.lsn.minus(batch.len() as u64);
+    write_log(fs, log_dir, segment, start, &batch)?;
     if extended {
-        clear_after(fs, log_dir, segment, cut.end)?;
+        clear_after(fs, log_dir, segment, reached.end.lsn)?;
     }
-    let epoch = m.end.epoch;
-    Ok(Reached {
-        end: Position {
-            epoch,
-            lsn: cut.end,
-            life: cut.life,
-        },
-        ended: cut.ended,
-        at: cut.at,
-    })
+    Ok(reached)
 }
 
-fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cut> {
+/// Returns where the restored log ends, and the blocks before that end of the batch it cuts short,
+/// none when it cuts at the end of the log or of the backup's.
+fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<(Reached, Vec<u8>)> {
     let (end, block) = (m.end.lsn, img.block());
     let first = m.start.lsn.minus(m.start.lsn.get() % block as u64);
     if img.slot(first) == Slot::Unreadable {
@@ -362,15 +354,7 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
     };
     let at = last.map_or_else(|| ended_at(m), |(.., at)| at);
     match to {
-        Point::Latest => {
-            return Ok(Cut {
-                end: scanned.end,
-                life: newest.life,
-                ended: scanned.end,
-                at,
-                batch: None,
-            });
-        }
+        Point::Latest => return Ok((Reached::whole(newest, at), Vec::new())),
         Point::Position(p) if p.epoch != m.end.epoch || p.lsn < end || p.lsn > scanned.end => {
             return Err(unreachable);
         }
@@ -380,25 +364,18 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
         Point::Position(_) | Point::Time(_) | Point::Before(_) => {}
     }
     let Some((lsn, start, _)) = last else {
-        return Ok(Cut {
-            end,
-            life: m.end.life,
-            ended: end,
-            at,
-            batch: None,
-        });
+        return Ok((Reached::whole(m.end, at), Vec::new()));
     };
     let batch = batch_at(img, start).ok_or_else(damaged)?;
     let (blocks, ended) = batch
         .cut_after(lsn, block, &img.file_id())
         .ok_or_else(damaged)?;
-    Ok(Cut {
-        end: start.plus(blocks.len() as u64),
+    let end = Position {
+        epoch: m.end.epoch,
+        lsn: start.plus(blocks.len() as u64),
         life: batch.life(),
-        ended,
-        at,
-        batch: Some((start, blocks)),
-    })
+    };
+    Ok((Reached { end, ended, at }, blocks))
 }
 
 /// Returns the instant the backup's copy ended, in nanoseconds since the Unix epoch: every commit

@@ -853,9 +853,7 @@ pub fn verify_file(
     options: &OpenOptions,
 ) -> Result<DynRows, VerifyFileError> {
     let db = Database::open(path, log, options).map_err(VerifyFileError::Open)?;
-    let engine = db.engine.call().map_err(VerifyFileError::Run)?;
-    engine.pager.suspect_header();
-    drop(engine);
+    (db.engine.call().map_err(VerifyFileError::Run)?.pager).suspect_header();
     let rows = db.verify_holding().map_err(VerifyFileError::Run)?;
     db.close().map_err(VerifyFileError::Run)?;
     Ok(rows)

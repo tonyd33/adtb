@@ -112,13 +112,10 @@ impl Cursor<'_> {
 }
 
 impl FileHeader {
-    /// Name the pages `names`. Returns those named before.
-    fn name(&mut self, names: Names) -> Names {
-        Names {
-            marks: std::mem::replace(&mut self.quarantine, names.marks),
-            list: std::mem::replace(&mut self.damage_list, names.list),
-            lives: std::mem::replace(&mut self.lives, names.lives),
-        }
+    fn name(&mut self, names: Names) {
+        self.quarantine = names.marks;
+        self.damage_list = names.list;
+        self.lives = names.lives;
     }
 
     /// Returns header copy `copy` (0 or 1) as the first [`REGION`] bytes of its page.
@@ -456,11 +453,10 @@ impl Header {
         names: Names,
         f: impl FnOnce(&FileHeader) -> T,
     ) -> T {
-        let mut h = self.0.lock(rt);
-        let written = h.0.name(names);
-        let read = f(&h.0);
-        h.0.name(written);
-        read
+        let h = self.0.lock(rt);
+        let mut header = h.0.clone();
+        header.name(names);
+        f(&header)
     }
 
     /// Name `root` as the catalog's root from the next write.

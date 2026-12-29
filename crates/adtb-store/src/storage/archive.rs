@@ -199,11 +199,14 @@ impl<R: Runtime> Archiver<R> {
         let next = last + self.segment;
         let first = *published.keys().next().unwrap_or(last);
         let path = inside(dir, &format!("{}-{hash}", segment_name(*last)));
-        let life = life_before(fs, &path, *last, next, self.block)?;
-        let ours = life.is_some_and(|(life, end)| {
-            end <= self.pager.durable() && self.pager.position(end).life == life
-        });
-        Ok((oldest <= next && ours).then_some((first, next)))
+        let durable = self.pager.durable();
+        let Some(past) = durable.get().checked_sub(next) else {
+            return Ok(None);
+        };
+        let end = durable.minus(past);
+        let life = life_before(fs, &path, *last, end, self.block)?;
+        let goes_on = oldest <= next && life == Some(self.pager.position(end).life);
+        Ok(goes_on.then_some((first, next)))
     }
 
     /// Copy the segment at `path` aside in `dir` and force it, then rename it to `stem-HASH` and
@@ -231,15 +234,16 @@ pub(super) fn life_before<R: Runtime>(
     fs: &mut Fs<R>,
     path: &str,
     base: u64,
-    end: u64,
+    end: Lsn,
     block: usize,
-) -> Io<Option<(Life, Lsn)>> {
+) -> Io<Option<Life>> {
     let (file, len) = fs.open(path, false)?;
     fs.closing(&file, |fs| {
-        if end - base > len {
+        let past = end.get() - base;
+        if past > len {
             return Ok(None);
         }
-        let bytes = fs.read(&file, end - base - block as u64, block)?;
+        let bytes = fs.read(&file, past - block as u64, block)?;
         Ok(ends_life(&bytes, end))
     })
 }

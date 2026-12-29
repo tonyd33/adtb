@@ -479,10 +479,9 @@ impl Record {
             }
             Record::Closed => CLOSED,
             Record::Opened(o) => {
-                put_u64(out, o.life.get());
-                put_u64(out, o.prev.get());
-                put_u64(out, o.ended.get());
-                put_u64(out, o.epoch);
+                for n in [o.life.get(), o.prev.get(), o.ended.get(), o.epoch] {
+                    put_u64(out, n);
+                }
                 OPENED
             }
         };

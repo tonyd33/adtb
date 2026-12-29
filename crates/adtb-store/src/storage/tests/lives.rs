@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use adtb_sim::{Config, Sim};
 use adtb_testkit::process;
+use adtb_testkit::seeds::assert_reached;
 
 use super::{Lived, PAGES};
 use crate::storage::{Damage, Finding, Holder, Life, Lsn, Options, Pager, Position};
@@ -11,9 +12,11 @@ fn life(n: u64) -> Life {
 }
 
 /// Contract: a list out of room forgets the lives of its oldest page and takes no more pages, and
-/// a life it forgot is told from one that is not the file's.
+/// a life it forgot is told from one that is not the file's, wherever a crash ends the open that
+/// drops them.
 ///
-/// Space: a list filled up to its last entry, then four opens.
+/// Space: a list filled up to its last entry, then four opens, with every fourth device event of the
+/// second, which drops the oldest page, x one image a crash there may leave.
 #[test]
 fn a_full_list_forgets_its_oldest_lives_and_grows_no_more() {
     let options = Options {
@@ -58,7 +61,11 @@ fn a_full_list_forgets_its_oldest_lives_and_grows_no_more() {
         own
     });
     let mut pages = BTreeSet::new();
+    let mut crashed = 0;
     for open in 1..=4 {
+        if open == 2 {
+            sim.record();
+        }
         process::run(&mut sim, |rt| {
             let (pager, _) = Pager::open(rt, &options).unwrap();
             pages.insert(pager.lives().lock(pager.rt()).pages.clone().len());
@@ -80,8 +87,41 @@ fn a_full_list_forgets_its_oldest_lives_and_grows_no_more() {
             );
             pager.close();
         });
+        if open != 2 {
+            continue;
+        }
+        let recording = sim.recording();
+        for at in (0..=recording.len()).step_by(4) {
+            for image in recording.images(at, 1, at as u64) {
+                let mut sim = Sim::with_files(3, Config::default(), image);
+                process::run(&mut sim, |rt| {
+                    let (pager, _) = Pager::open(rt, &options).unwrap();
+                    let reach = |n: usize| {
+                        pager.on_history(Position {
+                            epoch: 0,
+                            lsn: Lsn::from_raw(n as u64 * 10 + 5),
+                            life: life(n as u64),
+                        })
+                    };
+                    assert_ne!(Some(false), reach(1), "event {at}");
+                    for n in 2 * room + 1..PAGES * room - 1 {
+                        assert_eq!(Some(true), reach(n), "event {at}, life {n}");
+                    }
+                    assert_eq!(Some(true), pager.on_history(first), "event {at}");
+                    let found = pager.verify().findings;
+                    assert_eq!(Vec::<Finding>::new(), found, "event {at}");
+                    crashed += usize::from(pager.lives().lock(pager.rt()).forgot);
+                    pager.close();
+                });
+            }
+        }
     }
     assert_eq!(BTreeSet::from([PAGES]), pages);
+    assert_reached(
+        "a crash of the open that drops the oldest lives",
+        crashed,
+        5,
+    );
 }
 
 /// Contract: a damaged page of the list forgets lives, stays a finding and marks nothing, and the

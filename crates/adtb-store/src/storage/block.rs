@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -110,13 +111,11 @@ pub(super) fn read_block(at: Lsn, b: &[u8]) -> BlockState<'_> {
     )
 }
 
-/// Returns the life that wrote the block `b` and where the block ends, when it verifies and ends at
-/// `end`.
-pub(super) fn ends_life(b: &[u8], end: u64) -> Option<(Life, Lsn)> {
+/// Returns the life that wrote the block `b`, when it verifies and ends at `end`.
+pub(super) fn ends_life(b: &[u8], end: Lsn) -> Option<Life> {
     match read_block(Lsn::MIN, b) {
         BlockState::Valid(h, _) | BlockState::Misplaced(h) => {
-            let ends = h.lsn.plus(b.len() as u64);
-            (ends.get() == end).then_some((h.life, ends))
+            (h.lsn.plus(b.len() as u64) == end).then_some(h.life)
         }
         BlockState::Zero | BlockState::Invalid => None,
     }
@@ -208,7 +207,7 @@ pub(crate) struct LogImage<S> {
     /// The page size of the file, which every page image the log holds fills.
     page_size: usize,
     /// The beginning of the last life the file header names, `None` for a log read with no file.
-    named: Option<Begun>,
+    pub named: Option<Begun>,
     source: S,
 }
 
@@ -250,14 +249,6 @@ impl<S: LogSource> LogImage<S> {
             page_size,
             named: None,
             source,
-        }
-    }
-
-    /// Returns this log as that of a file whose header names the last life `named` begins.
-    pub(crate) fn of_file(self, named: Begun) -> Self {
-        LogImage {
-            named: Some(named),
-            ..self
         }
     }
 
@@ -334,15 +325,6 @@ impl<S: LogSource> LogImage<S> {
         (0..u64::from(h.count))
             .find_map(|i| self.ended_before(first.plus(i * block)))
             .map(of_length)
-    }
-
-    /// Returns what [`LogImage::reaches_past`] does of a discarded batch holding block `h` past the
-    /// end `pos` of the log, `in_segment` telling whether in the segment of it. A crash as recovery
-    /// removes the segments of a discarded batch leaves some, but no block of it in that segment.
-    fn discarded_past(&self, h: &BlockHeader, pos: Lsn, in_segment: bool) -> Option<LogFinding> {
-        (in_segment || self.ended_before(pos).is_some())
-            .then(|| self.reaches_past(h))
-            .flatten()
     }
 
     /// Returns the first LSN of the first block at or after `from`, in the segments present.
@@ -598,7 +580,7 @@ pub(super) struct Scan {
     pub end: Lsn,
     /// The sequence number and the life of the last of them.
     pub last: Option<(u64, Life)>,
-    /// The LSN and first record of each batch before the first gap that begins a life.
+    /// The LSN and first record of each batch accepted that begins a life.
     pub opened: Vec<(Lsn, Begun)>,
     pub findings: Vec<LogFinding>,
     /// The first finding that stops recovery.
@@ -626,27 +608,20 @@ impl Scan {
         }
     }
 
-    /// Returns whether `life` is one the scan accepted a batch of or one before it.
-    fn holds(&self, life: Life) -> bool {
-        self.last.is_some_and(|(_, last)| last == life)
-            || (self.opened.iter()).any(|(_, o)| o.life == life || o.prev == life)
-    }
-
-    /// Returns whether recovery of `img` past the batches accepted takes `life` for one of another
-    /// history.
-    fn is_foreign_life<S>(&self, img: &LogImage<S>, mode: Mode, life: Life) -> bool {
-        let named = img.named.is_some_and(|n| [n.life, n.prev].contains(&life));
-        mode == Mode::Recovery && !named && !self.holds(life)
-    }
-
-    /// Add the finding of a block at `at` of the life `found`, of another history, unless one of
-    /// that life is there.
-    fn found_life(&mut self, at: Lsn, found: Life) {
-        let ours = self.last.map_or(Life::NONE, |(_, life)| life);
-        let problem = LogProblem::OtherLife { ours, found };
-        if !self.findings.iter().any(|f| f.problem == problem) {
-            self.findings.push(LogFinding { lsn: at, problem });
+    /// Add the finding of `problem` at `lsn`, unless it is the last added.
+    fn found(&mut self, lsn: Lsn, problem: LogProblem) {
+        let finding = LogFinding { lsn, problem };
+        if self.findings.last() != Some(&finding) {
+            self.findings.push(finding);
         }
+    }
+
+    /// Returns whether `life` is one the scan accepted a batch of or one before it, or one that the
+    /// header `img` was read with names.
+    fn holds<S>(&self, img: &LogImage<S>, life: Life) -> bool {
+        let begun = self.opened.iter().map(|(_, o)| o).chain(&img.named);
+        self.last.is_some_and(|(_, last)| last == life)
+            || begun.flat_map(|o| [o.life, o.prev]).any(|l| l == life)
     }
 
     /// Returns the block of the batch at [`Scan::end`] the device failed to read, when that
@@ -865,22 +840,21 @@ impl<S: LogSource> Accepted<S> {
         &self.img
     }
 
-    /// Returns each life a block below the first batch accepted is of, but that batch's, with the
-    /// LSN of the lowest.
-    pub(super) fn lives_below(&mut self) -> BTreeMap<Life, Lsn> {
-        let mut lives = BTreeMap::new();
+    /// Returns each life a block below the first batch accepted is of but those the scan holds, with
+    /// the LSN of the lowest, by LSN.
+    pub(super) fn lives_below(&mut self) -> Vec<(Lsn, Life)> {
+        let mut lives: Vec<(Lsn, Life)> = Vec::new();
         let mut next = self.img.first();
         while let Some(at) = next.filter(|&at| at < self.from) {
             if let Slot::Bytes(b) = self.img.slot(at)
                 && let BlockState::Valid(h, _) = read_block(at, &b)
                 && h.file_id == self.img.file_id
+                && !self.found().holds(&self.img, h.life)
+                && !lives.iter().any(|&(_, life)| life == h.life)
             {
-                lives.entry(h.life).or_insert(at);
+                lives.push((at, h.life));
             }
             next = self.img.block_from(at.plus(self.img.block as u64));
-        }
-        if let Some(first) = batch_at(&mut self.img, self.from) {
-            lives.remove(&first.life);
         }
         lives
     }
@@ -932,23 +906,16 @@ pub(super) fn scan<S: LogSource>(
                 Ok(b) => {
                     pos = b.end(img.block);
                     prev = Some((b.seq, b.life));
-                    out.opened
-                        .extend(b.opened.filter(|_| !gapped).map(|o| (b.start, o)));
+                    out.opened.extend(b.opened.map(|o| (b.start, o)));
                     if !b.decodes {
-                        out.findings.push(LogFinding {
-                            lsn: b.start,
-                            problem: LogProblem::Malformed,
-                        });
+                        out.found(b.start, LogProblem::Malformed);
                     }
                     out.first.get_or_insert(b.start);
                     out.batches += 1;
                     visit(&b, std::mem::take(&mut after_gap));
                 }
                 Err(Refusal::Unreadable(at)) => {
-                    out.findings.push(LogFinding {
-                        lsn: at,
-                        problem: LogProblem::Unreadable,
-                    });
+                    out.found(at, LogProblem::Unreadable);
                     if !gapped {
                         out.unread_stop = Some(at);
                     }
@@ -991,49 +958,41 @@ pub(super) fn scan<S: LogSource>(
             match slot {
                 Slot::Missing => {}
                 Slot::Unreadable if after_unread => {}
-                Slot::Unreadable => out.findings.push(LogFinding {
-                    lsn: at,
-                    problem: LogProblem::Unreadable,
-                }),
+                Slot::Unreadable => out.found(at, LogProblem::Unreadable),
                 Slot::Bytes(b) => match read_block(at, &b) {
                     BlockState::Zero => {}
                     BlockState::Invalid | BlockState::Misplaced(_) if mode == Mode::Recovery => {
                         out.findings.extend(landed_at(img, at, pos));
                     }
                     BlockState::Invalid | BlockState::Misplaced(_) => {
-                        out.findings.push(LogFinding {
-                            lsn: at,
-                            problem: LogProblem::Damaged,
-                        });
+                        out.found(at, LogProblem::Damaged);
                     }
                     BlockState::Valid(h, _) if h.file_id != img.file_id => {
-                        out.findings.push(LogFinding {
-                            lsn: at,
-                            problem: LogProblem::Foreign,
-                        });
+                        out.found(at, LogProblem::Foreign);
                     }
-                    BlockState::Valid(h, _) if out.is_foreign_life(img, mode, h.life) => {
-                        out.found_life(at, h.life);
+                    BlockState::Valid(h, _)
+                        if mode == Mode::Recovery && !out.holds(img, h.life) =>
+                    {
+                        let ours = prev.map_or(Life::NONE, |(_, life)| life);
+                        out.found(
+                            at,
+                            LogProblem::OtherLife {
+                                ours,
+                                found: h.life,
+                            },
+                        );
                     }
                     BlockState::Valid(h, _) => match prev.map(|(p, _)| p) {
-                        Some(p) if h.seq <= p => out.findings.push(LogFinding {
-                            lsn: at,
-                            problem: LogProblem::Stale,
-                        }),
+                        Some(p) if h.seq <= p => out.found(at, LogProblem::Stale),
                         Some(p) if h.seq == p + 1 => {
-                            out.findings.extend(img.discarded_past(&h, pos, in_segment));
+                            // A crash as recovery removes the segments of a discarded batch leaves
+                            // some, but no block of it in the segment holding the end.
+                            if in_segment || img.ended_before(pos).is_some() {
+                                out.findings.extend(img.reaches_past(&h));
+                            }
                         }
                         _ => {
-                            if !out
-                                .findings
-                                .iter()
-                                .any(|f| f.problem == LogProblem::Gap && f.lsn == pos)
-                            {
-                                out.findings.push(LogFinding {
-                                    lsn: pos,
-                                    problem: LogProblem::Gap,
-                                });
-                            }
+                            out.found(pos, LogProblem::Gap);
                             if mode != Mode::Recovery && h.index == 0 && at > pos {
                                 resume = Some(at);
                                 break;

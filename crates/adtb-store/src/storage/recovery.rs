@@ -132,7 +132,7 @@ fn logged_life(h: &FileHeader, s: &Scan) -> Result<bool, LogFinding> {
     if last == h.opened.life {
         return Ok(true);
     }
-    if last == h.opened.prev && s.end == h.start && s.end == h.forced {
+    if last == h.opened.prev && s.end == h.start {
         return Ok(false);
     }
     ended(LogProblem::OtherLife {
@@ -151,7 +151,7 @@ pub(crate) struct Recovered {
     /// Whether the read-in gate is armed.
     armed: Arming,
     /// The lives of the retained log below the first batch replayed.
-    below: BTreeMap<Life, Lsn>,
+    below: Vec<(Lsn, Life)>,
 }
 
 impl<R: Runtime> Pager<R> {
@@ -304,8 +304,8 @@ impl<R: Runtime> Pager<R> {
             let mut segments = self.segments().lock(self.rt());
             self.io(|d| segments.try_load(d))
                 .map_err(|(path, error)| OpenError::LogUnread(LogUnread::File { path, error }))?
-                .of_file(header.opened)
         };
+        img.named = Some(header.opened);
         let ck = header.checkpoint;
         let Some(ck_batch) = img.batch_start(ck) else {
             return Err(checkpoint_lost(&mut img, &header));

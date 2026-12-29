@@ -777,8 +777,8 @@ header, each naming the one before it: 32 bytes a life, its number, epoch,
 start and end. The open that begins a life adds it, and the end of the one
 before it, in the batches between its `opened` record and its checkpoint, so
 a header never names a checkpoint whose log or file lacks them. The list
-takes at most 64 pages: past them the oldest page is written over and its
-lives are forgotten. An open that cannot write the list goes on, and the next
+takes at most 64 pages: past them the lives of the oldest page are forgotten
+and every page is written, each with those of the page after it. An open that cannot write the list goes on, and the next
 one adds the life it lacks from the header or the log. A page of it a read
 refuses is left out with every older one, which forgets their lives, and a new
 page takes its place when it was the newest; the page after it goes on naming
