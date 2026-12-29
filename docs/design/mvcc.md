@@ -812,6 +812,10 @@ writer, unless the writer aborted: reading a version whose deleter is
 such a writer, and missing a version whose inserter is one. The locks
 above cover writes after the read; this covers writes before it.
 
+A version a failed statement took back is one no transaction can ever
+see, so nothing another transaction reads or writes comes before or
+after it: a read that meets it records nothing.
+
 Range locks are next-key ranges, not leaf pages. Each range lock
 carries the constructor set the query read, as a set over the index's
 constructor ids, so a query over `identities.(Google | Apple)` that

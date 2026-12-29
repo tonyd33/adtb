@@ -134,10 +134,29 @@ in r5 query
 
 commit r5
 
-in a5 retry Serialization { txn: $G, on: "app::users.Free" }
+in a5 retry Serialization { txn: $G, on: "app::notes.Note" }
   insert notes { id: 5 }
 
 rollback a5
+
+# With no such reader A is before the delete, and commits.
+begin a7
+
+begin b7
+
+in a7 error KeyViolation { relation: "app::users", key: "users.key(9)" }
+  insert users.Free { id: 9, mail: "z", n: 0 }
+
+in b7 run
+  delete u in users where u.id == 9
+  insert gone { id: 9 }
+
+commit b7
+
+in a7 run
+  insert notes { id: 7 }
+
+commit a7
 
 # A write of a user the refusal did not meet.
 begin a6
@@ -171,4 +190,3 @@ query rowsort
 4
 5
 7
-9

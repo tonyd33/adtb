@@ -543,7 +543,7 @@ impl<R: Runtime> Store<R> {
                 if !judged.insert(v.tid) {
                     continue;
                 }
-                match self.reads.saw(pid, heap.id(), &v.header.writers)? {
+                match self.reads.saw(pid, heap.id(), &v.header.writers, v.flags)? {
                     Some(true) => {
                         if let ControlFlow::Break(b) = each(v)? {
                             return Ok(ControlFlow::Break(b));
@@ -568,13 +568,16 @@ impl<R: Runtime> Store<R> {
         sum: &[Arc<Heap>],
         start: Tid,
     ) -> Result<Option<(Link, Vec<Value>)>, Error> {
-        let saw =
-            |l: &Link, _: &[Value]| match self.reads.saw(Pid::of(l.tid), l.heap, &l.header.writers)
-            {
-                Ok(Some(visible)) => Ok(visible),
-                Ok(None) => Err(Unseen::Gone),
-                Err(e) => Err(Unseen::Failed(e)),
-            };
+        let saw = |l: &Link, _: &[Value]| match self.reads.saw(
+            Pid::of(l.tid),
+            l.heap,
+            &l.header.writers,
+            l.flags,
+        ) {
+            Ok(Some(visible)) => Ok(visible),
+            Ok(None) => Err(Unseen::Gone),
+            Err(e) => Err(Unseen::Failed(e)),
+        };
         loop {
             match walk(&self.pager, heap.id(), sum, start, saw) {
                 Ok(walked) => return Ok(walked),
@@ -717,7 +720,10 @@ impl<R: Runtime> Store<R> {
                     break None;
                 };
                 let at = Pid::of(v.tid);
-                if let Some(visible) = self.reads.saw(at, stored.heap.id(), &v.header.writers)? {
+                if let Some(visible) =
+                    self.reads
+                        .saw(at, stored.heap.id(), &v.header.writers, v.flags)?
+                {
                     break visible.then_some(v);
                 }
             };
@@ -763,7 +769,10 @@ impl<R: Runtime> Store<R> {
                         {
                             continue;
                         }
-                        match self.reads.saw(pid, stored.heap.id(), &v.header.writers)? {
+                        match self
+                            .reads
+                            .saw(pid, stored.heap.id(), &v.header.writers, v.flags)?
+                        {
                             Some(true) => return Ok(Some((heap, v.row))),
                             Some(false) => {}
                             None => continue 'read,
@@ -1046,7 +1055,10 @@ impl<R: Runtime> Store<R> {
                     let _page = bounds.grant.take(size)?;
                     let mut on_page = Vec::new();
                     for v in versions {
-                        match self.reads.saw(pid, stored.id(), &v.header.writers)? {
+                        match self
+                            .reads
+                            .saw(pid, stored.id(), &v.header.writers, v.flags)?
+                        {
                             Some(true) => {}
                             Some(false) => continue,
                             None => continue 'read,

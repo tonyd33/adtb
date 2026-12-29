@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use adtb_heap::heap::{FieldType, Heap, HeapNo, Refused, Slots};
+use adtb_heap::heap::{FieldType, Flags, Heap, HeapNo, Refused, Slots};
 use adtb_heap::test_world::history::{CTOR, HEAP, INDEX, LONG, PAST_HEAP, pair, row_type};
 use adtb_heap::vacuum::{self, Sum, Vacuuming};
 use adtb_sim::{Config, Sim, SimRuntime};
@@ -153,6 +153,7 @@ impl crate::exec::Reads for VacuumOnFetch {
         at: Pid,
         heap: HeapNo,
         writers: &Writers,
+        _: Flags,
     ) -> Result<Option<bool>, crate::exec::Error> {
         match self.reader.sees(writers) {
             Ok(seen) => Ok(Some(seen.visible())),

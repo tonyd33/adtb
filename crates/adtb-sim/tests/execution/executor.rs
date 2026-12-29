@@ -16,7 +16,7 @@ use adtb_exec::exec::{
 use adtb_exec::plan::{
     Error as PlanError, HeapId, IndexId, Options as PlanOptions, Rewrites, plan,
 };
-use adtb_heap::heap::{FieldType, HeapNo};
+use adtb_heap::heap::{FieldType, Flags, HeapNo};
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::Var;
 use adtb_lang::schema::{Committed, Schema};
@@ -552,9 +552,15 @@ impl Counted {
 }
 
 impl Reads for Counted {
-    fn saw(&self, at: Pid, heap: HeapNo, writers: &Writers) -> Result<Option<bool>, Error> {
+    fn saw(
+        &self,
+        at: Pid,
+        heap: HeapNo,
+        writers: &Writers,
+        flags: Flags,
+    ) -> Result<Option<bool>, Error> {
         self.seen.fetch_add(1, Ordering::Relaxed);
-        self.inner.saw(at, heap, writers)
+        self.inner.saw(at, heap, writers, flags)
     }
 
     fn scanning(&self, heap: HeapNo) -> Result<Option<ScanId>, Conflict> {

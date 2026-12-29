@@ -93,10 +93,10 @@ fn versions(
             let seen = match (
                 later
                     .reads()
-                    .saw(at, stored.id(), &v.header.writers)
+                    .saw(at, stored.id(), &v.header.writers, v.flags)
                     .expect("a visibility check"),
                 mine.reads()
-                    .saw(at, stored.id(), &v.header.writers)
+                    .saw(at, stored.id(), &v.header.writers, v.flags)
                     .expect("a visibility check"),
             ) {
                 (Some(true), Some(true)) => panic!("both snapshots see {:?}", v.row),

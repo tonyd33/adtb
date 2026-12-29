@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::ops::Bound;
 use std::sync::Arc;
 
-use crate::heap::{Heap, HeapNo, Refused, Slots};
+use crate::heap::{Flags, Heap, HeapNo, Refused, Slots};
 use crate::key::{CtorId, Tid};
 use crate::mvcc::{Conflict, Logged, Reader, ScanId, SerialId, Serializer, StatusError, Writers};
 use crate::runtime::Runtime;
@@ -23,14 +23,21 @@ use crate::mvcc::StopsEarly;
     )
 )]
 pub trait Reads: Send + Sync {
-    /// Returns whether the version on page `at` of heap `heap` written by `writers` is visible
-    /// at the reader's snapshot. Record that what the reader saw depends on the writer the read
-    /// is before: the inserter of a version it missed or the deleter of one it saw, when its
-    /// snapshot does not count that writer as committed and that writer did not abort. Refuse
-    /// page `at` when a writer it looks up is not reserved. Returns `None` when no slot of the
-    /// page names that writer under its exclusive latch: the caller reads the page again, as
-    /// often as [`Heap::refuse_unreserved`] bounds.
-    fn saw(&self, at: Pid, heap: HeapNo, writers: &Writers) -> Result<Option<bool>, Error>;
+    /// Returns whether the version on page `at` of heap `heap` written by `writers`, its slot
+    /// holding `flags`, is visible at the reader's snapshot. Record that what the reader saw
+    /// depends on the writer the read is before: the inserter of a version it missed or the
+    /// deleter of one it saw, when its snapshot does not count that writer as committed and that
+    /// writer did not abort. Record nothing of a version a failed statement took back, which no
+    /// transaction sees. Refuse page `at` when a writer it looks up is not reserved. Returns
+    /// `None` when no slot of the page names that writer under its exclusive latch: the caller
+    /// reads the page again, as often as [`Heap::refuse_unreserved`] bounds.
+    fn saw(
+        &self,
+        at: Pid,
+        heap: HeapNo,
+        writers: &Writers,
+        flags: Flags,
+    ) -> Result<Option<bool>, Error>;
 
     /// Record that a scan of heap `heap` began, covering every version of the heap until
     /// [`Reads::scanned`] ends it. Returns the scan, `None` when it records none.
@@ -107,12 +114,20 @@ fn unreserved<R: Runtime>(
 }
 
 impl<R: Runtime> Reads for AtSnapshot<R> {
-    fn saw(&self, at: Pid, heap: HeapNo, writers: &Writers) -> Result<Option<bool>, Error> {
+    fn saw(
+        &self,
+        at: Pid,
+        heap: HeapNo,
+        writers: &Writers,
+        flags: Flags,
+    ) -> Result<Option<bool>, Error> {
         let seen = match self.reader.sees(writers) {
             Ok(seen) => seen,
             Err(e) => return unreserved(self.reader.pager(), at, heap, e),
         };
-        if let Some((s, id)) = &self.serial {
+        if let Some((s, id)) = &self.serial
+            && !flags.contains(Flags::TAKEN_BACK)
+        {
             let writer = match self.reader.before(seen) {
                 Ok(writer) => writer,
                 Err(e) => return unreserved(self.reader.pager(), at, heap, e),
@@ -186,7 +201,13 @@ impl<R: Runtime> AtMarker<R> {
 }
 
 impl<R: Runtime> Reads for AtMarker<R> {
-    fn saw(&self, at: Pid, heap: HeapNo, writers: &Writers) -> Result<Option<bool>, Error> {
+    fn saw(
+        &self,
+        at: Pid,
+        heap: HeapNo,
+        writers: &Writers,
+        _: Flags,
+    ) -> Result<Option<bool>, Error> {
         match self.reader.sees(writers) {
             Ok(seen) => Ok(Some(seen.visible())),
             Err(e) => unreserved(self.reader.pager(), at, heap, e),
