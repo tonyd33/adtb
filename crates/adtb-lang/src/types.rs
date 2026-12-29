@@ -952,6 +952,17 @@ impl Ty {
         ty
     }
 
+    /// Returns the type with each key in it a key of its relation whole.
+    pub(crate) fn of_whole_keys(&self) -> Ty {
+        match self {
+            Ty::Key { rel, .. } => Ty::Key {
+                rel: *rel,
+                ctors: KeyCtors::All,
+            },
+            ty => ty.map(Ty::of_whole_keys),
+        }
+    }
+
     /// Returns how many levels of types the type holds in one another.
     pub(crate) fn height(&self) -> u32 {
         match self {

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -15,11 +16,21 @@ use crate::types::{Base, CtorSet, FnId, KeyCtors, RelId, RelRef, Ty, TypeId};
 pub struct Invalid {
     at: Tm,
     reason: String,
+    /// Whether a value is of a type its place would admit but for the constructors of a key.
+    misfit: bool,
 }
 
 impl Invalid {
     pub(crate) fn new(at: Tm, reason: String) -> Invalid {
-        Invalid { at, reason }
+        Invalid {
+            at,
+            reason,
+            misfit: false,
+        }
+    }
+
+    pub fn misfit(&self) -> bool {
+        self.misfit
     }
 
     pub fn at(&self) -> Tm {
@@ -124,13 +135,13 @@ pub(crate) fn validate_bounded(
             .iter()
             .find(|x| !params.contains(x))
         {
-            return Err(Invalid {
-                at: *root,
-                reason: format!(
+            return Err(Invalid::new(
+                *root,
+                format!(
                     "`{}` is read where nothing binds it",
                     terms.var_info(*x).name
                 ),
-            });
+            ));
         }
     }
     Ok(())
@@ -179,7 +190,7 @@ pub fn validate_normal(
     if let Some((v, at)) = rebound(terms, roots) {
         let name = &terms.var_info(v).name;
         let reason = format!("`{name}` is bound by two terms");
-        return Err(Invalid { at, reason });
+        return Err(Invalid::new(at, reason));
     }
     let mut replacing = TmSet::default();
     let mut seen = TmSet::default();
@@ -248,10 +259,7 @@ pub fn validate_normal(
         let refused = refused.or((terms.ty(t).mentions_fn() && !replacing.contains(&t))
             .then_some("a term of function type remains"));
         if let Some(reason) = refused {
-            return Err(Invalid {
-                at: t,
-                reason: reason.to_string(),
-            });
+            return Err(Invalid::new(t, reason.to_string()));
         }
         todo.extend(terms.children(t));
     }
@@ -290,10 +298,7 @@ pub fn validate_placed(terms: &Terms, roots: &[Tm], at: Body) -> Result<(), Inva
             _ => None,
         };
         if let Some(reason) = refused {
-            return Err(Invalid {
-                at: t,
-                reason: reason.to_string(),
-            });
+            return Err(Invalid::new(t, reason.to_string()));
         }
         let tails = tails(terms.kind(t));
         todo.extend(
@@ -370,18 +375,14 @@ fn refused<T>(schema: &Schema, terms: &Terms, r: Result<T, Invalid>) {
 }
 
 /// Check `t` against the typing invariant of its kind, its children taken as they are.
-pub(super) fn node(schema: &Schema, terms: &Terms, t: Tm) -> Result<(), String> {
+pub fn validate_node(schema: &Schema, terms: &Terms, t: Tm) -> Result<(), Invalid> {
     Validator {
         schema,
         terms,
         bounds: Bounds::Unknown,
+        misfit: Cell::default(),
     }
-    .node(t)
-}
-
-/// Check `t` against the typing invariant of its kind, its children taken as they are.
-pub fn validate_node(schema: &Schema, terms: &Terms, t: Tm) -> Result<(), Invalid> {
-    node(schema, terms, t).map_err(|reason| Invalid { at: t, reason })
+    .checked(t)
 }
 
 /// Check every term reachable from `roots` against the typing invariants of its kind.
@@ -395,6 +396,7 @@ fn typed(
         schema,
         terms,
         bounds,
+        misfit: Cell::default(),
     };
     let mut seen = TmSet::default();
     let mut todo: Vec<Tm> = roots.collect();
@@ -402,7 +404,7 @@ fn typed(
         if !seen.insert(t) {
             continue;
         }
-        v.node(t).map_err(|reason| Invalid { at: t, reason })?;
+        v.checked(t)?;
         todo.extend(terms.children(t));
     }
     Ok(())
@@ -412,6 +414,8 @@ struct Validator<'a> {
     schema: &'a Schema,
     terms: &'a Terms,
     bounds: Bounds<'a>,
+    /// Whether the last type that did not fit would but for the constructors of a key.
+    misfit: Cell<bool>,
 }
 
 fn expect(holds: bool, what: impl FnOnce() -> String) -> Checked {
@@ -424,6 +428,14 @@ fn sorted_distinct<T: Ord>(xs: impl IntoIterator<Item = T>) -> bool {
 }
 
 impl Validator<'_> {
+    fn checked(&self, t: Tm) -> Result<(), Invalid> {
+        self.node(t).map_err(|reason| Invalid {
+            at: t,
+            reason,
+            misfit: self.misfit.get(),
+        })
+    }
+
     fn ty(&self, t: Tm) -> &Ty {
         self.terms.ty(t)
     }
@@ -447,6 +459,8 @@ impl Validator<'_> {
 
     fn within(&self, what: &str, got: &Ty, bound: &Ty) -> Checked {
         expect(self.sub(got, bound), || {
+            self.misfit
+                .set(self.sub(&got.of_whole_keys(), &bound.of_whole_keys()));
             format!(
                 "{what} is `{}`, not a subtype of `{}`",
                 self.schema.show_ty(got),

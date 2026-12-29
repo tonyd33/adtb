@@ -56,9 +56,9 @@ impl<'a> Build<'a> {
         let t = self.terms.add(kind, ty);
         if cfg!(any(debug_assertions, feature = "testing"))
             && !self.typing
-            && let Err(reason) = super::valid::node(self.schema, self.terms, t)
+            && let Err(e) = super::validate_node(self.schema, self.terms, t)
         {
-            self.terms.break_at(t, reason);
+            self.terms.broken.get_or_insert(e);
         }
         t
     }

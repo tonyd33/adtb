@@ -524,7 +524,8 @@ impl<'t> Flows<'t> {
                 }
                 out
             }
-            Kind::Field(x, name) => self.field(bodies, *x, name),
+            Kind::Field(x, name) if terms.ty(t).mentions(&is_key) => self.field(bodies, *x, name),
+            Kind::Field(x, _) => self.flow(bodies, *x).loosened(),
             Kind::Case { scrutinee, arms } => {
                 let live: Vec<Tm> = arms
                     .iter()
@@ -656,7 +657,7 @@ fn typed(schema: &Schema, ty: &Ty, mut f: Flow) -> Flow {
     if has_param(ty) {
         return f;
     }
-    if !ty.mentions(&is_key) {
+    if !f.keys.is_empty() && !ty.mentions(&is_key) {
         f.keys.clear();
     }
     let mut defs: BTreeSet<TypeId> = BTreeSet::new();

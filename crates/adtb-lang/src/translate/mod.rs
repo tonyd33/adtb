@@ -306,9 +306,12 @@ impl<'a> Pinned<'a> {
         needs.union(self.read_set(present, &fresh, &projected, false)?);
         needs.union(self.read_set(reads, &Fresh::new(), &Projected::new(), true)?);
         Ok((
-            NormalQuery::validated(self.map.to, out, params, body).map_err(|_| {
-                let why = "a value it passes on has a type its place no longer admits";
-                refused(None, why)
+            NormalQuery::validated(self.map.to, out, params, body).map_err(|e| match e.cause {
+                norm::Cause::Invalid(why) if why.0.misfit() => {
+                    let why = "a value it passes on has a type its place no longer admits";
+                    Refused::from(refused(None, why))
+                }
+                _ => Refused::from(e),
             })?,
             needs,
         ))
