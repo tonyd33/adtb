@@ -611,15 +611,14 @@ pub(super) fn index_heads(schema: &Schema) -> BTreeMap<u64, IndexHead> {
     keys.chain(declared).chain(implied).collect()
 }
 
-/// Returns the steps of field path `path` through a row of constructor `c` of `r`, and the type
-/// of the value it reaches.
+/// Returns the steps of field path `path` through a row of the fields `row`, and the type of the
+/// value it reaches.
 ///
 /// Errors:
 /// - `exec::Error::Internal` if `path` names no field or constructor at a step.
 pub(super) fn path_steps(
     schema: &Schema,
-    r: RelId,
-    c: u32,
+    row: &[(String, Ty)],
     path: &[PathStep],
 ) -> Result<(Vec<RowStep>, Ty), exec::Error> {
     let Some((PathStep::Field(first), rest)) = path.split_first() else {
@@ -629,7 +628,6 @@ pub(super) fn path_steps(
         path: path.to_vec(),
         field: field.into(),
     };
-    let row = exec::row(schema, r, c);
     let at = row
         .iter()
         .position(|(n, _)| n == first)

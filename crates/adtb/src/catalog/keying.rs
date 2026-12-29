@@ -62,7 +62,7 @@ impl IndexKeys {
             for e in elements {
                 match derived(normal, rel, e)? {
                     Derived::Path(path) => {
-                        let (steps, _) = path_steps(schema, rel, c, &path)?;
+                        let (steps, _) = path_steps(schema, &row, &path)?;
                         if let Some(RowStep::Field(i)) = steps.first() {
                             reads.insert(*i);
                         }
@@ -174,10 +174,11 @@ pub(crate) fn element_types(
     c: u32,
     elements: &[Element],
 ) -> Result<Vec<Ty>, exec::Error> {
+    let row = exec::row(schema, rel, c);
     elements
         .iter()
         .map(|e| match derived(normal, rel, e)? {
-            Derived::Path(path) => Ok(path_steps(schema, rel, c, &path)?.1),
+            Derived::Path(path) => Ok(path_steps(schema, &row, &path)?.1),
             Derived::Expr(terms, _, body) => Ok(terms.terms().ty(body).clone()),
         })
         .collect()

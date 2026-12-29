@@ -246,7 +246,7 @@ fn a_copy_from_a_row_without_the_field_is_internal() {
 fn an_index_path_naming_no_field_is_internal() {
     let (sa, _, r, _) = gaining_a_field();
     let path = [adtb_lang::kernel::PathStep::Field("missing".into())];
-    let got = super::rows::path_steps(&sa, r, 0, &path);
+    let got = super::rows::path_steps(&sa, &exec::row(&sa, r, 0), &path);
     let want = exec::Broken::PathRowField {
         path: path.to_vec(),
         field: "missing".into(),
