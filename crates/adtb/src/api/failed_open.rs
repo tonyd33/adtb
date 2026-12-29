@@ -102,10 +102,9 @@ pub(super) fn mark_open_damage<R: Runtime>(
     catalog: &Catalog,
     txns: &Transactions<R>,
 ) -> BTreeMap<Quarantine, MarkFailure> {
-    let structures = catalog.structures();
     let failed = pager.map_at(
         &MapPoint::open(opening),
-        |pids| structures.holders(pager, txns, pids, Phase::Opening),
+        |pids| (catalog.structures()).holders(pager, txns, pids, Phase::Opening),
         opening,
     );
     pager.map_open_cause(opening);
