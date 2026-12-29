@@ -443,15 +443,26 @@ Rulings: repl/commit-ack/local, repl/commit-ack/quorum, repl/commit-ack/rpo/stat
 
 Every acknowledged commit of a read-write transaction returns its
 commit position, a value of the prelude type `Position = { epoch: I64,
-lsn: I64 }` ([prelude.md](prelude.md)): its place in the primary's log, where the epoch rises at each promotion (§7.2) and restore and the log sequence
-number is the place within the history of that epoch. The epoch and
-the log sequence number are each 64-bit unsigned, on the wire and in
-process, and each stays below 2^63, so the `I64` fields hold them. Positions of one
-history are totally ordered, and a transaction's position follows the
+lsn: I64, history: I64 }` ([prelude.md](prelude.md)): its place in the primary's log, where the epoch rises at each promotion (§7.2) and restore and the log sequence
+number is the place within the history of that epoch. `history` is a random
+number each open of the file to write gives the log it goes on with, so
+the numbers of a file and of a copy of it differ from the first open of
+either. The epoch, the log sequence number and the history are each 64-bit
+unsigned, on the wire and in process, and each stays below 2^63, so the
+`I64` fields hold them. Positions of one
+history are totally ordered, by epoch and then by log sequence number,
+and a transaction's position follows the
 position of every transaction whose commit was acknowledged before it
-began. A position that is not on the history a node serves, because it
-names an epoch's tail lost at a promotion, is refused with `Rejected {
-reason: PositionNotOnHistory {..} }`.
+began. A position is not on the history a node serves when no open of its
+file, or of the one it was copied from up to the copy, gave its history
+that place: it names an epoch's tail lost at a promotion, or a commit made
+after the copy the file was put back from or past the point it was restored to.
+It is refused with `Rejected { reason: PositionNotOnHistory {..} }`. A
+file forgets its oldest histories
+([interop.md §7.1](interop.md#71-backup)), and a dump holds only
+that of its snapshot: a position of a history the file does not list, when it
+has forgotten any, is refused with `Rejected { reason: HistoryForgotten
+{..} }`.
 
 A read given a commit position reads a state that includes every
 transaction committed at or before it; on a replica it waits for that

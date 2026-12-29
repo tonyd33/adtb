@@ -158,6 +158,7 @@ pub const TYPES: &[FixedType] = &[
             ("Closed", 469),
             ("KeyTooLarge", 471),
             ("RequestCommitted", 491),
+            ("HistoryForgotten", 497),
         ],
     ),
     (
@@ -676,6 +677,11 @@ pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] = &[
         fixed_ctor("prelude", "RejectReason", "RequestCommitted"),
         "unreturned",
     ),
+    (fixed_ctor("prelude", "Position", "Position"), "history"),
+    (
+        fixed_ctor("prelude", "RejectReason", "HistoryForgotten"),
+        "position",
+    ),
 ];
 
 /// Returns the fixed id of type `module::ty` in [`TYPES`]. Fails to compile when [`TYPES`] has no
@@ -806,7 +812,11 @@ pub mod engine_field {
     use super::super::CatFieldId;
 
     engine_fields! {
-        "prelude" "Position" { POSITION_EPOCH "epoch" 15, POSITION_LSN "lsn" 16 }
+        "prelude" "Position" {
+            POSITION_EPOCH "epoch" 15,
+            POSITION_LSN "lsn" 16,
+            POSITION_HISTORY "history" 596,
+        }
         "sys" "FieldValue" {
             FIELD_VALUES_RELATION "relation" 268,
             FIELD_VALUES_CTOR "ctor" 269,
@@ -1294,6 +1304,7 @@ pub mod engine_ctor {
             REJECT_TOO_OLD "TooOld",
             REJECT_HISTORY_UNAVAILABLE "HistoryUnavailable",
             REJECT_POSITION_NOT_ON_HISTORY "PositionNotOnHistory",
+            REJECT_HISTORY_FORGOTTEN "HistoryForgotten",
             REJECT_WRONG_VERSION "WrongVersion",
             REJECT_READ_ONLY_REPLICA "ReadOnlyReplica",
             REJECT_REQUEST_EXPIRED "RequestExpired",

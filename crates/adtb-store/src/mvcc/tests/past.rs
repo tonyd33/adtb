@@ -7,7 +7,7 @@ use std::ops::Range;
 use super::Rng;
 use crate::mvcc::past::{Commit, Marker, Past};
 use crate::mvcc::{Snapshot, Xid};
-use crate::storage::{Lsn, Options, Pager, Position};
+use crate::storage::{Life, Lsn, Options, Pager, Position};
 use crate::test_world::finished;
 
 const SECOND: u64 = 1_000_000_000;
@@ -55,6 +55,7 @@ fn an_expiry_keeps_what_the_window_holds_and_forgets_the_rest_at_every_position(
                 let at = Position {
                     epoch: 1 + i as u64 / 40,
                     lsn: Lsn::from_raw(at),
+                    life: Life::from_le_bytes((i as u64).to_le_bytes()),
                 };
                 let marker = Marker {
                     at,

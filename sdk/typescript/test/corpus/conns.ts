@@ -59,7 +59,7 @@ function refused(e: unknown): Outcome {
 
 function done(items: readonly Json[], end: End): Outcome {
   const at = end.commit ?? end.snapshot;
-  const position = at === undefined ? [] : [String(at.epoch), String(at.lsn)];
+  const position = at === undefined ? [] : [at.epoch, at.lsn, at.history].map(String);
   return {
     done: {
       items,

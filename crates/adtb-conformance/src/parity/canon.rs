@@ -19,7 +19,7 @@ const VIOLATED: u64 = 66;
 const SERIALIZATION: u64 = 59;
 
 /// The constructor ids of the `RejectReason`s that name positions, with how many each names.
-const POSITIONED: [(u64, usize); 4] = [(93, 1), (94, 1), (95, 1), (475, 2)];
+const POSITIONED: [(u64, usize); 5] = [(93, 1), (94, 1), (95, 1), (475, 2), (497, 1)];
 
 /// A `Uuid` as the wire holds it.
 type Uuid = [u8; 16];
@@ -183,6 +183,7 @@ fn refusal(value: &[u8]) -> Option<Refusal> {
             positions.push(Pos {
                 epoch: r.u64().ok()?,
                 lsn: r.u64().ok()?,
+                history: r.u64().ok()?,
             });
         }
     }

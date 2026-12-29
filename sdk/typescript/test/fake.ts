@@ -76,7 +76,7 @@ export function proof(password: string, hello: Asked): Uint8Array {
 export function end(rows: number): Uint8Array {
   return written((w) => {
     w.u64(BigInt(rows));
-    w.fixed(hex("01 01 07 00 00 00 00 00 00 00 09 00 00 00 00 00 00 00 00 00"));
+    w.fixed(hex("01 01 07 00 00 00 00 00 00 00 09 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 00 00"));
   });
 }
 

@@ -7,7 +7,7 @@ query
 True
 
 query rowsort
-  at commit Position { epoch: ($second).epoch, lsn: ($second).lsn - 1 } { from i in items select i.name }
+  at commit Position { epoch: ($second).epoch, lsn: ($second).lsn - 1, history: ($second).history } { from i in items select i.name }
 ----
 "ann"
 "bo"

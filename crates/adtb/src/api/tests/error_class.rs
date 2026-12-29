@@ -10,7 +10,7 @@ use crate::plan::Unnamed;
 use crate::runtime::IoError;
 use crate::write::{By, Rerun, Rot};
 use adtb_lang::limit::{self, Pass, Spend, Spent};
-use adtb_store::storage::{self, Damage, Lsn, PageError, Pid, Quarantine};
+use adtb_store::storage::{self, Damage, Life, Lsn, PageError, Pid, Quarantine};
 
 const NAMES: &str = "the objects";
 
@@ -285,6 +285,54 @@ fn outcome_rows() -> Vec<Row> {
     ]
 }
 
+fn past_rows() -> Vec<Row> {
+    vec![
+        exec_row(
+            exec::Error::HistoryUnavailable {
+                oldest: storage::Position {
+                    epoch: 1,
+                    lsn: Lsn::from_raw(2),
+                    life: Life::from_le_bytes(3u64.to_le_bytes()),
+                },
+            },
+            Class::Reject,
+            false,
+            reject(RejectReason::HistoryUnavailable {
+                oldest: Position {
+                    epoch: 1,
+                    lsn: 2,
+                    history: 3,
+                },
+            }),
+        ),
+        exec_row(
+            exec::Error::OffHistory {
+                at: storage::Position {
+                    epoch: 1,
+                    lsn: Lsn::from_raw(2),
+                    life: Life::from_le_bytes(3u64.to_le_bytes()),
+                },
+                forgotten: true,
+            },
+            Class::Reject,
+            false,
+            reject(RejectReason::HistoryForgotten {
+                position: Position {
+                    epoch: 1,
+                    lsn: 2,
+                    history: 3,
+                },
+            }),
+        ),
+        exec_row(
+            exec::Error::WrongVersion { version: 3 },
+            Class::Reject,
+            false,
+            reject(RejectReason::WrongVersion { version: 3 }),
+        ),
+    ]
+}
+
 fn exec_rows() -> Vec<Row> {
     vec![
         exec_row(
@@ -414,25 +462,6 @@ fn exec_rows() -> Vec<Row> {
             Class::Checker,
             false,
             internal("an evaluation reaches no `Unreachable`"),
-        ),
-        exec_row(
-            exec::Error::HistoryUnavailable {
-                oldest: storage::Position {
-                    epoch: 1,
-                    lsn: Lsn::from_raw(2),
-                },
-            },
-            Class::Reject,
-            false,
-            reject(RejectReason::HistoryUnavailable {
-                oldest: Position { epoch: 1, lsn: 2 },
-            }),
-        ),
-        exec_row(
-            exec::Error::WrongVersion { version: 3 },
-            Class::Reject,
-            false,
-            reject(RejectReason::WrongVersion { version: 3 }),
         ),
     ]
 }
@@ -745,7 +774,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 96;
+const SLOTS: usize = 97;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -859,6 +888,7 @@ fn exec_slot(e: &exec::Error) -> usize {
         exec::Error::Internal(_) => 30,
         exec::Error::HistoryUnavailable { .. } => 31,
         exec::Error::WrongVersion { .. } => 32,
+        exec::Error::OffHistory { .. } => 96,
         exec::Error::Overloaded => 70,
         exec::Error::Spent(_) => 94,
     }
@@ -871,6 +901,7 @@ fn each_failure_is_of_its_class_and_ends_and_replies_as_its_row_states() {
         .chain(storage_rows())
         .chain(outcome_rows())
         .chain(exec_rows())
+        .chain(past_rows())
         .chain(broken_rows())
         .collect();
     let mut slots: Vec<usize> = rows.iter().map(|r| slot(&r.error)).collect();

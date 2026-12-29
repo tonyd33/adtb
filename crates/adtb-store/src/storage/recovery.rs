@@ -224,11 +224,13 @@ impl<R: Runtime> Pager<R> {
         let mut opening = Opening::begin(&pager);
         match pager.recover_and_mark(&opening) {
             Ok(recovery) => {
+                if !both && !reads_only {
+                    pager.header().3.get_or_init(|| 1 - copy);
+                }
                 // A crash may tear the copy being written. The one a close wrote is whole, so when
                 // the other names an older checkpoint, that one was damaged since.
-                let newest_lost = checkpoint < recovery.checkpoint;
-                if !both && recovery.closed() && newest_lost && !reads_only {
-                    pager.header().3.get_or_init(|| 1 - copy);
+                if recovery.closed() && checkpoint < recovery.checkpoint {
+                    pager.suspect_header();
                 }
                 opening.recovered(recovery);
                 pager.start_checkpoints();

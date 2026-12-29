@@ -655,11 +655,11 @@ impl<'s> Tables<'s> {
         digest: &[u8],
         reached: Position,
     ) -> Result<(), Error> {
-        let reached = [reached.epoch, reached.lsn].map(|n| Val::Int(n.cast_signed()));
+        let reached = write::position_value(reached.stored());
         let event = vec![
             (TRUNCATE_THROUGH, Val::Int(through)),
             (TRUNCATE_DIGEST, Val::Bytes(Arc::from(digest))),
-            (TRUNCATE_REACHED, Val::ctor(0, reached.to_vec())),
+            (TRUNCATE_REACHED, reached),
         ];
         self.audit_row(e, changes, k::AUDIT_TRUNCATE, TRUNCATE_HEAD, by, event)
     }
@@ -742,10 +742,7 @@ impl<'s> Tables<'s> {
         digest: [u8; 32],
     ) -> Val {
         let fields = vec![
-            (
-                COMMIT_POSITION,
-                Val::ctor(0, vec![Val::Int(-1), Val::Int(-1)]),
-            ),
+            (COMMIT_POSITION, Val::ctor(0, vec![Val::Int(-1); 3])),
             (COMMIT_ORIGIN, e.sums.origin(by.origin)),
             (COMMIT_CHANGES, Val::Bytes(Arc::from(&digest[..]))),
         ];

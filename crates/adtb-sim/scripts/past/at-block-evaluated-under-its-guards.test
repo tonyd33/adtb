@@ -7,5 +7,5 @@ run
 query
   from i in items
   where false
-  select count(j for j in (at commit Position { epoch: 0, lsn: 0 } { from k in items select k }))
+  select count(j for j in (at commit Position { epoch: 0, lsn: 0, history: 0 } { from k in items select k }))
 ----

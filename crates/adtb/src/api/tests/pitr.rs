@@ -634,6 +634,7 @@ fn a_point_past_the_archive_a_damaged_archive_or_a_broken_chain_is_refused_and_w
         let past = Position {
             epoch: oldest.epoch,
             lsn: end + 1,
+            ..oldest
         };
         let Err(Error::Rejected {
             reason: RejectReason::RestorePointUnavailable { newest, .. },

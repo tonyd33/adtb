@@ -333,6 +333,7 @@ pub(super) fn wire_position(p: adtb::Position) -> Position {
     Position {
         epoch: p.epoch,
         lsn: p.lsn,
+        history: p.history,
     }
 }
 

@@ -693,6 +693,17 @@ fn verify_exits_1_on_a_finding_and_2_when_the_file_refuses_open() {
         stdout(&out).iter().any(|r| r.starts_with("Checksum")),
         "{out:?}"
     );
+    for copy in 0..2 {
+        let mut flipped = sound.clone();
+        flipped[copy * 8192 + 300] ^= 0x10;
+        std::fs::write(&db, &flipped).unwrap();
+        restore_log();
+        let out = adtb(&["verify", db.to_str().unwrap()], "");
+        let named = format!("where: \"page {copy} fails its checksum\"");
+        assert!(stdout(&out).iter().any(|r| r.contains(&named)), "{out:?}");
+        let out = adtb(&["verify", db.to_str().unwrap()], "");
+        assert!(stdout(&out).is_empty(), "the first run wrote it: {out:?}");
+    }
     std::fs::write(&db, &sound).unwrap();
     restore_log();
     let (path, bytes) = segments.iter().max().expect("a log has a segment");

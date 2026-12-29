@@ -234,10 +234,7 @@ const READS: [(&str, bool, Reads); 6] = [
         db.query_text("dump to \"d\"", &[], &CallOptions::default())
             .expect("it dumps");
         let (manifest, entries) = read_dump(rt, "d", None).expect("the dump reads");
-        let at = Position {
-            epoch: manifest.snapshot.epoch,
-            lsn: manifest.snapshot.lsn.get(),
-        };
+        let at = Position::from(manifest.snapshot);
         let rows = entries["data/shop::customers.Customer.txt"].clone();
         let rows = String::from_utf8(rows).expect("a text entry");
         (at, rows.lines().map(str::to_owned).collect())

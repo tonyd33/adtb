@@ -179,7 +179,7 @@ class ClientTest(unittest.TestCase):
             got = fake.connect(credit=16384).text("t", [Param("p", Base.I8, 5)])
         want = [adtb.TextResult(Base.Text, True, ["b", "a"]), adtb.TextResult(Base.I64, False, [])]
         self.assertEqual(got.results, want)
-        self.assertEqual((got.end.commit, got.end.attempts), (adtb.Position(7, 9), 1))
+        self.assertEqual((got.end.commit, got.end.attempts), (adtb.Position(7, 9, 5), 1))
         sent = next(a for a in fake.asked if a.kind == Sent.CALL_TEXT)
         want_sent = bytes.fromhex("0174 00 0040000000000000 01 0170 01 05 00")
         self.assertEqual(sent.body, want_sent)
@@ -190,7 +190,7 @@ class ClientTest(unittest.TestCase):
         shared = f"08 01{eight}"
         with Fake() as fake:
             c = fake.connect()
-            after = adtb.Position(3, 4)
+            after = adtb.Position(3, 4, 5)
             c.start_call(
                 1,
                 b"\7",
@@ -220,7 +220,7 @@ class ClientTest(unittest.TestCase):
             )
             self.assertEqual(txn, 42)
         head = "00 0000000100000000"
-        position = f"10 03{eight} 04{eight}"
+        position = f"18 03{eight} 04{eight} 05{eight}"
         want = [
             f"01 {head} 01 07 08 03 {shared} 04 02 0174 05 01 05 06 01 01 07 {position}"
             f"08 08 02{eight} 09 01 09 0a 02 ac02",
@@ -389,7 +389,7 @@ class ClientTest(unittest.TestCase):
                 c.transact(lambda _: 1, attempts=3, numbers=adtb.Numbers(811))
             self.assertEqual(caught.exception.request.number, 812)
             again = fake.connect(client_id=CLIENT_ID)
-            self.assertEqual(again.send(caught.exception.request).commit, adtb.Position(7, 9))
+            self.assertEqual(again.send(caught.exception.request).commit, adtb.Position(7, 9, 5))
             with self.assertRaises(adtb.EncodeError):
                 fake.connect(client_id=bytes([8]) * 16).send(caught.exception.request)
         body = bytes.fromhex("2a00000000000000 01 01 08 2c03000000000000")
@@ -404,7 +404,7 @@ class ClientTest(unittest.TestCase):
                 lambda: c.text_request(numbers, "t", txn=42),
                 lambda: c.text("t", txn=42, durability="local"),
                 lambda: c.text("t", txn=42, principal=b""),
-                lambda: c.text("t", txn=42, after=adtb.Position(1, 1)),
+                lambda: c.text("t", txn=42, after=adtb.Position(1, 1, 1)),
                 lambda: c.call(1, b"", TEXTS, txn=42, retry=1),
                 lambda: c.text("t", request=1),  # type: ignore[call-arg]
                 lambda: adtb.Numbers((1 << 64) - 1).draw(),

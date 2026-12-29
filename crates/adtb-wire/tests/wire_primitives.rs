@@ -91,6 +91,7 @@ fn composite_golden_bytes() {
     let position = Position {
         epoch: 0x0403_0201,
         lsn: 0x0c0b_0a09_0807_0605,
+        history: 0x1413_1211_100f_0e0d,
     };
     let version = Version {
         number: 1,
@@ -107,7 +108,7 @@ fn composite_golden_bytes() {
     let bytes = writer.into_bytes();
     let mut expected = vec![
         2, 255, 0, 2, 0xc3, 0xa9, 0, 1, 0x34, 0x12, 2, 1, 2, 1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8, 9,
-        10, 11, 12, 1, 0, 0, 0, 0, 0, 0, 0,
+        10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 1, 0, 0, 0, 0, 0, 0, 0,
     ];
     expected.extend([0x42; 32]);
     assert_eq!(bytes, expected);

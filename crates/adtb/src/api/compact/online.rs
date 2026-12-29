@@ -531,7 +531,7 @@ impl<R: Runtime> Engine<R> {
             };
             use super::super::entered::Enters;
             let qe = q.engine.call()?;
-            (qe.pager.continue_lives(self.pager.lived()))
+            (qe.pager.continue_lives(&self.pager))
                 .map_err(|e| Error::storage(super::super::cause::Failure::Page(e)))?;
             if qe.pager.name_compaction(Some(&retired)) {
                 Ok(())

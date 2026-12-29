@@ -57,7 +57,10 @@ Rulings: repl/standby-reads/safe-snapshot, repl/standby-reads/lag/force-point, r
 ## 3. Commit positions
 
 A commit returns its log position, a `Position = { epoch: I64, lsn:
-I64 }` whose values fit the wire's u64 epoch and LSN. The epoch rises at each promotion and, by a random
+I64, history: I64 }` whose values fit the wire's u64 epoch, LSN and history.
+The history is the number of the life ([storage.md §5.4](storage.md#54-lives))
+whose log holds the LSN, which need not be the current one: a snapshot taken
+before the first commit of a life states a position of the life before. The epoch rises at each promotion and, by a random
 step from 1 to 2^32, at each restore.
 
 ## 4. Vacuum feedback
@@ -187,7 +190,9 @@ the first after it, so nothing is kept in the database for it. A cut
 inside a batch frames that batch's records up to the commit again, as
 the log wrote them. A position of another epoch, before the backup's end
 or past the log read, and a time before the instant the backup's copy
-ended or with no commit recorded after it, are unreachable. The restored file's
+ended or with no commit recorded after it, are unreachable. A position in
+reach whose history is not the life of the batch that holds it is refused as
+of another history. The restored file's
 epoch branches at the cut. A commit record of the transaction that
 applied a migration names the schema version it brought the database to,
 and a restore to just before version V cuts before the first such record

@@ -61,8 +61,9 @@ pub(crate) struct Seal {
     pub(crate) hash: [u8; 32],
 }
 
+/// Returns the type of a position, whose history the ledger does not read.
 fn i64s() -> FieldType {
-    FieldType::Record(vec![FieldType::Scalar(Scalar::I64); 2])
+    FieldType::Record(vec![FieldType::Scalar(Scalar::I64); 3])
 }
 
 fn descriptor_type() -> Vec<FieldType> {
@@ -83,12 +84,16 @@ fn int(n: u64) -> Result<Value, Error> {
 }
 
 fn position_value(p: At) -> Result<Value, Error> {
-    Ok(Value::Record(vec![int(p.epoch)?, int(p.lsn)?]))
+    Ok(Value::Record(vec![
+        int(p.epoch)?,
+        int(p.lsn)?,
+        Value::I64(0),
+    ]))
 }
 
 fn position_of(v: &Value) -> Option<At> {
     let Value::Record(fs) = v else { return None };
-    let [Value::I64(epoch), Value::I64(lsn)] = fs.as_slice() else {
+    let [Value::I64(epoch), Value::I64(lsn), Value::I64(_)] = fs.as_slice() else {
         return None;
     };
     Some(At {
@@ -110,7 +115,7 @@ fn hash_of(v: &Value) -> Option<[u8; 32]> {
 impl Descriptor {
     /// Returns the row of a descriptor whose position the commit stamps, all ones until then.
     fn unstamped(seqs: &[i64]) -> Vec<Value> {
-        let ones = Value::Record(vec![Value::I64(-1), Value::I64(-1)]);
+        let ones = Value::Record(vec![Value::I64(-1); 3]);
         vec![
             ones,
             Value::Bytes(seqs.iter().flat_map(|s| s.to_le_bytes()).collect()),

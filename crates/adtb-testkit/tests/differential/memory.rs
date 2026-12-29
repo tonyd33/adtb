@@ -173,7 +173,13 @@ fn grid(seed: u64, case: &Case) -> Grid {
         txn.query_text("count(x for x in [1])", &[], &TxnCallOptions::default())
             .expect("a read runs");
         let p = txn.commit(None).expect("a transaction commits");
-        let texts = both(case, &format!("{{ epoch: {}, lsn: {} }}", p.epoch, p.lsn));
+        let texts = both(
+            case,
+            &format!(
+                "{{ epoch: {}, lsn: {}, history: {} }}",
+                p.epoch, p.lsn, p.history
+            ),
+        );
         let want: Vec<Run> = texts.iter().map(|t| run(&db, t)).collect();
         close(db);
         let mut at = Vec::new();

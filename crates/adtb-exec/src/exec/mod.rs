@@ -217,6 +217,12 @@ pub enum Error {
     HistoryUnavailable {
         oldest: Position,
     },
+    /// A read of the past names the position `at` on no history of the database, or, when
+    /// `forgotten`, on one the database no longer lists.
+    OffHistory {
+        at: Position,
+        forgotten: bool,
+    },
     /// A read of the past names a state at schema version `version`, which defines what it reads
     /// otherwise than the version it is typed at.
     WrongVersion {

@@ -4,7 +4,7 @@ use adtb_sim::{Config, Sim};
 use adtb_testkit::process;
 
 use super::{Lived, PAGES};
-use crate::storage::{Damage, Finding, Holder, Life, Lsn, Options, Pager};
+use crate::storage::{Damage, Finding, Holder, Life, Lsn, Options, Pager, Position};
 
 fn life(n: u64) -> Life {
     Life::from_le_bytes(n.to_le_bytes())
@@ -32,13 +32,28 @@ fn a_full_list_forgets_its_oldest_lives_and_grows_no_more() {
     let mut sim = Sim::new(1, Config::default());
     let first = process::run(&mut sim, |rt| {
         let pager = Pager::create(rt, &options).unwrap();
-        pager.continue_lives(before).unwrap();
-        let end = |n: u64| Lsn::from_raw(n * 10 + 5);
-        assert_eq!(Some(true), pager.life_reached(life(1), end(1)));
-        assert_eq!(Some(false), pager.life_reached(life(1), end(2)));
-        let unknown = life(1 << 40);
-        assert_eq!(Some(false), pager.life_reached(unknown, end(1)));
-        let own = pager.log().life();
+        let source = Options {
+            page_size: 4096,
+            ..Options::new("source")
+        };
+        let source = Pager::create(pager.rt().clone(), &source).unwrap();
+        source.lives().lock(source.rt()).lived = before;
+        pager.continue_lives(&source).unwrap();
+        source.close();
+        let at = |n: u64, lsn: u64| Position {
+            epoch: 0,
+            lsn: Lsn::from_raw(lsn),
+            life: life(n),
+        };
+        assert_eq!(Some(true), pager.on_history(at(1, 15)));
+        assert_eq!(Some(false), pager.on_history(at(1, 25)));
+        let elsewhere = Position {
+            epoch: 1,
+            ..at(1, 15)
+        };
+        assert_eq!(Some(false), pager.on_history(elsewhere));
+        assert_eq!(Some(false), pager.on_history(at(1 << 40, 15)));
+        let own = pager.position(Lsn::from_raw(1));
         pager.close();
         own
     });
@@ -47,12 +62,17 @@ fn a_full_list_forgets_its_oldest_lives_and_grows_no_more() {
         process::run(&mut sim, |rt| {
             let (pager, _) = Pager::open(rt, &options).unwrap();
             pages.insert(pager.lives().lock(pager.rt()).pages.clone().len());
-            let reach =
-                |n: usize| pager.life_reached(life(n as u64), Lsn::from_raw(n as u64 * 10 + 5));
+            let reach = |n: usize| {
+                pager.on_history(Position {
+                    epoch: 0,
+                    lsn: Lsn::from_raw(n as u64 * 10 + 5),
+                    life: life(n as u64),
+                })
+            };
             assert_eq!(None, reach(1), "open {open}");
             assert_eq!(None, reach(room), "open {open}");
             assert_eq!(Some(true), reach(room + 1), "open {open}");
-            assert_eq!(Some(true), pager.life_reached(first, Lsn::from_raw(1)));
+            assert_eq!(Some(true), pager.on_history(first));
             assert_eq!(
                 Vec::<Finding>::new(),
                 pager.verify().findings,
@@ -78,7 +98,7 @@ fn a_damaged_page_of_the_list_forgets_its_lives_and_marks_nothing() {
     let (first, page) = process::run(&mut sim, |rt| {
         let pager = Pager::create(rt, &options).unwrap();
         pager.close();
-        (pager.log().life(), pager.lives_page())
+        (pager.position(Lsn::from_raw(1)), pager.lives_page())
     });
     process::run(&mut sim, |rt| {
         Pager::open(rt, &options).unwrap().0.close();
@@ -90,10 +110,9 @@ fn a_damaged_page_of_the_list_forgets_its_lives_and_marks_nothing() {
     for open in 1..=3 {
         process::run(&mut sim, |rt| {
             let (pager, _) = Pager::open(rt, &options).unwrap();
-            let end = Lsn::from_raw(1);
-            assert_eq!(None, pager.life_reached(first, end), "open {open}");
-            for &(life, end) in &lives {
-                assert_eq!(Some(true), pager.life_reached(life, end), "open {open}");
+            assert_eq!(None, pager.on_history(first), "open {open}");
+            for &at in &lives {
+                assert_eq!(Some(true), pager.on_history(at), "open {open}");
             }
             let damage = Damage::Checksum;
             let found = vec![Finding::Page { pid: page, damage }];
@@ -101,8 +120,7 @@ fn a_damaged_page_of_the_list_forgets_its_lives_and_marks_nothing() {
             let held = pager.held_unwalked(page);
             assert_eq!(Some(Holder::Lives), held, "open {open}");
             pager.close();
-            let end = pager.durable();
-            lives.push((pager.log().life(), end));
+            lives.push(pager.position(pager.durable()));
         });
     }
 }

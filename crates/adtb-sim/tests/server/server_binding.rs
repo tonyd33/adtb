@@ -778,7 +778,10 @@ fn a_registered_commit_writes_its_commit_row() {
             "from a in catalog::audit.Commit where a.role == \"web\" select { origin: a.origin, position: a.position }",
         );
         let origin = format!("Registered {{ bundle: \"web-1.0\", query: {add} }}");
-        let position = format!("Position {{ epoch: {}, lsn: {} }}", at.epoch, at.lsn);
+        let position = format!(
+            "Position {{ epoch: {}, lsn: {}, history: {} }}",
+            at.epoch, at.lsn, at.history
+        );
         assert_eq!(
             vec![format!("{{ origin: {origin}, position: {position} }}")],
             rows

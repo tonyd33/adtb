@@ -103,7 +103,10 @@ struct LogFiles {
 
 #[derive(Debug, Subcommand)]
 enum Tool {
-    /// Hold FILE, check it whole and print a row per finding, failing when there is one.
+    /// Hold FILE, check it whole and print a row per finding, failing when there is one. A damaged
+    /// copy of the file's header, page 0 or 1, may be one a crash left half written, which verify
+    /// cannot tell from one damaged since. Every open but that of `ledger verify` writes both
+    /// copies anew, so only the first after the damage finds it.
     Verify {
         #[command(flatten)]
         file: DatabaseFile,
@@ -158,7 +161,7 @@ enum Tool {
         decrypt_with: Option<PathBuf>,
         #[arg(
             long = "to-position",
-            value_name = "EPOCH/LSN",
+            value_name = "EPOCH/LSN@HISTORY",
             help = "restore to this position"
         )]
         to_position: Option<String>,
@@ -625,7 +628,7 @@ fn written(
 }
 
 /// Write the new database `path` from the backup or dump at `source`, a dump decrypted under
-/// `key` when given, up to `position` as `EPOCH/LSN`, an
+/// `key` when given, up to `position` as `EPOCH/LSN@HISTORY`, an
 /// instant if `timed`, or `before` a version, and print where the restore through `log_archive`
 /// ended and the pages its manifest lists as copied damaged. Returns true, or why it could not run.
 fn restored(
@@ -655,7 +658,6 @@ fn restored(
     let mut out = io::stdout();
     if let Some((end, at)) = restored.reached.filter(|_| archived) {
         let at = jiff::Timestamp::from_microsecond(at).map_err(|e| failed(&e))?;
-        let end = format!("{}/{}", end.epoch, end.lsn);
         writeln!(out, "restored to position {end}, at {at}").map_err(|e| failed(&e))?;
     }
     for page in restored.damaged {
@@ -718,14 +720,9 @@ fn instant_of(text: &str) -> Result<i64, String> {
     Ok(at.as_microsecond())
 }
 
-/// Returns the position that `EPOCH/LSN` writes.
+/// Returns the position that `EPOCH/LSN@HISTORY` writes.
 fn position_of(text: &str) -> Result<adtb::Position, String> {
-    let parsed = text
-        .split_once('/')
-        .and_then(|(epoch, lsn)| Some((epoch.parse().ok()?, lsn.parse().ok()?)));
-    parsed
-        .map(|(epoch, lsn)| adtb::Position { epoch, lsn })
-        .ok_or_else(|| format!("`{text}` is not a position EPOCH/LSN"))
+    (text.parse()).map_err(|e| format!("--to-position {text}: {e}"))
 }
 
 /// Prove the backup at `dir` by a test restore and print what keeps it from being proven. Returns

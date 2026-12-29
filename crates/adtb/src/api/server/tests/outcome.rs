@@ -34,7 +34,11 @@ fn text(s: &str) -> String {
 }
 
 fn at(epoch: u64, lsn: u64) -> Position {
-    Position { epoch, lsn }
+    Position {
+        epoch,
+        lsn,
+        history: 5,
+    }
 }
 
 fn retry_cases() -> Vec<(Error, &'static str)> {
@@ -305,23 +309,27 @@ fn place_cases() -> Vec<(Error, &'static str)> {
     vec![
         (
             reject(R::TooOld { oldest: at(1, 40) }),
-            "Rejected { reason: TooOld { oldest: Position { epoch: 1, lsn: 40 } } }",
+            "Rejected { reason: TooOld { oldest: Position { epoch: 1, lsn: 40, history: 5 } } }",
         ),
         (
             reject(R::HistoryUnavailable { oldest: at(1, 40) }),
-            "Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 40 } } }",
+            "Rejected { reason: HistoryUnavailable { oldest: Position { epoch: 1, lsn: 40, history: 5 } } }",
         ),
         (
             reject(R::PositionNotOnHistory { position: at(2, 9) }),
-            "Rejected { reason: PositionNotOnHistory { position: Position { epoch: 2, lsn: 9 } } }",
+            "Rejected { reason: PositionNotOnHistory { position: Position { epoch: 2, lsn: 9, history: 5 } } }",
+        ),
+        (
+            reject(R::HistoryForgotten { position: at(2, 9) }),
+            "Rejected { reason: HistoryForgotten { position: Position { epoch: 2, lsn: 9, history: 5 } } }",
         ),
         (
             reject(R::RestorePointUnavailable {
                 oldest: at(1, 40),
                 newest: at(2, 9),
             }),
-            "Rejected { reason: RestorePointUnavailable { oldest: Position { epoch: 1, lsn: 40 }, \
-             newest: Position { epoch: 2, lsn: 9 } } }",
+            "Rejected { reason: RestorePointUnavailable { oldest: Position { epoch: 1, lsn: 40, history: 5 }, \
+             newest: Position { epoch: 2, lsn: 9, history: 5 } } }",
         ),
         (
             reject(R::ReadOnlyReplica {
@@ -385,19 +393,19 @@ fn committed_cases() -> Vec<(Error, &'static str)> {
     vec![
         (
             committed(Unreturned::NotPermitted),
-            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096 }, unreturned: NotPermitted } }",
+            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096, history: 5 }, unreturned: NotPermitted } }",
         ),
         (
             committed(Unreturned::Retyped),
-            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096 }, unreturned: Retyped } }",
+            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096, history: 5 }, unreturned: Retyped } }",
         ),
         (
             committed(Unreturned::ZoneRulesChanged),
-            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096 }, unreturned: ZoneRulesChanged } }",
+            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096, history: 5 }, unreturned: ZoneRulesChanged } }",
         ),
         (
             committed(Unreturned::Damaged),
-            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096 }, unreturned: Damaged } }",
+            "Rejected { reason: RequestCommitted { position: Position { epoch: 2, lsn: 4096, history: 5 }, unreturned: Damaged } }",
         ),
     ]
 }
@@ -432,7 +440,7 @@ fn fatal_cases() -> Vec<(Error, &'static str)> {
     ]
 }
 
-const SLOTS: usize = 67;
+const SLOTS: usize = 68;
 
 fn slot(e: &Error) -> usize {
     use RejectReason as R;
@@ -507,6 +515,7 @@ fn slot(e: &Error) -> usize {
                 Unreturned::ZoneRulesChanged => 65,
                 Unreturned::Damaged => 66,
             },
+            R::HistoryForgotten { .. } => 67,
         },
         Error::Fatal { reason } => match reason {
             FatalReason::Malformed { .. } => 58,
@@ -737,7 +746,7 @@ fn preludes() -> [Schema; 2] {
 fn the_reversed_prelude_mirrors_each_error_origin_and_outcome_constructor_and_its_fields() {
     let [shipped, reversed] = preludes();
     let ids = ids();
-    assert_eq!(80, ids.len());
+    assert_eq!(81, ids.len());
     let mut fields_moved = 0;
     for id in ids {
         let (def, at) = position(&shipped, id);

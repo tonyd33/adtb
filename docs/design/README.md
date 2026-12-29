@@ -181,7 +181,7 @@ buffer/fsync-fail/panic-replay
 | key index | The constructor-set index over every constructor of a sum that covers the sum's key. |
 | xid | A 64-bit transaction id, never reused. |
 | LSN | A byte position in the redo log. |
-| commit position | A `Position { epoch, lsn }`: the primary epoch and the LSN of a transaction's commit record. |
+| commit position | A `Position { epoch, lsn, history }`: the primary epoch, the LSN of a transaction's commit record and the life of the log that holds it. |
 | sum | A relation variable with all its constructor heaps and indexes. |
 
 ## 6. Running example

@@ -46,11 +46,13 @@ transaction and has no commit of its own, and the commit of a
 migration is not listed either.
 
 A position is a value of the prelude type `Position = { epoch: I64,
-lsn: I64 }`, the commit's place in the database's log. `lsn`, the log
+lsn: I64, history: I64 }`, the commit's place in the database's log. `lsn`, the log
 sequence number, grows with every commit. `epoch` counts the times a
 replica was promoted to take over the log, so on an embedded database
 it stays at 1. A position is later than another when its epoch is
-greater, or the epochs are equal and its `lsn` is greater. `Position`
+greater, or the epochs are equal and its `lsn` is greater. `history` is a
+random number each opening of the file to write draws: it tells a commit of
+this file from one of a copy. `Position`
 has no order in queries, so `min` and `max` refuse it; compare
 `p.lsn` instead. Positions depend on everything written before, so
 read them from `sys::commit_times` rather than writing them by hand.
@@ -120,7 +122,7 @@ adtb> \q
 
 A read the engine cannot serve is refused with `HistoryUnavailable`,
 and the message names the oldest position it keeps: "no history is
-kept before { epoch: E, lsn: N }". This happens when:
+kept before E/N@H", the epoch, `lsn` and history of that position. This happens when:
 
 - the position is older than the retention window, or than the
   moment the window was raised;

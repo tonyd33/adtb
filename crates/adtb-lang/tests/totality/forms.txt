@@ -329,8 +329,8 @@ expect total
 
 form semantics.md "an `at` block"
 expect escape
-  at commit Position { epoch: 1, lsn: 1 } { from u in users select u.name }
-  from u in users select { a: key u, b: at commit Position { epoch: 1, lsn: 1 } { from v in users select v.name } }
+  at commit Position { epoch: 1, lsn: 1, history: 0 } { from u in users select u.name }
+  from u in users select { a: key u, b: at commit Position { epoch: 1, lsn: 1, history: 0 } { from v in users select v.name } }
 
 form semantics.md "an application of a function whose body is not total"
 expect fault
@@ -340,7 +340,7 @@ given y: I64
 
 form semantics.md "an application of a function whose body is not total"
 expect escape
-schema fn past () -> Set Text = at commit Position { epoch: 1, lsn: 1 } { from u in users select u.name }
+schema fn past () -> Set Text = at commit Position { epoch: 1, lsn: 1, history: 0 } { from u in users select u.name }
   past()
 
 form typing.md "a call of a function whose body is partial"

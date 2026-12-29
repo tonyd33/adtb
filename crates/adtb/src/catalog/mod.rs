@@ -91,8 +91,8 @@ use broken::refusal;
 pub(crate) use broken::{Broken, model_fault, refused_by, unresolved};
 pub(crate) use codec::{
     Codec, Ctor, Decode, Field, Fields, GrantKind, IdField, Kind, Listed, MigrationRow,
-    NonNegative, Relation, RoleGrant, RoleRow, Row, SettingRow, StoredPosition, Sum, ctor_fields,
-    field, listed, nullary, payload, relation, sum,
+    NonNegative, Relation, RoleGrant, RoleRow, Row, SettingRow, Sum, ctor_fields, field, listed,
+    nullary, payload, relation, sum,
 };
 #[cfg(test)]
 pub(crate) use codec::{Coded, coded, testing};

@@ -6,4 +6,4 @@ schema
   relation users : User key id generate sequence
   relation phones : Phone key id generate sequence
 error Invalid
-  insert phones from (at commit Position { epoch: 0, lsn: 0 } { [Phone { id: phones.key(9), owner: key (insert users { name: "a" }), seen: 1 }] })
+  insert phones from (at commit Position { epoch: 0, lsn: 0, history: 0 } { [Phone { id: phones.key(9), owner: key (insert users { name: "a" }), seen: 1 }] })

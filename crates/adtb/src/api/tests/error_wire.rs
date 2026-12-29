@@ -50,10 +50,14 @@ fn an_error_encodes_as_its_prelude_value() {
         (
             Error::Rejected {
                 reason: RejectReason::TooOld {
-                    oldest: Position { epoch: 2, lsn: 9 },
+                    oldest: Position {
+                        epoch: 2,
+                        lsn: 9,
+                        history: 6,
+                    },
                 },
             },
-            [vec![0x32, 0x5d], i64le(2), i64le(9)].concat(),
+            [vec![0x32, 0x5d], i64le(2), i64le(9), i64le(6)].concat(),
         ),
         (
             Error::Rejected {

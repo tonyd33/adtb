@@ -19,13 +19,14 @@ use adtb_lang::evolve::{Privilege, Source};
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime, Struck};
-use adtb_store::storage::{self, Envelope, Lsn, Pager, Passphrase};
+use adtb_store::storage::{self, Envelope, Pager, Passphrase};
 use adtb_testkit::catalog::{DEPLOYED, LOGGED};
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, every_case, spread};
 use adtb_testkit::search::{self, Files};
 
 mod edits;
+mod older;
 
 use edits::{Restore, restored_as};
 
@@ -545,10 +546,7 @@ fn manifest_of(files: &Files) -> (Envelope, storage::Position) {
             .unwrap()
             .to_owned()
     };
-    let (epoch, lsn) = found("snapshot")
-        .split_once('/')
-        .map(|(e, l)| (e.parse().unwrap(), l.parse().unwrap()))
-        .unwrap();
+    let snapshot = found("snapshot").parse().unwrap();
     let envelope = Envelope {
         release: found("release"),
         edition: found("edition"),
@@ -556,13 +554,7 @@ fn manifest_of(files: &Files) -> (Envelope, storage::Position) {
         schema_hash: found("schema_hash"),
         catalog_version: found("catalog_version").parse().unwrap(),
     };
-    (
-        envelope,
-        storage::Position {
-            epoch,
-            lsn: Lsn::from_raw(lsn),
-        },
-    )
+    (envelope, snapshot)
 }
 
 /// Write a whole dump at `DUMP` from the entries of the one in `files`, `envelope` editing its
@@ -765,16 +757,16 @@ fn field_edits(lines: &[String]) -> Vec<Edit> {
         edited
     };
     let max = u64::MAX.to_string();
-    let (epoch, lsn) = lines[at("snapshot")]["snapshot ".len()..]
-        .split_once('/')
-        .unwrap();
+    let snapshot = &lines[at("snapshot")]["snapshot ".len()..];
+    let (epoch, lsn) = snapshot.split_once('/').unwrap();
+    let (_, life) = lsn.split_once('@').unwrap();
     let log = || Answer::Damaged("log".to_owned());
     let value = |key: &str| lines[at(key)][key.len() + 1..].to_owned();
     let (edition, catalog) = (value("edition"), value("catalog_version"));
     let unread = |edition: &str, dumped: &str| {
         Answer::Invalid(format!(
             "this engine does not read a dump of edition {edition} and catalog version {dumped}: \
-             it reads catalog version {catalog}, and refuses a dump of another development \
+             it reads catalog versions 8 to {catalog}, and refuses a dump of another development \
              build by its catalog version"
         ))
     };
@@ -793,8 +785,12 @@ fn field_edits(lines: &[String]) -> Vec<Edit> {
         ("catalog_version", max.clone(), unread(&edition, &max)),
         ("snapshot", format!("0/{lsn}"), manifest_damaged()),
         ("snapshot", format!("{max}/{lsn}"), manifest_damaged()),
-        ("snapshot", format!("{epoch}/0"), Answer::Restored),
-        ("snapshot", format!("{epoch}/{max}"), Answer::Restored),
+        ("snapshot", format!("{epoch}/0@{life}"), Answer::Restored),
+        (
+            "snapshot",
+            format!("{epoch}/{max}@{life}"),
+            Answer::Restored,
+        ),
         ("release", "0.0.1-other".to_owned(), Answer::Restored),
         ("edition", "1999".to_owned(), unread("1999", &catalog)),
         ("schema_hash", "ab".repeat(32), log()),

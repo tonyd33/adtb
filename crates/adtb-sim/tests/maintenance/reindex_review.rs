@@ -1041,12 +1041,15 @@ fn seed_history(db: &Database<SimRuntime>) -> String {
         api::in_txn_results(&mut x, t);
         x.commit(None).unwrap()
     };
-    let first = commit("update t in ts where key t == ts.key(7) set T { t with v: 1007 }");
+    let adtb::Position {
+        epoch,
+        lsn,
+        history,
+    } = commit("update t in ts where key t == ts.key(7) set T { t with v: 1007 }");
     commit("update t in ts where key t == ts.key(7) set T { t with v: 2007 }");
     api::results(db, "vacuum ts");
     format!(
-        "at commit Position {{ epoch: {}, lsn: {} }} {{ from n in [ts.key(7)] select n.v }}",
-        first.epoch, first.lsn
+        "at commit Position {{ epoch: {epoch}, lsn: {lsn}, history: {history} }} {{ from n in [ts.key(7)] select n.v }}"
     )
 }
 

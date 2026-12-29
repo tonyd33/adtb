@@ -5,7 +5,9 @@ use adtb_sys::worker::{HeldWait, OwnThread};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use adtb_lang::ids::{CatRelId, EngineRel, Stored, engine_ctor as k, engine_rel, held_id};
+use adtb_lang::ids::{
+    CatRelId, EngineRel, Stored, engine_ctor as k, engine_field, engine_rel, held_id,
+};
 use adtb_lang::kernel::{Build, Terms};
 use adtb_lang::schema::{Committed, Generator, Schema};
 use adtb_lang::textual::{Form, Header, print, read_document};
@@ -40,6 +42,9 @@ use super::{
 #[path = "tests/dump/codec.rs"]
 mod tests;
 
+/// The catalog version whose positions name no history, the oldest a restore reads.
+const NO_HISTORY: u64 = 8;
+
 const LOG: &str = "log";
 const IDS: &str = "ids";
 const GENERATORS: &str = "generators";
@@ -50,7 +55,8 @@ const AUDIT: &str = "audit";
 const BUNDLES: &str = "bundles/";
 /// The extension of a data entry in the Arrow form, which a restore reads.
 const ARROWS: &str = "arrows";
-/// The extension of a data entry in the text form, which a restore does not read.
+/// The extension of a data entry in the text form, which a restore reads only in place of an Arrow
+/// form whose positions name no history.
 const TEXT: &str = "txt";
 /// The entry naming every bundle of a dump, with the owners of their families and their leases
 /// latched as expired. A bundle's name holds a `-`, so no bundle's entry takes this name.
@@ -567,6 +573,23 @@ fn data_name(schema: &Schema, r: RelId, ctor: u32, form: &str) -> String {
     format!("data/{module}::{}.{ctor}.{form}", rel.name)
 }
 
+/// Returns `text`, rows in textual syntax whose positions name no history, with history 0 in each.
+fn with_histories(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let (mut quoted, mut escaped, mut position) = (false, false, false);
+    for &b in text {
+        if !quoted && b == b'{' {
+            position = out.ends_with(b"Position ");
+        } else if !quoted && b == b'}' && std::mem::take(&mut position) {
+            out.extend(b", history: 0 ");
+        }
+        quoted ^= b == b'"' && !escaped;
+        escaped = b == b'\\' && !escaped;
+        out.push(b);
+    }
+    out
+}
+
 /// Restore the dump at `source`, encrypted under `phrase` when given, as the new database file
 /// `path` of runtime `rt`, which opens with `options`. Returns the dump's manifest and each
 /// dormant grant of the restored file.
@@ -581,10 +604,10 @@ pub(super) fn restore_dump<R: Runtime>(
     let mut dump = storage::DumpReader::open(rt, source, phrase).map_err(dump_refused)?;
     let manifest = dump.manifest().clone();
     let e = &manifest.envelope;
-    if e.edition != EDITION || e.catalog_version != CATALOG_VERSION {
+    if e.edition != EDITION || !(NO_HISTORY..=CATALOG_VERSION).contains(&e.catalog_version) {
         return Err(Error::invalid(format!(
             "this engine does not read a dump of edition {} and catalog version {}: it reads \
-             catalog version {CATALOG_VERSION}, and refuses a dump of another development build \
+             catalog versions {NO_HISTORY} to {CATALOG_VERSION}, and refuses a dump of another development build \
              by its catalog version",
             e.edition, e.catalog_version
         )));
@@ -599,7 +622,10 @@ pub(super) fn restore_dump<R: Runtime>(
     let mut whole = BTreeMap::new();
     for part in &manifest.parts {
         if !part.name.starts_with(DATA) {
-            let bytes = dump.whole(&part.name).map_err(dump_refused)?;
+            let mut bytes = dump.whole(&part.name).map_err(dump_refused)?;
+            if e.catalog_version == NO_HISTORY && [AUDIT, REQUESTS].contains(&&*part.name) {
+                bytes = with_histories(&bytes);
+            }
             whole.insert(part.name.clone(), bytes);
         }
     }
@@ -819,11 +845,23 @@ impl<R: Runtime> Data for storage::DumpReader<R> {
         c: u32,
         each: &mut dyn FnMut(Vec<Val>) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        let older = self.manifest().envelope.catalog_version == NO_HISTORY;
         let mut entry = self.entry(name).map_err(dump_refused)?;
         let len = usize::try_from(entry.plain_len()).map_err(|_| damaged(name))?;
+        let mut begun = false;
         let read = arrows::each_batch(schema, r, c, &mut entry, len, |rows| {
+            begun = true;
             each(rows).map_err(Unread::Stopped)
         });
+        if older && !begun && matches!(read, Err(Unread::Ipc)) && entry.failure().is_none() {
+            drop(entry);
+            // The columns of a `Position` lack its history. The text form holds the same rows.
+            let name = data_name(schema, r, c, TEXT);
+            let text = with_histories(&self.whole(&name).map_err(dump_refused)?);
+            let text = String::from_utf8(text).map_err(|_| damaged(&name))?;
+            let rows = read_document::<Val>(schema, &text).map_err(|_| damaged(&name))?;
+            return each(rows.rows.into_iter().collect());
+        }
         let failed = match read {
             Ok(()) => return Ok(()),
             Err(Unread::Ipc) => entry.failure().map_or_else(|| damaged(name), dump_refused),
@@ -1165,7 +1203,17 @@ fn fill<R: Runtime>(
     let codec = Codec::<RoleGrant>::new(schema);
     let grants = codec.relation();
     let kept = paired(schema, &codec, read(grants)?, parsed.logged).ok_or_else(|| damaged(IDS))?;
-    if on(&parsed.schema, schema, parsed.ids) != rows_of(schema, &KEYED, read)? {
+    let mut held = rows_of(schema, &KEYED, read)?;
+    if e.catalog_version == NO_HISTORY {
+        let fields = engine_relation(schema, engine_rel::FIELDS);
+        // The fields of a version 9 follow one another: that of `Position`, then that of
+        // `HistoryForgotten`.
+        let first = engine_field::POSITION_HISTORY.raw().cast_signed();
+        let new = first..first + 2;
+        let added = |v: &Val| matches!(v.fields(), Ok([Val::Int(id), ..]) if new.contains(id));
+        (held.get_mut(&fields).into_iter()).for_each(|rows| rows.retain(|v| !added(v)));
+    }
+    if on(&parsed.schema, schema, parsed.ids) != held {
         return Err(damaged(IDS));
     }
     let mut deployed = on(&parsed.schema, schema, parsed.deployed);

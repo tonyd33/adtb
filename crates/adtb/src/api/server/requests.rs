@@ -13,7 +13,6 @@ use adtb_sys::lock::Lock;
 use adtb_wire::wire::{self, Limits, Reader, ResultType, Value, Writer};
 
 use crate::api::entered::{Enters, Handle};
-use crate::catalog::StoredPosition;
 use crate::catalog::{Codec, Ctor, Decode, Field, Fields, Relation, ctor_fields, field, relation};
 use crate::exec::{Grant, Val};
 use crate::key::hex_digits;
@@ -99,14 +98,15 @@ impl Relation for relation::Requests {
 impl Decode for RequestRow {
     type Relation = relation::Requests;
     const CTORS: &'static [Ctor<RequestRow>] = &[Ctor::new(REQUEST, |r| {
-        let StoredPosition { epoch, lsn } = r.position(POSITION)?;
+        let [epoch, lsn, history] = r.position(POSITION)?.map(i64::cast_unsigned);
         Ok(RequestRow {
             client: (r.bytes(CLIENT)?.try_into()).map_err(|_| r.bad(CLIENT))?,
             number: r.int(NUMBER)?.cast_unsigned(),
             call: (r.bytes(CALL)?.try_into()).map_err(|_| r.bad(CALL))?,
             position: Position {
-                epoch: epoch.cast_unsigned(),
-                lsn: lsn.cast_unsigned(),
+                epoch,
+                lsn,
+                history,
             },
             attempts: u32::try_from(r.int32(ATTEMPTS)?).map_err(|_| r.bad(ATTEMPTS))?,
             committed: r.instant(COMMITTED)?,
@@ -118,13 +118,7 @@ impl Decode for RequestRow {
 impl RequestRow {
     pub(super) fn value(&self, codec: &Codec<RequestRow>) -> Val {
         let bytes = |b: &[u8]| Val::Bytes(Arc::from(b));
-        let position = Val::ctor(
-            0,
-            vec![
-                Val::Int(self.position.epoch.cast_signed()),
-                Val::Int(self.position.lsn.cast_signed()),
-            ],
-        );
+        let position = write::position_value(self.position.stored());
         let (c, fields) = codec.encode(
             k::REQUEST,
             [
@@ -478,6 +472,7 @@ impl<R: Runtime> Runs<R> {
             position: Position {
                 epoch: u64::MAX,
                 lsn: u64::MAX,
+                history: u64::MAX,
             },
             attempts,
             committed: e.clock(),

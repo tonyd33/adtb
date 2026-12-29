@@ -159,7 +159,7 @@ impl Forged<'_> {
             unreachable!("an audit row is a constructor")
         };
         let mut fields = fields.to_vec();
-        let stated = [p.epoch, p.lsn].map(|n| Val::Int(i64::try_from(n).expect("a position")));
+        let stated = [p.epoch, p.lsn, 0].map(|n| Val::Int(i64::try_from(n).expect("a position")));
         fields[field] = Val::Ctor(0, stated.to_vec().into());
         (Val::Ctor(c, fields.into()), seq)
     }

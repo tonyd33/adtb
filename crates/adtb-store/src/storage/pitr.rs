@@ -33,8 +33,7 @@ pub enum Point {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reached {
     pub end: Position,
-    /// The life the restored log ends in, and where the cut ended it.
-    pub(super) life: Life,
+    /// Where the cut ended the last life of the restored log.
     pub(super) ended: Lsn,
     /// The wall instant of the last commit past the backup's end, else that the backup's copy
     /// ended, in nanoseconds since the Unix epoch.
@@ -106,7 +105,11 @@ pub(super) fn replay<R: Runtime>(
                 }
                 Ok((Some(reached), _)) => return Ok(reached),
                 Ok((None, empty)) => later |= !empty,
-                Err(e @ (BackupError::Damaged { .. } | BackupError::Unreachable { .. })) => {
+                Err(
+                    e @ (BackupError::Damaged { .. }
+                    | BackupError::OtherLife(_)
+                    | BackupError::Unreachable { .. }),
+                ) => {
                     if !matches!(failed, BackupError::Damaged { .. }) {
                         failed = e;
                     }
@@ -144,7 +147,7 @@ fn refuse_forked<R: Runtime>(fs: &mut Fs<R>, runs: &[String], m: &Manifest, to: 
             continue;
         };
         let path = format!("{dir}/{}-{hash}", segment_name(last));
-        let own = Some((m.header.opened.life, m.end.lsn));
+        let own = Some((m.end.life, m.end.lsn));
         if life_before(fs, &path, last, m.end.lsn.get(), block)? != own {
             continue;
         }
@@ -261,7 +264,6 @@ fn cut<R: Runtime>(
     if !extended && to == Point::Latest {
         return Ok(Reached {
             end: m.end,
-            life: m.header.opened.life,
             ended: m.end.lsn,
             at: ended_at(m),
         });
@@ -295,8 +297,8 @@ fn cut<R: Runtime>(
         end: Position {
             epoch,
             lsn: cut.end,
+            life: cut.life,
         },
-        life: cut.life,
         ended: cut.ended,
         at: cut.at,
     })
@@ -310,7 +312,11 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
     }
     let from = img.batch_start(m.start.lsn).ok_or_else(damaged)?;
     let (mut last, mut later, mut early, mut broken) = (None, false, false, false);
+    let mut held = m.end.life;
     let scanned = scan(img, from, Mode::Recovery, |batch, _| {
+        if matches!(to, Point::Position(p) if batch.start() < p.lsn) {
+            held = batch.life();
+        }
         for record in batch.records(block) {
             let Ok((lsn, record)) = record else {
                 broken = true;
@@ -348,6 +354,7 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
     let newest = Position {
         epoch: m.end.epoch,
         lsn: scanned.end,
+        life: scanned.last.ok_or_else(damaged)?.1,
     };
     let unreachable = BackupError::Unreachable {
         oldest: m.end,
@@ -356,10 +363,9 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
     let at = last.map_or_else(|| ended_at(m), |(.., at)| at);
     match to {
         Point::Latest => {
-            let (_, life) = scanned.last.ok_or_else(damaged)?;
             return Ok(Cut {
                 end: scanned.end,
-                life,
+                life: newest.life,
                 ended: scanned.end,
                 at,
                 batch: None,
@@ -368,6 +374,7 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
         Point::Position(p) if p.epoch != m.end.epoch || p.lsn < end || p.lsn > scanned.end => {
             return Err(unreachable);
         }
+        Point::Position(p) if p.life != held => return Err(BackupError::OtherLife(p)),
         Point::Time(t) if early || !later || t < ended_at(m) => return Err(unreachable),
         Point::Before(_) if early || !later => return Err(unreachable),
         Point::Position(_) | Point::Time(_) | Point::Before(_) => {}
@@ -375,7 +382,7 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
     let Some((lsn, start, _)) = last else {
         return Ok(Cut {
             end,
-            life: m.header.opened.life,
+            life: m.end.life,
             ended: end,
             at,
             batch: None,

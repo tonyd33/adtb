@@ -10,10 +10,11 @@ SURROGATE = re.compile("[\ud800-\udfff]")
 
 @dataclass(frozen=True, slots=True)
 class Position:
-    """A commit position on one history."""
+    """A commit position and the history of the database it is on."""
 
     epoch: int
     lsn: int
+    history: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,8 +126,8 @@ class Reader:
         return out
 
     def position(self) -> Position:
-        out = Position(self.unsigned(8), self.unsigned(8))
-        if max(out.epoch, out.lsn) >= 1 << 63:
+        out = Position(self.unsigned(8), self.unsigned(8), self.unsigned(8))
+        if max(out.epoch, out.lsn, out.history) >= 1 << 63:
             raise MalformedError("a position is out of range")
         return out
 
@@ -210,6 +211,7 @@ class Writer:
             raise EncodeError("the value is no Position")
         self.unsigned(position.epoch, 8)
         self.unsigned(position.lsn, 8)
+        self.unsigned(position.history, 8)
 
     def version(self, version: Version) -> None:
         if not isinstance(version, Version):

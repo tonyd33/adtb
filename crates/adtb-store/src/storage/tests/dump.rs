@@ -3,7 +3,7 @@ use adtb_sim::{Config, Outcome, Sim};
 use super::super::backup::Fs;
 use super::super::backup::{BackupError, MANIFEST, inside};
 use super::super::digest::hex;
-use super::super::{Lsn, Position};
+use super::super::{Life, Lsn, Position};
 use super::{DumpReader, STRIDE, read_dump, write_dump};
 use crate::test_world::envelope;
 use std::io::Read as _;
@@ -11,6 +11,7 @@ use std::io::Read as _;
 const AT: Position = Position {
     epoch: 1,
     lsn: Lsn::from_raw(0),
+    life: Life::NONE,
 };
 
 #[test]

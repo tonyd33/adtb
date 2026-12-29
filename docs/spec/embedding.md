@@ -433,7 +433,8 @@ impl<T, E> Rows<T, E> {
 }
 pub struct Evaluated<T> { pub value: T, pub snapshot: Position }
 pub struct Committed<T> { pub value: T, pub position: Position, pub attempts: u32 }
-pub struct Position { pub epoch: u64, pub lsn: u64 }
+/// `Display` writes and `FromStr` reads `EPOCH/LSN@HISTORY`.
+pub struct Position { pub epoch: u64, pub lsn: u64, pub history: u64 }
 
 pub struct CallOptions {
     pub deadline: Option<std::time::SystemTime>,

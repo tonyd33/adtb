@@ -200,7 +200,9 @@ impl<R: Runtime> Archiver<R> {
         let first = *published.keys().next().unwrap_or(last);
         let path = inside(dir, &format!("{}-{hash}", segment_name(*last)));
         let life = life_before(fs, &path, *last, next, self.block)?;
-        let ours = life.is_some_and(|(life, end)| self.pager.life_reached(life, end) == Some(true));
+        let ours = life.is_some_and(|(life, end)| {
+            end <= self.pager.durable() && self.pager.position(end).life == life
+        });
         Ok((oldest <= next && ours).then_some((first, next)))
     }
 
@@ -296,10 +298,8 @@ impl Status {
         let Some(failure) = self.failure.as_ref() else {
             let from = self.gap?;
             return Some(format!(
-                "the log before {}/{} is not in the archive's last run: a restore through it \
-                 needs a new backup, one that ends past there",
-                from.epoch,
-                from.lsn.get()
+                "the log before {from} is not in the archive's last run: a restore through it \
+                 needs a new backup, one that ends past there"
             ));
         };
         Some(match failure {
@@ -318,7 +318,8 @@ impl Status {
             BackupError::FileFormat(e) => format!("{e}"),
             BackupError::OtherKind(kind) => format!("a {kind} is not an archive"),
             BackupError::KeyMismatch { .. } => "the key does not match".to_owned(),
-            BackupError::Unreachable { .. }
+            BackupError::OtherLife(_)
+            | BackupError::Unreachable { .. }
             | BackupError::Uncovered { .. }
             | BackupError::Forked { .. }
             | BackupError::Superseded { .. } => "the point is not in the archive".to_owned(),

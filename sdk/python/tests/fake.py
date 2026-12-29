@@ -20,7 +20,7 @@ from adtb.messages import Got, Sent
 PATIENCE = 20.0
 """How long a test waits for what is to come, in seconds."""
 
-END_OF_ONE_ATTEMPT = bytes.fromhex("01 01 07 00 00 00 00 00 00 00 09 00 00 00 00 00 00 00 00 00")
+END_OF_ONE_ATTEMPT = bytes.fromhex("01 01 07 00 00 00 00 00 00 00 09 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 00 00")
 
 
 @dataclass(frozen=True)

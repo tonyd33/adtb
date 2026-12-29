@@ -142,6 +142,8 @@ pub enum BackupError {
     Forked {
         runs: [String; 2],
     },
+    /// The position a restore names lies in a life of the log the archive does not hold there.
+    OtherLife(Position),
     /// The point a restore names is outside what the backup and the archive reach.
     Unreachable {
         oldest: Position,
@@ -218,11 +220,10 @@ impl Manifest {
             format!("damage_list_page {}", h.damage_list.get()),
             format!("bitmap_groups {}", h.bitmap_groups),
             format!("file_pages {}", self.file_pages),
-            format!("start {}/{}", self.start.epoch, self.start.lsn.get()),
+            format!("start {}", self.start),
             format!("checkpoint {}", h.checkpoint.get()),
-            format!("end {}/{}", self.end.epoch, self.end.lsn.get()),
+            format!("end {}", self.end),
             format!("end_time {}", self.end_time),
-            format!("life {}", h.opened.life.get()),
             format!("lives_page {}", h.lives.get()),
         ];
         if let Some(parent) = &self.parent {
@@ -305,7 +306,7 @@ impl Manifest {
             && self.start.epoch <= self.end.epoch
             && self.start.lsn <= h.checkpoint
             && h.checkpoint < self.end.lsn
-            && h.opened.life != Life::NONE
+            && self.end.life != Life::NONE
             && pid_fits(h.lives)
     }
 
@@ -323,11 +324,8 @@ impl Manifest {
         let number = |key: &str| found(key)?.parse::<u64>().ok();
         let small = |key: &str| found(key)?.parse::<u32>().ok();
         let position = |key: &str| {
-            let (epoch, lsn) = found(key)?.split_once('/')?;
-            Some(Position {
-                epoch: epoch.parse().ok().filter(|&e| e <= MAX_EPOCH)?,
-                lsn: Lsn::from_raw(lsn.parse().ok()?),
-            })
+            let at = found(key)?.parse::<Position>().ok();
+            at.filter(|p| p.epoch <= MAX_EPOCH)
         };
         let (lowest, highest) = found("page_formats")?.split_once(' ')?;
         let mut parts = Vec::new();
@@ -358,7 +356,7 @@ impl Manifest {
             catalog_root: Pid::from_raw(number("catalog_root")?),
             quarantine: Pid::from_raw(number("quarantine_page")?),
             opened: Begun {
-                life: Life::from_le_bytes(number("life")?.to_le_bytes()),
+                life: end.life,
                 prev: Life::NONE,
                 ended: Lsn::MIN,
                 epoch: end.epoch,
@@ -1240,8 +1238,8 @@ fn write_header<R: Runtime>(
     let mut header = m.header.clone();
     let end = reached.end;
     header.opened = Begun {
-        life: Life::drawn(rt.next_u64(), reached.life, end.lsn),
-        prev: reached.life,
+        life: Life::drawn(rt.next_u64(), end.life, end.lsn),
+        prev: end.life,
         ended: reached.ended,
         epoch: end.epoch + rt.next_u64() % EPOCH_STEP + 1,
     };

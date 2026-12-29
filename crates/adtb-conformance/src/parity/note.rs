@@ -88,6 +88,7 @@ pub(crate) fn noted_commit(got: &Result<Position, Error>) {
             completion: Some(Completion::Commit(Pos {
                 epoch: p.epoch,
                 lsn: p.lsn,
+                history: p.history,
             })),
             attempts: None,
         },

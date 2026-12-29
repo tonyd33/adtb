@@ -58,6 +58,7 @@ impl Error {
             | Error::MissingFunction(_)
             | Error::Spent(_)
             | Error::HistoryUnavailable { .. }
+            | Error::OffHistory { .. }
             | Error::WrongVersion { .. } => Class::Reject,
             Error::Page(_) | Error::Corrupt(_) => Class::Damage,
             Error::OrphanEntry(_) => Class::Found,

@@ -245,8 +245,8 @@ fn case(seed: u64) -> Reached {
                 5 if !commits.is_empty() => {
                     let (at, expected) = rng.pick(&commits).clone();
                     let text = format!(
-                        "at commit Position {{ epoch: {}, lsn: {} }} {{ {READ} }}",
-                        at.epoch, at.lsn
+                        "at commit Position {{ epoch: {}, lsn: {}, history: {} }} {{ {READ} }}",
+                        at.epoch, at.lsn, at.history
                     );
                     let seen = read(&api::query(&db, &text));
                     assert_eq!(expected, seen, "seed {seed} step {step}: a read at {at:?}");

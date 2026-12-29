@@ -123,7 +123,7 @@ test("no error holds a text, an option or a number a request was given", async (
           ["txn", () => c.text("t", [], { txn: v })],
           ["assert", () => c.text("t", [], { assert: v })],
           ["durability", () => c.text("t", [], { durability: v })],
-          ["after", () => c.text("t", [], { after: { epoch: v, lsn: 1n } })],
+          ["after", () => c.text("t", [], { after: { epoch: v, lsn: 1n, history: 1n } })],
           ["priority", () => c.begin({ priority: v })],
           ["deadline", () => c.begin({ deadline: new Instant(v) })],
           ["limit", () => c.begin({ limit: { micros: v } as never })],

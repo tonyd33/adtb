@@ -1,0 +1,19 @@
+text 2026-10 pins 1 (0bd1b5b6b631d4ed2fc88f7081fc44bd93cac90eced0eee4dc4e4e1b93d166ce)
+data catalog::audit
+SchemaOp { seq: audit.key(1), at: 2026-12-29T18:50:50.260283Z, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(2), at: 2026-12-29T18:50:50.260283Z, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(3), at: 2026-12-29T18:50:50.260283Z, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(4), at: 2026-12-29T18:50:50.260283Z, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+SchemaOp { seq: audit.key(5), at: 2026-12-29T18:50:50.260283Z, role: "owner", principal: "Service { name: \"owner\" }", version: 1 }
+Commit { seq: audit.key(65), at: 2026-12-29T18:50:50.406566Z, role: "owner", principal: "Service { name: \"owner\" }", position: Position { epoch: 1, lsn: 271544 }, origin: AdHoc { text: 0xc0df262d827cb71da421e006c804d72c32d0968559e3febf0b0fd4e162f4753f }, changes: 0x03a235a6080f09a197633c22bf2038a17b5e5e7734dc616232a50c2881a09607 }
+Commit { seq: audit.key(129), at: 2026-12-29T18:50:50.479920Z, role: "owner", principal: "Service { name: \"owner\" }", position: Position { epoch: 1, lsn: 287074 }, origin: AdHoc { text: 0x1cd8167b6a1415d75ea62dcf9b942002c506ddf3a184e409f9220292c1b0b8d0 }, changes: 0xa4a4941aad49767a3528082683223f06663fcfbfb46403c7ae9066f908ae6a79 }
+Export { seq: audit.key(193), at: 2026-12-29T18:50:50.619930Z, role: "owner", principal: "Service { name: \"owner\" }", digest: 0x02000000000000000100000000000000626104000000000039594ec228c079007cee6dd7cb216cd983f3c2e39bc9fbfe8787ddf5d086be62 }
+ledger
+descriptor 1 263097 1,2,3,4,5
+descriptor 1 271544 65
+descriptor 1 287074 129
+descriptor 1 313743 193
+seal 0 1 263097 1 263097 8 8f276384153074a19a0f405437feee0f87a3acffb4d5729546b0caf843376174 6ead8c829876b41b15e0394975b47138a1ec1257568b992330a921c042fcce38 c425490c484d75d655047305fc6f2c206e056970a3faf4cfa8e79ba07331508f:4bbaffbf2308939c7b5647d88c6b6410d8f27435d82818e9b0298a93972b2425
+seal 1 1 271544 1 271544 8 0c243b9965b9b277b854ff08bd183668e011fee55ec456b7f9c48184adcc4563 30ca7733d311cd3429575bc8b9aa0929f26390017352c8195782be538d5718d4 871c390c8f1ba21aecd995ef9892689a1e104ee72167c9f0972a706a38de40a7:613e8bbc53e2dd88a8b7c94fb533f09745c34c94b5b700301c18bc69810e71fc
+seal 2 1 287074 1 287074 8 d1716a2e49c9044093165091111329d231d7c67233b59e36cee9887119f9059d 39594ec228c079007cee6dd7cb216cd983f3c2e39bc9fbfe8787ddf5d086be62 2d6c2840c71d89900e25c41d50ed4c219ddc7cfa6d7123e5fad53b577e402f5c:83da1b6f7dd6b976618a220b2a2531c54070eaa1b4b5d7cb77ffb9ddaa4e12a5
+seal 3 1 313743 1 313743 8 1cc5b23db92ad85224b318183eba0fa86347c8bab30a10444f00fc4ef82f34f0 9fc55efb2526577bc46bcd6ea2f69e4a9a27f0ba4faaf6db50a27858da4e5d03 3b39d0d0a13dd8da982c133ec4da006378b63db84bb9f761eb57f05e623954b6:088974dc5b998bf59f0694be19ddb841e0318d0c88d7edd417dde775b47afa90

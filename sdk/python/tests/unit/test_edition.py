@@ -59,7 +59,7 @@ class EditionTest(unittest.TestCase):
         self.assertEqual(
             (storage.kind, storage.reason, storage.unsettled), ("Fatal", "Storage", True)
         )
-        committed = known.failure(body("32 eb03 0200000000000000 0010000000000000 ed03"))
+        committed = known.failure(body("32 eb03 0200000000000000 0010000000000000 0500000000000000 ed03"))
         self.assertEqual((committed.kind, committed.reason), ("Rejected", "RequestCommitted"))
         self.assertEqual(list(committed.fields), ["position", "unreturned"])
         self.assertFalse(committed.unsettled)

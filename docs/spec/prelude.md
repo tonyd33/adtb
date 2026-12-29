@@ -160,13 +160,13 @@ type Origin = Registered  { bundle: Text, query: I32 }
 type Outcome = Succeeded | Failed { error: Error }
 ```
 
-`Position`, a commit position on one history, is a prelude record;
+`Position`, a commit position and its history, is a prelude record;
 `TxnId`, a transaction's id, and `Report`, the encoded result rows of a
 violated constraint, are prelude newtypes. All three are defined in
 [catalog.md](catalog.md#42-reasons):
 
 ```adt
-type Position = { epoch: I64, lsn: I64 }
+type Position = { epoch: I64, lsn: I64, history: I64 }
 type TxnId = new I64
 type Report = new Bytes
 ```

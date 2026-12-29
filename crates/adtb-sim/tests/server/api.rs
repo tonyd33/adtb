@@ -423,8 +423,8 @@ fn a_read_after_a_position_past_the_history_is_refused() {
         let got = db.query_text(NOTES, &[], &after(at));
         assert_eq!(1, got.expect("a read after its own commit").items.len());
         let past = Position {
-            epoch: at.epoch,
             lsn: at.lsn + 1_000_000,
+            ..at
         };
         let got = db.query_text(NOTES, &[], &after(past));
         assert!(

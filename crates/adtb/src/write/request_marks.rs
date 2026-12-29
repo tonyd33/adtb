@@ -62,7 +62,7 @@ impl<R: Runtime> Database<R> {
 
     /// Wait until the commit at `at`, which a read found, is durable.
     pub(crate) fn wait_durable(&self, at: Position) {
-        let ours = self.pager.position(at.lsn).epoch == at.epoch;
+        let ours = self.pager.position(at.lsn) == at;
         // A restored row holds a position of the log it was dumped from.
         if ours && self.pager.durable() <= at.lsn && at.lsn < self.pager.appended() {
             self.pager.wait_durable(at.lsn);

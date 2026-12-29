@@ -130,11 +130,6 @@ impl Log {
         self.pending.len() >= UNFORCED_BOUND
     }
 
-    #[cfg(test)]
-    pub(super) fn life(&self) -> Life {
-        self.life
-    }
-
     /// Returns the LSN the next appended record gets.
     pub(crate) fn next_lsn(&self) -> Lsn {
         data_lsn(self.start, self.pending.len(), self.block)
@@ -145,6 +140,7 @@ impl Log {
         Position {
             epoch: self.epoch,
             lsn: data_lsn(self.start, self.pending.len() + bytes, self.block),
+            life: self.life,
         }
     }
 
@@ -847,14 +843,6 @@ impl<R: Runtime> Pager<R> {
         );
         self.force_below(lsn.next());
         self.position(lsn)
-    }
-
-    /// Returns the commit position of the record at `lsn`.
-    pub fn position(&self, lsn: Lsn) -> Position {
-        Position {
-            epoch: self.log().epoch,
-            lsn,
-        }
     }
 
     /// Returns the number of log batches forced since the pager opened.

@@ -611,20 +611,25 @@ fn a_restore_that_cuts_a_batch_ends_its_history_at_the_last_commit_kept() {
             pager.flush_log();
         }
         archiver.archive();
-        let epoch = pager.position(end).epoch;
+        let at = |lsn| pager.position(lsn);
         for (i, &lsn) in batch.iter().enumerate() {
             let (name, log_dir) = (format!("r{i}"), format!("r{i}-log"));
-            let to = Point::Position(Position { epoch, lsn });
+            let to = Point::Position(at(lsn));
             storage::restore_to(&rt, "base", &name, &log_dir, Some("store"), to).unwrap();
             let (copy, _) = Pager::open(rt.clone(), &options(&name)).unwrap();
             assert_eq!(Ok(vec![i as u64 + 1]), held(&copy, &[page]));
             let on: Vec<bool> = (batch.iter())
-                .map(|&lsn| copy.on_history(Position { epoch, lsn }))
+                .map(|&lsn| copy.on_history(at(lsn)) == Some(true))
                 .collect();
             let kept: Vec<bool> = (0..batch.len()).map(|k| k <= i).collect();
             assert_eq!(kept, on, "to commit {i}");
             let refused = BackupError::OtherHistory("bk".to_owned());
             assert_eq!(Err(refused), link(&copy), "to commit {i}");
+            let life = copy.position(copy.durable()).life;
+            let theirs = Position { life, ..at(lsn) };
+            let to = Point::Position(theirs);
+            let refused = storage::restore_to(&rt, "base", "not", "not-log", Some("store"), to);
+            assert_eq!(Some(BackupError::OtherLife(theirs)), refused.err());
         }
     });
 }

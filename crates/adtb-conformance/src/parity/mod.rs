@@ -132,13 +132,14 @@ impl Message {
 pub(crate) struct Pos {
     pub(crate) epoch: u64,
     pub(crate) lsn: u64,
+    pub(crate) history: u64,
 }
 
-/// `(EPOCH, LSN)`, as `parity-differs.txt` states a position.
+/// `(EPOCH, LSN, HISTORY)`, as `parity-differs.txt` states a position.
 #[cfg(feature = "scripts")]
 impl std::fmt::Debug for Pos {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "({}, {})", self.epoch, self.lsn)
+        write!(f, "({}, {}, {})", self.epoch, self.lsn, self.history)
     }
 }
 
@@ -477,8 +478,10 @@ fn ranked(observed: &[Observed], given: &BTreeSet<[u8; 16]>) -> Vec<Observed> {
             _ => None,
         })
         .collect();
-    let rank = |p: Pos| commits.iter().filter(|c| **c < p).count() as u64;
-    let at = |p: Pos| commits.iter().filter(|c| **c == p).count() as u64;
+    // The histories of two databases of one case are in no order.
+    let place = |p: &Pos| (p.epoch, p.lsn);
+    let rank = |p: Pos| commits.iter().filter(|c| place(c) < place(&p)).count() as u64;
+    let at = |p: Pos| commits.iter().filter(|c| place(c) == place(&p)).count() as u64;
     canon::canonical(observed, given, &rank)
         .into_iter()
         .map(|mut o| {
@@ -491,10 +494,12 @@ fn ranked(observed: &[Observed], given: &BTreeSet<[u8; 16]>) -> Vec<Observed> {
                     Completion::Read(p) => Completion::Read(Pos {
                         epoch: rank(p) + at(p),
                         lsn: 0,
+                        history: 0,
                     }),
                     Completion::Commit(p) => Completion::Commit(Pos {
                         epoch: rank(p),
                         lsn: 0,
+                        history: 0,
                     }),
                     Completion::Neither => Completion::Neither,
                 };

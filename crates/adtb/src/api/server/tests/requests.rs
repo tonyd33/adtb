@@ -42,6 +42,7 @@ fn row(reply: Vec<u8>) -> RequestRow {
         position: Position {
             epoch: 2,
             lsn: 4096,
+            history: 7,
         },
         attempts: 3,
         committed: 1_000,
@@ -666,7 +667,7 @@ impl Sampled for RequestRow {
                 ("call", Value::Bytes(vec![8; 32])),
                 (
                     "position",
-                    Value::Record(vec![Value::I64(2), Value::I64(4096)]),
+                    Value::Record(vec![Value::I64(2), Value::I64(4096), Value::I64(7)]),
                 ),
                 ("attempts", Value::I32(3)),
                 ("committed", Value::Instant(1_000)),

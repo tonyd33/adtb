@@ -645,6 +645,12 @@
                               "type": {
                                 "kind": "I64"
                               }
+                            },
+                            {
+                              "name": "history",
+                              "type": {
+                                "kind": "I64"
+                              }
                             }
                           ]
                         }
@@ -673,6 +679,12 @@
                               "type": {
                                 "kind": "I64"
                               }
+                            },
+                            {
+                              "name": "history",
+                              "type": {
+                                "kind": "I64"
+                              }
                             }
                           ]
                         }
@@ -698,6 +710,12 @@
                             },
                             {
                               "name": "lsn",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            },
+                            {
+                              "name": "history",
                               "type": {
                                 "kind": "I64"
                               }
@@ -844,6 +862,12 @@
                               "type": {
                                 "kind": "I64"
                               }
+                            },
+                            {
+                              "name": "history",
+                              "type": {
+                                "kind": "I64"
+                              }
                             }
                           ]
                         }
@@ -863,6 +887,12 @@
                             },
                             {
                               "name": "lsn",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            },
+                            {
+                              "name": "history",
                               "type": {
                                 "kind": "I64"
                               }
@@ -977,6 +1007,12 @@
                               "type": {
                                 "kind": "I64"
                               }
+                            },
+                            {
+                              "name": "history",
+                              "type": {
+                                "kind": "I64"
+                              }
                             }
                           ]
                         }
@@ -1007,6 +1043,40 @@
                               "tag": "496",
                               "name": "Damaged",
                               "fields": []
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "497",
+                    "name": "HistoryForgotten",
+                    "fields": [
+                      {
+                        "name": "position",
+                        "type": {
+                          "kind": "record",
+                          "name": "prelude::Position",
+                          "args": [],
+                          "fields": [
+                            {
+                              "name": "epoch",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            },
+                            {
+                              "name": "lsn",
+                              "type": {
+                                "kind": "I64"
+                              }
+                            },
+                            {
+                              "name": "history",
+                              "type": {
+                                "kind": "I64"
+                              }
                             }
                           ]
                         }

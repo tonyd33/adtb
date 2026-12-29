@@ -379,7 +379,7 @@ are reclaimed as usual.
 ### 6.2 Naming a past state
 
 A past state is named by a commit position, a value of the prelude
-type `Position = { epoch: I64, lsn: I64 }`
+type `Position = { epoch: I64, lsn: I64, history: I64 }`
 ([transactions.md](transactions.md#8-commit-positions)).
 The engine records for each commit the wall time at which it
 committed, never decreasing along positions; the recorded map is the
@@ -388,7 +388,7 @@ system relation `sys::commit_times`
 
 ```adt
 -- given t: Instant, c: Position
-at commit Position { epoch: 3, lsn: 4120 } { from i in invoices.Paid select i }
+at commit Position { epoch: 3, lsn: 4120, history: 77 } { from i in invoices.Paid select i }
 at instant t { from i in invoices.Paid select i }
 from p in (at commit c { from i in invoices.Open select i }), q in invoices.Paid
 where key p == key q
@@ -406,7 +406,9 @@ listed in `sys::safe_snapshots`, keyed by position
 greatest one at or before `p`. The block is refused at run time with `Rejected { reason:
 HistoryUnavailable { oldest } }`, naming the oldest retained position,
 when the position is outside the retention window or later than the
-reader's snapshot.
+reader's snapshot, and with `PositionNotOnHistory` or `HistoryForgotten`
+when it is no later and not on the database's history
+([transactions.md §8](transactions.md#8-commit-positions)).
 
 An `at` block is an expression of set type, usable anywhere a set is,
 including beside reads of the current state in one query. It is

@@ -38,7 +38,7 @@ From [security.md §8.3](../spec/security.md#83-ledger):
 > digest; it does not prevent one.
 
 From [transactions.md §8](../spec/transactions.md#8-commit-positions):
-a commit position is `Position = { epoch: I64, lsn: I64 }`, "its place
+a commit position is `Position = { epoch: I64, lsn: I64, history: I64 }`, "its place
 in the primary's log", and "each stays below 2^63".
 
 From [interop.md §6.2](../spec/interop.md#62-what-a-restore-preserves):
@@ -83,7 +83,7 @@ aborted writer leaves a gap.
 
 The engine inserts the `Commit` row with `position` holding a
 placeholder and hands the store a stamp target naming that field. A
-`Position` record is fixed width, 16 bytes in the row's fixed part
+`Position` record is fixed width, 24 bytes in the row's fixed part
 ([mvcc.md §12.2](mvcc.md#122-row-body)), at a TID that stays valid
 while in-page compaction moves the tuple
 ([mvcc.md §2](mvcc.md#2-tids)). Under the append lock the pager logs the
@@ -132,7 +132,8 @@ grows without a bound the store owns.
 ### 2.5 Contract
 
 Invariant: every committed `Commit` row holds, in `position`, the epoch
-of the log and the LSN of its transaction's commit record. No row a
+of the log, the LSN of its transaction's commit record and the life that
+logged it. No row a
 snapshot sees holds the placeholder.
 
 Enforcers:
@@ -161,7 +162,7 @@ Preconditions on the engine:
 
 - The `Commit` row is inserted after the transaction's last statement
   and before its commit, with `position` all ones (an `I64` of -1 in
-  both fields, never a position since each stays below 2^63).
+  each field, never a position since each stays below 2^63).
 - The transaction reads no `Commit` row it wrote.
 - No thread holds a heap page latch while it waits for the serializer
   lock or the transactions' state lock, since the stamp latches the

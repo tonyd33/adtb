@@ -14,7 +14,7 @@ use crate::parity;
 
 use super::role::{Sent, Typed, typed};
 use super::session::{Differs, refused, settled};
-use super::{Head, Step};
+use super::{Head, Step, shown_position};
 
 /// The transactions a script holds open, by name.
 pub(super) type Txns<'a> = BTreeMap<String, AdHocTransaction<'a, SimRuntime>>;
@@ -141,8 +141,7 @@ pub(super) fn ended<'a>(
             parity::noted_commit(&got);
             let got = got.map(|p| {
                 if let Some(at) = position {
-                    let shown = format!("Position {{ epoch: {}, lsn: {} }}", p.epoch, p.lsn);
-                    positions.insert(at.clone(), shown);
+                    positions.insert(at.clone(), shown_position(p.epoch, p.lsn, p.history));
                 }
             });
             (got, error)

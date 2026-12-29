@@ -8,7 +8,7 @@ use adtb_testkit::search::{self, Files};
 
 use crate::runtime::{IoError, OpKind, Runtime};
 use crate::storage::{
-    self, ArchiveStatus, Archiver, BackupError, Lsn, Options, PageKind, Pager, Pid, Position,
+    self, ArchiveStatus, Archiver, BackupError, Life, Lsn, Options, PageKind, Pager, Pid, Position,
 };
 use crate::test_world::{backup_with, rooted, segments};
 
@@ -87,18 +87,6 @@ fn stopped(through: Option<u64>, failure: BackupError) -> ArchiveStatus {
         through: through.map(Lsn::from_raw),
         failure: Some(failure),
         gap: None,
-    }
-}
-
-/// Returns `status` of a run that starts at `first` and that no backup reaches.
-fn lacking(status: ArchiveStatus, first: u64) -> ArchiveStatus {
-    let gap = Position {
-        epoch: 1,
-        lsn: Lsn::from_raw(first),
-    };
-    ArchiveStatus {
-        gap: Some(gap),
-        ..status
     }
 }
 
@@ -208,10 +196,15 @@ fn a_segment_missing_from_the_log_stops_the_archive_with_a_recorded_failure() {
     assert_one(&files, &format!("{FILE}-log"), (0, SEGMENT));
     let (_, mut files) = archived(16, filled(), |_| {});
     files.retain(|p, _| !p.ends_with("/0000000000000000") && !p.contains("/0000000000000000-"));
-    let gap = lacking(ok(3 * SEGMENT), SEGMENT);
+    let mut gap = None;
+    let first = |p: &Pager<SimRuntime>| gap = Some(p.position(Lsn::from_raw(SEGMENT)));
+    let (status, _) = archived(17, files, first);
     assert_eq!(
-        gap,
-        archived(17, files, |_| {}).0,
+        ArchiveStatus {
+            gap,
+            ..ok(3 * SEGMENT)
+        },
+        status,
         "a run whose first segments were removed"
     );
 }
@@ -468,6 +461,7 @@ fn a_new_file_after_a_position_archives_its_own_log_from_the_start() {
         let after = Position {
             epoch: 1,
             lsn: Lsn::from_raw(10 * SEGMENT + 5),
+            life: Life::from_le_bytes([7; 8]),
         };
         let pager = Pager::create(
             rt,

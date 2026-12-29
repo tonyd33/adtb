@@ -525,10 +525,12 @@ fn point(at: Option<&str>) -> Option<RestorePoint> {
         return Some(RestorePoint::Version(v.parse().ok()?));
     }
     let fields = at.strip_prefix("Position { epoch: ")?.strip_suffix(" }")?;
-    let (epoch, lsn) = fields.split_once(", lsn: ")?;
+    let (epoch, rest) = fields.split_once(", lsn: ")?;
+    let (lsn, history) = rest.split_once(", history: ")?;
     Some(RestorePoint::Position(Position {
         epoch: epoch.parse().ok()?,
         lsn: lsn.parse().ok()?,
+        history: history.parse().ok()?,
     }))
 }
 

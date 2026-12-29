@@ -200,13 +200,7 @@ impl TxnChanges {
         let Some(held) = self.rows.as_mut() else {
             return;
         };
-        let position = Val::ctor(
-            0,
-            vec![
-                Val::Int(at.epoch.cast_signed()),
-                Val::Int(at.lsn.get().cast_signed()),
-            ],
-        );
+        let position = position_value(at);
         for RowChange {
             rel: r,
             row: v,
@@ -471,4 +465,10 @@ impl<R: Runtime> Database<R> {
             None => 0,
         }
     }
+}
+
+/// Returns `at` as a value of the prelude's `Position`.
+pub(crate) fn position_value(at: Position) -> Val {
+    let parts = [at.epoch, at.lsn.get(), at.life.get()];
+    Val::ctor(0, parts.map(|n| Val::Int(n.cast_signed())).to_vec())
 }

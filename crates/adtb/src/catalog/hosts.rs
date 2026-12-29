@@ -82,6 +82,7 @@ pub(super) fn classify(
         | exec::Error::DeadlineExceeded
         | exec::Error::TransactionExpired(_)
         | exec::Error::HistoryUnavailable { .. }
+        | exec::Error::OffHistory { .. }
         | exec::Error::WrongVersion { .. }) => Error::Exec(ExecFailure(e)),
     }
 }

@@ -125,7 +125,7 @@ test("an error reads by the edition's descriptor, and one it lacks is malformed"
   assert.deepEqual([shutdown.reason, shutdown.unsettled], ["Shutdown", false]);
   const storage = known.failure(body("33 6b 01 78"));
   assert.deepEqual([storage.class, storage.reason, storage.unsettled], ["Fatal", "Storage", true]);
-  const committed = known.failure(body("32 eb 03 02 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 ed 03"));
+  const committed = known.failure(body("32 eb 03 02 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 05 00 00 00 00 00 00 00 ed 03"));
   assert.deepEqual(
     [committed.class, committed.reason, Object.keys(committed.fields), committed.unsettled],
     ["Rejected", "RequestCommitted", ["position", "unreturned"], false],

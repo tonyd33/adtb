@@ -325,7 +325,10 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 fn printed(at: Position) -> String {
-    format!("Position {{ epoch: {}, lsn: {} }}", at.epoch, at.lsn)
+    format!(
+        "Position {{ epoch: {}, lsn: {}, history: {} }}",
+        at.epoch, at.lsn, at.history
+    )
 }
 
 /// Returns the key of the last row of the audit.

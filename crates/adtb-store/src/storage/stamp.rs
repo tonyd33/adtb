@@ -8,8 +8,8 @@ use super::pager::{Append, PageExclusive};
 use super::record::{Edit, Record};
 use super::{Lsn, Pid};
 
-/// The length of a stored `Position`: its epoch, then its LSN, each a little-endian `i64`.
-pub const POSITION_LEN: usize = 16;
+/// The length of a stored `Position`: its epoch, its LSN and its life, each a little-endian `i64`.
+pub const POSITION_LEN: usize = 24;
 
 /// Returns the offset in `page`, owned by `owner`, of the body of the version in `slot`, `None`
 /// unless the slot holds a version transaction `xid` inserted.
@@ -94,6 +94,7 @@ pub(super) fn log<R: Runtime>(
     );
     let mut value = epoch.to_le_bytes().to_vec();
     value.extend_from_slice(&lsn.to_le_bytes());
+    value.extend_from_slice(&position.life.get().to_le_bytes());
     for (g, at) in stamps.iter_mut() {
         let edit = Edit {
             offset: *at,

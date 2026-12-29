@@ -159,7 +159,7 @@ impl<R: Runtime> Pager<R> {
         if last.header.file_id != self.file_id() {
             return Err(BackupError::OtherHistory(target));
         }
-        match self.life_reached(last.header.opened.life, last.end.lsn) {
+        match self.on_history(last.end) {
             Some(true) => {}
             Some(false) => return Err(BackupError::OtherHistory(target)),
             None => return Err(BackupError::Forgotten(target)),

@@ -24,4 +24,4 @@ migrate refused MigrationRefused { version: 3, reason: Rejected { reason: Schema
   module stock
   script
     delete o in orders
-    where exists q in (at commit Position { epoch: 1, lsn: 1 } pins 1 (272e7f56969475443ee3ccfc4496be0ac0efefeac82777c432e911fe0c6517ae) { from i in items.Open select i.qty }) where q > 100
+    where exists q in (at commit Position { epoch: 1, lsn: 1, history: 0 } pins 1 (272e7f56969475443ee3ccfc4496be0ac0efefeac82777c432e911fe0c6517ae) { from i in items.Open select i.qty }) where q > 100

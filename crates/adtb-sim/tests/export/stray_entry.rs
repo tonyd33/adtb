@@ -65,8 +65,8 @@ fn runs(db: &Database<SimRuntime>, text: &str) {
 
 fn past_of(at: adtb::Position, text: &str) -> String {
     format!(
-        "at commit Position {{ epoch: {}, lsn: {} }} {{ {text} }}",
-        at.epoch, at.lsn
+        "at commit Position {{ epoch: {}, lsn: {}, history: {} }} {{ {text} }}",
+        at.epoch, at.lsn, at.history
     )
 }
 

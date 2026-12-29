@@ -191,8 +191,8 @@ fn steps(run: &mut Run<'_>) {
     run.text(
         &db,
         &format!(
-            "at commit Position {{ epoch: {}, lsn: {} }} pins 1 ({}) {{ {read} }}",
-            first.epoch, first.lsn, run.hashes[0]
+            "at commit Position {{ epoch: {}, lsn: {}, history: {} }} pins 1 ({}) {{ {read} }}",
+            first.epoch, first.lsn, first.history, run.hashes[0]
         ),
     );
     let checks = db.explain_checks("app::far0");

@@ -311,10 +311,7 @@ pub(in crate::api) fn migration_commit_row(
         (head.at, Val::Instant(n.at)),
         (head.role, Val::text(role)),
         (head.principal, Val::text(principal)),
-        (
-            COMMIT_POSITION,
-            Val::ctor(0, vec![Val::Int(-1), Val::Int(-1)]),
-        ),
+        (COMMIT_POSITION, Val::ctor(0, vec![Val::Int(-1); 3])),
         (COMMIT_ORIGIN, Sums::new(rewrite.after).origin(&origin)),
         (
             COMMIT_CHANGES,

@@ -643,8 +643,8 @@ fn a_host_function_bound_at_open_is_called_inside_an_at_block() {
         commit(&db, r#"update n in notes set { n with body: "C D" }"#);
         query(&db, "from n in notes select key n");
         let at = format!(
-            "at commit Position {{ epoch: {}, lsn: {} }} {{ from n in notes select slugify(n.body) }}",
-            then.epoch, then.lsn
+            "at commit Position {{ epoch: {}, lsn: {}, history: {} }} {{ from n in notes select slugify(n.body) }}",
+            then.epoch, then.lsn, then.history
         );
         assert_eq!(vec![r#""a-b""#], query(&db, &at));
     });

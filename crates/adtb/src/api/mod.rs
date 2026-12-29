@@ -288,11 +288,12 @@ impl OpenOptions {
     }
 }
 
-/// The place of a commit in the database's log.
+/// The place of a commit in the database's log, and the history of the log that holds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Position {
     pub epoch: u64,
     pub lsn: u64,
+    pub history: u64,
 }
 
 impl From<storage::Position> for Position {
@@ -300,6 +301,7 @@ impl From<storage::Position> for Position {
         Position {
             epoch: p.epoch,
             lsn: p.lsn.get(),
+            history: p.life.get(),
         }
     }
 }
@@ -310,7 +312,16 @@ impl Position {
         storage::Position {
             epoch: self.epoch,
             lsn: storage::Lsn::from_raw(self.lsn),
+            life: storage::Life::from_le_bytes(self.history.to_le_bytes()),
         }
+    }
+}
+
+impl std::str::FromStr for Position {
+    type Err = storage::NoPosition;
+
+    fn from_str(text: &str) -> Result<Position, storage::NoPosition> {
+        text.parse::<storage::Position>().map(Position::from)
     }
 }
 
@@ -842,6 +853,9 @@ pub fn verify_file(
     options: &OpenOptions,
 ) -> Result<DynRows, VerifyFileError> {
     let db = Database::open(path, log, options).map_err(VerifyFileError::Open)?;
+    let engine = db.engine.call().map_err(VerifyFileError::Run)?;
+    engine.pager.suspect_header();
+    drop(engine);
     let rows = db.verify_holding().map_err(VerifyFileError::Run)?;
     db.close().map_err(VerifyFileError::Run)?;
     Ok(rows)
@@ -1400,16 +1414,14 @@ impl<R: Runtime> Engine<R> {
         TxnId::from_raw(self.db.new_txn_id())
     }
 
-    /// Refuse a commit position past every commit of the database's history.
+    /// Refuse a commit position that is not on the database's history.
     fn reads_after(&self, after: Option<Position>) -> Result<(), Error> {
-        let end = Position::from(self.pager.position(self.pager.durable()));
-        match after {
-            Some(position) if position > end || !self.pager.on_history(position.stored()) => {
-                Err(Error::rejected(RejectReason::PositionNotOnHistory {
-                    position,
-                }))
-            }
-            _ => Ok(()),
+        let Some(at) = after.map(Position::stored) else {
+            return Ok(());
+        };
+        match self.pager.on_history(at) {
+            Some(true) => Ok(()),
+            on => Err(Error::off_history(at, on.is_none())),
         }
     }
 

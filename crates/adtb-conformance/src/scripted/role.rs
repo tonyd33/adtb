@@ -172,6 +172,7 @@ fn owned(reg: &Registered<SimRuntime>, ordinal: u32, got: &Result<Called, Error>
                 Done::Read(Pos {
                     epoch: s.epoch,
                     lsn: s.lsn,
+                    history: s.history,
                 }),
                 None,
             )
@@ -181,6 +182,7 @@ fn owned(reg: &Registered<SimRuntime>, ordinal: u32, got: &Result<Called, Error>
             let done = Done::Commit(Pos {
                 epoch: p.epoch,
                 lsn: p.lsn,
+                history: p.history,
             });
             (&c.value, done, Some(u64::from(c.attempts)))
         }

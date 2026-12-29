@@ -554,7 +554,7 @@ impl Copy<'_> {
             .map(|d| d.position)
             .max()
             .expect("an entry is open");
-        let all = [last.epoch, last.lsn].map(|n| Val::Int(n.cast_signed()));
+        let all = [last.epoch, last.lsn, 0].map(|n| Val::Int(n.cast_signed()));
         fields[self.reach[2]] = Val::Ctor(0, all.to_vec().into());
         self.file.rows.push(Val::Ctor(c, fields.into()));
         self.file.ledger.descriptors.push(Descriptor {

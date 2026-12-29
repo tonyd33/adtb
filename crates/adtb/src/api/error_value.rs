@@ -49,6 +49,7 @@ const SHAPES: &[Fields] = &[
     ctor_fields(k::REJECT_TOO_OLD, &["oldest"]),
     ctor_fields(k::REJECT_HISTORY_UNAVAILABLE, &["oldest"]),
     ctor_fields(k::REJECT_POSITION_NOT_ON_HISTORY, &["position"]),
+    ctor_fields(k::REJECT_HISTORY_FORGOTTEN, &["position"]),
     ctor_fields(k::REJECT_RESTORE_POINT_UNAVAILABLE, &["oldest", "newest"]),
     ctor_fields(
         k::REJECT_ROW_TOO_LARGE,
@@ -82,7 +83,7 @@ const SHAPES: &[Fields] = &[
     ctor_fields(k::FATAL_QUARANTINED, &["what"]),
     ctor_fields(k::FATAL_MISSING_FUNCTION, &["function"]),
     ctor_fields(k::FATAL_STORAGE, &["detail"]),
-    ctor_fields(k::POSITION, &["epoch", "lsn"]),
+    ctor_fields(k::POSITION, &["epoch", "lsn", "history"]),
     ctor_fields(k::ORIGIN_REGISTERED, &["bundle", "query"]),
     ctor_fields(k::ORIGIN_FUNCTION, &["name"]),
     ctor_fields(k::ORIGIN_AD_HOC, &["text"]),
@@ -429,6 +430,9 @@ impl RejectReason {
             R::PositionNotOnHistory { position } => {
                 ctor!(k::REJECT_POSITION_NOT_ON_HISTORY, "position": Part::Position(*position))
             }
+            R::HistoryForgotten { position } => {
+                ctor!(k::REJECT_HISTORY_FORGOTTEN, "position": Part::Position(*position))
+            }
             R::RequestCommitted {
                 position,
                 unreturned,
@@ -627,7 +631,7 @@ impl Sums {
             (Part::Fault(f), _) if def == Some(prelude.fault()) => Val::tag(f.ctor()),
             (Part::Position(p), _) => {
                 let int = |n| Part::Int(saturated(n));
-                let fields = ctor!(k::POSITION, "epoch": int(p.epoch), "lsn": int(p.lsn));
+                let fields = ctor!(k::POSITION, "epoch": int(p.epoch), "lsn": int(p.lsn), "history": int(p.history));
                 self.part(fields, ty)
             }
             (_, ty) => {

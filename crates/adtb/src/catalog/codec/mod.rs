@@ -467,13 +467,6 @@ pub(crate) struct Row<'a> {
     values: &'a [Value],
 }
 
-/// A `Position` as a catalog row stores it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct StoredPosition {
-    pub(crate) epoch: i64,
-    pub(crate) lsn: i64,
-}
-
 impl Row<'_> {
     /// Returns the refusal of this row as damage, `detail` saying why.
     pub(crate) fn refused(&self, detail: String) -> Rot {
@@ -703,14 +696,13 @@ impl Row<'_> {
         })
     }
 
-    /// Returns the `Position` in field `f`.
-    pub(crate) fn position(&self, f: Field) -> Result<StoredPosition, Rot> {
+    /// Returns the epoch, the LSN and the history of the `Position` in field `f`.
+    pub(crate) fn position(&self, f: Field) -> Result<[i64; 3], Rot> {
         self.read(f, |v| match v {
             Value::Record(parts) => match parts.as_slice() {
-                [Value::I64(epoch), Value::I64(lsn)] => Some(StoredPosition {
-                    epoch: *epoch,
-                    lsn: *lsn,
-                }),
+                &[Value::I64(epoch), Value::I64(lsn), Value::I64(history)] => {
+                    Some([epoch, lsn, history])
+                }
                 _ => None,
             },
             _ => None,

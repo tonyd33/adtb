@@ -603,7 +603,7 @@ impl End {
                 return Err(Error::InvalidField("attempts"));
             }
             for (field, at) in [("commit", end.commit), ("snapshot", end.snapshot)] {
-                if at.is_some_and(|p| p.epoch.max(p.lsn) > i64::MAX as u64) {
+                if at.is_some_and(|p| p.epoch.max(p.lsn).max(p.history) > i64::MAX as u64) {
                     return Err(Error::InvalidField(field));
                 }
             }

@@ -888,7 +888,8 @@ A restore reproduces the dumped database exactly as clients see it:
 
 A restore needs an engine release that reads the dump's format and
 whose catalog log extends the dump's catalog version; any other
-release refuses the dump before writing anything. A dump restores only
+release refuses the dump before writing anything. A position in a dump of
+catalog version 8 names no history, and restores with history 0. A dump restores only
 the state at its snapshot: a restore of it to any other point fails with
 `RestorePointUnavailable`, `oldest` and `newest` both the snapshot's
 position. The restored file has a file id of its own and begins a new
@@ -1039,8 +1040,8 @@ lost the end of its log.
 With a continuous archive of the log, a restore replays a backup and
 the archived log up to a chosen point:
 
-- a commit position `Position { epoch, lsn }`, such as one returned
-  by a commit, written `epoch/lsn` on the command line;
+- a commit position `Position { epoch, lsn, history }`, such as one returned
+  by a commit, written `epoch/lsn@history` on the command line;
 - an instant, through the recorded map from commit positions to wall
   time;
 - a schema version: the state just before a given migration applied,
@@ -1075,13 +1076,14 @@ recorded after it.
 ```sh
 $ adtb restore backups/app restored.adt --before-version 12
 $ adtb restore backups/app restored.adt --to-time 2026-10-24T13:02:00Z
-$ adtb restore backups/app restored.adt --to-position 3/81234 --archive archive/app
+$ adtb restore backups/app restored.adt --to-position 3/81234@5531 --archive archive/app
 ```
 
 A point the source cannot reach, including any point on a dump, on a
 backup with no archive past its end or past the end of the run a restore
 uses, answers `RestorePointUnavailable` with
-the reachable range.
+the reachable range. A position in that range of a history the log the restore
+uses does not hold there answers `PositionNotOnHistory`.
 
 The archive destination is an open setting
 ([catalog.md](catalog.md#103-open-settings)).

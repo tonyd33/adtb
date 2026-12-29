@@ -311,6 +311,7 @@ fn records_round_trip() {
             at: Position {
                 epoch: 3,
                 lsn: Lsn::from_raw(4096),
+                life: LIFE,
             },
             snapshot: vec![1, 2, 3, 4, 5],
         },
@@ -318,6 +319,7 @@ fn records_round_trip() {
             at: Position {
                 epoch: 1,
                 lsn: Lsn::from_raw(36),
+                life: LIFE,
             },
             snapshot: Vec::new(),
         },

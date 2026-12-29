@@ -112,9 +112,28 @@ pub enum Walk {
 }
 
 /// The place of a record in the primary's log: the epoch, which rises at each promotion and
-/// restore, and the LSN within that epoch's history.
+/// restore, the LSN within that epoch's history, and the life of the log that holds it.
+///
+/// Positions order by epoch, then LSN.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Position {
     pub epoch: u64,
     pub lsn: Lsn,
+    pub life: Life,
+}
+
+impl std::fmt::Display for Position {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}@{}", self.epoch, self.lsn.get(), self.life.get())
+    }
+}
+
+/// A text that writes no position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoPosition;
+
+impl std::fmt::Display for NoPosition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a position is EPOCH/LSN@HISTORY")
+    }
 }

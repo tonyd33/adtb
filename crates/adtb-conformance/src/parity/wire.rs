@@ -361,10 +361,12 @@ pub(crate) fn ended(items: Vec<Item>, end: &End) -> Outcome {
         (Some(p), _) => Completion::Commit(Pos {
             epoch: p.epoch,
             lsn: p.lsn,
+            history: p.history,
         }),
         (None, Some(p)) => Completion::Read(Pos {
             epoch: p.epoch,
             lsn: p.lsn,
+            history: p.history,
         }),
         (None, None) => Completion::Neither,
     };
@@ -434,10 +436,12 @@ pub(crate) fn texted<R: Runtime>(db: &Database<R>, got: &Result<TextResults, Err
         (Some(p), _) => Completion::Commit(Pos {
             epoch: p.epoch,
             lsn: p.lsn,
+            history: p.history,
         }),
         (None, Some(p)) => Completion::Read(Pos {
             epoch: p.epoch,
             lsn: p.lsn,
+            history: p.history,
         }),
         (None, None) => Completion::Neither,
     };
@@ -500,10 +504,12 @@ pub(crate) fn drained(items: Vec<Item>, c: &Done) -> Outcome {
         Done::Read { snapshot } => Completion::Read(Pos {
             epoch: snapshot.epoch,
             lsn: snapshot.lsn,
+            history: snapshot.history,
         }),
         Done::Committed { position, .. } => Completion::Commit(Pos {
             epoch: position.epoch,
             lsn: position.lsn,
+            history: position.history,
         }),
         _ => Completion::Neither,
     };

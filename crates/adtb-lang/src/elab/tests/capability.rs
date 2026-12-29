@@ -353,7 +353,7 @@ const REFUSALS: usize = 206;
 fn an_at_body_never_writes() {
     let at = |x: &str| {
         format!(
-            "insert follows from (at commit Position {{ epoch: 0, lsn: 0 }} {{ [Follow {{ src: {x}, dst: users.key(1) }}] }})"
+            "insert follows from (at commit Position {{ epoch: 0, lsn: 0, history: 0 }} {{ [Follow {{ src: {x}, dst: users.key(1) }}] }})"
         )
     };
     let write = "key (insert users { name: \"a\" })";
@@ -379,7 +379,7 @@ fn normal_derefs(text: &str) -> Vec<bool> {
 #[test]
 fn an_unused_deref_in_an_at_body_is_partial_and_kept() {
     let now = "from p in phones select { a: p.owner.name, b: 1 }.b";
-    let past = "from p in phones select at commit Position { epoch: 0, lsn: 0 } { from x in [1] select { a: p.owner.name, b: x }.b }";
+    let past = "from p in phones select at commit Position { epoch: 0, lsn: 0, history: 0 } { from x in [1] select { a: p.owner.name, b: x }.b }";
     assert_eq!(Vec::<bool>::new(), normal_derefs(now));
     assert_eq!(vec![false], normal_derefs(past));
 }

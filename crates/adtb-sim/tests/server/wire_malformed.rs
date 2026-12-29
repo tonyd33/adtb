@@ -159,7 +159,11 @@ fn committed() -> Vec<u8> {
     let end = End {
         rows: 0,
         attempts: 1,
-        commit: Some(Position { epoch: 7, lsn: 9 }),
+        commit: Some(Position {
+            epoch: 7,
+            lsn: 9,
+            history: 5,
+        }),
         snapshot: None,
         incomplete: false,
     };

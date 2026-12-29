@@ -362,7 +362,7 @@ than in your own data:
 | --- | --- |
 | `Error` and its reason sums | the errors a call can return ([catalog.md](../../spec/catalog.md#4-error-sums)) |
 | `Principal` | the caller: `EndUser { name: Text } \| Service { name: Text } \| Anonymous`, unless the schema declares its own |
-| `Position` | `{ epoch: I64, lsn: I64 }`, a commit position |
+| `Position` | `{ epoch: I64, lsn: I64, history: I64 }`, a commit position |
 | `TxnId` | a newtype over `I64`, a transaction's id |
 | `Report` | a newtype over `Bytes`, the rows of a violated constraint |
 | `Origin`, `Outcome` | what an audited event ran and how it ended |

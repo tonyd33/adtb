@@ -603,6 +603,12 @@ constraint this build does not admit is checked too: a row names the
 constraint, by which no row is judged. `adtb dump FILE` reads such a file
 as well and names the constraint on standard error.
 
+The file keeps two copies of its header, pages 0 and 1, and opens from
+either. `adtb verify` names a copy that fails its checksum, but cannot tell
+one damaged on the disk from one a crash left half written. Every open that
+writes, its own included, writes both copies anew, so it names such a copy
+only when no open came between.
+
 At a prompt the shell exits with 0 even when a text failed, since you
 saw the error.
 

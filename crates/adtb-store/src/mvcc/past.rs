@@ -2,7 +2,7 @@ use std::ops::Bound;
 
 use crate::btree::{self, BTree, prefix_end};
 use crate::runtime::Runtime;
-use crate::storage::{Lsn, PageError, Pager, Position, Walk};
+use crate::storage::{Life, Lsn, PageError, Pager, Position, Walk};
 
 use super::{Snapshot, Xid};
 
@@ -71,11 +71,13 @@ fn decode_marker(entry: &[u8]) -> Option<Marker> {
     let epoch = !word(entry, 1)?;
     let lsn = !word(entry, 9)?;
     let time = word(entry, 17)?;
-    let snapshot = Snapshot::decode(entry.get(25..)?)?;
+    let life = Life::from_le_bytes(word(entry, 25)?.to_le_bytes());
+    let snapshot = Snapshot::decode(entry.get(33..)?)?;
     Some(Marker {
         at: Position {
             epoch,
             lsn: Lsn::from_raw(lsn),
+            life,
         },
         time,
         snapshot,
@@ -141,6 +143,7 @@ impl Past {
         e.extend(commit.time.to_be_bytes());
         e.extend(commit.at.epoch.to_be_bytes());
         e.extend(commit.at.lsn.get().to_be_bytes());
+        e.extend(commit.at.life.get().to_be_bytes());
         self.tree.insert(pager, &e)?;
         Ok(())
     }
@@ -154,9 +157,10 @@ impl Past {
             let time = recorded_time(&e).ok_or(malformed)?;
             let epoch = word(&e, 17).ok_or(malformed)?;
             let lsn = Lsn::from_raw(word(&e, 25).ok_or(malformed)?);
+            let life = Life::from_le_bytes(word(&e, 33).ok_or(malformed)?.to_le_bytes());
             commits.push(Commit {
                 xid,
-                at: Position { epoch, lsn },
+                at: Position { epoch, lsn, life },
                 time,
             });
         }
@@ -177,6 +181,7 @@ impl Past {
         }
         let mut e = prefix;
         e.extend(marker.time.to_be_bytes());
+        e.extend(marker.at.life.get().to_be_bytes());
         e.extend(marker.snapshot.encode());
         if e.len() > BTree::max_entry_len(pager.page_size()) {
             return Ok(());

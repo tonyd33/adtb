@@ -25,7 +25,7 @@ use super::{
 };
 
 /// The catalog version of this engine's edition.
-pub(super) const CATALOG_VERSION: u64 = 8;
+pub(super) const CATALOG_VERSION: u64 = 9;
 
 /// Where a backup lives: a file system path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,21 +112,18 @@ pub(super) fn refused(e: BackupError) -> Error {
         BackupError::Io { what, error } => Error::storage(Failure::File { path: what, error }),
         BackupError::Uncovered { archive, end } => Error::invalid(format!(
             "no run of the log archive `{archive}` holds the log of the backup, which ends at \
-             {}/{}: a restore without the archive yields that point",
-            end.epoch,
-            end.lsn.get()
+             {end}: a restore without the archive yields that point"
         )),
         BackupError::Forked { runs: [one, two] } => Error::invalid(format!(
             "the runs `{one}` and `{two}` of the log archive hold the log of the backup and go on in \
              different histories: restore to a position before they part, or without the archive"
         )),
         BackupError::Superseded { end } => Error::invalid(format!(
-            "the run of the log archive that holds the log of the backup ends at {0}/{1}, and a \
-             later run goes on: restore to position {0}/{1} for the end of that run, or a backup \
-             the later run holds",
-            end.epoch,
-            end.lsn.get()
+            "the run of the log archive that holds the log of the backup ends at {end}, and a \
+             later run goes on: restore to position {end} for the end of that run, or a backup \
+             the later run holds"
         )),
+        BackupError::OtherLife(at) => Error::off_history(at, false),
         BackupError::Unreachable { oldest, newest } => {
             Error::rejected(RejectReason::RestorePointUnavailable {
                 oldest: oldest.into(),

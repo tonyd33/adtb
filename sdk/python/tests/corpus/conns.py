@@ -50,7 +50,7 @@ def _done(items: list[Json], end: adtb.End) -> Json:
     at = end.commit or end.snapshot
     completion: Json = "neither"
     if at is not None:
-        completion = {"read" if end.commit is None else "commit": [str(at.epoch), str(at.lsn)]}
+        completion = {"read" if end.commit is None else "commit": [str(at.epoch), str(at.lsn), str(at.history)]}
     return {"done": {"items": items, "completion": completion, "attempts": end.attempts}}
 
 

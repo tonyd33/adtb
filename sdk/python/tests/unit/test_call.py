@@ -15,7 +15,7 @@ from ..fake import Asked, Fake, end, frame
 from ..imported import imported
 
 CLIENT_ID = bytes([7]) * 16
-CUT = bytes.fromhex("01 01 0700000000000000 0900000000000000 00 01 01 00")
+CUT = bytes.fromhex("01 01 0700000000000000 0900000000000000 0500000000000000 00 01 01 00")
 """What an End holds after its row count that says not every row was sent."""
 ROW = frame(Got.ROWS, 1, bytes.fromhex("01 01 61"))
 NUMBER = frame(Got.ROWS, 1, bytes.fromhex("01 05 00 00 00 00 00 00 00"))
@@ -62,7 +62,7 @@ class CallTest(unittest.TestCase):
             made = self.code.count.of(at=-1, n="a")
             returned = self.bound(fake).run(made, priority=3)
             self.assertEqual(returned.value, 5)
-            self.assertEqual((returned.end.commit, returned.end.attempts), (adtb.Position(7, 9), 1))
+            self.assertEqual((returned.end.commit, returned.end.attempts), (adtb.Position(7, 9, 5), 1))
         args = "0a 0161 ffffffffffffffff 01 09 01 03"
         self.assertEqual(self.sent(fake), [("02 00 0000000100000000" + args).replace(" ", "")])
         rows = frame(Got.ROWS, 1, bytes.fromhex("02 0162 0161"))
@@ -98,7 +98,7 @@ class CallTest(unittest.TestCase):
                     c.run(made)
                 error = caught.exception
                 self.assertEqual((error.rows, error.unsettled), (rows, False))
-                self.assertEqual(error.end.commit, adtb.Position(7, 9))
+                self.assertEqual(error.end.commit, adtb.Position(7, 9, 5))
                 c.ping()
 
     def test_a_result_that_is_no_set_of_another_number_of_elements_is_malformed(self) -> None:

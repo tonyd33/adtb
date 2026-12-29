@@ -18,8 +18,8 @@ import { I64, TEXT } from "../values.ts";
 
 const TEXTS: Type = { kind: "set", element: TEXT };
 const NONE = new Uint8Array();
-/** An End of the commit position 7/9 that says not every row was sent. */
-const INCOMPLETE = "01 01 07 00 00 00 00 00 00 00 09 00 00 00 00 00 00 00 00 01 01 00";
+/** An End of the commit position 7/9@5 that says not every row was sent. */
+const INCOMPLETE = "01 01 07 00 00 00 00 00 00 00 09 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 00 01 01 00";
 
 let code: Generated;
 
@@ -47,7 +47,7 @@ test("a call sends its ordinal and its arguments in declared order and returns i
   const one = [frame(Got.Rows, 1, hex("01 05 00 00 00 00 00 00 00")), frame(Got.End, 1, end(1))];
   const asked = await bound(one, async (c) => {
     const { value, end } = await call(2)(c, { at: -1n, n: "a" }, { priority: 3 });
-    assert.deepEqual([value, end.commit, end.attempts], [5n, { epoch: 7n, lsn: 9n }, 1n]);
+    assert.deepEqual([value, end.commit, end.attempts], [5n, { epoch: 7n, lsn: 9n, history: 5n }, 1n]);
   });
   const sent = asked.find((a) => a.kind === Sent.Call)?.body ?? NONE;
   const [args, options] = ["0a 01 61 ff ff ff ff ff ff ff ff", "01 09 01 03"];
@@ -80,7 +80,7 @@ test("a result cut off is no value, and one element too many or too few is malfo
     await bound(replies, async (c) => {
       const e: unknown = await call(ordinal)(c, held).catch((e: unknown) => e);
       assert.ok(e instanceof IncompleteError && !e.unsettled, String(e));
-      assert.deepEqual([e.rows, e.end.commit], [rows, { epoch: 7n, lsn: 9n }]);
+      assert.deepEqual([e.rows, e.end.commit], [rows, { epoch: 7n, lsn: 9n, history: 5n }]);
       await c.ping();
     });
   }

@@ -13,8 +13,8 @@ use adtb_testkit::profile::{assert_reached, share, sweep_until};
 use adtb_testkit::search::Files;
 
 use crate::storage::{
-    self, Archiver, BackupError, BackupRun, HEADER_LEN, Lsn, Options, PageKind, Pager, Pid, Point,
-    Position,
+    self, Archiver, BackupError, BackupRun, HEADER_LEN, Life, Lsn, Options, PageKind, Pager, Pid,
+    Point, Position,
 };
 use crate::test_world::{backup_with, envelope, rooted, segments};
 use crate::testing::held_by_nothing;
@@ -29,6 +29,7 @@ const SEEDS: Range<u64> = 0..24;
 struct Commit {
     value: u64,
     lsn: u64,
+    life: Life,
     pages: Vec<usize>,
 }
 
@@ -109,7 +110,13 @@ impl Case {
             }
         });
         let lsn = lsn.expect("the pages are sound").get();
-        self.source.history.push(Commit { value, lsn, pages });
+        let life = pager.position(Lsn::from_raw(lsn)).life;
+        self.source.history.push(Commit {
+            value,
+            lsn,
+            life,
+            pages,
+        });
         pager.flush_log();
     }
 
@@ -351,7 +358,8 @@ impl Case {
         let past: Vec<u64> = below.into_iter().filter(|&l| l >= e && l < end).collect();
         if !past.is_empty() {
             let lsn = Lsn::from_raw(past[self.rng.below(past.len() as u64) as usize]);
-            let to = Point::Position(Position { epoch, lsn });
+            let life = history.iter().find(|c| c.lsn == lsn.get()).unwrap().life;
+            let to = Point::Position(Position { epoch, lsn, life });
             let (_, _, held) = self.restored(rt, &b, true, to, at).unwrap();
             assert_eq!(state(&history, lsn.get() + 1), held, "{at}: {to:?}");
             self.reached("restored to a position");

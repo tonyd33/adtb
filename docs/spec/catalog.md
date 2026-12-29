@@ -274,7 +274,8 @@ relation sys::safe_snapshots : SafeSnapshotMark volatile key position
 ```
 
 A row of `commit_times` is one commit within the retention window and
-the wall time recorded for it; times never decrease along positions. A
+the wall time recorded for it, from the oldest history the file lists
+([transactions.md](transactions.md#8-commit-positions)); times never decrease along positions. A
 row of `safe_snapshots` is one safe snapshot within the window, named
 by the position it follows. `at commit p` reads the greatest row of
 `safe_snapshots` at or before `p`, and `at instant t` the greatest at
@@ -890,7 +891,7 @@ registration refused inside the open carries its `Error`.
 ```adt
 type TxnId = new I64
 type Report = new Bytes
-type Position = { epoch: I64, lsn: I64 }
+type Position = { epoch: I64, lsn: I64, history: I64 }
 
 type RetryReason = Serialization      { txn: TxnId, on: Text }
                  | SafePointTimeout   { waited: Duration }
@@ -951,6 +952,7 @@ type RejectReason = Violated             { constraint: Text, report: Report, red
                   | KeyTooLarge          { relation: Text, ctor: Text, index: Text, size: I64, limit: I64 }
                   | Closed
                   | RequestCommitted     { position: Position, unreturned: Unreturned }
+                  | HistoryForgotten     { position: Position }
 
 type Unreturned = NotPermitted | Retyped | ZoneRulesChanged | Damaged
 
@@ -965,8 +967,8 @@ type FatalReason = Malformed       { detail: Text }
 ```
 
 `Fault` is the prelude sum of faults ([prelude.md](prelude.md)). A
-`TxnId` is a random positive 63-bit integer. A `Position`'s epoch and
-log sequence number are each 64-bit unsigned, `u64` on the wire and in
+`TxnId` is a random positive 63-bit integer. A `Position`'s epoch,
+log sequence number and history are each 64-bit unsigned, `u64` on the wire and in
 process, and each stays below 2^63, so its `I64` fields hold them
 ([transactions.md](transactions.md#8-commit-positions)).
 
@@ -1008,7 +1010,8 @@ process, and each stays below 2^63, so its `I64` fields hold them
 | `BundleSuperseded` | a binding names a bundle an embedded open or `supersede bundle` superseded and that has not been registered again | [applications.md](applications.md#8-embedded-databases) |
 | `TooOld` | a feed position is older than retention; `oldest` is the oldest position kept | [wire.md](wire.md#9-feeds) |
 | `HistoryUnavailable` | a time-travel read names a position outside the retention window or after the reader's snapshot, or a feed position is before the feed's registration | [derived.md](derived.md#6-reading-the-past), [wire.md](wire.md#9-feeds) |
-| `PositionNotOnHistory` | a position names an epoch or log position not on this database's history | [transactions.md](transactions.md#8-commit-positions), [replication.md](replication.md#2-failover) |
+| `PositionNotOnHistory` | a position names a place not on this database's history | [transactions.md](transactions.md#8-commit-positions), [replication.md](replication.md#2-failover) |
+| `HistoryForgotten` | a position names a history this database no longer lists | [transactions.md](transactions.md#8-commit-positions) |
 | `WrongVersion` | a time-travel read at a pinned version names a position whose relevant types differ from those at the pinned version | [derived.md](derived.md#6-reading-the-past) |
 | `ReadOnlyReplica` | a write call reached a replica that does not forward writes, or a load into several relations reached an embedded replica; `primary` names the primary | [replication.md](replication.md#13-writes-at-a-replica) |
 | `RequestExpired` | the record of a request id is past the `RequestWindow` setting, or one with no record, and not running, is strictly below the client's low-water mark (§6.6); the request is not run | [wire.md](wire.md#65-idempotent-writes) |
@@ -1162,7 +1165,7 @@ Prelude:
 | 54 | `Report` | 55 (one constructor) |
 | 56 | `Position` | 57 (one constructor) |
 | 58 | `RetryReason` | 59 `Serialization`, 60 `SafePointTimeout`, 61 `Overloaded`, 62 `StreamIdle`, 63 `FileChanged`, 64 `Fenced`, 341 `ReplayConflict`, 481 `Shutdown` |
-| 65 | `RejectReason` | 66 `Violated`, 67 `KeyViolation`, 68 `KeyChanged`, 69 `NotOpen`, 70 `UserError`, 71 `Faulted`, 72 `Denied`, 73 `Invalid`, 74 `SchemaRefused`, 75 `Untranslatable`, 76 `BadInput`, 77 `SchemaMismatch`, 78 `Cancelled`, 79 `Terminated`, 80 `DeadlineExceeded`, 81 `StatementLimit`, 82 `TransactionExpired`, 83 `TransactionBusy`, 84 `UnknownQuery`, 85 `UnknownTransaction`, 86 `UnknownBundle`, 87 `VersionMismatch`, 88 `Retired`, 89 `BundleExpired`, 90 `BundleStale`, 91 `BundleSuperseded`, 92 `DowngradeRefused`, 93 `TooOld`, 94 `HistoryUnavailable`, 95 `PositionNotOnHistory`, 96 `WrongVersion`, 97 `ReadOnlyReplica`, 98 `RequestExpired`, 99 `RequestReused`, 100 `AuthFailed`, 101 `UnsupportedProtocol`, 102 `UnknownDatabase`, 342 `CatalogMismatch`, 343 `EditionLocked`, 344 `UnknownEdition`, 345 `MixedVersions`, 372 `MigrationInProgress`, 460 `DumpDamaged`, 474 `BackupDamaged`, 475 `RestorePointUnavailable`, 465 `Internal`, 467 `RowTooLarge`, 469 `Closed`, 471 `KeyTooLarge`, 491 `RequestCommitted` |
+| 65 | `RejectReason` | 66 `Violated`, 67 `KeyViolation`, 68 `KeyChanged`, 69 `NotOpen`, 70 `UserError`, 71 `Faulted`, 72 `Denied`, 73 `Invalid`, 74 `SchemaRefused`, 75 `Untranslatable`, 76 `BadInput`, 77 `SchemaMismatch`, 78 `Cancelled`, 79 `Terminated`, 80 `DeadlineExceeded`, 81 `StatementLimit`, 82 `TransactionExpired`, 83 `TransactionBusy`, 84 `UnknownQuery`, 85 `UnknownTransaction`, 86 `UnknownBundle`, 87 `VersionMismatch`, 88 `Retired`, 89 `BundleExpired`, 90 `BundleStale`, 91 `BundleSuperseded`, 92 `DowngradeRefused`, 93 `TooOld`, 94 `HistoryUnavailable`, 95 `PositionNotOnHistory`, 96 `WrongVersion`, 97 `ReadOnlyReplica`, 98 `RequestExpired`, 99 `RequestReused`, 100 `AuthFailed`, 101 `UnsupportedProtocol`, 102 `UnknownDatabase`, 342 `CatalogMismatch`, 343 `EditionLocked`, 344 `UnknownEdition`, 345 `MixedVersions`, 372 `MigrationInProgress`, 460 `DumpDamaged`, 474 `BackupDamaged`, 475 `RestorePointUnavailable`, 465 `Internal`, 467 `RowTooLarge`, 469 `Closed`, 471 `KeyTooLarge`, 491 `RequestCommitted`, 497 `HistoryForgotten` |
 | 103 | `FatalReason` | 104 `Malformed`, 105 `Quarantined`, 106 `MissingFunction`, 107 `Storage` |
 | 108 | `Notice` | 109 `LeaseExpiring`, 110 `ShuttingDown`, 111 `ConstructorEnabled`, 112 `BundleRetired`, 113 `BlockingMigration`, 114 `UpgradeRequired` |
 | 115 | `RejectedRow` | 116 (one constructor) |
@@ -1327,7 +1330,7 @@ Ids from 341 to 478 are listed in the rows of the types they belong
 to. `Person` and the other types of examples are not engine types and
 have no fixed id, nor has a `Principal` the schema declares
 ([security.md](security.md#11-the-principal-sum)). Ids 287 to 290, 306
-to 309 and from 497 to 1023 are unassigned.
+to 309 and from 498 to 1023 are unassigned.
 
 Fields and indexes have fixed ids in their own spaces. In edition
 2026-10 and catalog version 1, the engine's original fields take ids from 0:
@@ -1353,8 +1356,10 @@ or the constructor of a field, at id 581, `Decoy` its field `key` at id 582,
 `AuditEvent.Login` its field `listener` at id 583, `Origin.Migration` its field
 `version` at id 584, `AuditEvent.Export` its field `digest` at id 585,
 `Request` its fields at ids 586 to 592, `AuditEvent.Truncate` its
-field `reached` at id 593, and `RejectReason.RequestCommitted` its
-fields `position` and `unreturned` at ids 594 and 595.
+field `reached` at id 593, `RejectReason.RequestCommitted` its
+fields `position` and `unreturned` at ids 594 and 595, `Position` its field
+`history` at id 596, and `RejectReason.HistoryForgotten` its field `position`
+at id 597.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;

@@ -457,6 +457,7 @@ impl Record {
             Record::SafeSnapshot { at, snapshot } => {
                 put_u64(out, at.epoch);
                 put_u64(out, at.lsn.get());
+                put_u64(out, at.life.get());
                 out.extend_from_slice(snapshot);
                 SAFE_SNAPSHOT
             }
@@ -574,9 +575,9 @@ pub(super) fn decode<B: Held>(
         },
         SAFE_SNAPSHOT => {
             let epoch = b.u64()?;
-            let lsn = b.lsn()?;
+            let (lsn, life) = (b.lsn()?, b.life()?);
             Record::SafeSnapshot {
-                at: Position { epoch, lsn },
+                at: Position { epoch, lsn, life },
                 snapshot: std::mem::take(&mut b.bytes).to_vec(),
             }
         }

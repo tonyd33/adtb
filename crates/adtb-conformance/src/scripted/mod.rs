@@ -135,7 +135,7 @@
 //!   `retry VALUE` or `fatal VALUE`: the step fails with exactly `Rejected { reason: VALUE }`, `Retry { reason:
 //!   VALUE }` or `Fatal { reason: VALUE }`. `$P` in a later body or compared value stands
 //!   for the position the commit took and `$I` for the transaction's id, each a value of its
-//!   prelude type in textual syntax, `Position { epoch: E, lsn: N }` and `TxnId(N)`; a second
+//!   prelude type in textual syntax, `Position { epoch: E, lsn: N, history: H }` and `TxnId(N)`; a second
 //!   binding of P or I differs.
 //! - `in NAME` before `run`, `query`, `error`, `fatal`, `retry`, `plan`, `probe plan` or a `call`
 //!   with an ordinal:
@@ -368,6 +368,11 @@ use std::time::Duration;
 
 use crate::runner::shown;
 use adtb_testkit::script::{Block, Unread};
+
+/// Returns the text of the prelude's `Position` of these parts.
+fn shown_position(epoch: u64, lsn: u64, history: u64) -> String {
+    format!("Position {{ epoch: {epoch}, lsn: {lsn}, history: {history} }}")
+}
 
 /// A size of an open that `option` sets.
 #[derive(Clone, Copy, Debug)]

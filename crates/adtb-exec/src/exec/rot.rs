@@ -96,6 +96,7 @@ pub fn detail(e: &Error) -> String {
             oldest.epoch,
             oldest.lsn.get()
         ),
+        Error::OffHistory { at, .. } => format!("{at} is not known to be on this history"),
         Error::WrongVersion { version } => {
             format!("the state read is typed at another version than its version {version}")
         }

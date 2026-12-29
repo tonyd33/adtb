@@ -28,6 +28,6 @@ run
   from i in items select key i
 
 call reports-1.0 1
-  Position { epoch: ($first).epoch, lsn: ($first).lsn }
+  Position { epoch: ($first).epoch, lsn: ($first).lsn, history: ($first).history }
 ----
 "ann"

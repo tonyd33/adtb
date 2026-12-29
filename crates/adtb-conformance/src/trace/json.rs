@@ -422,7 +422,7 @@ pub(crate) fn outcome(o: &Outcome, error: &Type) -> Result<Json, String> {
             completion,
             attempts,
         } => {
-            let pos = |p: Pos| json!([p.epoch.to_string(), p.lsn.to_string()]);
+            let pos = |p: Pos| json!([p.epoch, p.lsn, p.history].map(|n| n.to_string()));
             let completion = match completion {
                 None => Json::Null,
                 Some(Completion::Read(p)) => json!({"read": pos(*p)}),
@@ -478,6 +478,7 @@ pub(crate) fn outcome_of(j: &Json) -> Result<Outcome, String> {
                     Some(Pos {
                         epoch: at(0)?,
                         lsn: at(1)?,
+                        history: at(2)?,
                     })
                 };
                 let c = &d["completion"];

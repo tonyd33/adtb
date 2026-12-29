@@ -697,7 +697,7 @@ impl Layout {
         })
     }
 
-    /// Returns the offset in the fixed part of field `field` when it is a record of two `I64`
+    /// Returns the offset in the fixed part of field `field` when it is a record of three `I64`
     /// fields, placed whole at its offset, the first first.
     pub(crate) fn position_at(&self, field: usize) -> Option<usize> {
         let fields = match self.fields.get(field)? {
@@ -705,12 +705,9 @@ impl Layout {
             FieldType::Sum(cs) if cs.len() == 1 => &cs[0].fields,
             FieldType::Scalar(_) | FieldType::Sum(_) => return None,
         };
-        let i64s = [
-            FieldType::Scalar(Scalar::I64),
-            FieldType::Scalar(Scalar::I64),
-        ];
+        let i64s = [const { FieldType::Scalar(Scalar::I64) }; 3];
         match self.places[field] {
-            Place::Fixed { at, size: 16 } if *fields == i64s => Some(at),
+            Place::Fixed { at, size: 24 } if *fields == i64s => Some(at),
             Place::Fixed { .. } | Place::Split { .. } | Place::Var { .. } => None,
         }
     }

@@ -331,8 +331,8 @@ shows both.
 An `at commit` or `at instant` block names a state the engine no
 longer keeps: older than the `RetentionWindow` setting allows, or
 later than the reading transaction's snapshot. The message names the
-oldest position kept, as "no history is kept before { epoch: E, lsn:
-N }". Read a later position, or raise `RetentionWindow` before the
+oldest position kept, as "no history is kept before E/N@H", its epoch,
+`lsn` and history. Read a later position, or raise `RetentionWindow` before the
 commits you will want to read. This engine also refuses a read of a
 relation that a later migration rebuilt, such as by adding a field to
 its type. [Reading the past](../guides/reading-the-past.md) shows the

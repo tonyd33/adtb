@@ -15,7 +15,7 @@ use super::digest::{hex, sealed, unhex, unhex_all, unsealed};
 use super::driver::Failed;
 use super::dump_crypt::{DumpKey, Kdf, Opener, Passphrase, SALT, Sealer};
 use super::header::REGION;
-use super::{Lsn, Position};
+use super::{Life, Lsn, NoPosition, Position};
 
 #[cfg(test)]
 #[path = "tests/dump.rs"]
@@ -44,6 +44,21 @@ pub struct DumpManifest {
 /// Returns the associated data of the sealed part of a manifest whose clear part is `clear`.
 fn manifest_ad(clear: &str) -> Vec<u8> {
     format!("{MANIFEST}\n{clear}").into_bytes()
+}
+
+impl std::str::FromStr for Position {
+    type Err = NoPosition;
+
+    fn from_str(text: &str) -> Result<Position, NoPosition> {
+        let part = |n: &str| n.parse::<u64>().map_err(|_| NoPosition);
+        let (epoch, rest) = text.split_once('/').ok_or(NoPosition)?;
+        let (lsn, life) = rest.split_once('@').ok_or(NoPosition)?;
+        Ok(Position {
+            epoch: part(epoch)?,
+            lsn: Lsn::from_raw(part(lsn)?),
+            life: Life::from_le_bytes(part(life)?.to_le_bytes()),
+        })
+    }
 }
 
 impl DumpManifest {
@@ -91,7 +106,7 @@ impl DumpManifest {
 
     fn tail(&self) -> String {
         let s = &self.snapshot;
-        let mut body = format!("snapshot {}/{}\n", s.epoch, s.lsn.get());
+        let mut body = format!("snapshot {s}\n");
         if self.sealing.is_none() {
             body.push_str("encrypted 0\n");
         }
@@ -177,13 +192,12 @@ impl DumpManifest {
         let (snapshot, parts) = rest.split_first().ok_or_else(manifest_damaged)?;
         let snapshot = snapshot
             .strip_prefix("snapshot ")
-            .and_then(|s| s.split_once('/'))
-            .and_then(|(epoch, lsn)| {
-                Some(Position {
-                    epoch: epoch.parse().ok().filter(|e| (1..=MAX_EPOCH).contains(e))?,
-                    lsn: Lsn::from_raw(lsn.parse().ok()?),
-                })
+            .and_then(|s| match s.contains('@') {
+                true => s.parse::<Position>().ok(),
+                // An older dump names no life.
+                false => format!("{s}@0").parse().ok(),
             })
+            .filter(|p| (1..=MAX_EPOCH).contains(&p.epoch))
             .ok_or_else(manifest_damaged)?;
         let parts = match (sealing, parts.split_first()) {
             (Some(_), _) => parts,

@@ -244,6 +244,10 @@ pub enum RejectReason {
     PositionNotOnHistory {
         position: Position,
     },
+    /// The database no longer lists the history of `position`.
+    HistoryForgotten {
+        position: Position,
+    },
     WrongVersion {
         version: i64,
     },
@@ -625,10 +629,22 @@ impl Error {
                     oldest: oldest.into(),
                 })
             }
+            exec::Error::OffHistory { at, forgotten } => Error::off_history(at, forgotten),
             exec::Error::WrongVersion { version } => Error::rejected(RejectReason::WrongVersion {
                 version: saturated(version),
             }),
         }
+    }
+
+    /// Returns the refusal of `at`, a position on no history of the database, or, when
+    /// `forgotten`, on one it no longer lists.
+    pub(super) fn off_history(at: adtb_store::storage::Position, forgotten: bool) -> Error {
+        let position = at.into();
+        Error::rejected(if forgotten {
+            RejectReason::HistoryForgotten { position }
+        } else {
+            RejectReason::PositionNotOnHistory { position }
+        })
     }
 
     fn unsupported(what: &str) -> Error {
@@ -648,7 +664,7 @@ impl fmt::Display for Dur {
 
 impl fmt::Display for Position {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{{ epoch: {}, lsn: {} }}", self.epoch, self.lsn)
+        self.stored().fmt(f)
     }
 }
 
@@ -771,6 +787,10 @@ impl fmt::Display for RejectReason {
             R::PositionNotOnHistory { position } => {
                 write!(f, "position {position} is not on this database's history")
             }
+            R::HistoryForgotten { position } => write!(
+                f,
+                "this database no longer lists the history of position {position}: read it again"
+            ),
             R::WrongVersion { version } => write!(f, "the database is at version {version}"),
             R::ReadOnlyReplica { primary } => {
                 write!(f, "this replica is read-only; write to {primary}")

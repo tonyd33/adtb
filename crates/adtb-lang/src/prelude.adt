@@ -22,7 +22,7 @@ type Principal = EndUser { name: Text } | Service { name: Text } | Anonymous
 
 type TxnId = new I64
 type Report = new Bytes
-type Position = { epoch: I64, lsn: I64 }
+type Position = { epoch: I64, lsn: I64, history: I64 }
 
 type Error = Retry    { reason: RetryReason }
            | Rejected { reason: RejectReason }
@@ -87,6 +87,7 @@ type RejectReason = Violated             { constraint: Text, report: Report, red
                   | KeyTooLarge          { relation: Text, ctor: Text, index: Text, size: I64, limit: I64 }
                   | Closed
                   | RequestCommitted     { position: Position, unreturned: Unreturned }
+                  | HistoryForgotten     { position: Position }
 
 type Unreturned = NotPermitted | Retyped | ZoneRulesChanged | Damaged
 

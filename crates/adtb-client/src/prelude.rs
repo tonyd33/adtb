@@ -24,7 +24,11 @@ const DURATION: Of = Of::Base(&Type::Duration);
 const INSTANT: Of = Of::Base(&Type::Instant);
 const TXN_ID: Of = Of::Newtype("prelude::TxnId", &Type::I64);
 const REPORT: Of = Of::Newtype("prelude::Report", &Type::Bytes);
-const POSITION: Of = Of::Record("prelude::Position", &["epoch", "lsn"], &Type::I64);
+const POSITION: Of = Of::Record(
+    "prelude::Position",
+    &["epoch", "lsn", "history"],
+    &Type::I64,
+);
 const BOOL: Of = Of::Sum("prelude::Bool", &[(1, "False", &[]), (2, "True", &[])]);
 const FAULT: Of = Of::Sum("prelude::Fault", FAULTS);
 const LIMIT: Of = Of::Sum("prelude::Limit", LIMITS);
@@ -135,6 +139,7 @@ const REJECTED: Ctors = &[
         "RequestCommitted",
         &[("position", POSITION), ("unreturned", UNRETURNED)],
     ),
+    (497, "HistoryForgotten", &[("position", POSITION)]),
 ];
 
 const FATAL: Ctors = &[

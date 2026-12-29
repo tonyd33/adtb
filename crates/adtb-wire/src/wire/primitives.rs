@@ -6,6 +6,7 @@ use super::{Error, Result, limit};
 pub struct Position {
     pub epoch: u64,
     pub lsn: u64,
+    pub history: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +174,7 @@ impl<'a> Reader<'a> {
             Ok(Position {
                 epoch: reader.u64()?,
                 lsn: reader.u64()?,
+                history: reader.u64()?,
             })
         })
     }
@@ -262,6 +264,7 @@ impl Writer {
     pub fn position(&mut self, value: Position) {
         self.u64(value.epoch);
         self.u64(value.lsn);
+        self.u64(value.history);
     }
     pub fn version(&mut self, value: Version) {
         self.u64(value.number);

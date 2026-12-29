@@ -249,7 +249,7 @@ pub(super) struct Truncated<'v> {
 /// Returns the position the value `v` of type `Position` holds, `None` when it holds none.
 pub(super) fn position_of(v: &Val) -> Option<At> {
     let Val::Ctor(0, fields) = v else { return None };
-    let [Val::Int(epoch), Val::Int(lsn)] = fields.as_ref() else {
+    let [Val::Int(epoch), Val::Int(lsn), Val::Int(_)] = fields.as_ref() else {
         return None;
     };
     Some(At {

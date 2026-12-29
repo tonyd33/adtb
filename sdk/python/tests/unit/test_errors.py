@@ -123,7 +123,7 @@ class ErrorsTest(unittest.TestCase):
                 "a deadline's micros": lambda v: c.text("t", deadline=adtb.Instant(v)),
                 "durability": lambda v: c.text("t", durability=v),
                 "after": lambda v: c.text("t", after=v),
-                "after's lsn": lambda v: c.text("t", after=adtb.Position(1, v)),
+                "after's lsn": lambda v: c.text("t", after=adtb.Position(1, v, 1)),
                 "limit": lambda v: c.begin(limit=v),
                 "priority": lambda v: c.begin(priority=v),
                 "read_only": lambda v: c.begin(read_only=v),

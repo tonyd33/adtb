@@ -37,7 +37,11 @@ fn ended(rows: u64) -> Vec<u8> {
     let end = End {
         rows,
         attempts: 1,
-        commit: Some(Position { epoch: 7, lsn: 9 }),
+        commit: Some(Position {
+            epoch: 7,
+            lsn: 9,
+            history: 5,
+        }),
         snapshot: None,
         incomplete: false,
     };

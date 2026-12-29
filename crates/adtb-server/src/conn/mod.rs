@@ -938,6 +938,7 @@ fn position(p: wire::Position) -> adtb::Position {
     adtb::Position {
         epoch: p.epoch,
         lsn: p.lsn,
+        history: p.history,
     }
 }
 
@@ -995,6 +996,7 @@ fn refusal(e: &Error) -> (Refusal, String) {
             | RejectReason::TooOld { .. }
             | RejectReason::HistoryUnavailable { .. }
             | RejectReason::PositionNotOnHistory { .. }
+            | RejectReason::HistoryForgotten { .. }
             | RejectReason::WrongVersion { .. }
             | RejectReason::ReadOnlyReplica { .. }
             | RejectReason::RequestExpired

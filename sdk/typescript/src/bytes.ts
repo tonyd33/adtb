@@ -5,10 +5,11 @@ const TO_UTF8 = new TextEncoder();
 
 const U64 = 1n << 64n;
 
-/** A commit position on one history. */
+/** A commit position and the history of the database it is on. */
 export interface Position {
   readonly epoch: bigint;
   readonly lsn: bigint;
+  readonly history: bigint;
 }
 
 /** A schema or catalog version: its log position and the 32 bytes of its content hash. */
@@ -188,10 +189,11 @@ export class Reader {
   position(): Position {
     const epoch = this.u64();
     const lsn = this.u64();
-    if (epoch >= U64 / 2n || lsn >= U64 / 2n) {
-      throw new MalformedError(`the position ${epoch}/${lsn} is out of range`);
+    const history = this.u64();
+    if ([epoch, lsn, history].some((n) => n >= U64 / 2n)) {
+      throw new MalformedError(`the position ${epoch}/${lsn}@${history} is out of range`);
     }
-    return { epoch, lsn };
+    return { epoch, lsn, history };
   }
 }
 
@@ -347,6 +349,7 @@ export class Writer {
   position(p: Position): void {
     this.u64(p.epoch);
     this.u64(p.lsn);
+    this.u64(p.history);
   }
 
   version(v: Version): void {

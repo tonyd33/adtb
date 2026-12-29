@@ -25,11 +25,12 @@ Byte layouts below use these primitives:
 | `text` | `bytes` holding UTF-8 in Unicode NFC |
 | `opt T` | `u8` 0 (absent), or `u8` 1 followed by `T` |
 | `list T` | `uvarint` count, then that many `T` |
-| `position` | `u64` epoch, then `u64` log sequence number, each below 2^63: a value of the prelude type `Position = { epoch: I64, lsn: I64 }`, a commit position on one history as returned by commit ([transactions.md](transactions.md#8-commit-positions)) |
+| `position` | `u64` epoch, then `u64` log sequence number, then `u64` history, each below 2^63: a value of the prelude type `Position = { epoch: I64, lsn: I64, history: I64 }`, a commit position on one history as returned by commit ([transactions.md](transactions.md#8-commit-positions)) |
 | `version` | `u64` schema version (the operator log position), then 32 bytes of its content hash |
 
-A position whose epoch and log sequence number are not on this
-database's history is refused with Error `PositionNotOnHistory`.
+A position that is not on this database's history is refused with Error
+`PositionNotOnHistory`, and one of a history the database has forgotten with
+`HistoryForgotten`.
 
 A receiver that meets a non-shortest `uvarint`, a `uvarint` longer than
 10 bytes, text that is not valid UTF-8 or not in NFC, or an `opt` tag
@@ -1217,7 +1218,7 @@ sends FeedChanges for every commit after it. A subscription from a
 checkpoint starts after the position last acknowledged under that name
 for this bundle, or from a snapshot if none was. A position before the
 feed was registered is answered with Error `HistoryUnavailable`,
-carrying the oldest position kept as `Position { epoch, lsn }`. A
+carrying the oldest position kept as `Position { epoch, lsn, history }`. A
 client that resnapshots by a read call instead may subscribe after the
 `snapshot` position its End carried (§5.6). The stream stays open
 until the client cancels it or the server ends it with Error.
@@ -1247,7 +1248,7 @@ version (§4).
 The server keeps change sets for a retention window, a file setting
 ([catalog.md](catalog.md#10-configuration)) of 7 days by default. A subscription
 after a position older than the window is answered with Error `TooOld`
-carrying the oldest position still kept as `Position { epoch, lsn }`; the client must subscribe
+carrying the oldest position still kept as `Position { epoch, lsn, history }`; the client must subscribe
 again from a snapshot. A client acknowledges with FeedAck on the feed
 stream; when the subscription started from a named checkpoint, the
 server stores the acknowledged position under that name, so a later
@@ -1351,9 +1352,10 @@ The reasons this part produces:
 | `Rejected` | `EditionLocked` | Hello asks for an edition on a bound connection (§3.2) | Drop the option |
 | `Rejected` | `UnknownEdition` | Hello asks for an edition the server does not implement (§3.2) | Ask for an edition the server implements |
 | `Rejected` | `MixedVersions` | A call would run at another schema or catalog version than its transaction's earlier calls, as when a transaction mixes ad hoc text and registered calls (§7.1) | Split the transaction |
-| `Rejected` | `TooOld` | A feed position is past retention (§9.4); carries the oldest position kept as `oldest: Position { epoch, lsn }` | Resubscribe from a snapshot |
-| `Rejected` | `HistoryUnavailable` | A feed position precedes the feed's registration (§9.2); carries the oldest position kept as `oldest: Position { epoch, lsn }` | Subscribe from a snapshot |
+| `Rejected` | `TooOld` | A feed position is past retention (§9.4); carries the oldest position kept as `oldest: Position { epoch, lsn, history }` | Resubscribe from a snapshot |
+| `Rejected` | `HistoryUnavailable` | A feed position precedes the feed's registration (§9.2); carries the oldest position kept as `oldest: Position { epoch, lsn, history }` | Subscribe from a snapshot |
 | `Rejected` | `PositionNotOnHistory` | A position is not on this database's history | Drop the position |
+| `Rejected` | `HistoryForgotten` | The database no longer lists the history of a position | Drop the position |
 | `Rejected` | `ReadOnlyReplica` | A write reached a replica (§6.6); names the primary | Send it to the primary |
 | `Retry` | `SafePointTimeout` | A replica read with `after` found no safe point covering it within `ReplicaWait` (§6.6) | Retry, or read on the primary |
 | `Retry` | `ReplayConflict` | A replica read was cancelled after log replay waited `ReplicaVacuumWait` to remove a row version its snapshot sees | Retry, or read on the primary |

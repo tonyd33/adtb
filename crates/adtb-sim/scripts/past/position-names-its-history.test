@@ -1,0 +1,18 @@
+use history
+
+query
+  at commit $first { from i in items select i.name }
+----
+"ann"
+"bo"
+
+error PositionNotOnHistory { position: Position { epoch: 1, lsn: 270222, history: 7 } }
+  at commit Position { epoch: ($first).epoch, lsn: ($first).lsn, history: 7 } { from i in items select i.name }
+
+error PositionNotOnHistory { position: Position { epoch: 0, lsn: 270222, history: 5078570653385552175 } }
+  at commit Position { epoch: 0, lsn: ($first).lsn, history: ($first).history } { from i in items select i.name }
+
+query
+  exists c in sys::commit_times where c.position == $first
+----
+True

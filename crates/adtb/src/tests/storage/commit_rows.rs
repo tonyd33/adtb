@@ -13,7 +13,7 @@ use adtb_testkit::Rng;
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, draw_until, sweep};
 
-use crate::catalog::{Descriptor, Seal};
+use crate::catalog::{At, Descriptor, Seal};
 use crate::runtime::{ThreadId, Threads};
 use crate::test_world::{api, open};
 use crate::testing::Step;
@@ -185,7 +185,8 @@ fn changes_of(id: i64) -> String {
 /// - A row's change set inserts no user of `users`, or two rows insert one.
 fn commit_rows(db: &Database<SimRuntime>, users: &BTreeSet<i64>) -> BTreeMap<i64, Position> {
     let text = "from a in catalog::audit.Commit \
-                select { changes: a.changes, epoch: a.position.epoch, lsn: a.position.lsn }";
+                select { changes: a.changes, epoch: a.position.epoch, lsn: a.position.lsn, \
+                history: a.position.history }";
     let of: BTreeMap<String, i64> = users.iter().map(|&id| (changes_of(id), id)).collect();
     let rows = api::query(db, text);
     let placed: Vec<(i64, Position)> = (rows.iter())
@@ -199,6 +200,7 @@ fn commit_rows(db: &Database<SimRuntime>, users: &BTreeSet<i64>) -> BTreeMap<i64
             let at = Position {
                 epoch: part("epoch"),
                 lsn: part("lsn"),
+                history: part("history"),
             };
             let changes = field("changes");
             let id = of.get(&changes).unwrap_or_else(|| {
@@ -235,21 +237,15 @@ pub(super) fn ledger(db: &Database<SimRuntime>) -> (Vec<Descriptor>, Vec<Seal>) 
 }
 
 /// Returns the `seq` lists of the descriptors of the ledger of `db`, by position.
-fn descriptors(db: &Database<SimRuntime>) -> BTreeMap<Position, Vec<i64>> {
+fn descriptors(db: &Database<SimRuntime>) -> BTreeMap<At, Vec<i64>> {
     let w = db.tested_db();
     let tx = w.begin_untracked().expect("an untracked read begins");
     let seen = w.ledger_seen(&tx).expect("the ledger reads");
     w.end_untracked(tx);
-    let placed: Vec<(Position, Vec<i64>)> = (seen.descriptors.into_iter())
-        .map(|d| {
-            let at = Position {
-                epoch: d.position.epoch,
-                lsn: d.position.lsn,
-            };
-            (at, d.seqs)
-        })
+    let placed: Vec<(At, Vec<i64>)> = (seen.descriptors.into_iter())
+        .map(|d| (d.position, d.seqs))
         .collect();
-    let by_position: BTreeMap<Position, Vec<i64>> = placed.iter().cloned().collect();
+    let by_position: BTreeMap<At, Vec<i64>> = placed.iter().cloned().collect();
     assert_eq!(
         by_position.len(),
         placed.len(),
@@ -383,8 +379,12 @@ impl Reached {
         }
         let described = descriptors(db);
         for (id, at) in &rows {
+            let place = At {
+                epoch: at.epoch,
+                lsn: at.lsn,
+            };
             assert!(
-                described.contains_key(at),
+                described.contains_key(&place),
                 "round {round}: the commit of the row of user {id} at {at:?} has a descriptor"
             );
         }

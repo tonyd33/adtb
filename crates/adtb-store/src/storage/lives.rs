@@ -99,7 +99,9 @@ impl Lives {
     /// End the last life listed and list the one `opened` begins at `start` after it.
     fn begin(&mut self, opened: Begun, start: Lsn) {
         match self.lived.last_mut() {
-            Some(last) if last.life == opened.prev => last.end = opened.ended,
+            Some(last) if last.life == opened.prev && last.life != Life::NONE => {
+                last.end = opened.ended;
+            }
             _ => self.forgot |= opened.prev != Life::NONE,
         }
         self.lived.push(Lived {
@@ -225,20 +227,29 @@ impl<R: Runtime> Pager<R> {
         Some(LogFinding { lsn, problem })
     }
 
-    /// Give a new file its list, of a life of no known number that ended at `after` when given and
-    /// the one `opened` begins.
+    /// Give a new file its list, of the life that ended at `after` when given and the one `opened`
+    /// begins. A life of no number says before them that the lives before `after` are not listed.
     pub(super) fn create_lives(
         &self,
         after: Option<Position>,
         opened: Begun,
     ) -> Result<(), PageError> {
         let mut lives = Lives::default();
-        lives.lived.extend(after.map(|at| Lived {
-            life: Life::NONE,
-            epoch: at.epoch,
-            start: Lsn::MIN,
-            end: at.lsn,
-        }));
+        if let Some(at) = after {
+            let none = Lived {
+                life: Life::NONE,
+                epoch: 0,
+                start: Lsn::MIN,
+                end: Lsn::MIN,
+            };
+            let last = Lived {
+                life: at.life,
+                epoch: at.epoch,
+                end: at.lsn,
+                ..none
+            };
+            lives.lived = vec![none, last];
+        }
         lives.begin(opened, Lsn::MIN);
         *self.lives().lock(self.rt()) = lives;
         self.write_lives()
@@ -256,17 +267,21 @@ impl<R: Runtime> Pager<R> {
         lived
     }
 
-    /// List `before`, the oldest first, before the lives of this new file and in place of the one of
-    /// no known number, and force a header copy naming the list.
+    /// List the lives of `source` before those of this new file's epoch, in place of the others it
+    /// lists, and force a header copy naming the list.
     ///
-    /// Preconditions: each epoch of `before` is below this file's own, and no other thread reads
-    /// or writes the list.
-    pub fn continue_lives(&self, mut before: Vec<Lived>) -> Result<(), PageError> {
+    /// Preconditions: each epoch of `source` is below this file's own, and no other thread reads
+    /// or writes this file's list.
+    pub fn continue_lives(&self, source: &Pager<R>) -> Result<(), PageError> {
+        let mut before = source.lived();
+        let forgot = source.lives().lock(source.rt()).forgot;
+        let epoch = self.position(Lsn::MIN).epoch;
         {
             let mut lives = self.lives().lock(self.rt());
-            before.extend(lives.lived.iter().filter(|l| l.life != Life::NONE));
-            before.drain(..before.len().saturating_sub(PAGES * self.lives_room()));
-            (lives.lived, lives.changed) = (before, 0);
+            before.extend(lives.lived.iter().filter(|l| l.epoch == epoch));
+            let past = before.len().saturating_sub(PAGES * self.lives_room());
+            before.drain(..past);
+            (lives.lived, lives.changed, lives.forgot) = (before, 0, forgot || past > 0);
         }
         self.write_lives()?;
         self.flush_log();
@@ -274,24 +289,32 @@ impl<R: Runtime> Pager<R> {
         Ok(())
     }
 
-    /// Returns whether the log of life `life` of this file held the byte before `end`, `None` when
-    /// the list does not hold the life and has forgotten some.
-    pub(super) fn life_reached(&self, life: Life, end: Lsn) -> Option<bool> {
-        let lived = self.lived();
-        let held = lived.iter().find(|l| l.life == life);
-        let forgot = self.lives().lock(self.rt()).forgot;
-        match held {
-            Some(l) => Some(l.start < end && end <= l.end),
-            None => (!forgot).then_some(false),
-        }
+    /// Returns the position of `lsn`: of the last life that began before it, else of the current.
+    pub fn position(&self, lsn: Lsn) -> Position {
+        let current = self.log().position_after(0);
+        let lives = self.lives().lock(self.rt());
+        let held = lives.lived.iter().rfind(|l| l.start < lsn);
+        let (epoch, life) = held.map_or((current.epoch, current.life), |l| (l.epoch, l.life));
+        Position { epoch, lsn, life }
     }
 
-    /// Returns whether `at` lies on the history of this file: in the epoch of a life listed, at or
-    /// before where the last of that epoch ended.
-    pub fn on_history(&self, at: Position) -> bool {
-        let lived = self.lived();
-        let last = lived.iter().rfind(|l| l.epoch == at.epoch);
-        last.is_some_and(|l| at.lsn <= l.end)
+    /// Returns whether `at` lies in a life listed, at or before its end, `None` when the list does
+    /// not hold its life and has forgotten some.
+    pub fn on_history(&self, at: Position) -> Option<bool> {
+        let end = self.durable();
+        let lives = self.lives().lock(self.rt());
+        let held = lives.lived.iter().rposition(|l| l.life == at.life);
+        let Some(i) = held else {
+            let forgot = lives.forgot || lives.lived.iter().any(|l| l.life == Life::NONE);
+            return (!forgot).then_some(false);
+        };
+        let l = lives.lived[i];
+        let end = if i + 1 == lives.lived.len() {
+            end
+        } else {
+            l.end
+        };
+        Some(l.epoch == at.epoch && l.start <= at.lsn && at.lsn <= end)
     }
 
     /// Returns where the first life listed of the file's epoch starts.

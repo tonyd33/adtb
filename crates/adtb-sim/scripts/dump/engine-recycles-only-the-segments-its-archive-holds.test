@@ -74,7 +74,7 @@ reopen
 query
   from a in sys::archive select a.archived
 ----
-Some { value: Position { epoch: 1, lsn: 475136 } }
+Some { value: Position { epoch: 1, lsn: 475136, history: 5078570653385552175 } }
 
 probe files app.adt-log
 ----

@@ -17,7 +17,7 @@ use crate::mvcc::{Marker, PastError, Pinned, Transactions, Xid};
 use crate::plan::{self, HeapId};
 use crate::runtime::Runtime;
 use crate::vacuum;
-use adtb_store::storage::{Lsn, Pager, Pid, Position};
+use adtb_store::storage::{Life, Lsn, Pager, Pid, Position};
 
 use super::reindex::VacuumHold;
 use super::schema::Rel;
@@ -58,16 +58,18 @@ pub(super) struct Pasts<R: Runtime> {
 /// Returns the position `v`, a value of the prelude's `Position`, or `None` when no commit can
 /// have it.
 pub(crate) fn position(v: &Val) -> Result<Option<Position>, exec::Error> {
-    let [Val::Int(epoch), Val::Int(lsn)] = v.fields()? else {
+    let [Val::Int(epoch), Val::Int(lsn), Val::Int(history)] = v.fields()? else {
         return Err(exec::Broken::NotPosition(v.clone()).into());
     };
-    Ok(u64::try_from(*epoch)
-        .ok()
-        .zip(u64::try_from(*lsn).ok())
-        .map(|(epoch, lsn)| Position {
-            epoch,
-            lsn: Lsn::from_raw(lsn),
-        }))
+    let parts = [epoch, lsn, history].map(|n| u64::try_from(*n));
+    let [Ok(epoch), Ok(lsn), Ok(life)] = parts else {
+        return Ok(None);
+    };
+    Ok(Some(Position {
+        epoch,
+        lsn: Lsn::from_raw(lsn),
+        life: Life::from_le_bytes(life.to_le_bytes()),
+    }))
 }
 
 /// Returns the wall time `micros` microseconds from the Unix epoch.
@@ -91,7 +93,14 @@ impl<R: Runtime> Pasts<R> {
                 return Err(exec::Broken::NotInstant(other.clone()).into());
             }
             (false, p) => match position(p)? {
-                Some(p) => self.txns.pin(&self.pager, p, self.upto),
+                Some(at) => {
+                    let on = self.pager.on_history(at);
+                    if at <= self.upto && on != Some(true) {
+                        let forgotten = on.is_none();
+                        return Err(exec::Error::OffHistory { at, forgotten });
+                    }
+                    self.txns.pin(&self.pager, at, self.upto)
+                }
                 None => Err(PastError::Unavailable { oldest: None }),
             },
         };
@@ -254,12 +263,13 @@ impl<R: Runtime> Database<R> {
         let position = EngineRow::new(
             &self.schema,
             k::POSITION,
-            [f::POSITION_EPOCH, f::POSITION_LSN],
+            [f::POSITION_EPOCH, f::POSITION_LSN, f::POSITION_HISTORY],
         )?;
         let position = |at: Position| -> Result<Val, Error> {
             Ok(position.row([
                 Val::Int(ranged(at.epoch, "position.epoch")?),
                 Val::Int(ranged(at.lsn.get(), "position.lsn")?),
+                Val::Int(ranged(at.life.get(), "position.history")?),
             ]))
         };
         if id == COMMIT_TIMES {
@@ -270,7 +280,7 @@ impl<R: Runtime> Database<R> {
             )?;
             past.commits(&self.pager)?
                 .into_iter()
-                .filter(|c| c.time >= cutoff)
+                .filter(|c| c.time >= cutoff && self.pager.on_history(c.at) == Some(true))
                 .map(|c| {
                     let at = Val::Instant(ranged(c.time / 1000, "at")?);
                     Ok(row.row([position(c.at)?, at]))
@@ -310,12 +320,13 @@ impl<R: Runtime> Database<R> {
                 let position = EngineRow::new(
                     &self.schema,
                     k::POSITION,
-                    [f::POSITION_EPOCH, f::POSITION_LSN],
+                    [f::POSITION_EPOCH, f::POSITION_LSN, f::POSITION_HISTORY],
                 )?;
                 let at = self.pager.position(at);
                 let at = [
                     int(at.epoch, "archived.epoch")?,
                     int(at.lsn.get(), "archived.lsn")?,
+                    int(at.life.get(), "archived.history")?,
                 ];
                 Val::some(position.row(at))
             }

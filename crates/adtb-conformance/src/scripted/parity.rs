@@ -20,12 +20,12 @@ use serde_json::{Value as Json, json};
 
 use crate::parity::side::{OWNER, Ops, WireSide, text_op};
 use crate::parity::{
-    Conn, Message, Outcome, Pos, Run, Sent, client, error_parts, failed, in_txn, open_settings,
+    Conn, Message, Outcome, Run, Sent, client, error_parts, failed, in_txn, open_settings,
     prepared, replied, type_hex,
 };
 
 use super::session::{Differs, arguments, hash};
-use super::{Head, Step};
+use super::{Head, Step, shown_position};
 
 /// The wire run of a script, or its setup run when `setup`.
 #[derive(Default)]
@@ -312,8 +312,8 @@ fn ended(ops: &mut Ops<'_>, step: &Step, around: Around<'_>) -> Result<(), Diffe
         }
         Head::Commit { name, position, .. } => {
             let (_, got) = ops.commit(name);
-            if let (Some(p), Some(Pos { epoch, lsn })) = (position, got) {
-                let shown = format!("Position {{ epoch: {epoch}, lsn: {lsn} }}");
+            if let (Some(p), Some(at)) = (position, got) {
+                let shown = shown_position(at.epoch, at.lsn, at.history);
                 around.positions.insert(p.clone(), shown);
             }
         }

@@ -392,6 +392,8 @@ pub(super) struct Header(
     pub(super) OnceLock<u64>,
     /// The LSN the last copy forced says the log was forced to.
     AtomicU64,
+    /// Whether the copy found damaged is a finding.
+    pub(super) AtomicBool,
 );
 
 /// The pages a header copy names, each as its owner names it.
@@ -413,6 +415,7 @@ impl Header {
             AtomicBool::new(false),
             OnceLock::new(),
             forced,
+            AtomicBool::new(false),
         )
     }
 
@@ -573,9 +576,18 @@ impl<R: Runtime> Pager<R> {
         self.header().read(self.rt(), self.names(), f)
     }
 
-    /// Returns the header copy this open found damaged and wrote over, 0 or 1 as its page.
+    /// Returns the header copy this open found damaged since a write of it ended and wrote over, 0
+    /// or 1 as its page, or after [`Pager::suspect_header`] one a crash may have torn.
     pub fn repaired_header(&self) -> Option<u64> {
-        self.header().3.get().copied()
+        let Header(.., copy, _, found) = self.header();
+        copy.get()
+            .copied()
+            .filter(|_| found.load(Ordering::Acquire))
+    }
+
+    /// Count the header copy this open wrote over as damaged though a crash may have torn it.
+    pub fn suspect_header(&self) {
+        self.header().5.store(true, Ordering::Release);
     }
 
     /// Returns the file's format: the highest its header records.

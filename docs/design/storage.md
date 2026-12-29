@@ -618,8 +618,8 @@ one transaction. A caller may rely on it being atomic: its versions
 become visible only through its commit record.
 
 A commit may stamp fields of versions its transaction inserted with the
-commit position: 16 bytes, the epoch then the LSN of its commit record,
-each a little-endian `i64`. Each stamp is a page change record logged
+commit position: 24 bytes, the epoch, the LSN and the life of its commit
+record, each a little-endian `i64`. Each stamp is a page change record logged
 in the batch of the commit record, after any full-page image the page
 owes (§5.2), and the commit record follows the last stamp with no other
 record between. Redo replays a stamp as any page change, so after
@@ -793,7 +793,13 @@ Who asks it:
   the file ids agree. One not held is refused as of another history, one not
   known as forgotten.
 - The archive, of the last block of the run it would go on with (§6).
-- A read at a commit position.
+- A read at a commit position, and a call that asks to read after one. The
+  position's life must be listed in its epoch and have held its LSN: else it is
+  off the history, or forgotten when the life is not listed and some are not.
+
+A file restored from a dump lists, before its first life, a life of number 0
+and the one the dump's snapshot names, which ends at the snapshot. Number 0
+says that the lives before are not listed.
 
 What stays silent:
 
@@ -1216,6 +1222,13 @@ forced alike: the file may be a copy no one forced, and the close itself
 may be unforced. The first header copy a process writes comes after a
 force of the data file by that process, since it overwrites the older
 copy while the newer one may be unforced.
+
+An open that writes writes over both header copies. A copy it finds failing
+its checksum may be one a crash tore as an open or a checkpoint wrote it, or
+one damaged since, and it cannot tell which unless the log ends at a close and
+the other copy names an older checkpoint: then the copy the close wrote whole
+was damaged since. Only that one is a finding of the open, kept in
+`sys::verify_findings`. `adtb verify`, whose own open writes too, names either.
 
 Invariant: `Log::durable()` is at or below the end of what is forced,
 from the open on. An open that only reads forces nothing, writes nothing

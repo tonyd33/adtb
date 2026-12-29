@@ -100,8 +100,8 @@ fn first(rt: &SimRuntime, db: &Database<SimRuntime>, act: Act, world: &World<'_>
         Act::AtCommit => {
             let (_, at) = read(db, true);
             let text = format!(
-                "at commit Position {{ epoch: {}, lsn: {} }} {{ {NAMES} }}",
-                at.epoch, at.lsn
+                "at commit Position {{ epoch: {}, lsn: {}, history: {} }} {{ {NAMES} }}",
+                at.epoch, at.lsn, at.history
             );
             let past = db.query_text(&text, &[], &CallOptions::default());
             if acked.windowed {

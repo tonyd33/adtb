@@ -285,7 +285,11 @@ fn a_call_in_a_transaction_stating_what_begin_or_commit_states_and_a_bad_begin_a
                 ..inside(t)
             },
             CallOptions {
-                after: Some(wire::Position { epoch: 1, lsn: 1 }),
+                after: Some(wire::Position {
+                    epoch: 1,
+                    lsn: 1,
+                    history: 1,
+                }),
                 ..inside(t)
             },
             CallOptions {

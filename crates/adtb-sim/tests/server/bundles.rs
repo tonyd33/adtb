@@ -498,10 +498,7 @@ fn admission_expired_deadline_does_not_renew() {
 
 #[test]
 fn admission_invalid_bookmark_does_not_renew() {
-    let position = adtb::Position {
-        epoch: u64::MAX,
-        lsn: u64::MAX,
-    };
+    let position = "9/9@9".parse().expect("a position");
     admission_options_refusal(
         &CallOptions {
             after: Some(position),

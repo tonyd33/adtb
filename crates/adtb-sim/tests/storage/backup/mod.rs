@@ -544,7 +544,12 @@ fn restore_at_text(to: &str, point: RestorePoint) -> String {
         RestorePoint::Version(v) => format!(" before version {v}"),
         RestorePoint::Instant(_) => unreachable!("no point of this file is an instant"),
         RestorePoint::Position(p) => {
-            format!(" at position {{ epoch: {}, lsn: {} }}", p.epoch, p.lsn)
+            let Position {
+                epoch,
+                lsn,
+                history,
+            } = p;
+            format!(" at position {{ epoch: {epoch}, lsn: {lsn}, history: {history} }}")
         }
     };
     format!("restore from \"{TARGET}\" to \"{to}\"{at}")

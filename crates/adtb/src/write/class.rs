@@ -73,6 +73,7 @@ impl Error {
                 | X::OtherVersion(_)
                 | X::Internal(_)
                 | X::HistoryUnavailable { .. }
+                | X::OffHistory { .. }
                 | X::WrongVersion { .. },
             ) => None,
         }

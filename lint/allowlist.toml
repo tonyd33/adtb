@@ -112,7 +112,7 @@
 "crates/adtb-store/src/mvcc/writers.rs" = 1
 "crates/adtb-store/src/storage/alloc.rs" = 2
 "crates/adtb-store/src/storage/archive.rs" = 2
-"crates/adtb-store/src/storage/backup.rs" = 9
+"crates/adtb-store/src/storage/backup.rs" = 8
 "crates/adtb-store/src/storage/block.rs" = 5
 "crates/adtb-store/src/storage/compaction.rs" = 1
 "crates/adtb-store/src/storage/damage_log.rs" = 3
