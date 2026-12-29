@@ -1573,6 +1573,9 @@ r.S` where `S`'s current membership contains `C`. Dereferencing such a
 reference could reach a `C` row. Ranging over a named or listed
 constructor set of `r` does not block, since translation gives such a
 set its membership at the reader's version, which lacks `C`.
+A reader that follows a parameter typed `Key r.S`, or by a list, is also
+refused for `C` where `C` joined another named set whose members `S` or
+the list all held at the reader's version.
 
 An upsert into `r` reads the whole relation variable `r` when its
 conflict branch names `old` anywhere, the target of `update old` and
