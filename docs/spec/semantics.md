@@ -906,12 +906,17 @@ when `f : Key r.S` and `u.f = k`, or `f : Option (Key r.S)` and
 
 ```text
 (r, key_r(u₀)) ∈ G   for every u₀ ∈ D(r) such that D_W(r) has no row of key key_r(u₀)
-(r', key_r'(u₀)) ∈ G for every u₀ ∈ D(r') ∩ D_W(r') with a field f, action cascade, where u₀.f names a key in G
+(r', key_r'(u₀)) ∈ G for every u₀ ∈ K(r') such that W has no ins(r', v) with key_r'(v) = key_r'(u₀)
+
+K(r') = { u₀ ∈ D(r') ∩ D_W(r') | u₀ has a field f, action cascade, where u₀.f names a key in G }
 ```
 
+So a key at which `W` inserts a row is not gone, whoever deletes the
+row that had it. `K(r')` holds the rows `cascade` deletes.
+
 Delete actions reach only rows of `D` that the written effects neither
-replace nor delete. For a row `u₀ ∈ D(r'.C) ∩ D_W(r'.C)` with
-`(r', key_r'(u₀)) ∉ G`, let `F(u₀)` be the reference fields of `C`,
+replace nor delete. For a row `u₀ ∈ D(r'.C) ∩ D_W(r'.C)` not in
+`K(r')`, let `F(u₀)` be the reference fields of `C`,
 header fields included, where `u₀.f` names a key in `G`. Every such
 `u₀` with `F(u₀)` not empty takes one new value from every action in
 `F(u₀)`:
@@ -930,7 +935,7 @@ target and one payload
 payload are determined. The derived effects are
 
 ```text
-A = { kill(r, k) | (r, k) ∈ G } ∪ { rep(r', u₀, new(u₀)) | u₀ as above, new(u₀) ≠ none }
+A = { kill(r, k) | (r, k) ∈ G } ∪ { del(r', u₀) | u₀ ∈ K(r') } ∪ { rep(r', u₀, new(u₀)) | u₀ as above, new(u₀) ≠ none }
 ```
 
 and the statement's effects are `E* = W ∪ A`. `fill_r'` of a `retag`
@@ -939,11 +944,11 @@ into `r'.D` does, drawing from `γ`.
 
 Consequences, matching [writes.md §7.2](writes.md#72-when-an-action-runs):
 
-- a row whose key is in `G` is deleted, even when a `retag` or `clear`
-  action also reaches it;
-- a row the statement inserts at a key in `G` stays, as the replacement
-  of the row `kill` deletes. The key is in `G` all the same, so the
-  actions of the pre-state rows that name it run;
+- a row in `K(r')` is deleted, even when a `retag` or `clear` action
+  also reaches it;
+- a row the statement inserts at the key of a row in `K(r')` is a
+  replacement of it. No action runs for the key, and the rows that name
+  it are judged against the inserted row;
 - several `clear` fields of one row, and a `retag` with `clear` header
   fields, give the row one new value;
 - a row the statement inserts, whose key has no row in `D`, is reached

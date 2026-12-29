@@ -342,20 +342,30 @@ impl Run<'_, '_> {
             f.names(u)
                 .is_some_and(|k| gone.contains(&(f.target, k.clone())))
         };
+        let inserted: BTreeSet<(RelId, Value)> = (written.iter())
+            .filter_map(|e| match e {
+                Eff::Ins(r, v) => Some((*r, it.key_of(*r, v))),
+                _ => None,
+            })
+            .collect();
+        let mut cascaded: BTreeSet<(RelId, Value)> = BTreeSet::new();
         loop {
             let mut more = Vec::new();
             for ((r, c), rows) in d {
                 let fields = it.ref_fields(*r, *c);
                 for u in rows {
-                    let k = (*r, it.key_of(*r, u));
-                    if !kept(*r, *c, u) || gone.contains(&k) {
+                    if !kept(*r, *c, u) || cascaded.contains(&(*r, u.clone())) {
                         continue;
                     }
                     if fields
                         .iter()
                         .any(|f| f.action == OnDelete::Cascade && names_gone(f, u, &gone))
                     {
-                        more.push(k);
+                        cascaded.insert((*r, u.clone()));
+                        let k = (*r, it.key_of(*r, u));
+                        if !inserted.contains(&k) {
+                            more.push(k);
+                        }
                     }
                 }
             }
@@ -368,7 +378,7 @@ impl Run<'_, '_> {
         for ((r, c), rows) in d {
             let fields = it.ref_fields(*r, *c);
             for u in rows {
-                if !kept(*r, *c, u) || gone.contains(&(*r, it.key_of(*r, u))) {
+                if !kept(*r, *c, u) || cascaded.contains(&(*r, u.clone())) {
                     continue;
                 }
                 let reach: Vec<&RefField> =
@@ -393,6 +403,7 @@ impl Run<'_, '_> {
             }
         }
         all.extend(gone.into_iter().map(|(r, k)| Eff::Kill(r, k)));
+        all.extend(cascaded.into_iter().map(|(r, u)| Eff::Del(r, u)));
         let delta = it.change_set(&all);
         let mut existing: BTreeMap<RelId, BTreeSet<Value>> = BTreeMap::new();
         for e in &all {

@@ -1,4 +1,4 @@
-# A row inserted at the key of a row a cascade deletes replaces it, and its references are judged as any inserted row's. At the key of a row an action retags or clears, which is not deleted, an insert is a key violation.
+# A row inserted at the key of a row a cascade deletes replaces it, so no action of a row that names the key runs, and its references are judged as any inserted row's. At the key of a row an action retags or clears, which is not deleted, an insert is a key violation.
 schema
   module test
   type M = { id: Key ms, n: I64 }
@@ -13,6 +13,10 @@ schema
     = Active  { m: Key ms on delete retag Revoked {} }
     | Revoked { why: Text }
   relation ls : L key id generate sequence default Revoked.why = "gone"
+  type Y = { id: Key ys, a: Key ms on delete cascade, b: Key ms on delete cascade }
+  relation ys : Y key id generate sequence
+  type Z { id: Key zs } = Of { y: Key ys on delete retag Off {}, m: Option (Key ys) on delete clear } | Off
+  relation zs : Z key id generate sequence
 run
   insert ms from (from k in [1, 2, 3] select { id: ms.key(k), n: k })
   insert vs from (from k in [1, 2, 3] select { id: vs.key(k), m: ms.key(k), a: k })
@@ -33,9 +37,10 @@ query rowsort
 V { id: vs.key(1), m: ms.key(2), a: 7 }
 V { id: vs.key(2), m: ms.key(2), a: 2 }
 V { id: vs.key(3), m: ms.key(3), a: 3 }
-query
+query rowsort
   ws
 ----
+W { id: ws.key(1), v: vs.key(1) }
 W { id: ws.key(2), v: vs.key(2) }
 query
   xs
@@ -64,3 +69,21 @@ query rowsort
 ----
 Revoked { id: ls.key(1), owner: None, why: "gone" }
 Revoked { id: ls.key(2), owner: None, why: "old" }
+run
+  insert ms from (from k in [4, 5, 6] select { id: ms.key(k), n: k })
+  insert ys from [Y { id: ys.key(1), a: ms.key(4), b: ms.key(5) }, Y { id: ys.key(2), a: ms.key(4), b: ms.key(6) }]
+  insert zs from [Of { id: zs.key(1), y: ys.key(1), m: Some { value: ys.key(2) } },
+                  Of { id: zs.key(2), y: ys.key(2), m: Some { value: ys.key(1) } }]
+run
+  (delete x in ms where x.n == 4 or x.n == 5, insert ys { id: ys.key(1), a: ms.key(6), b: ms.key(6) })
+query
+  ys
+----
+Y { id: ys.key(1), a: ms.key(6), b: ms.key(6) }
+query rowsort
+  zs
+----
+Of { id: zs.key(1), y: ys.key(1), m: None }
+Off { id: zs.key(2) }
+error Violated
+  (delete x in ms where x.n == 6, insert ys { id: ys.key(1), a: ms.key(6), b: ms.key(2) })

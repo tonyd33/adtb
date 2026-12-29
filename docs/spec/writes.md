@@ -818,12 +818,12 @@ Only deletion triggers an action: an update, and a retag of the target
 of keys that holds every key of a pre-state row that the statement's
 own writes leave without a row, and that is closed under `cascade`: a
 pre-state row that the statement neither replaces nor deletes, whose
-`cascade` field names a gone key, has a gone key itself.
+`cascade` field names a gone key, is deleted, and its key is gone too
+unless the statement inserts a row at it.
 
 Delete actions reach only rows of the pre-state that the statement's
-own writes neither replace nor delete. Each such row whose key is not
-gone and whose reference fields name
-gone keys takes one new value from every action that reaches it, all at
+own writes neither replace nor delete. Each such row that `cascade`
+does not delete and whose reference fields name gone keys takes one new value from every action that reaches it, all at
 once:
 
 - if a `retag D { ... }` action reaches it, it is retagged to `D` with
@@ -834,10 +834,10 @@ once:
 
 A row deleted by `cascade` is deleted, whatever other action also
 reaches it. A row the statement inserts at the key of a row `cascade`
-deletes stays, as a replacement of it (§1.4). The key is gone all the
-same, so the actions of the pre-state rows that name it run, and the
-inserted row's own references are judged as any inserted row's. A row the statement inserts, whose key has no row in the
-pre-state, is reached by no action: if it references a gone key it
+deletes is a replacement of it (§1.4): the rows that name the key keep
+their references, judged against the inserted row, whose own are judged
+as any inserted row's. A row the statement inserts, whose key has no row
+in the pre-state, is reached by no action: if it references a gone key it
 violates its reference constraint, whatever the action of the field.
 A row the statement replaces is judged by its new value in the same
 way: if the new value references a gone key, it violates its reference

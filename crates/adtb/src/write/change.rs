@@ -10,7 +10,6 @@ use crate::exec::{Grant, Held, Val};
 use crate::runtime::Runtime;
 
 use super::eval::{Arena, Eff, Effects, Env, Stmt};
-use super::keyed::KeyRow;
 use super::schema::RefField;
 use super::{Counts, Error};
 
@@ -97,7 +96,7 @@ impl ChangeSet {
 struct Deleted {
     /// Each row a delete or replace removes.
     minus_written: Held<BTreeSet<(RelId, Val)>>,
-    /// The key of each row that goes, cascades included.
+    /// Each key that is left without a row, cascades included.
     gone: Held<BTreeSet<(RelId, Val)>>,
     /// The row of each key a cascade removes.
     pre_rows: Held<BTreeMap<(RelId, Val), Val>>,
@@ -144,7 +143,6 @@ impl<R: Runtime> Stmt<'_, R> {
                 gone.insert(k)?;
             }
         }
-        drop(kept_keys);
         let mut pre_rows: Held<BTreeMap<(RelId, Val), Val>> = self.rows_in().held();
         loop {
             let targets: BTreeSet<RelId> = gone.iter().map(|(r, _)| *r).collect();
@@ -159,7 +157,7 @@ impl<R: Runtime> Stmt<'_, R> {
                 }
                 for (_, (c, u)) in self.referring(r, &fields, &gone)? {
                     let k = (r, self.key_of(r, &u)?);
-                    if minus_written.contains(&(r, u.clone())) || gone.contains(&k) {
+                    if minus_written.contains(&(r, u.clone())) || pre_rows.contains_key(&k) {
                         continue;
                     }
                     let mut hit = false;
@@ -168,7 +166,9 @@ impl<R: Runtime> Stmt<'_, R> {
                     }
                     if hit {
                         pre_rows.insert(k.clone(), u.clone())?;
-                        more.push(k)?;
+                        if !kept_keys.contains(&k) {
+                            more.push(k)?;
+                        }
                     }
                 }
             }
@@ -209,7 +209,7 @@ impl<R: Runtime> Stmt<'_, R> {
         for (r, fields) in self.referrers(&targets) {
             for (_, (c, u)) in self.referring(r, &fields, gone)? {
                 if minus_written.contains(&(r, u.clone()))
-                    || gone.contains(&(r, self.key_of(r, &u)?))
+                    || pre_rows.contains_key(&(r, self.key_of(r, &u)?))
                 {
                     continue;
                 }
@@ -243,14 +243,8 @@ impl<R: Runtime> Stmt<'_, R> {
                 set.insert(r, new)?;
             }
         }
-        for (r, k) in gone.iter() {
-            let row = match pre_rows.get(&(*r, k.clone())) {
-                Some(u) => Some(u.clone()),
-                None => self.by_key(*r, k)?.map(|KeyRow { row: u, .. }| u),
-            };
-            if let Some(u) = row {
-                set.delete(*r, u)?;
-            }
+        for ((r, _), u) in pre_rows.iter() {
+            set.delete(*r, u.clone())?;
         }
         set.normalise();
         Ok(set)
