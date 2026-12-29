@@ -32,11 +32,13 @@ use super::{Head, Step};
 pub(super) struct Parity {
     wire: WireSide,
     pub(super) run: Run,
-    /// The wall clock's origin of a setup run, which sets every role's password at each close
-    /// and keeps the files the run leaves.
+    /// The wall clock's origin of a setup run, which sets passwords at each close and
+    /// keeps the files the run leaves.
     pub(super) setup: Option<SystemTime>,
     /// The text of each step of the whole case, for a setup run.
     bodies: Vec<String>,
+    /// The operations of the case's run over the wire, for a setup run.
+    sent: Vec<serde_json::Value>,
 }
 
 /// What a step reads of the script around it.
@@ -69,12 +71,13 @@ enum Form {
 }
 
 impl Parity {
-    /// Returns a setup run of the case whose steps are `steps`, on a simulator whose wall clock
-    /// starts at `at`.
-    pub(super) fn setup(at: SystemTime, steps: &[Step]) -> Parity {
+    /// Returns a setup run of the case whose steps are `steps` and whose run over the wire is
+    /// `wire`, on a simulator whose wall clock starts at `at`.
+    pub(super) fn setup(at: SystemTime, steps: &[Step], wire: &Run) -> Parity {
         Parity {
             setup: Some(at),
             bodies: steps.iter().map(|s| s.body.clone()).collect(),
+            sent: wire.sent.clone(),
             ..Parity::default()
         }
     }
@@ -94,7 +97,7 @@ impl Parity {
         self.wire.leg.closing();
         self.wire.txns.clear();
         if self.setup.is_some() {
-            match prepared(db, &self.bodies).and_then(|r| Ok((r, open_settings(db)?))) {
+            match prepared(db, &self.bodies, &self.sent).and_then(|r| Ok((r, open_settings(db)?))) {
                 Ok((roles, settings)) => (self.run.roles, self.run.settings) = (roles, settings),
                 Err(e) => self.run.stopped = Some(e),
             }

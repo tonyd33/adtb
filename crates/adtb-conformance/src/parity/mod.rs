@@ -258,23 +258,30 @@ fn observes(bodies: &[String], name: &str) -> bool {
 
 #[cfg(feature = "scripts")]
 /// Make `db`, which a setup run leaves, ready to serve to a replay of the case whose steps hold the
-/// texts `bodies`: set each role its password, and lift each limit of [`CLOCKED`] whose value the
-/// case does not observe. Returns the roles, or why it is not ready.
+/// texts `bodies` and whose run over the wire is `wire`: set the owner and each role it connects as
+/// their passwords, and lift each limit of [`CLOCKED`] whose value the case does not observe.
+/// Returns the roles whose password is set, or why it is not ready.
 pub(crate) fn prepared<R: adtb::runtime::Runtime>(
     db: &adtb::Database<R>,
     bodies: &[String],
+    wire: &[serde_json::Value],
 ) -> Result<Vec<String>, String> {
     for (setting, value) in CLOCKED.iter().filter(|(name, _)| !observes(bodies, name)) {
         let text = format!("set setting {setting} = {value}");
         db.query_text(&text, &[], &adtb::CallOptions::default())
             .map_err(|e| format!("`{text}` is refused: {}", crate::refusal_text(&e)))?;
     }
-    passwords_set(db)
+    let connects = |role: &str| role == "owner" || wire.iter().any(|op| op["role"] == role);
+    passwords_set(db, connects)
 }
 
 #[cfg(feature = "scripts")]
-/// Set each role of `db` its [`password`]. Returns the roles, or why one is not set.
-fn passwords_set<R: adtb::runtime::Runtime>(db: &adtb::Database<R>) -> Result<Vec<String>, String> {
+/// Set each role of `db` that `connects` its [`password`]. Returns those roles, or why one is not
+/// set.
+fn passwords_set<R: adtb::runtime::Runtime>(
+    db: &adtb::Database<R>,
+    connects: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, String> {
     let roles = "from r in catalog::roles select r.name";
     let named = db
         .query_text(roles, &[], &adtb::CallOptions::default())
@@ -285,6 +292,9 @@ fn passwords_set<R: adtb::runtime::Runtime>(db: &adtb::Database<R>) -> Result<Ve
             return Err(format!("a role's name reads as {row:?}"));
         };
         let role = role.to_string();
+        if !connects(&role) {
+            continue;
+        }
         db.role_authority()
             .set_password(&role, &password(&role))
             .map_err(|e| {

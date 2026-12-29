@@ -598,10 +598,11 @@ value as an object of `ctor` and `fields`; sets as arrays in wire order;
 keys and newtypes as their inner values.
 
 Every role authenticates by `SCRAM-SHA-256` over the Unix socket. The
-export sets each role of the setup's password in `setup/`; before
-its first connection as a role the setup did not hold, the runner sets
-that role's password as the schema owner with `alter role`, whose
-commit no operation reports and so moves no rank (§3.4).
+export sets in `setup/` the password of the owner and of each role the
+setup holds that an operation connects as; before its first connection
+as another role, the runner sets that role's password as the schema
+owner with `alter role`, whose commit no operation reports and so moves
+no rank (§3.4).
 
 Each SDK's runner, for each trace: copies `setup/`, starts `adtb
 serve --only-asked` on the copy (§6), generates the code of each descriptor

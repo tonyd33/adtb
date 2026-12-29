@@ -1253,7 +1253,7 @@ fn exported(
         }
     }
     let setup = setup.map(|()| {
-        let at = Parity::setup(trace::setup_origin(dir), steps);
+        let at = Parity::setup(trace::setup_origin(dir), steps, wire);
         let setup = steps[..first].to_vec();
         let ran = run_steps(root, path, setup, clock::Clock::Untokened, Some(at));
         let mut run = ran.parity.unwrap_or_default();

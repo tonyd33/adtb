@@ -64,7 +64,7 @@ pub(crate) fn checked(
             wire: &wire,
             cut: None,
             left_out: std::collections::BTreeMap::new(),
-            setup: Ok(setup(script, dir)),
+            setup: Ok(setup(script, dir, &wire)),
         };
         let (export, typed) = trace::export(to, &case);
         tally.export = Some(export);
@@ -73,9 +73,9 @@ pub(crate) fn checked(
     (differs, tally)
 }
 
-/// Returns the setup run of conformance file `script`: its schema's database, each role's
-/// password set, on a simulator whose wall clock starts now, with the files it leaves.
-fn setup(script: &Script, dir: &Path) -> Run {
+/// Returns the setup run of conformance file `script`, whose run over the wire is `wire`: its
+/// schema's database, the password of each role `wire` connects as set, on a simulator whose wall clock starts now, with the files it leaves.
+fn setup(script: &Script, dir: &Path, wire: &Run) -> Run {
     let mut out = Run::default();
     let wall_origin = trace::setup_origin(dir);
     let config = Config {
@@ -91,7 +91,8 @@ fn setup(script: &Script, dir: &Path) -> Run {
                 let bodies: Vec<_> = (script.directives().iter())
                     .map(|d| d.body().to_owned())
                     .collect();
-                match prepared(&db, &bodies).and_then(|r| Ok((r, open_settings(&db)?))) {
+                match prepared(&db, &bodies, &wire.sent).and_then(|r| Ok((r, open_settings(&db)?)))
+                {
                     Ok((roles, settings)) => (out.roles, out.settings) = (roles, settings),
                     Err(why) => out.stopped = Some(why),
                 }
