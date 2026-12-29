@@ -156,8 +156,8 @@ impl<R: Runtime> Pager<R> {
                 IoError::NotFound => OpenError::NotFound,
                 e => OpenError::Io(e),
             })?;
-        let (copy, mut header, noted) = match compaction::read_header(&mut drv, data) {
-            Ok(Header::Chosen(copy, header, noted)) => (copy, *header, noted),
+        let (copy, mut header, noted, both) = match compaction::read_header(&mut drv, data) {
+            Ok(Header::Chosen(copy, header, noted, both)) => (copy, *header, noted, both),
             Ok(Header::Unverified(layout)) => {
                 drv.close(data);
                 return Err(layout.map_or(OpenError::NoHeader, OpenError::OtherLayout));
@@ -181,6 +181,10 @@ impl<R: Runtime> Pager<R> {
         let mut opening = Opening::begin(&pager);
         match pager.recover_and_mark(&opening) {
             Ok(recovery) => {
+                // A crash may tear the copy being written, which no close leaves.
+                if !both && recovery.closed() && !reads_only {
+                    pager.header().3.get_or_init(|| 1 - copy);
+                }
                 opening.recovered(recovery);
                 pager.start_checkpoints();
                 Ok((pager, opening))

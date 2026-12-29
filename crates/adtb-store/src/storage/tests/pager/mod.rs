@@ -1070,13 +1070,13 @@ fn crashes_with_atomic_page_writes_lose_nothing() {
 
 #[test]
 fn a_failed_write_under_atomic_page_writes_loses_nothing() {
-    let t = crash_row(Simulated, Failed, Atomic, 10257..10258, floors(1, 0, 0));
+    let t = crash_row(Simulated, Failed, Atomic, 10224..10225, floors(1, 0, 0));
     assert_reached("a failed write of the data file", t.failed_page_writes, 1);
 }
 
 #[test]
 fn a_failed_write_of_threads_under_atomic_page_writes_loses_nothing() {
-    let t = crash_row(Simulated, Failed, Everything, 10451..10452, floors(1, 0, 0));
+    let t = crash_row(Simulated, Failed, Everything, 10222..10223, floors(1, 0, 0));
     assert_reached("a failed write of the data file", t.failed_page_writes, 1);
 }
 

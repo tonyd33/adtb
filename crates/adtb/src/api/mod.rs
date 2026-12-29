@@ -1048,6 +1048,9 @@ impl<R: Runtime> Engine<R> {
                 if let Ok(engine) = &opened {
                     storage::remove_leftover(&pager, &storage, hold);
                     storage::recycle_at_open(&pager, engine.archiver.as_deref());
+                    if let Some(copy) = pager.repaired_header() {
+                        engine.keep_repaired(copy);
+                    }
                 }
                 opened
             }

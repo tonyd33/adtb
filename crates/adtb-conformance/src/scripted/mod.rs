@@ -25,8 +25,8 @@
 //! - `option segment_size N`: the bytes of each log segment of a file a later open creates.
 //! - `option page_size N`: the page size each later open's create options state; `default`
 //!   states none.
-//! - `spoil FILE`, `remove PREFIX`, `mkdir DIR`: with no database open, a byte of the file FILE
-//!   inverted, every file whose path starts with PREFIX removed, or the directory DIR created, on
+//! - `spoil FILE [at N]`, `remove PREFIX`, `mkdir DIR`: with no database open, the byte at offset N
+//!   of the file FILE, its middle one without N, inverted, every file whose path starts with PREFIX removed, or the directory DIR created, on
 //!   the device. A spoil or remove that meets no file differs.
 //! - `migrate [at V] [refused VALUE]`: the body's migrations, each starting at a `module` line,
 //!   appended to the log, after its first V - 1 when `at V`, and the file reopened with it;

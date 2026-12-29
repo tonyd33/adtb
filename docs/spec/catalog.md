@@ -2303,8 +2303,8 @@ relations and indexes of relation variable `r` and every constraint
 that reads it. It runs at a snapshot while the database serves calls,
 and checks:
 
-1. Structure: every page checksum, the structural invariants of every
-   index, among them the order of its entries, and the version chains
+1. Structure: every page checksum, both copies of the file header
+   included, the structural invariants of every index, among them the order of its entries, and the version chains
    of every heap.
 2. Cross-reference: every live row version has its entry in every
    index covering its constructor, and every index entry names an
@@ -2371,7 +2371,11 @@ relation variable, or the scrub. The engine also holds, outside the file,
 one `Structure` finding naming each object quarantined, for as long as it
 is quarantined: a quarantine set during a session has its finding from
 then on, and one lifted during a session, by a rebuild or a migration,
-loses it.
+loses it. An open after a clean close that finds one copy of the file header
+damaged writes over it from the other and keeps a `Structure` finding naming
+its page, 0 or 1, until a later open keeps another; a `verify` of the whole
+database in that open reports the page too. A crash may leave the copy being
+written torn, which is no finding.
 
 On a quarantined database, `verify` writes no findings to the file. It
 answers at least one `Structure` row naming the quarantine. When the

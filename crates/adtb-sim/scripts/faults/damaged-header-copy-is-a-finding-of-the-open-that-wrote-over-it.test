@@ -1,0 +1,46 @@
+# A copy of the file header damaged while the database is closed is written over by the next open,
+# which keeps a finding naming its page: a later open still shows it. `verify` in the open that
+# wrote over it reports it too, and one after it, over two whole copies, finds nothing.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users { name: "ann" }
+
+close
+
+spoil app.adt at 500
+
+reopen
+
+reopen
+
+query
+  from f in sys::verify_findings select f
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.315406Z, where: "page 0, a copy of the file header, failed its checksum" }
+
+close
+
+spoil app.adt at 8692
+
+reopen
+
+command
+  verify
+----
+Checksum { id: verify_findings.key(3), run: RunId(3), at: 2026-01-01T00:00:00.504155Z, where: "a page no fault names fails its checksum" }
+
+reopen
+
+command
+  verify
+----
+
+query
+  from u in users select u.name
+----
+"ann"

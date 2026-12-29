@@ -103,6 +103,19 @@ impl<R: Runtime> Pager<R> {
         true
     }
 
+    /// Returns the page of a header copy that fails verification in the file, the first when both
+    /// do, or of the one this open found damaged.
+    pub(super) fn damaged_header(&self) -> Result<Option<Pid>, PageError> {
+        // The hold of the header keeps a copy from being written meanwhile.
+        let copy = match self.read_header(|_| self.io(|d| read_header(d, self.data())))? {
+            Header::Chosen(copy, .., false) => Some(1 - copy),
+            Header::Chosen(..) => self.repaired_header(),
+            Header::Unverified(_) => Some(0),
+        };
+        let next = Pid::NONE.next();
+        Ok(copy.map(|copy| if copy == 0 { Pid::NONE } else { next }))
+    }
+
     /// Returns the id of the file.
     pub fn file_id(&self) -> [u8; 16] {
         self.read_header(|h| h.file_id)
@@ -143,8 +156,8 @@ type Verified = (FileHeader, Option<Compaction>);
 
 /// What the header copies of a file hold.
 pub(super) enum Header {
-    /// The copy to use, its index and the compaction it names.
-    Chosen(u64, Box<FileHeader>, Option<Compaction>),
+    /// The copy to use, its index, the compaction it names and whether the other copy verifies.
+    Chosen(u64, Box<FileHeader>, Option<Compaction>, bool),
     /// No copy verifies; the layout of a whole copy this engine does not read, if any.
     Unverified(Option<u32>),
 }
@@ -173,8 +186,9 @@ pub(super) fn read_header<R: Runtime>(
             second = Some(h);
         }
     }
+    let both = first.is_some() && second.is_some();
     Ok(match choose(first, second) {
-        Some((copy, (header, noted))) => Header::Chosen(copy, Box::new(header), noted),
+        Some((copy, (header, noted))) => Header::Chosen(copy, Box::new(header), noted, both),
         None => Header::Unverified(layout),
     })
 }
@@ -357,7 +371,7 @@ fn file_id_of<R: Runtime>(fs: &mut Fs<R>, path: &str) -> Io<Option<[u8; 16]>> {
     };
     let read = fs.header_closing(file);
     match read.map_err(|_| io_error(path)(IoError::Failed))? {
-        Header::Chosen(_, h, _) => Ok(Some(h.file_id)),
+        Header::Chosen(_, h, ..) => Ok(Some(h.file_id)),
         Header::Unverified(_) => Ok(None),
     }
 }

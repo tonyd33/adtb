@@ -340,6 +340,11 @@ impl<R: Runtime> Pager<R> {
                 Err(e) => unread.push(Unread::Page(e)),
             }
         }
+        let damage = Damage::Checksum;
+        match self.damaged_header() {
+            Ok(copy) => findings.extend(copy.map(|pid| Finding::Page { pid, damage })),
+            Err(e) => unread.push(Unread::Page(e)),
+        }
         let recorded = self.recorded();
         findings.extend(recorded.log.into_iter().map(Finding::Log));
         if recorded.full {

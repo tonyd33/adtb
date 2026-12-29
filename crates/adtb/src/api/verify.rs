@@ -979,6 +979,14 @@ impl<R: Runtime> Engine<R> {
             .replace_findings(schema, table, "compact", stamp, found.into(), true);
     }
 
+    /// Keep that the open wrote over header copy `copy` as damaged, in place of the last such
+    /// finding.
+    pub(super) fn keep_repaired(&self, copy: u64) {
+        let table = engine_relation(self.schema(), engine_rel::VERIFY_FINDINGS);
+        let at = format!("page {copy}, a copy of the file header, failed its checksum");
+        (self.verifier).keep_task_findings(self.schema(), table, "header", Some(at));
+    }
+
     /// Make `found` the findings of the last rebuild of the index with catalog id `index`.
     pub(super) fn keep_reindex_findings(
         &self,

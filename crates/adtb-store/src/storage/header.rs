@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adtb_sys::lock::Lock;
@@ -370,6 +371,8 @@ pub(super) struct Header(
     Lock<Option<Vec<u8>>>,
     /// Set once this process has forced the data file, so the copy last written is forced.
     AtomicBool,
+    /// The copy the open found damaged and wrote over.
+    pub(super) OnceLock<u64>,
 );
 
 impl Header {
@@ -380,6 +383,7 @@ impl Header {
             Lock::ranked(crate::ranks::HEADER, (header, copy)),
             Lock::new(None),
             AtomicBool::new(false),
+            OnceLock::new(),
         )
     }
 
@@ -501,6 +505,11 @@ impl<R: Runtime> Pager<R> {
     pub(super) fn read_header<T>(&self, f: impl FnOnce(&FileHeader) -> T) -> T {
         let (marks, list) = (self.quarantine_page(), self.damage_list_page());
         self.header().read(self.rt(), marks, list, f)
+    }
+
+    /// Returns the header copy this open found damaged and wrote over, 0 or 1 as its page.
+    pub fn repaired_header(&self) -> Option<u64> {
+        self.header().3.get().copied()
     }
 
     /// Returns the file's format: the highest its header records.

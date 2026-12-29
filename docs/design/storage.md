@@ -65,8 +65,10 @@ encrypted file, the header stays in clear and keeps its checksum). An
 update writes the copy not holding the highest valid sequence number,
 with that number plus one, and forces it; opening reads both and uses
 the copy that verifies and has the higher sequence number. A torn
-header write therefore leaves the other copy intact. Data pages start
-at page 2.
+header write therefore leaves the other copy intact. An open whose log
+ends at a clean close, where no header write was under way, keeps a copy
+that fails verification as a `Checksum` finding of its page, and `verify`
+reads both copies. Data pages start at page 2.
 
 The header holds a magic number, the file id, the lowest and
 highest file formats present, the finalization state of a

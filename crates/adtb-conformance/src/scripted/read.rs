@@ -60,9 +60,7 @@ type Reader = fn(&str) -> Option<Head>;
 /// The directives, each by its first word.
 const DIRECTIVES: [(&str, Reader); 57] = [
     ("mkdir", |rest| fault::file_edit(rest, fault::FileEdit::Dir)),
-    ("spoil", |rest| {
-        fault::file_edit(rest, fault::FileEdit::Spoil)
-    }),
+    ("spoil", fault::spoil),
     ("remove", |rest| {
         fault::file_edit(rest, fault::FileEdit::Remove)
     }),
