@@ -6,22 +6,15 @@ extern crate adtb_heap_cap as _;
 
 macro_rules! trace {
     ($trace:expr, $($line:tt)+) => {
-        writeln!($trace, $($line)+).expect("a trace accepts every write")
+        if let Some(text) = &mut $trace.0 {
+            writeln!(text, $($line)+).expect("a text accepts every write");
+        }
     };
 }
 
-/// The lines a simulation writes, kept unless tracing is off.
+/// The lines a simulation writes, when it keeps them.
 #[derive(Debug)]
 struct Trace(Option<String>);
-
-impl std::fmt::Write for Trace {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        if let Some(text) = &mut self.0 {
-            text.push_str(s);
-        }
-        Ok(())
-    }
-}
 
 mod check;
 mod disk;

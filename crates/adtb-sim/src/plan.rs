@@ -603,12 +603,29 @@ impl Decision {
         self.action.take()
     }
 
-    pub(crate) fn into_logs(self) -> Vec<OpLog> {
-        self.logs
+    /// Enter `op`, submitted at `at` as `ticket`, in each log it goes to. Returns each with the
+    /// place of the entry.
+    pub(crate) fn logged(
+        self,
+        op: &Op,
+        path: Option<String>,
+        ticket: Ticket,
+        at: Instant,
+        recorded: usize,
+    ) -> Vec<(OpLog, usize)> {
+        if self.logs.is_empty() {
+            return Vec::new();
+        }
+        let entry = self.entry(op, path, ticket, at, recorded);
+        (self.logs.into_iter())
+            .map(|log| {
+                let at = log.push(entry.clone());
+                (log, at)
+            })
+            .collect()
     }
 
-    /// Returns the log entry of `op`, submitted at `at` as `ticket`.
-    pub(crate) fn entry(
+    fn entry(
         &self,
         op: &Op,
         path: Option<String>,

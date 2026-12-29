@@ -540,7 +540,7 @@ fn torn() -> Config {
 /// the simulation, what the load did when it finished, and the times at which a write of the hot
 /// page began.
 fn torn_run(files: &Files, pages: &[Pid], crash: Option<Instant>) -> (Sim, Load, Vec<Instant>) {
-    let mut sim = Sim::with_files(11, torn(), files.clone());
+    let mut sim = Sim::with_files(11, torn(), files.clone()).with_trace();
     if let Some(at) = crash {
         sim.crash_at(at);
     }

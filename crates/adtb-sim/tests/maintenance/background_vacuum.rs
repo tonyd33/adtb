@@ -686,7 +686,7 @@ fn the_engine_starts_no_thread_whose_work_its_knobs_hold() {
         (Knobs::without_background_vacuum(), own(&[Work::Timed])),
         (Knobs::without_own_work(), Vec::new()),
     ] {
-        let mut sim = Sim::new(0, Config::default());
+        let mut sim = Sim::new(0, Config::default()).with_trace();
         process::run(&mut sim, |rt| {
             let options = OpenOptions {
                 log_archive: Some("archive".into()),

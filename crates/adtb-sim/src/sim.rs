@@ -274,7 +274,7 @@ impl Sim {
             switches: root.split(),
             now: 0,
             disk: Disk::default(),
-            trace: Trace(Some(String::new())),
+            trace: Trace(None),
             crash_at: None,
             process: 0,
             phase: Phase::Idle,
@@ -308,15 +308,19 @@ impl Sim {
     }
 
     /// Returns every line the runs so far wrote: schedule decisions, ops, completions and faults.
+    ///
+    /// # Panics
+    ///
+    /// The simulation was not made to keep them by [`Sim::with_trace`].
     pub fn trace(&self) -> String {
-        lock(&self.shared.state).trace.0.clone().unwrap_or_default()
+        let trace = lock(&self.shared.state).trace.0.clone();
+        trace.expect("the simulation keeps its trace")
     }
 
-    /// Stop recording the trace, so that it holds no heap as the runs go on. [`Sim::trace`]
-    /// then returns nothing.
+    /// Keep each line the runs write from now on, for [`Sim::trace`].
     #[must_use]
-    pub fn without_trace(self) -> Self {
-        lock(&self.shared.state).trace = Trace(None);
+    pub fn with_trace(self) -> Self {
+        lock(&self.shared.state).trace = Trace(Some(String::new()));
         self
     }
 
@@ -541,13 +545,11 @@ fn switch<'a>(shared: &'a Shared, mut st: Guard<'a>, me: usize) -> Result<Guard<
         return Err(Halt);
     }
     let next = loop {
-        let runnable: Vec<usize> = (0..st.threads.len())
-            .filter(|&i| st.threads[i].status == Status::Runnable)
-            .collect();
-        let alone_too_long = !runnable.is_empty() && st.daemons_too_long(&runnable);
-        if !runnable.is_empty() && !alone_too_long {
-            let i = st.sched.below(runnable.len() as u64) as usize;
-            break runnable[i];
+        let runnable = st.runnable().count();
+        let alone_too_long = runnable > 0 && st.daemons_too_long();
+        if runnable > 0 && !alone_too_long {
+            let i = st.sched.below(runnable as u64) as usize;
+            break (st.runnable().nth(i)).expect("the count is of these threads");
         }
         if !alone_too_long
             && st.events.values().any(|e| !st.is_daemon_timer(e))
@@ -659,10 +661,16 @@ impl State {
         matches!(event.op, Op::Timer { .. }) && self.threads[event.submitter].daemon
     }
 
-    /// Count a switch among `runnable` toward the run of daemons alone. Returns whether the run
-    /// has gone past [`DAEMONS_ALONE`].
-    fn daemons_too_long(&mut self, runnable: &[usize]) -> bool {
-        let alone = runnable.iter().all(|&i| self.threads[i].daemon)
+    /// Returns each thread able to run.
+    fn runnable(&self) -> impl Iterator<Item = usize> + '_ {
+        let threads = self.threads.iter().enumerate();
+        threads.filter_map(|(i, t)| (t.status == Status::Runnable).then_some(i))
+    }
+
+    /// Count a switch among the threads able to run toward the run of daemons alone. Returns
+    /// whether the run has gone past [`DAEMONS_ALONE`].
+    fn daemons_too_long(&mut self) -> bool {
+        let alone = self.runnable().all(|i| self.threads[i].daemon)
             && self
                 .events
                 .values()
@@ -1532,21 +1540,8 @@ impl Io for SimIo {
         let upto = st.disk.seq();
         let submitter = st.current;
         let recorded = st.disk.recording().map_or(0, Recording::len);
-        let entry = decision.entry(
-            &op,
-            path,
-            self::ticket(ticket),
-            Instant::from_nanos(now),
-            recorded,
-        );
-        let logged = decision
-            .into_logs()
-            .into_iter()
-            .map(|log| {
-                let at = log.push(entry.clone());
-                (log, at)
-            })
-            .collect();
+        let at = Instant::from_nanos(now);
+        let logged = decision.logged(&op, path, self::ticket(ticket), at, recorded);
         let event = Event {
             ring: self.ring,
             ticket,

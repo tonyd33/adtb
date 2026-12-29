@@ -213,8 +213,8 @@ fn receive(rt: &SimRuntime, listener: SocketId, into: &Mutex<Stream>) {
 
 #[test]
 fn a_seed_replays_the_bytes_and_the_trace() {
-    let mut a = Sim::new(7, Config::default());
-    let mut b = Sim::new(7, Config::default());
+    let mut a = Sim::new(7, Config::default()).with_trace();
+    let mut b = Sim::new(7, Config::default()).with_trace();
     let log = a.logged(Match::kind(OpKind::Recv));
     let first = exchange(&mut a, Fault::Short);
     let second = exchange(&mut b, Fault::Short);

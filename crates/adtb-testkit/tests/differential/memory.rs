@@ -11,7 +11,7 @@ use adtb::{TxnCallOptions, TxnOptions};
 
 use super::{
     Case, CreateOptions, Database, Error, Got, Limit, Log, OpenOptions, QUERIES, RejectReason, Rng,
-    Sim, SimRuntime, close, got_of, conformance, process, profile, seeds_of, texts, write,
+    Sim, SimRuntime, close, conformance, got_of, process, profile, seeds_of, texts, write,
 };
 use adtb_sim::Config;
 use adtb_testkit::cases::case_doubled;
@@ -151,43 +151,40 @@ fn both(case: &Case, position: &str) -> Vec<String> {
 /// Returns the runs of `case` under the default grant and at every point of the grid.
 fn grid(seed: u64, case: &Case) -> Grid {
     let log = vec![case.migration.clone()];
-    process(
-        &mut Sim::new(seed, Config::default()).without_trace(),
-        |rt| {
-            let open = |grant, spill| {
-                Database::open_in(
-                    rt.clone(),
-                    "grid.adt",
-                    &Log::new(log.clone()),
-                    &options(grant, spill),
-                )
-                .unwrap_or_else(|e| panic!("the engine does not open: {e:?}"))
-            };
-            let db = open(None, None);
-            write(
-                &db,
-                &["set setting RetentionWindow = { length: 1h }".to_owned()],
-            );
-            write(&db, &case.load);
-            let mut txn = db
-                .begin(&TxnOptions::default())
-                .expect("a transaction begins");
-            txn.query_text("count(x for x in [1])", &[], &TxnCallOptions::default())
-                .expect("a read runs");
-            let p = txn.commit(None).expect("a transaction commits");
-            let texts = both(case, &format!("{{ epoch: {}, lsn: {} }}", p.epoch, p.lsn));
-            let want: Vec<Run> = texts.iter().map(|t| run(&db, t)).collect();
+    process(&mut Sim::new(seed, Config::default()), |rt| {
+        let open = |grant, spill| {
+            Database::open_in(
+                rt.clone(),
+                "grid.adt",
+                &Log::new(log.clone()),
+                &options(grant, spill),
+            )
+            .unwrap_or_else(|e| panic!("the engine does not open: {e:?}"))
+        };
+        let db = open(None, None);
+        write(
+            &db,
+            &["set setting RetentionWindow = { length: 1h }".to_owned()],
+        );
+        write(&db, &case.load);
+        let mut txn = db
+            .begin(&TxnOptions::default())
+            .expect("a transaction begins");
+        txn.query_text("count(x for x in [1])", &[], &TxnCallOptions::default())
+            .expect("a read runs");
+        let p = txn.commit(None).expect("a transaction commits");
+        let texts = both(case, &format!("{{ epoch: {}, lsn: {} }}", p.epoch, p.lsn));
+        let want: Vec<Run> = texts.iter().map(|t| run(&db, t)).collect();
+        close(db);
+        let mut at = Vec::new();
+        for (g, spill) in points() {
+            let db = open(Some(g), spill);
+            let runs = texts.iter().map(|t| run(&db, t)).collect();
+            at.push(((g, spill), runs));
             close(db);
-            let mut at = Vec::new();
-            for (g, spill) in points() {
-                let db = open(Some(g), spill);
-                let runs = texts.iter().map(|t| run(&db, t)).collect();
-                at.push(((g, spill), runs));
-                close(db);
-            }
-            Grid { texts, want, at }
-        },
-    )
+        }
+        Grid { texts, want, at }
+    })
 }
 
 /// Returns the first disagreement of `grid`.

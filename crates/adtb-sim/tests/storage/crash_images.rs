@@ -197,7 +197,8 @@ fn the_failing_case_fails_an_allocate() {
                 faults,
                 ..Config::default()
             },
-        );
+        )
+        .with_trace();
         run(&mut sim, workload);
         sim.trace().contains("fault fail allocate")
     });
@@ -264,7 +265,8 @@ fn a_crash_tearing_a_whole_log_segment_leaves_the_same_image() {
                     delay_completions: false,
                     ..Config::default()
                 },
-            );
+            )
+            .with_trace();
             sim.crash_at(sim.now() + Duration::from_secs(10));
             let outcome = sim.run(|rt| {
                 let mut io = rt.io();

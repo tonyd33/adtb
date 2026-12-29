@@ -1070,7 +1070,7 @@ impl Run {
             .map_err(|why| found("the checker refuses the schema", why))?;
         let log = vec![migration];
         let source = replayed(&log).map_err(|e| found("the first migration does not replay", e))?;
-        let mut sim = Sim::new(seed, Config::default()).without_trace();
+        let mut sim = Sim::new(seed, Config::default());
         let mut fx = reference(&case, &Rows::default())?;
         let ran = opened(&mut sim, &log, |db| {
             if let Err(e) = db.role_authority().create_role(schemas::ROLE) {
@@ -1308,8 +1308,7 @@ impl Run {
         let want = predicted.map_err(|e| found("the catalog does not read", e))?;
         let mut given: Vec<String> = Vec::new();
         let (reverted, after) = loop {
-            let mut copy =
-                Sim::with_files(self.seed, Config::default(), self.sim.files()).without_trace();
+            let mut copy = Sim::with_files(self.seed, Config::default(), self.sim.files());
             let mut reverted = log.to_vec();
             let filled: String = given.iter().map(|f| format!("  fill {f}\n")).collect();
             reverted.push(format!("module app\nrevert {:04}\n{filled}", j + 1));
@@ -1513,8 +1512,7 @@ impl Run {
         migrated: &schemas::Case,
         after: &Rows,
     ) -> Result<(), Finding> {
-        let mut copy =
-            Sim::with_files(self.seed, Config::default(), self.sim.files()).without_trace();
+        let mut copy = Sim::with_files(self.seed, Config::default(), self.sim.files());
         let mut reverted = log.to_vec();
         reverted.push(format!("module app\nrevert {:04}\n", log.len()));
         let before = &self.case;

@@ -1269,7 +1269,8 @@ fn a_failed_log_allocate_is_fatal_and_leaves_a_file_a_later_create_can_use() {
                 },
                 ..Config::default()
             },
-        );
+        )
+        .with_trace();
         let outcome = run_process(
             &mut sim,
             Box::new(|rt| {
@@ -1294,7 +1295,7 @@ fn a_failed_log_allocate_is_fatal_and_leaves_a_file_a_later_create_can_use() {
 #[test]
 fn a_seed_replays_exactly() {
     let run = |seed| {
-        let mut sim = Sim::new(seed, Config::default());
+        let mut sim = Sim::new(seed, Config::default()).with_trace();
         let client = Client::new();
         setup(&mut sim, &client, PLAIN);
         sim.crash_at(sim.now() + Duration::from_millis(20));

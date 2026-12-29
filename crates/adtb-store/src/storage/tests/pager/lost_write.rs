@@ -29,7 +29,8 @@ fn a_misdirected_page_write_is_refused_where_it_was_meant_and_where_it_landed() 
                 faults: Faults::none(PAGE as u64),
                 ..Config::default()
             },
-        );
+        )
+        .with_trace();
         let client = Client::new();
         setup(&mut sim, &client, layout);
         let pages = client.world.lock().unwrap().pages.clone();
@@ -106,7 +107,7 @@ fn a_log_batch_lost_or_written_elsewhere_refuses_the_reopen_at_its_gap() {
     });
     for (layout, seed, lost) in cases {
         let quiet = quiet(layout);
-        let mut sim = Sim::new(seed, quiet_config(layout));
+        let mut sim = Sim::new(seed, quiet_config(layout)).with_trace();
         let client = Client::new();
         setup(&mut sim, &client, layout);
         let pages = client.world.lock().unwrap().pages.clone();
@@ -322,7 +323,7 @@ pub(super) fn logged_below<R: Runtime>(
 fn an_unforced_log_batch_written_elsewhere_refuses_the_reopen_at_its_gap() {
     let mut reopened = 0;
     for seed in 0..adtb_testkit::profile::deep(8) {
-        let mut sim = Sim::new(seed, Config::default());
+        let mut sim = Sim::new(seed, Config::default()).with_trace();
         let client = Client::new();
         setup(&mut sim, &client, PLAIN);
         let pages = client.world.lock().unwrap().pages.clone();
@@ -409,7 +410,7 @@ fn threads_lose_a_commit_only_to_a_lost_write_of_the_rest_of_its_batch() {
                     Action::Fail(IoError::Failed),
                 );
             let case = format!("seed {seed} lose_first {lose_first}");
-            let mut sim = Sim::new(seed, Config::default());
+            let mut sim = Sim::new(seed, Config::default()).with_trace();
             let client = Client::new();
             setup(&mut sim, &client, layout);
             let c = client.clone();

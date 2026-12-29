@@ -49,7 +49,8 @@ fn scenario(seed: u64) -> (String, BTreeMap<String, Vec<u8>>) {
             faults: faults(),
             ..Config::default()
         },
-    );
+    )
+    .with_trace();
     sim.crash_at(sim.now() + Duration::from_millis(2));
     let outcome = sim.run(|rt| {
         let threads: Vec<_> = (0..4)

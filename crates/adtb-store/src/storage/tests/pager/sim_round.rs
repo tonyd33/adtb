@@ -18,7 +18,8 @@ pub(super) fn crash_rounds(tally: &mut Tally, seed: u64, fault: Fault, layout: L
             faults: quiet,
             ..Config::default()
         },
-    );
+    )
+    .with_trace();
     let client = Client::new();
     setup(&mut sim, &client, layout);
     let world = client.world.clone();
