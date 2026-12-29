@@ -8,7 +8,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use adtb::testing::{PlanCheck, Rewrites, plans_checked, with_rewrites};
@@ -22,7 +21,7 @@ use adtb_reference::Limit as ReferenceLimit;
 use adtb_reference::{Abort, Rejection, Value};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_testkit::cases::{Case, Forms, Operator, Query, Walk, case, walk, walk_of};
-use adtb_testkit::corpus::{self, Script};
+use adtb_testkit::corpus::Corpus;
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::fuzz::{self, Kind};
 use adtb_testkit::{Rng, profile};
@@ -948,11 +947,8 @@ fn registered_queries_equal_reference() {
 }
 
 /// The scripts of the conformance suite a case can be made of.
-fn scripts() -> &'static [Script] {
-    static SCRIPTS: OnceLock<Vec<Script>> = OnceLock::new();
-    SCRIPTS.get_or_init(|| {
-        corpus::scripts(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance"))
-    })
+fn conformance() -> Corpus {
+    Corpus::of(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance"))
 }
 
 /// The least number of conformance scripts a case can be made of.
@@ -960,7 +956,7 @@ const SCRIPTS: usize = 40;
 
 #[test]
 fn corpus_mutants_equal_reference() {
-    let all = scripts();
+    let all = conformance().scripts();
     assert!(
         all.len() >= SCRIPTS,
         "{} conformance scripts make cases, under {SCRIPTS}",

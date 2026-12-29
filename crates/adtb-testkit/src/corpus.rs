@@ -47,20 +47,40 @@ const UNCOMPARED: [&str; 2] = ["generate clock", "generate uuid"];
 /// The attempts at a mutant a case may make per query it asks for.
 const ATTEMPTS: usize = 12;
 
-/// Returns the scripts of the conformance files under `dir` that a case can be made of.
-pub fn scripts(dir: &Path) -> Vec<Script> {
-    conformance_scripts(dir)
-        .unwrap_or_else(|e| panic!("{e}"))
-        .into_iter()
-        .filter_map(|(name, script)| Script::read(name, &script))
-        .collect()
+/// The conformance files under a directory, each read as a case script when asked for.
+#[derive(Debug)]
+pub struct Corpus(Vec<(String, script::Script)>);
+
+impl Corpus {
+    pub fn of(dir: &Path) -> Corpus {
+        Corpus(conformance_scripts(dir).unwrap_or_else(|e| panic!("{e}")))
+    }
+
+    /// Returns every script a case can be made of.
+    pub fn scripts(&self) -> Vec<Script> {
+        self.0.iter().filter_map(Script::read).collect()
+    }
+
+    /// Returns the first script a case can be made of from the file `at` of every `of` equal
+    /// parts of the corpus, the last file followed by the first.
+    pub fn script(&self, at: usize, of: usize) -> Script {
+        let (tail, head) = self.0.split_at(at * self.0.len() / of);
+        let mut from = head.iter().chain(tail);
+        from.find_map(Script::read)
+            .expect("a case can be made of a conformance file")
+    }
+
+    /// Returns how many files it holds.
+    pub fn files(&self) -> usize {
+        self.0.len()
+    }
 }
 
 impl Script {
     /// Returns the case script `name` of the conformance file `script`, or `None` when its
     /// schema is not one module or generates values other than sequences, it holds no query a
     /// case can ask, or the reference refuses its schema or a write.
-    fn read(name: String, script: &script::Script) -> Option<Script> {
+    fn read((name, script): &(String, script::Script)) -> Option<Script> {
         let mut schema = None;
         let mut load = Vec::new();
         let mut queries = Vec::new();
@@ -83,7 +103,7 @@ impl Script {
             return None;
         }
         let script = Script {
-            name,
+            name: name.clone(),
             decls,
             load,
             queries,

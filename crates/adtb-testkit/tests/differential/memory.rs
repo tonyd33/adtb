@@ -11,7 +11,7 @@ use adtb::{TxnCallOptions, TxnOptions};
 
 use super::{
     Case, CreateOptions, Database, Error, Got, Limit, Log, OpenOptions, QUERIES, RejectReason, Rng,
-    Sim, SimRuntime, close, got_of, process, profile, scripts, seeds_of, texts, write,
+    Sim, SimRuntime, close, got_of, conformance, process, profile, seeds_of, texts, write,
 };
 use adtb_sim::Config;
 use adtb_testkit::cases::case_doubled;
@@ -287,11 +287,12 @@ const GRID_CASES: u64 = 5;
 fn queries_under_a_grid_of_grants_answer_alike_or_are_refused_for_their_grant() {
     let mut reached = Reached::default();
     let mut found = Vec::new();
-    let all = scripts();
+    let all = conformance();
     for seed in seeds_of(GRID_CASES) {
         let (small, big) = case_doubled(seed, QUERIES);
         let (small, big) = (grid(seed, &small), grid(seed, &big));
-        let s = &all[Rng::new(seed).below(all.len() as u64) as usize];
+        let files = all.files();
+        let s = all.script(Rng::new(seed).below(files as u64) as usize, files);
         let corpus = grid(seed, &s.case(seed, QUERIES));
         let failed = [
             ("drawn", disagreement(&small, &mut reached)),

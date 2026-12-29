@@ -8,7 +8,7 @@ use adtb::{
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::open;
 use adtb_testkit::catalog::{DEPLOYED, LOGGED};
-use adtb_testkit::corpus;
+use adtb_testkit::corpus::Corpus;
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, every_case};
 
@@ -97,10 +97,13 @@ const SCRIPTS: usize = 3;
 #[test]
 fn a_restored_dump_answers_every_relation_and_query_as_its_source() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
-    let scripts = corpus::scripts(&dir);
-    let n = if every_case() { scripts.len() } else { SCRIPTS };
+    let corpus = Corpus::of(&dir);
+    let scripts: Vec<_> = match every_case() {
+        true => corpus.scripts(),
+        false => (0..SCRIPTS).map(|i| corpus.script(i, SCRIPTS)).collect(),
+    };
     let mut answered = 0;
-    for (seed, script) in (0u64..).zip((0..n).map(|i| &scripts[i * scripts.len() / n])) {
+    for (seed, script) in (0u64..).zip(&scripts) {
         let case = script.case(seed, 8);
         let log = vec![case.migration.clone()];
         let queries: Vec<String> = case
