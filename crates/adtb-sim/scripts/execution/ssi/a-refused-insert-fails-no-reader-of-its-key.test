@@ -1,0 +1,36 @@
+# A's insert is refused, so B, which counted the users of that id, read nothing A changed. Both commit.
+migrate
+  module app
+  add module app
+  add type User = { id: I64, n: I64 }
+  add relation users : User key id
+  add type Note = { id: I64 }
+  add relation notes : Note key id
+  add constraint above = from u in users where u.n > 100 select u.id
+
+begin a1
+
+begin b1
+
+in b1 query
+  count(u for u in users where u.id == 6)
+----
+0
+
+in a1 error Violated { constraint: "app::above", report: 1 rows, redacted: 0 }
+  insert users { id: 6, n: 200 }
+
+in a1 query
+  count(n for n in notes where n.id == 1)
+----
+0
+
+in b1 run
+  insert notes { id: 1 }
+
+in a1 run
+  insert users { id: 7, n: 0 }
+
+commit b1
+
+commit a1
