@@ -178,7 +178,6 @@
 "crates/adtb-sim/tests/storage/replay.rs" = 1
 "crates/adtb-store/src/btree/tests/threads.rs" = 1
 "crates/adtb-store/src/storage/tests/pager/mod.rs" = 1
-"crates/adtb-sys/src/runtime/tests.rs" = 4
 "crates/adtb-testkit/src/corpus.rs" = 1
 "crates/adtb-testkit/tests/differential.rs" = 2
 "crates/adtb-testkit/tests/front_fuzz.rs" = 1

@@ -1,9 +1,12 @@
+use std::ops::Range;
+
 use super::{
     AllocateFate, BadGeometry, Draw, Faults, ForceFate, Geometry, Landing, ReadFate, WriteFate,
     decide_allocate, decide_force, decide_moved, decide_read, decide_unforced, decide_write,
 };
 
-const CASES: u64 = if cfg!(miri) { 16 } else { 512 };
+/// The seeds of the cases. Those Miri runs, a few of them, still reach every fate.
+const CASES: Range<u64> = if cfg!(miri) { 343..355 } else { 0..512 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Asked {
@@ -229,7 +232,7 @@ fn landing_kind(landing: &Landing) -> &'static str {
 #[test]
 fn every_write_meets_its_fate_from_draws_in_the_stated_order() {
     let mut seen = std::collections::BTreeSet::new();
-    for seed in 0..CASES {
+    for seed in CASES {
         let mut g = Gen(seed);
         let faults = g.faults();
         let offset = g.below(8) * faults.geometry.sector();
@@ -250,20 +253,17 @@ fn every_write_meets_its_fate_from_draws_in_the_stated_order() {
         assert_eq!(e.asked, script.asked, "seed {seed}: the draws");
         seen.insert(write_kind(&fate, offset, len, file_len));
     }
-    let fates = ["At", "Fail", "Full", "Lost", "Misdirected", "Past the end"];
-    // The first write past the end is at seed 87, past the cases Miri runs.
-    let reached = if cfg!(miri) { &fates[..5] } else { &fates[..] };
     assert_eq!(
-        reached.to_vec(),
+        ["At", "Fail", "Full", "Lost", "Misdirected", "Past the end"].to_vec(),
         seen.into_iter().collect::<Vec<_>>(),
-        "the fates the cases reach"
+        "every fate is reached"
     );
 }
 
 #[test]
 fn every_read_meets_its_fate_from_draws_in_the_stated_order() {
     let mut seen = std::collections::BTreeSet::new();
-    for seed in 0..CASES {
+    for seed in CASES {
         let mut g = Gen(seed);
         let faults = g.faults();
         let offset = g.below(8) * faults.geometry.sector();
@@ -314,7 +314,7 @@ fn every_read_meets_its_fate_from_draws_in_the_stated_order() {
 #[test]
 fn every_allocate_and_force_meets_its_fate_from_draws_in_the_stated_order() {
     let mut seen = std::collections::BTreeSet::new();
-    for seed in 0..CASES {
+    for seed in CASES {
         let mut g = Gen(seed);
         let faults = g.faults();
         let len = g.below(4) * faults.geometry.sector();
@@ -370,7 +370,7 @@ fn every_allocate_and_force_meets_its_fate_from_draws_in_the_stated_order() {
 #[test]
 fn every_unforced_write_meets_its_crash_from_draws_in_the_stated_order() {
     let mut seen = std::collections::BTreeSet::new();
-    for seed in 0..CASES {
+    for seed in CASES {
         let mut g = Gen(seed);
         let faults = g.faults();
         let len = (1 + g.below(4)) * faults.geometry.sector();
