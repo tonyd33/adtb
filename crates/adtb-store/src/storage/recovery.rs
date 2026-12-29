@@ -232,8 +232,10 @@ impl<R: Runtime> Pager<R> {
 
     /// Replay the log, write every page it replayed and arm the read-in gate.
     ///
-    /// Postconditions: the stale blocks past the log's end are in the file header before the
-    /// log's tail is cleared.
+    /// Postconditions:
+    /// - The log is forced before a page is replayed.
+    /// - The stale blocks past the log's end are in the file header before the log's tail is
+    ///   cleared.
     pub(crate) fn recover(&self) -> Result<Recovered, OpenError> {
         let mut img = {
             let mut segments = self.segments().lock(self.rt());
@@ -257,11 +259,14 @@ impl<R: Runtime> Pager<R> {
         if s.first != Some(from) || end <= ck {
             return Err(damaged_at(from, LogProblem::Gap));
         }
-        let next = s.last_seq.expect("a batch was accepted") + 1;
         if self.reads_only() && !self.recovered(&mut log, redo)? {
             return Err(OpenError::Unrecovered);
         }
-        self.log().resume(end, next);
+        let forced = {
+            let mut segments = self.segments().lock(self.rt());
+            self.io(|d| segments.force(d, &log))
+        };
+        self.log().resume(forced);
         self.evidence().recovered_to(&Replaying(()), end);
         let mut replay = Replay {
             replaying: Replaying(()),

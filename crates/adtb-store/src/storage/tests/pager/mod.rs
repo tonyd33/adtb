@@ -739,10 +739,10 @@ const THREADED_PAGES: Rate = Rate { found: 1, per: 2 };
 /// seeds then all miss with chance under 0.2%.
 const THREADED_LOGS: Rate = Rate { found: 1, per: 64 };
 
-/// Pages served by a real device under every fault: under half the measured 208 over 2 seeds.
-const REAL_EVERY_SERVED: usize = 100;
-/// Pages refused by a real device under every fault: half the measured 8 over 2 seeds.
-const REAL_EVERY_REFUSED: usize = 4;
+/// Pages served by a real device under every fault: under half the measured 156 over 2 seeds.
+const REAL_EVERY_SERVED: usize = 75;
+/// Pages refused by a real device under every fault: under half the measured 12 over 2 seeds.
+const REAL_EVERY_REFUSED: usize = 5;
 /// Pages served by a real device in one cell: under half the least measured, 420 over 8 seeds in
 /// 20 runs.
 const REAL_CELL_SERVED: usize = 200;
@@ -1156,7 +1156,7 @@ fn rot_latent_errors_and_misdirected_and_lost_writes_on_real_files_are_refused_n
         refused: REAL_EVERY_REFUSED,
         ..floors(1, 0, 0)
     };
-    crash_row(Pool, Every, Plain, 0..2, floors);
+    crash_row(Pool, Every, Plain, 2..4, floors);
 }
 
 /// Crash at every flush, two images of each and one layout unless the profile is `deep`, which

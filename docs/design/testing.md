@@ -415,6 +415,9 @@ finished                                     // adtb_testkit::process::finished
 
 Postconditions of `crash_loop`:
 
+- Every other round's crash takes the process alone
+  ([runtime.md §5](runtime.md#5-simulated-storage)), and the rest the
+  power, the first by the seed's parity.
 - Each round runs the workload, which crashes its process through
   `Round::crash` (under `faults`, at `crash_after(seed, round, base,
   span)` from the run's start), through `Round::crash_after_setup` (the

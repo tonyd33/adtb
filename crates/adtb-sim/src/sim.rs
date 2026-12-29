@@ -25,6 +25,16 @@ use crate::rng::Rng;
 
 const WALL_ORIGIN: Duration = Duration::from_secs(1_767_225_600);
 
+/// What a crash of a run takes away.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Crash {
+    /// The process and what the device had not forced.
+    #[default]
+    Power,
+    /// The process alone: every completed write and name change stays, visible and unforced.
+    Process,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     /// The device's faults and geometry. Its geometry's `sector` is the device's logical block
@@ -121,6 +131,7 @@ struct State {
     disk: Disk,
     trace: Trace,
     crash_at: Option<u64>,
+    crash: Crash,
     process: u64,
     phase: Phase,
     threads: Vec<SimThread>,
@@ -276,6 +287,7 @@ impl Sim {
             disk: Disk::default(),
             trace: Trace(None),
             crash_at: None,
+            crash: Crash::Power,
             process: 0,
             phase: Phase::Idle,
             threads: Vec::new(),
@@ -349,6 +361,11 @@ impl Sim {
     /// Crash the next run once the clock reaches `at`.
     pub fn crash_at(&mut self, at: Instant) {
         lock(&self.shared.state).crash_at = Some(at.as_nanos());
+    }
+
+    /// Make each crash of a later run take `crash` away, a panic's crash included.
+    pub fn set_crash(&mut self, crash: Crash) {
+        lock(&self.shared.state).crash = crash;
     }
 
     /// Act on the ops of the next run as `plan` states, in place of the plan before. The rules end
@@ -1078,7 +1095,11 @@ impl State {
 
     fn crash(&mut self) {
         let now = self.now;
-        trace!(self.trace, "t={now} crash");
+        let what = match self.crash {
+            Crash::Power => "crash",
+            Crash::Process => "end of the process alone",
+        };
+        trace!(self.trace, "t={now} {what}");
         let events = std::mem::take(&mut self.events);
         let held = std::mem::take(&mut self.held);
         let in_flight = events
@@ -1094,8 +1115,12 @@ impl State {
                 _ => None,
             })
             .collect();
+        let crash = self.crash;
         let (disk, cx) = self.ctx();
-        disk.crash(in_flight, cx);
+        match crash {
+            Crash::Power => disk.crash(in_flight, cx),
+            Crash::Process => disk.end_process(in_flight, cx),
+        }
         self.rings.clear();
         self.phase = Phase::Crashed;
     }

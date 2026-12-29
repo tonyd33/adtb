@@ -960,6 +960,7 @@ impl<R: Runtime> Pager<R> {
         };
         let pager = Pager::assemble(rt, options, header, 1, data, false);
         pager.evidence().arm_created();
+        pager.header.data_forced();
         let claimed = {
             let mut segments = pager.segments.lock(&pager.rt);
             pager.io(|d| segments.claim(d))

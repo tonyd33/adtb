@@ -64,6 +64,15 @@ pub(crate) struct SegmentFile {
     pub len: u64,
 }
 
+/// The end of a log every accepted batch below which is forced, with every segment holding one and
+/// each segment's name.
+#[must_use]
+pub(crate) struct Forced {
+    end: Lsn,
+    /// The number of the batch after the last accepted.
+    seq: u64,
+}
+
 /// The log's segment files, behind the segments lock, which one flusher holds at a time.
 #[derive(Debug)]
 pub(crate) struct Segments {
@@ -143,9 +152,10 @@ impl Log {
         self.batches
     }
 
-    /// Continue the log at `end` with batch number `seq`, everything before it forced.
-    pub(crate) fn resume(&mut self, end: Lsn, seq: u64) {
+    /// Continue the log after the batches `forced`.
+    pub(crate) fn resume(&mut self, forced: Forced) {
         assert!(self.pending.is_empty());
+        let Forced { end, seq } = forced;
         self.start = end;
         self.durable = end;
         self.session = Some(end);
@@ -545,6 +555,31 @@ impl Segments {
         log.image().bases().iter().all(|&b| b <= base) && s.used.is_none()
     }
 
+    /// Force the batches of `log` an open builds on: every segment it keeps, their names and the
+    /// name of the log directory, which is beside the data file's. The process that wrote any of
+    /// them may have ended before it forced them, and a log that ends at a close may be a copy no
+    /// one forced.
+    ///
+    /// An open that only reads forces nothing and builds nothing on the log.
+    pub(super) fn force<R: Runtime, S: LogSource>(
+        &mut self,
+        drv: &mut Driver<R>,
+        log: &Accepted<S>,
+    ) -> Forced {
+        let s = log.found();
+        let end = s.end;
+        if !drv.only_reads() {
+            let kept = self.files.range(..=end.get());
+            let kept: Vec<FileId> = kept.map(|(_, f)| f.id).collect();
+            drv.sync_with_names(&kept, &[&self.dir, parent(&self.dir)]);
+            self.made = true;
+        }
+        Forced {
+            end,
+            seq: s.last_seq.expect("a batch was accepted") + 1,
+        }
+    }
+
     /// Zero every nonzero block past the end of `log`, give a segment never written its length,
     /// and remove later segments, then force what that changed.
     pub(super) fn clear_tail<R: Runtime, S: LogSource>(
@@ -570,7 +605,9 @@ impl Segments {
                 drv.allocate(file.id, self.segment);
                 file.len = self.segment;
             }
-            drv.sync_all(&[file.id]);
+            if short || s.used.is_some() {
+                drv.sync_all(&[file.id]);
+            }
         }
         let later: Vec<u64> = img.bases().iter().copied().filter(|&b| b > base).collect();
         for b in &later {

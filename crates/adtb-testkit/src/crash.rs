@@ -5,7 +5,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::time::Duration;
 
 use adtb_sim::{
-    Finding, FindingKind, Ledger, Outcome, Recovered, Sim, SimRuntime, Violation, check,
+    Crash, Finding, FindingKind, Ledger, Outcome, Recovered, Sim, SimRuntime, Violation, check,
 };
 use adtb_sys::runtime::FatalIo;
 use adtb_sys::runtime::Faults;
@@ -28,6 +28,16 @@ pub fn run_process(sim: &mut Sim, body: Box<dyn FnOnce(SimRuntime) + '_>) -> Out
 /// a spread below `span` more.
 pub fn crash_after(seed: u64, round: u64, base: u64, span: u64) -> Duration {
     Duration::from_micros(base + (seed * 7919 + round * 104_729) % span)
+}
+
+/// Returns what the crash of round `round` of seed `seed` takes: the process alone in every other
+/// round, so that a loss of power follows an end of the process.
+fn crash_of(seed: u64, round: u64) -> Crash {
+    if (seed + round).is_multiple_of(2) {
+        Crash::Process
+    } else {
+        Crash::Power
+    }
 }
 
 /// The rounds of a crash loop and when each crashes, as [`crash_after`] takes them.
@@ -249,8 +259,9 @@ impl<T> Crashes<T> {
     }
 }
 
-/// Run `workload` for each of `rounds`, reopening after each through `recovered` with no faults
-/// and checking the reopened database against the ledger. Returns each round's result and the
+/// Run `workload` for each of `rounds`, whose crash takes the process alone in every other round
+/// and the power with it in the rest, reopening after each through `recovered` with no faults and
+/// checking the reopened database against the ledger. Returns each round's result and the
 /// ledger.
 ///
 /// Preconditions:
@@ -288,8 +299,10 @@ pub fn crash_loop<T: Reopened>(
             rounds,
             crashed: false,
         };
+        round.sim.set_crash(crash_of(seed, index as u64));
         workload(&mut round);
         let crashed = round.crashed;
+        sim.set_crash(Crash::Power);
         sim.set_faults(quiet);
         let mut reopened = None;
         let outcome = sim.run(|rt| reopened = Some(recovered(rt, &ledger)));

@@ -1102,6 +1102,22 @@ by its checksum, refuses the open as damage naming that block. A
 listing of the log's directory, or an open of a segment, that the
 device fails ends the open with an I/O failure naming that path.
 
+The process that wrote a batch, a segment's name or a header copy may
+have ended before it forced them, so what an open reads may still be lost
+with the power. Before recovery calls the accepted log durable, and so
+before it replays a record, writes a page or zeroes the tail, it forces
+every segment it keeps, the names in the log's directory and the names in
+the directory holding the data file and it. A log that ends at a close is
+forced alike: the file may be a copy no one forced, and the close itself
+may be unforced. The first header copy a process writes comes after a
+force of the data file by that process, since it overwrites the older
+copy while the newer one may be unforced.
+
+Invariant: `Log::durable()` is at or below the end of what is forced,
+from the open on. An open that only reads forces nothing, writes nothing
+and acknowledges no commit, so what it shows may be lost with the power
+when the process before it ended without a close.
+
 Before it zeroes the tail, recovery adds the stale blocks it found to
 those the file header holds, the 62 lowest, sets the header's overflow
 bit when there were more, and forces the header. The first checkpoint

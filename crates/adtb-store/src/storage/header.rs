@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use adtb_sys::lock::Lock;
 
@@ -364,7 +365,12 @@ pub(crate) fn choose(
 /// - A copy written, or the header read, names the marks page and the damage list page their
 ///   owners name at the time; the header keeps no value of its own for either past the open.
 #[derive(Debug)]
-pub(super) struct Header(Lock<(FileHeader, u64)>, Lock<Option<Vec<u8>>>);
+pub(super) struct Header(
+    Lock<(FileHeader, u64)>,
+    Lock<Option<Vec<u8>>>,
+    /// Set once this process has forced the data file, so the copy last written is forced.
+    AtomicBool,
+);
 
 impl Header {
     /// Returns the header of a file opened from `header`, read from copy `copy`, naming no
@@ -373,7 +379,13 @@ impl Header {
         Header(
             Lock::ranked(crate::ranks::HEADER, (header, copy)),
             Lock::new(None),
+            AtomicBool::new(false),
         )
+    }
+
+    /// Record that this process has forced the data file.
+    pub(super) fn data_forced(&self) {
+        self.2.store(true, Ordering::Release);
     }
 
     /// Name compaction note `note` in every copy written from the next.
@@ -467,7 +479,13 @@ impl Header {
 impl<R: Runtime> Pager<R> {
     /// Write the next header copy, pointing at the checkpoint of `checkpoint` unless the header
     /// already names a later one. The header's bitmap group count only rises.
+    ///
+    /// The copy overwrites the older one, so force the data file first when this process has not:
+    /// the newer copy may be one the process before wrote and never forced.
     pub(super) fn write_header(&self, checkpoint: Option<(Lsn, u64)>) {
+        if !self.header().2.load(Ordering::Acquire) {
+            self.sync_data();
+        }
         let (marks, list) = (self.quarantine_page(), self.damage_list_page());
         self.header()
             .write_next(self.rt(), checkpoint, marks, list, |copy, bytes| {

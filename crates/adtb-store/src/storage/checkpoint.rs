@@ -57,6 +57,7 @@ impl<R: Runtime> Pager<R> {
         let covered = self.dirty_table().forcing(&held);
         self.io(|d| d.sync_all(&[self.data()]));
         if self.stop().stopped().is_none() {
+            self.header().data_forced();
             self.dirty_table().forced(covered);
         }
     }

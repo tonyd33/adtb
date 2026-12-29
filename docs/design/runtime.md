@@ -698,6 +698,7 @@ Sim::new(seed, Config {
 })
 sim.set_faults(faults)   // from now on; the sector and atomic unit stay
 sim.crash_at(t); sim.run(|rt| ...) -> Finished | Crashed
+sim.set_crash(Crash::Power | Crash::Process)   // what a crash of a later run takes
 rt.crash_after(d)        // inside a run: crash it at now + d, in place of sim.crash_at
 ```
 
@@ -802,6 +803,11 @@ off completes ops in submission order.
 
 Postconditions of the simulator:
 
+- A crash takes the power, as §3 states of a crash stop, unless
+  `set_crash` has it take the process alone: then every completed write
+  and name change stays as a reader saw it, unforced, a write in flight
+  lands whole or not at all, and a later force covers them or a later
+  loss of power takes them.
 - A seed and a configuration determine every schedule decision,
   completion order, fault, clock value and random draw, so the same
   seed replays a run byte for byte, trace and files alike.

@@ -683,6 +683,16 @@ impl Disk {
         Ok(())
     }
 
+    /// End the process alone: each write in flight completes or does not, and nothing is forced.
+    pub(crate) fn end_process(&mut self, in_flight: Vec<InFlight>, cx: Ctx<'_>) {
+        for w in in_flight {
+            if cx.rng.coin() {
+                let sector = cx.faults.geometry.sector();
+                self.apply(w.ino, w.offset, Payload::Bytes(w.data), sector);
+            }
+        }
+    }
+
     /// Reduce the disk to what a crash at this instant leaves on the device.
     pub(crate) fn crash(&mut self, in_flight: Vec<InFlight>, cx: Ctx<'_>) {
         let Ctx { rng, faults, trace } = cx;

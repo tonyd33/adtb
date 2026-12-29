@@ -140,6 +140,11 @@ impl<R: Runtime> Driver<R> {
         Driver { reads_only, ..self }
     }
 
+    /// Returns whether the driver submits nothing that changes a file.
+    pub(crate) fn only_reads(&self) -> bool {
+        self.reads_only
+    }
+
     pub(crate) fn rt(&self) -> &R {
         &self.rt
     }
@@ -280,36 +285,37 @@ impl<R: Runtime> Driver<R> {
         Ok((buf, n + more))
     }
 
-    /// Write every buffer at its offset of `file`, all in flight at once, unless the database is
-    /// stopped.
-    pub(crate) fn write_all(&mut self, writes: Vec<(FileId, u64, AlignedBuf)>) {
+    /// Run `ops`, all in flight at once, unless the database is stopped, and stop it at the first
+    /// that fails, a failure of `context`.
+    fn all(&mut self, context: &str, ops: impl Iterator<Item = Op>) {
         if self.stop.refuse().is_err() {
             return;
         }
-        let tickets: Vec<Ticket> = writes
-            .into_iter()
-            .map(|(file, offset, buf)| self.submit(Op::Write { file, offset, buf }))
-            .collect();
+        let tickets: Vec<Ticket> = ops.map(|op| self.submit(op)).collect();
         for t in tickets {
             if let Err(e) = self.wait(t).result {
-                self.failed("write", e);
+                self.failed(context, e);
             }
         }
     }
 
+    /// Write every buffer at its offset of `file`, all in flight at once, unless the database is
+    /// stopped.
+    pub(crate) fn write_all(&mut self, writes: Vec<(FileId, u64, AlignedBuf)>) {
+        let op = |(file, offset, buf)| Op::Write { file, offset, buf };
+        self.all("write", writes.into_iter().map(op));
+    }
+
     pub(crate) fn sync_all(&mut self, files: &[FileId]) {
-        if self.stop.refuse().is_err() {
-            return;
-        }
-        let tickets: Vec<Ticket> = files
-            .iter()
-            .map(|&file| self.submit(Op::Sync { file }))
-            .collect();
-        for t in tickets {
-            if let Err(e) = self.wait(t).result {
-                self.failed("sync", e);
-            }
-        }
+        self.sync_with_names(files, &[]);
+    }
+
+    /// Force every file of `files` and the names in every directory of `dirs`, all in flight at
+    /// once.
+    pub(crate) fn sync_with_names(&mut self, files: &[FileId], dirs: &[&str]) {
+        let files = files.iter().map(|&file| Op::Sync { file });
+        let names = dirs.iter().map(|&dir| Op::SyncDir { dir: dir.into() });
+        self.all("sync", files.chain(names));
     }
 
     pub(crate) fn sync_dir(&mut self, dir: &str) {
