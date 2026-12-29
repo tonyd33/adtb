@@ -23,7 +23,7 @@
 "crates/adtb" = 361448
 "crates/adtb-codegen" = 4771
 "crates/adtb-exec" = 119214
-"crates/adtb-file" = 6969
+"crates/adtb-file" = 6950
 "crates/adtb-heap" = 49548
 "crates/adtb-lang" = 389722
 "crates/adtb-server" = 12362
