@@ -788,8 +788,9 @@ once lives are forgotten and the number is not listed.
 
 Who asks it:
 
-- An open, of each life a block of the retained log below its redo point is of
-  (§7). It reads the list from the device and asks before it writes anything, so
+- An open, of the life of the last whole block of each log segment below the one
+  its redo point's batch starts in (§7): the blocks before it in that file are
+  of that life or of those before it. It reads the list from the device and asks before it writes anything, so
   an open this refuses changes no file. When a crash tore a page of the list it
   asks again once replay mended the page, after pages of its own log are
   written.
@@ -1185,8 +1186,8 @@ the open:
   log ends in a life that is not the header's last. The one exception is a
   last life that logged nothing: the log then ends in the life before it, where
   the last starts and to where the header says it was forced;
-- as `OtherLife` too when the retained log holds a life the list does not,
-  while the list has forgotten none.
+- as `OtherLife` too when a segment below the redo point's ends in a life the
+  list does not hold, while the list has forgotten none.
 
 It removes nothing then. The refusal says to put a copy back by removing the
 file and its log directory first, or the standing file's own log back.

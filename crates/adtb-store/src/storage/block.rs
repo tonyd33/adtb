@@ -840,21 +840,28 @@ impl<S: LogSource> Accepted<S> {
         &self.img
     }
 
-    /// Returns each life a block below the first batch accepted is of but those the scan holds, with
-    /// the LSN of the lowest, by LSN.
+    /// Returns the life of the last whole block of each segment below the one the first batch accepted
+    /// starts in, with the block's LSN, by LSN, but no life the scan holds. The rest of a segment's
+    /// file is of that life or of those before it.
     pub(super) fn lives_below(&mut self) -> Vec<(Lsn, Life)> {
-        let mut lives: Vec<(Lsn, Life)> = Vec::new();
-        let mut next = self.img.first();
-        while let Some(at) = next.filter(|&at| at < self.from) {
-            if let Slot::Bytes(b) = self.img.slot(at)
-                && let BlockState::Valid(h, _) = read_block(at, &b)
-                && h.file_id == self.img.file_id
-                && !self.found().holds(&self.img, h.life)
-                && !lives.iter().any(|&(_, life)| life == h.life)
-            {
-                lives.push((at, h.life));
+        let (segment, block) = (self.img.segment, self.img.block as u64);
+        let mut lives = Vec::new();
+        for base in self.img.starts() {
+            if base.plus(segment) > self.from {
+                break;
             }
-            next = self.img.block_from(at.plus(self.img.block as u64));
+            for n in 1..=segment / block {
+                let at = base.plus(segment - n * block);
+                if let Slot::Bytes(b) = self.img.slot(at)
+                    && let BlockState::Valid(h, _) = read_block(at, &b)
+                    && h.file_id == self.img.file_id
+                {
+                    if !self.found().holds(&self.img, h.life) {
+                        lives.push((at, h.life));
+                    }
+                    break;
+                }
+            }
         }
         lives
     }

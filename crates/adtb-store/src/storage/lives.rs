@@ -2,8 +2,6 @@
 //! and the file lists the numbers with where each began and ended, on a chain of pages the header
 //! names the newest of. Recovery proves the log without the list.
 
-use std::iter::repeat;
-
 use crate::runtime::Runtime;
 
 use super::block::{LogFinding, LogProblem};
@@ -73,9 +71,10 @@ fn encode(page: &mut [u8], older: Pid, forgot: bool, lived: &[Lived]) {
     let entries = lived
         .iter()
         .flat_map(|e| [e.life.get(), e.epoch, e.start.get(), e.end.get()]);
-    let bytes = head.into_iter().chain(entries).flat_map(u64::to_le_bytes);
-    for (to, byte) in page[HEADER_LEN..].iter_mut().zip(bytes.chain(repeat(0))) {
-        *to = byte;
+    page[HEADER_LEN..].fill(0);
+    let words = page[HEADER_LEN..].as_chunks_mut::<8>().0.iter_mut();
+    for (to, word) in words.zip(head.into_iter().chain(entries)) {
+        *to = word.to_le_bytes();
     }
 }
 
@@ -166,6 +165,7 @@ impl<R: Runtime> Pager<R> {
         begun: &[(Lsn, Begun)],
         held: &[(Lsn, Life)],
     ) -> Option<LogFinding> {
+        held.first()?;
         let lives = list(newest, begun, |pid| {
             let size = self.page_size();
             let at = pid.get() * size as u64;
