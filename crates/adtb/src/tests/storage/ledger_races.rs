@@ -428,11 +428,19 @@ fn hold_numbers(rt: &SimRuntime, db: &Database<SimRuntime>, seed: u64) {
     }));
 }
 
+/// The most simulated time a scheduling step takes. The sealer takes a step each time it finds its
+/// lock held, by an archive whose commit is held for up to [`HELD`] milliseconds.
+const STEP: Duration = Duration::from_micros(100);
+
 fn search(name: &str, seeds: std::ops::Range<u64>, compacts: bool) -> Reached {
     let mut reached = Reached::default();
     for seed in sweep(seeds) {
         let dir = Scratch::new(name, &format!("seed-{seed}"));
-        let mut sim = Sim::new(seed, Config::default());
+        let config = Config {
+            jitter: STEP,
+            ..Config::default()
+        };
+        let mut sim = Sim::new(seed, config);
         let (dir, reached) = (&dir, &mut reached);
         finished(&mut sim, move |rt| raced(&rt, dir, seed, compacts, reached));
     }
@@ -451,7 +459,7 @@ fn search(name: &str, seeds: std::ops::Range<u64>, compacts: bool) -> Reached {
 /// is archived by a later archive and is lost by none, and its deletion is a finding.
 #[test]
 fn a_row_committed_after_an_archive_passed_its_number_is_verified_archived_and_never_lost() {
-    let r = search("ledger-late", 300..304, false);
+    let r = search("ledger-late", 300..308, false);
     assert_reached("an archive through a lower number", r.lower, 1);
     assert_reached("a late row in a later archive", r.late_archived, 3);
     assert_reached("a late row deleted", r.late_deleted, 3);
