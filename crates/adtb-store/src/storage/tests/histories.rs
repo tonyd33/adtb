@@ -195,17 +195,21 @@ impl Case {
 
     /// Restore a drawn backup, its archive given or not: it yields the end of the backup without
     /// one, and with one a state some history of the backup committed at or past there, or a
-    /// refusal. One naming the end of a run later ones go on past restores to there. Now and then go on with the restored file.
+    /// refusal. One naming the end of a run later ones go on past restores to there. Now and
+    /// then go on with the restored file.
     fn restore_drawn(&mut self, rt: &SimRuntime, at: &str) {
         let i = self.rng.below(self.backups.len() as u64) as usize;
         let (b, archive) = (self.backups[i].clone(), self.rng.below(3) > 0);
         let at = format!("{at}: {} link {} archive {archive}", b.target, b.link);
         let latest = self.restored(rt, &b, archive, Point::Latest, &at);
-        let last = last_run(&rt.files(), b.end.epoch).first().copied();
-        let covered = last.is_some_and(|first| first < b.end.lsn.get());
+        let (ends, last) = (ends_of(&rt.files(), &b), last_byte(&b));
         let (name, end, held) = match latest {
             Ok(restored) => {
-                assert!(!archive || covered, "{at}: stops at a run before the last");
+                let whole = !archive || !ends.iter().any(|&(_, end)| end > last);
+                assert!(
+                    whole || ends[0].1 > last,
+                    "{at}: a run holds more: {ends:?}"
+                );
                 restored
             }
             Err(BackupError::Superseded { end }) => {
@@ -213,7 +217,7 @@ impl Case {
                 self.reached("a later run goes on");
                 let restored = self.restored(rt, &b, true, Point::Position(end), &at);
                 let restored = restored.unwrap_or_else(|e| panic!("{at}: {end:?}: {e:?}"));
-                assert_eq!(end.lsn.get(), restored.1, "{at}");
+                assert!(restored.1 <= end.lsn.get(), "{at}: {end:?}");
                 restored
             }
             Err(e) => {
@@ -254,6 +258,32 @@ impl Case {
             };
             self.reached("went on with a restored file");
         }
+    }
+
+    /// Restore backup `i` through the archive as it was when the last run to begin before the
+    /// backup's end had only reached the segment that holds it: a run before it that holds the
+    /// segment is the one used, and a restore to its end is refused naming it until asked for.
+    fn restore_past_another_run(&mut self, rt: &SimRuntime, i: usize, at: &str) {
+        let b = self.backups[i].clone();
+        let last = last_byte(&b);
+        let ends = ends_of(&rt.files(), &b);
+        let Some(own) = ends.iter().map(|e| e.1).find(|&end| end > last) else {
+            return;
+        };
+        if ends[0].1 != last {
+            return;
+        }
+        let at = format!("{at}: {} link {}", b.target, b.link);
+        let latest = self.restored(rt, &b, true, Point::Latest, &at);
+        let Err(BackupError::Superseded { end }) = latest else {
+            panic!("{at}: {latest:?}, of runs {ends:?}");
+        };
+        let reached = end.lsn.get();
+        assert!(reached <= own && own < reached + SEGMENT, "{at}: {end:?}");
+        let got = self.restored(rt, &b, true, Point::Position(end), &at);
+        let ends = got.unwrap_or_else(|e| panic!("{at}: {end:?}: {e:?}")).1;
+        assert!(ends <= reached && reached < ends + SEGMENT, "{at}: {ends}");
+        self.reached("a later run only reaches the backup");
     }
 
     /// Assert the newest backup of the source, when it ends past the start of the archive's last
@@ -369,6 +399,99 @@ fn last_run(files: &Files, epoch: u64) -> Vec<u64> {
     runs.pop_last().map_or(Vec::new(), |(_, bases)| bases)
 }
 
+/// Returns the base of the segment that holds the last byte of the log of `b`.
+fn last_byte(b: &Backup) -> u64 {
+    let byte = b.end.lsn.get() - 1;
+    byte - byte % SEGMENT
+}
+
+/// Returns the runs of the archive that start before the end of `b`, reach the segment of its last
+/// byte and hold no other byte there than `b`, the last first, each by its number and its end.
+fn ends_of(files: &Files, b: &Backup) -> Vec<(u64, u64)> {
+    let link = match b.link {
+        0 => String::new(),
+        n => format!("/increments/{n}"),
+    };
+    let last = last_byte(b);
+    let own = &files[&format!("{}{link}/log/{last:016x}", b.target)];
+    let len = (b.end.lsn.get() - last) as usize;
+    let mut runs: BTreeMap<u64, BTreeMap<u64, &Vec<u8>>> = BTreeMap::new();
+    for (path, bytes) in files.iter().filter(|(p, _)| p.starts_with(DEST)) {
+        let (dir, name) = path.rsplit_once('/').unwrap();
+        let run = dir.rsplit('/').next().unwrap();
+        let (of, number) = run.split_once('.').unwrap_or((run, "0"));
+        let base = name
+            .split_once('-')
+            .and_then(|n| u64::from_str_radix(n.0, 16).ok());
+        if let Some(base) = base.filter(|_| of == format!("{:016x}", b.end.epoch)) {
+            let number = number.parse().unwrap();
+            runs.entry(number).or_default().insert(base, bytes);
+        }
+    }
+    let covers = |segments: &BTreeMap<u64, &Vec<u8>>| {
+        let (first, end) = (
+            segments.keys().next()?,
+            segments.keys().next_back()? + SEGMENT,
+        );
+        let same = segments.get(&last).is_none_or(|s| s[..len] == own[..len]);
+        (*first < b.end.lsn.get() && end >= last && same).then_some(end)
+    };
+    let ends = runs.iter().rev();
+    ends.filter_map(|(&n, segments)| Some((n, covers(segments)?)))
+        .collect()
+}
+
+/// Returns `files` with the last run of the archive that has a segment before the last of the log
+/// of `b` cut where that begins, and the runs after it gone.
+fn cut_back(files: &Files, b: &Backup) -> Files {
+    let (last, mut cut) = (last_byte(b), files.clone());
+    let Some(&(number, _)) = ends_of(files, b).first() else {
+        return cut;
+    };
+    cut.retain(|path, _| {
+        let Some((dir, name)) = path.strip_prefix(DEST).and_then(|p| p.rsplit_once('/')) else {
+            return true;
+        };
+        let run = dir.rsplit('/').next().unwrap();
+        let (of, n) = run.split_once('.').unwrap_or((run, "0"));
+        let base = name
+            .split_once('-')
+            .and_then(|n| u64::from_str_radix(n.0, 16).ok());
+        let Some(base) = base.filter(|_| of == format!("{:016x}", b.end.epoch)) else {
+            return true;
+        };
+        let n: u64 = n.parse().unwrap();
+        n < number || (n == number && base < last)
+    });
+    cut
+}
+
+/// Remove the segment of the last byte of the log of `b` from the one run that holds it, when that
+/// starts before it and goes on after. Returns the segment's path less its hash.
+fn lose_own(files: &mut Files, b: &Backup) -> Option<String> {
+    let last = last_byte(b);
+    let ends = ends_of(files, b);
+    let own: Vec<_> = ends.iter().filter(|e| e.1 > last).collect();
+    let [(number, end)] = own[..] else {
+        return None;
+    };
+    let epoch = format!("/{:016x}", b.end.epoch);
+    let run = if *number == 0 {
+        epoch
+    } else {
+        format!("{epoch}.{number}")
+    };
+    let held = |base: u64| {
+        let part = format!("{run}/{base:016x}-");
+        files.keys().find(|p| p.contains(&part)).cloned()
+    };
+    let (path, _) = held(last).zip(last.checked_sub(SEGMENT).and_then(held))?;
+    (*end > last + SEGMENT).then(|| {
+        files.remove(&path);
+        path.rsplit_once('-').unwrap().0.to_owned()
+    })
+}
+
 /// Returns the files of `name` among `files`, or those of every other.
 fn files_of(files: &Files, name: &str, own: bool) -> Files {
     let log = format!("{name}-log/");
@@ -405,6 +528,24 @@ fn run(seed: u64) -> BTreeMap<&'static str, usize> {
             }
         });
         let case = &mut *case.borrow_mut();
+        for i in 0..case.backups.len() {
+            let files = cut_back(&sim.files(), &case.backups[i]);
+            if ends_of(&files, &case.backups[i]).len() > 1 {
+                let mut sim = Sim::with_files(seed, Config::default(), files);
+                process::run(&mut sim, |rt| case.restore_past_another_run(&rt, i, &at));
+                let mut files = sim.files();
+                if let Some(part) = lose_own(&mut files, &case.backups[i]) {
+                    let mut sim = Sim::with_files(seed, Config::default(), files);
+                    let b = case.backups[i].clone();
+                    let got = process::run(&mut sim, |rt| {
+                        case.restored(&rt, &b, true, Point::Latest, &at)
+                    });
+                    let lost = Err(BackupError::Damaged { part });
+                    assert_eq!(lost, got, "{at}: {}", b.target);
+                    case.reached("the run that holds the backup lost its segment");
+                }
+            }
+        }
         let mut files = sim.files();
         files.retain(|p, _| !p.starts_with('r') || p.starts_with(&case.source.name));
         if case.rng.below(2) == 0 {
@@ -451,6 +592,8 @@ fn every_backup_link_and_archive_restores_a_state_its_file_committed() {
         ("went on with a restored file", 4),
         ("later run", 4),
         ("a later run goes on", 4),
+        ("a later run only reaches the backup", 4),
+        ("the run that holds the backup lost its segment", 4),
     ]
     .map(|(what, floor)| (what, share(SEEDS, floor)));
     sweep_until(SEEDS, &mut |seed| {

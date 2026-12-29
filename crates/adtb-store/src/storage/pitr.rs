@@ -38,15 +38,6 @@ pub struct Reached {
     pub at: u64,
 }
 
-/// What a restore took of an archive.
-#[derive(Default)]
-pub(super) struct Extended {
-    /// The segments copied.
-    pub(super) copied: usize,
-    /// Whether a run after the one used holds a segment.
-    pub(super) later: bool,
-}
-
 /// The log a restore writes: where it ends, and the blocks of the batch it cuts short.
 struct Cut {
     end: Lsn,
@@ -60,40 +51,76 @@ fn damaged() -> BackupError {
     }
 }
 
-/// Copy each segment the last run of the archive at `dest` that covers the backup holds, from the
-/// one holding the backup's end, in order and gapless, into the restored log `log_dir`.
+/// Extend the restored log `log_dir` of the backup by one run of the archive at `archive`, when
+/// given, and cut it at `to`. Take the last run that holds the last byte of the backup's log and
+/// reaches `to`, or, when none holds it, the last that ends where its segment begins.
 ///
 /// Postconditions:
 /// - Each copied segment matched the hash its name states, and the run every byte the backup's log
-///   holds of its segments. A segment of other bytes than its name states fails as damaged naming
-///   the archived file.
-/// - A segment missing from a run that starts no later than the backup's end, while it holds a
-///   later one, fails as damaged naming the missing one.
-/// - An archive with no such run fails as uncovered.
-pub(super) fn extend<R: Runtime>(
+///   holds of its segments.
+/// - A run that is damaged or does not reach `to` is passed over. When no other serves, the restore
+///   fails naming the damaged file or missing segment, else as unreachable, and as uncovered when
+///   no run covers the backup.
+/// - The latest state fails as superseded when a later run holds a segment.
+pub(super) fn replay<R: Runtime>(
     fs: &mut Fs<R>,
-    dest: &str,
+    archive: Option<&str>,
     m: &Manifest,
     log_dir: &str,
-) -> Io<Extended> {
-    let first = epoch_dir(dest, &m.header.file_id, m.end.epoch);
-    let mut later = false;
-    for dir in runs(fs, &first)?.iter().rev() {
-        let (held, _) = published(fs, dir)?;
-        if let Some(copied) = extend_from(fs, dir, &held, m, log_dir)? {
-            return Ok(Extended { copied, later });
-        }
-        later |= !held.is_empty();
-    }
-    Err(BackupError::Uncovered {
+    to: Point,
+) -> Io<Reached> {
+    let Some(dest) = archive else {
+        return cut(fs, m, log_dir, to, false);
+    };
+    let runs = runs(fs, &epoch_dir(dest, &m.header.file_id, m.end.epoch))?;
+    let byte = m.end.lsn.get() - 1;
+    let last = byte - byte % m.header.segment_size;
+    let mut failed = BackupError::Uncovered {
         archive: dest.to_owned(),
         end: m.end,
-    })
+    };
+    for holds in [true, false] {
+        let mut later = false;
+        for dir in runs.iter().rev() {
+            let mut serve = || {
+                let (held, _) = published(fs, dir)?;
+                let copied = if held.range(last..).next().is_some() == holds {
+                    extend_from(fs, dir, &held, m, log_dir)?
+                } else {
+                    None
+                };
+                let reached = copied.map(|n| cut(fs, m, log_dir, to, n > 0));
+                Ok((reached.transpose()?, held.is_empty()))
+            };
+            match serve() {
+                Ok((Some(Reached { end, .. }), _)) if later && to == Point::Latest => {
+                    return Err(BackupError::Superseded { end });
+                }
+                Ok((Some(reached), _)) => return Ok(reached),
+                Ok((None, empty)) => later |= !empty,
+                Err(e @ (BackupError::Damaged { .. } | BackupError::Unreachable { .. })) => {
+                    if !matches!(failed, BackupError::Damaged { .. }) {
+                        failed = e;
+                    }
+                    later = true;
+                    clear_after(fs, log_dir, m.header.segment_size, m.end.lsn)?;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        // A run that failed held more of the log than one that only reaches the segment does.
+        if !matches!(failed, BackupError::Uncovered { .. }) {
+            break;
+        }
+    }
+    Err(failed)
 }
 
-/// Copy the segments `held` of the run at `dir` as [`extend`] does. Returns how many, or `None`, having changed no
-/// byte of the backup's log, when the run does not cover the backup: it starts past the segment
-/// holding the backup's end, ends before that segment, or holds other bytes of the backup's log.
+/// Copy the segments `held` of the run at `dir` to the restored log `log_dir`, from the one holding
+/// the backup's end. Returns how many, or `None`, having changed no byte of the backup's log, when
+/// the run does not cover the backup: it starts past the segment holding the backup's end, ends
+/// before that segment, or holds other bytes of the backup's log. Fail as damaged naming a segment
+/// missing from a run that starts no later than the backup's end, while it holds a later one.
 fn extend_from<R: Runtime>(
     fs: &mut Fs<R>,
     dir: &str,
@@ -181,7 +208,7 @@ fn copy_archived<R: Runtime>(
 /// position of another epoch, before the backup's end or past the log, an instant before the
 /// backup's end or with no commit recorded after it, or a schema version no commit past the
 /// backup's end migrated to.
-pub(super) fn cut<R: Runtime>(
+fn cut<R: Runtime>(
     fs: &mut Fs<R>,
     m: &Manifest,
     log_dir: &str,

@@ -143,7 +143,6 @@ fn log_dir_of(options: &OpenOptions, path: &str) -> Result<String, Error> {
 /// and each grant of the restored file that is dormant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-#[doc(hidden)]
 pub struct Restored {
     pub manifest: String,
     pub damaged: Vec<u64>,
@@ -237,16 +236,16 @@ pub fn restore_report_in<R: Runtime>(
 }
 
 /// Restore the backup at `archive` as the new database file at `path`. A relative `archive` and
-/// `path` both resolve against the working directory. Returns the pages its manifest lists as
-/// copied damaged.
+/// `path` both resolve against the working directory. Returns what the restore wrote and where the
+/// restored log ends.
 #[cfg(target_os = "linux")]
 pub fn restore(
     archive: &ArchiveTarget,
     path: impl AsRef<std::path::Path>,
     to: RestorePoint,
     options: OpenOptions,
-) -> Result<Vec<u64>, Error> {
-    Ok(restore_decrypted(archive, path, to, options, None)?.damaged)
+) -> Result<Restored, Error> {
+    restore_decrypted(archive, path, to, options, None)
 }
 
 /// Restore `archive` as [`restore`] does, an encrypted dump under `phrase`. Returns what the

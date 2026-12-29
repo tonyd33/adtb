@@ -1075,12 +1075,16 @@ let db = adtb::open("app.adt", &schema::LOG, &[&queries::BUNDLE],
                      OpenOptions { archive: Some(ArchiveTarget::path("backups/app")?), ..OpenOptions::default() })?;
 
 pub fn restore(archive: &ArchiveTarget, path: impl AsRef<Path>, to: RestorePoint, options: OpenOptions)
-    -> Result<(), adtb::Error>;
+    -> Result<Restored, adtb::Error>;
+
+pub struct Restored { pub reached: Option<(Position, i64)>, pub damaged: Vec<u64>, .. }
 
 pub enum RestorePoint { Latest, Position(Position), Instant(i64), Version(u64) }
 ```
 
-`RestorePoint::Instant` is an instant in microseconds since
+`Restored::reached` is the position the restored log ends at and the
+instant of its last commit in microseconds, `None` for a dump, and `damaged`
+the pages the backup copied damaged. `RestorePoint::Instant` is an instant in microseconds since
 1970-01-01T00:00:00Z, and `Version(n)` the state just before migration
 `n` applied. A restore reads the archive the `OpenOptions` it is given
 name.

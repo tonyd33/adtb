@@ -169,11 +169,13 @@ With a continuous log archive, a restore replays a base backup and the
 segments of one run of the archive of the backup's epoch
 ([storage.md §6](storage.md#6-write-ahead-and-checkpoints)) from the one
 holding the backup's end, each checked against the hash its name states.
-The run is the last that starts before the backup's end, reaches the
-segment holding it, and holds the bytes the backup's log holds in every
-segment both hold; with none the restore is refused, and one with no point is
-refused while a later run holds a segment. It cuts the log after
-the last commit record the point covers, never before the backup's end:
+The run is the last that holds the last byte of the backup's log and reaches
+the point, or, when none holds that byte, the last that ends where its segment
+begins, and it holds the bytes the backup's log holds in every segment both
+hold. A damaged run is passed over when another serves. With none the restore
+is refused, and one with no point is refused while a later run holds a segment.
+It cuts the log after the last commit record the point covers, never before the
+backup's end:
 at a log position, every commit record at or before it; at a wall-clock
 time, every commit record whose recorded time is at or before it, up to
 the first after it, so nothing is kept in the database for it. A cut

@@ -1055,13 +1055,8 @@ fn build_restored<R: Runtime>(
             let to = inside(log_aside, name);
             restore_segment(fs, source, part, &to, manifest.header.segment_size)?;
         }
-        let from = archive.map(|dest| pitr::extend(fs, dest, manifest, log_aside));
-        let from = from.transpose()?.unwrap_or_default();
-        let reached = pitr::cut(fs, manifest, log_aside, to, from.copied > 0)?;
+        let reached = pitr::replay(fs, archive, manifest, log_aside, to)?;
         let end = reached.end;
-        if from.later && to == Point::Latest {
-            return Err(BackupError::Superseded { end });
-        }
         fs.sync_dir(log_aside)?;
         if !restored_log_ends(fs, manifest, end.lsn, log_aside)? {
             return Err(BackupError::Damaged {

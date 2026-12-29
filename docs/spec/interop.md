@@ -1044,11 +1044,14 @@ The archive is the directory the source's open setting named
 runs, each a range of the log without a gap: an archive begins a new run
 where it cannot go on with the last, as after opens without the setting or
 of a file put back from a copy ([catalog.md](catalog.md#103-open-settings)).
-A restore uses one run, the last that covers the backup: it starts before
-the backup's end, reaches the segment holding it and holds the bytes the
-backup's log holds. It reads that run's segments from the one holding the
-backup's end, in order, and answers `BackupDamaged` naming a segment whose
-bytes are not those it was archived with. An archive with no such run
+A restore uses one run: the last that holds the last byte of the backup's
+log and reaches the point asked for, or, when none holds that byte, the last
+that ends where the segment holding it begins. Such a run also starts before
+the backup's end and holds the bytes the backup's log holds. The restore reads
+its segments from the one holding the backup's end, in order. It passes over a
+damaged run when an earlier one serves, and otherwise answers `BackupDamaged`
+naming a segment that is missing or whose bytes are not those it was archived
+with. An archive with no such run
 refuses the restore, whatever its point, with `Invalid` naming the archive
 and the backup's end. A restore with no point is refused with `Invalid` too
 when a later run holds a segment, naming the position the run it uses ends at:

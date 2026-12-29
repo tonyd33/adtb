@@ -259,6 +259,11 @@ and `adtb restore TARGET PATH` writes a new database file from it, recovered
 to the end of the copy. A restored file starts a new epoch. A restore prints each page the backup copied damaged, one line per page, and still exits 0. With `--archive DIR` it prints first the position the restored log ends at and the instant of its last commit. Neither overwrites
 anything: a target that holds files and a path that exists are refused.
 
+A database is its file and its log directory, `FILE-log`, together. To put a
+copy back, remove both, then write both. Never write a copy over the standing
+files or put back one of the two: the result may mix two histories without a
+finding.
+
 A run builds beside its destination under a name ending `.partial-` and a random
 tail, and takes the final name last. A crash can leave such a file or directory.
 Nothing reads it, and you may delete it. A crash during a restore can also leave
