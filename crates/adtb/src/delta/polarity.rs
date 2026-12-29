@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use adtb_lang::kernel::{CaseArm, Kind, Prim, Terms, Tm, Transition, Var};
+use adtb_lang::kernel::{CaseArm, Kind, Terms, Tm, Transition, Var};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
@@ -43,7 +43,8 @@ impl Place {
 }
 
 /// Returns, for each read of `inserted` or `deleted` in `t` that sits under negation or inside an
-/// aggregate, why it is outside the bound.
+/// aggregate, why it is outside the bound. The forms that keep or flip the sign of a read are
+/// listed: any other counts it both ways.
 pub(super) fn non_monotone(schema: &Schema, terms: &Terms, t: Tm) -> Vec<String> {
     let mut walk = Walk {
         schema,
@@ -98,11 +99,6 @@ impl Walk<'_> {
                 self.visit(b, at);
             }
             Kind::IsEmpty(s) => self.visit(s, at.negated()),
-            Kind::Prim(Prim::Eq | Prim::Ne, args) => {
-                for a in args {
-                    self.visit(a, at.both());
-                }
-            }
             Kind::Case { scrutinee, arms } => {
                 self.visit(scrutinee, at.both());
                 for CaseArm { body: a, .. } in arms {
@@ -114,11 +110,22 @@ impl Walk<'_> {
                     self.visit(c, at.in_aggregate());
                 }
             }
+            // A normal form builds a value only to report it.
+            Kind::Union(..)
+            | Kind::For(..)
+            | Kind::Exists(_)
+            | Kind::Restrict(..)
+            | Kind::Fix(..)
+            | Kind::Singleton(_)
+            | Kind::Record(_)
+            | Kind::Ctor { .. } => {
+                for c in self.terms.children(t) {
+                    self.visit(c, at);
+                }
+            }
             Kind::Prim(..)
             | Kind::Const(_)
-            | Kind::Record(_)
             | Kind::Field(..)
-            | Kind::Ctor { .. }
             | Kind::Lam(..)
             | Kind::App(..)
             | Kind::Call { .. }
@@ -129,13 +136,7 @@ impl Walk<'_> {
             | Kind::Tag(_)
             | Kind::Try(_)
             | Kind::Rel(..)
-            | Kind::Restrict(..)
             | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::Exists(_)
-            | Kind::Fix(..)
             | Kind::Fresh(..)
             | Kind::Placeholder { .. }
             | Kind::Only(_)
@@ -156,7 +157,7 @@ impl Walk<'_> {
             | Kind::Block(..)
             | Kind::Transact(..) => {
                 for c in self.terms.children(t) {
-                    self.visit(c, at);
+                    self.visit(c, at.both());
                 }
             }
         }

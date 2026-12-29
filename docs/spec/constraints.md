@@ -484,13 +484,13 @@ migration declaring it is refused at its admission check
 ([evolution.md §3.2](evolution.md#32-checks-at-apply)).
 
 A read is under negation when it sits in the operand of a `not` (a `not
-exists` included), in an operand of `==` or `!=`, in the scrutinee of a
-`match`, or in the condition of an `if`. Two `not`s around a read
-cancel. The condition of an `if` whose `else` branch is `false` or
-empty, or whose `then` branch is `true`, is not a negation, which
-covers `where`, `and` and `or`; that of an `if` whose `then` branch is
-`false` or empty, or whose `else` branch is `true`, is one `not`. A
-read is inside an aggregate when it sits in the range or body of an
+exists` included), in an operand of `==`, `!=`, `<`, `<=`, `>`, `>=` or
+any other operator or built-in function, in the scrutinee of a `match`,
+or in the condition of an `if`. Two `not`s around a read cancel. The
+condition of an `if` whose `else` branch is `false` or empty, or whose
+`then` branch is `true`, is not a negation, which covers `where`, `and`
+and `or`; that of an `if` whose `then` branch is `false` or empty, or
+whose `else` branch is `true`, is one `not`. A read is inside an aggregate when it sits in the range or body of an
 aggregate or in the source or key of `group` or `top`
 ([queries.md §11.2](queries.md#112-stratified-negation-and-aggregation)).
 The refusal names each such read and where it sits.

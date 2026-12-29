@@ -1,8 +1,11 @@
 //! Contract: a transition constraint is evaluated over the whole transition of each statement,
 //! the rows it leaves alone too, however the engine checks it. A constraint that reads `prior` is
 //! admitted when its form makes it empty where nothing changes, and refused naming each read
-//! otherwise. Which of the two a drawn constraint is follows from how it is drawn; the reference
-//! interpreter gives how each statement ends and the rows it leaves.
+//! otherwise. One that reads `inserted` or `deleted` in an operand of an order, a comparison, a
+//! `not` or a condition with an `else` is refused naming the read, and one that reads it under two
+//! `not`s, in an arm of a `match` or in a branch of an `if` is admitted. Which of these a drawn
+//! constraint is follows from how it is drawn; the reference interpreter gives how each statement
+//! ends and the rows it leaves.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,10 +17,10 @@ type U = { id: I64, g: I64, n: I64 }
 relation us : U key id index (g) index (n)
 ";
 
-const SEEDS: Range<u64> = 0..40;
+const SEEDS: Range<u64> = 0..45;
 
 /// The statements run under each constraint.
-const STATEMENTS: usize = 12;
+const STATEMENTS: usize = 11;
 
 /// What makes a drawn branch empty where nothing changes, or that nothing does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,25 +37,33 @@ enum Branch {
     Prior,
     /// It reads the state after alone.
     State,
+    /// It has a condition that such a row exists under two `not`s, as an arm of a `match` or as a
+    /// branch of an `if`.
+    Signed,
+    /// It reads rows a statement changes under a negation or in an operand of an operator.
+    Negated,
 }
 
 /// The first branch of each seed's constraint, in turn.
-const BRANCHES: [Branch; 8] = [
+const BRANCHES: [Branch; 9] = [
     Branch::Changed,
     Branch::OneRow,
     Branch::Exists,
     Branch::Faulting,
     Branch::Changed,
-    Branch::OneRow,
+    Branch::Signed,
     Branch::Prior,
     Branch::State,
+    Branch::Negated,
 ];
 
-/// A drawn branch: its text and the scope of the `prior` it reads.
+/// A drawn branch: its text, the scope of the `prior` it reads and, for [`Branch::Negated`], the
+/// read it negates.
 struct Drawn {
     branch: Branch,
     text: String,
     prior: Option<&'static str>,
+    negated: Option<String>,
 }
 
 fn drawn(rng: &mut Rng, branch: Branch) -> Drawn {
@@ -65,6 +76,7 @@ fn drawn(rng: &mut Rng, branch: Branch) -> Drawn {
     let mut gens = vec![format!("p in prior({r})")];
     let mut conds = Vec::new();
     let faults = "6 / p.n > 1".to_owned();
+    let mut negated = None;
     match branch {
         Branch::Changed => {
             let s = scope(rng);
@@ -131,6 +143,31 @@ fn drawn(rng: &mut Rng, branch: Branch) -> Drawn {
                 conds.push(format!("a.n {} p.n", op(rng)));
             }
         },
+        Branch::Signed => {
+            gens = vec![format!("p in {r}")];
+            let s = scope(rng);
+            let read = format!("(exists c in {changed}({s}) where c.g == p.{f})");
+            conds.push(match rng.below(4) {
+                0 | 1 => format!("not (not {read})"),
+                2 => format!("(match p.n == 1 | True -> {read} | False -> False)"),
+                _ => format!("(if p.n == 1 then {read} else p.id == 2)"),
+            });
+        }
+        Branch::Negated => {
+            gens = vec![format!("p in {r}")];
+            let s = scope(rng);
+            let read = format!("(exists c in {changed}({s}) where c.g == p.{f})");
+            let other = *rng.pick(&["true", "false", "(p.n > 1)"]);
+            let order = *rng.pick(&["<", "<=", ">", ">="]);
+            conds.push(match rng.below(6) {
+                0 => format!("not {read}"),
+                1 => format!("(if {read} then p.n == 1 else p.n == 2)"),
+                2 => format!("{read} {} (p.n > 1)", rng.pick(&["==", "!="])),
+                3 => format!("{other} {order} {read}"),
+                _ => format!("{read} {order} {other}"),
+            });
+            negated = Some(format!("{changed}(app::{s})"));
+        }
         Branch::State => {
             gens = vec![format!("p in {r}")];
             conds.push(format!("p.{f} == 2"));
@@ -153,7 +190,8 @@ fn drawn(rng: &mut Rng, branch: Branch) -> Drawn {
             gens.join(", "),
             conds.join(" and ")
         ),
-        prior: (branch != Branch::State).then_some(r),
+        prior: (!matches!(branch, Branch::State | Branch::Signed | Branch::Negated)).then_some(r),
+        negated,
     }
 }
 
@@ -233,6 +271,9 @@ fn a_transition_constraint_judges_the_rows_a_statement_leaves_alone_too() {
         let mut rng = Rng::new(seed);
         let first = BRANCHES[seed as usize % BRANCHES.len()];
         let mut branches = vec![drawn(&mut rng, first)];
+        if first == Branch::Negated {
+            branches.extend([(); 3].map(|()| drawn(&mut rng, first)));
+        }
         let second = *rng.pick(&BRANCHES);
         if rng.below(4) == 0 {
             branches.push(drawn(&mut rng, second));
@@ -243,7 +284,10 @@ fn a_transition_constraint_judges_the_rows_a_statement_leaves_alone_too() {
         let priors: BTreeSet<&str> = (branches.iter().filter(open))
             .filter_map(|b| b.prior)
             .collect();
-        let admitted = priors.is_empty();
+        let negated: BTreeSet<&str> = (branches.iter())
+            .filter_map(|b| b.negated.as_deref())
+            .collect();
+        let admitted = priors.is_empty() && negated.is_empty();
         let texts: Vec<String> = (0..STATEMENTS).map(|_| statement(&mut rng)).collect();
         let got = match on_engine(seed, &constraint, &texts) {
             Ok(got) => got,
@@ -254,11 +298,20 @@ fn a_transition_constraint_judges_the_rows_a_statement_leaves_alone_too() {
                         reason: RejectReason::SchemaRefused { detail, .. },
                     },
             }) => {
-                let want: Vec<String> = (priors.iter())
-                    .map(|r| format!("constraint app::c is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::{r})`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone"))
+                let reads: Vec<String> = match negated.is_empty() {
+                    true => (priors.iter())
+                        .map(|r| format!("a statement that changes nothing may violate it, as it reads `prior(app::{r})`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone"))
+                        .collect(),
+                    false => (negated.iter())
+                        .map(|r| format!("`{r}` is read under negation"))
+                        .collect(),
+                };
+                let want: BTreeSet<String> = (reads.iter())
+                    .map(|r| format!("constraint app::c is not admitted: {r}"))
                     .collect();
-                let of_prior = !want.is_empty() && want.join("\n") == detail;
-                assert_ne!(admitted, of_prior, "seed {seed}: `{constraint}`: {detail}");
+                let lines: BTreeSet<String> = detail.lines().map(str::to_owned).collect();
+                let of_read = !want.is_empty() && want == lines;
+                assert_ne!(admitted, of_read, "seed {seed}: `{constraint}`: {detail}");
                 if admitted {
                     // It has no index-bounded check.
                     continue;
@@ -295,7 +348,7 @@ fn a_transition_constraint_judges_the_rows_a_statement_leaves_alone_too() {
         }
     }
     for branch in BRANCHES {
-        let admitted = !matches!(branch, Branch::Faulting | Branch::Prior);
+        let admitted = !matches!(branch, Branch::Faulting | Branch::Prior | Branch::Negated);
         let n = met.get(&(branch, admitted)).copied().unwrap_or_default();
         profile::assert_reached(&format!("{branch:?}"), n, profile::share(SEEDS, 2));
     }
