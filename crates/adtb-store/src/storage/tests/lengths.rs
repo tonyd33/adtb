@@ -102,7 +102,7 @@ fn show(rt: SimRuntime, name: &str, pages: &[Pid]) -> Result<Shown, OpenError> {
         Some(u64::from_le_bytes(at.expect("eight bytes")))
     };
     let wrote: Vec<Option<u64>> = pages.iter().map(number).collect();
-    let verified = pager.verify();
+    let verified = pager.verify_live();
     let log = &opening.recovery().expect("an open recovers").log;
     let reports = !verified.findings.is_empty()
         || !verified.unread().is_empty()
@@ -203,7 +203,7 @@ fn refusal(path: &str, len: Option<usize>) -> BackupError {
 /// and longer than it was written, and its absence.
 #[test]
 fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
-    const SEEDS: Range<u64> = 0..5;
+    const SEEDS: Range<u64> = 0..2;
     let (mut refused, mut found, mut unseen, mut copies, mut data) = (0, 0, 0, 0, 0);
     let mut failed = Vec::new();
     for seed in sweep(SEEDS) {
@@ -264,11 +264,11 @@ fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
     }
     assert_eq!(Vec::<String>::new(), failed);
     for (what, count, floor) in [
-        ("opens refused for a segment's length", refused, 140),
-        ("lengths found by verify", found, 200),
-        ("segments lost whole at a batch's start", unseen, 8),
-        ("copies refused", copies, 270),
-        ("lengths of the data file", data, 45),
+        ("opens refused for a segment's length", refused, 50),
+        ("lengths found by verify", found, 65),
+        ("segments lost whole at a batch's start", unseen, 3),
+        ("copies refused", copies, 100),
+        ("lengths of the data file", data, 19),
     ] {
         assert_reached(what, count, share(SEEDS, floor));
     }

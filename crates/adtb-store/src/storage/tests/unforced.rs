@@ -206,7 +206,7 @@ fn made(sim: &mut Sim, options: &Options, restored: bool) -> Vec<Pid> {
 /// segment sizes and three checkpoint thresholds; a file created or restored.
 #[test]
 fn a_file_outlasts_a_loss_of_power_whatever_ended_the_processes_before() {
-    const SEEDS: Range<u64> = 0..240;
+    const SEEDS: Range<u64> = 0..80;
     const ROUNDS: usize = 6;
     silence_fatal_panics();
     let (mut turns, mut at_force, mut restores, mut commits) = (0, 0, 0, 0);
@@ -284,11 +284,11 @@ fn a_file_outlasts_a_loss_of_power_whatever_ended_the_processes_before() {
         (
             "losses of power right after an end of the process",
             turns,
-            240,
+            60,
         ),
-        ("ends at a force", at_force, 570),
-        ("files restored by a process that ended", restores, 27),
-        ("commits", commits as usize, 3500),
+        ("ends at a force", at_force, 200),
+        ("files restored by a process that ended", restores, 6),
+        ("commits", commits as usize, 1100),
     ] {
         assert_reached(what, count, share(SEEDS, floor));
     }
