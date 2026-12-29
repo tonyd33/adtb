@@ -1,0 +1,23 @@
+# An insert of 1024 rows over three indexes fits a grant of 245000 bytes: checking its entries
+# against the reads of others holds nothing more for each row.
+option workers 2
+
+option query_memory_bytes 245000
+
+option per_query_memory_bytes 245000
+
+migrate
+  module app
+  add module app
+  add type User = { id: I64, mail: I64, n: I64 }
+  add relation users : User key id unique (mail)
+    index (n)
+  add constraint zero = from u in users where u.n < 0 select u.id
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31] select User { id: a * 32 + b, mail: a * 32 + b, n: 1 })
+
+query
+  count(u for u in users)
+----
+1024

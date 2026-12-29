@@ -12,8 +12,6 @@ use crate::plan::{HeapId, IndexId};
 use crate::runtime::Runtime;
 use crate::steps::Step;
 
-use adtb_store::storage::Pid;
-
 use super::admit::Admitted;
 use super::change::ChangeSet;
 use super::eval::Stmt;
@@ -87,21 +85,6 @@ struct UniqueKey {
 impl Footprint for UniqueKey {
     fn footprint(&self) -> usize {
         self.rel.footprint() + self.index.footprint() + self.key.footprint()
-    }
-}
-
-/// An entry a statement made: the root of its index, its encoded key, and the constructor and
-/// heap of the version it names.
-pub(super) struct Entered {
-    index: Pid,
-    key: Vec<u8>,
-    ctor: CtorId,
-    heap: u32,
-}
-
-impl Footprint for Entered {
-    fn footprint(&self) -> usize {
-        size_of::<Self>() + self.key.footprint()
     }
 }
 
@@ -246,43 +229,54 @@ impl<R: Runtime> Stmt<'_, R> {
         Ok(())
     }
 
-    /// Record the rows of `set` the statement inserted, and `entered`, their entries, against the
-    /// SIREAD locks on them.
+    /// Record the rows of `set` the statement inserted, and their entries, against the SIREAD
+    /// locks on them.
     ///
     /// Preconditions: no constraint refuses the statement, so what is recorded is of versions its
     /// transaction leaves.
-    pub(super) fn inserted(&self, set: &ChangeSet, entered: &[Entered]) -> Result<(), Error> {
+    pub(super) fn inserted(&self, set: &ChangeSet) -> Result<(), Error> {
         let sid = self.tx.serial()?;
+        let log = self.undo.borrow();
+        // The statement wrote one version for each row, in the order of the rows.
+        let wrote = (log.iter()).filter(|(_, u)| !matches!(u, heap::Undo::Restore(..)));
         let mut last = None;
-        for ((rel, c), _) in set.plus() {
-            if last.replace((*rel, *c)) != Some((*rel, *c)) {
-                let heap = self.heap(self.rel(*rel).ctors[*c as usize].heap).id();
+        for (((rel, c), row), (heap, change)) in set.plus().iter().zip(wrote) {
+            let own = self.heap(*heap).id().get();
+            if last.replace(*heap) != Some(*heap) {
                 let mut ser = self.db.session.ser.lock(&self.db.rt);
-                ser.insert_heap(sid, heap.get())?;
+                ser.insert_heap(sid, own)?;
+            }
+            if matches!(change, heap::Undo::KillHeapOnly(..)) {
+                continue;
+            }
+            let row = self.stored(*heap, row)?;
+            for key in self.keys(self.rel(*rel), *c, &row) {
+                let (id, _, key) = key?;
+                let index = &self.db.bindings.indexes()[&id].index;
+                let (root, key) = (index.tree().root(), index.schema().encode(&key)?);
+                let mut ser = self.db.session.ser.lock(&self.db.rt);
+                ser.insert_entry(sid, root, &key, self.ctor_in(id, *c), own)?;
             }
         }
-        for e in entered {
-            let mut ser = self.db.session.ser.lock(&self.db.rt);
-            ser.insert_entry(sid, e.index, &e.key, e.ctor, e.heap)?;
-        }
         Ok(())
+    }
+
+    /// Returns the id by which index `id` holds constructor `c`, one it is over.
+    fn ctor_in(&self, id: IndexId, c: u32) -> CtorId {
+        let ctors = &self.db.bindings.indexes()[&id].ctors;
+        let at = ctors.iter().find(|(_, at)| **at == c);
+        *at.expect("an index over a constructor holds its id").0
     }
 
     /// Apply the normalised change set to the heaps and indexes, recording the key and unique
     /// conflicts its new versions meet.
     ///
     /// Postconditions: the statement's reads see every row `set` inserts, two rows of one key
-    /// included, and none it deletes. Returns the entries it made, for [`Stmt::inserted`] to
-    /// record.
-    pub(super) fn apply(
-        &self,
-        set: &Admitted,
-        viol: &mut Violations,
-    ) -> Result<Held<Vec<Entered>>, Error> {
+    /// included, and none it deletes.
+    pub(super) fn apply(&self, set: &Admitted, viol: &mut Violations) -> Result<(), Error> {
         let (plus, minus) = (set.plus(), set.minus());
-        let mut entered: Held<Vec<Entered>> = self.rows_in().held();
         if plus.is_empty() && minus.is_empty() {
-            return Ok(entered);
+            return Ok(());
         }
         let mut olds: Olds = self.rows_in().held();
         for ((r, c), v) in minus {
@@ -310,13 +304,13 @@ impl<R: Runtime> Stmt<'_, R> {
         }
         let mut groups: Groups = self.rows_in().held();
         for w in written.iter() {
-            self.entries(w, viol, &mut groups, &mut entered)?;
+            self.entries(w, viol, &mut groups)?;
         }
         for (UniqueKey { rel, index, .. }, (name, group)) in groups.iter() {
             let row = &self.rel(*rel).elem;
             violate(viol, Violator::Unique(*index), name, row, shared([group]))?;
         }
-        Ok(entered)
+        Ok(())
     }
 
     /// Write the row of key `key` of `rel` that the statement deletes, inserts or replaces,
@@ -450,34 +444,24 @@ impl<R: Runtime> Stmt<'_, R> {
         w: &Written,
         viol: &mut Violations,
         groups: &mut Groups,
-        entered: &mut Held<Vec<Entered>>,
     ) -> Result<(), Error> {
         let r = self.rel(w.rel);
         let heap = r.ctors[w.ctor as usize].heap;
         let own = self.heap(heap).id().get();
         let stored_row = self.stored(heap, w.row)?;
-        for (id, ix) in &r.indexes {
-            let types = self.store.key_types(*id)?;
-            let Some(key) = ix.keys.key(w.ctor, &stored_row, &types)? else {
-                continue;
-            };
-            let stored = &self.db.bindings.indexes()[id];
-            let ctor = *stored
-                .ctors
-                .iter()
-                .find(|(_, c)| **c == w.ctor)
-                .expect("an index over a constructor holds its id")
-                .0;
-            let encoded = stored.index.schema().encode(&key)?;
+        for key in self.keys(r, w.ctor, &stored_row) {
+            let (id, ix, key) = key?;
+            let stored = &self.db.bindings.indexes()[&id];
+            let ctor = self.ctor_in(id, w.ctor);
             let entry = Entry {
                 key,
                 ctor,
                 tid: w.tid,
             };
             let latch = match &ix.unique {
-                None => self.db.latches[id].lock(&self.db.rt),
+                None => self.db.latches[&id].lock(&self.db.rt),
                 Some(name) => {
-                    let (latch, holders) = self.holders(w.rel, *id, &entry, own)?;
+                    let (latch, holders) = self.holders(w.rel, id, &entry, own)?;
                     if ix.desc.id == r.key_index && !holders.is_empty() {
                         violate_key(viol, name, w.rel, self.key_of(w.rel, w.row)?)?;
                     } else if !holders.is_empty() {
@@ -488,8 +472,8 @@ impl<R: Runtime> Stmt<'_, R> {
                         }
                         let shared = UniqueKey {
                             rel: w.rel,
-                            index: *id,
-                            key: encoded.clone(),
+                            index: id,
+                            key: stored.index.schema().encode(&entry.key)?,
                         };
                         groups.alter(shared, |(n, group)| {
                             n.clone_from(name);
@@ -501,12 +485,6 @@ impl<R: Runtime> Stmt<'_, R> {
             };
             stored.index.insert(&self.db.pager, &entry)?;
             drop(latch);
-            entered.push(Entered {
-                index: stored.index.tree().root(),
-                key: encoded,
-                ctor,
-                heap: own,
-            })?;
         }
         Ok(())
     }
