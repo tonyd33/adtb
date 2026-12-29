@@ -40,8 +40,8 @@ use super::roots::RootsRow;
 use super::rows::StoredRow;
 use super::steps::Stepped;
 use super::{
-    Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Codec, Data, ElementTexts, Error,
-    GrantOf, Hash, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id,
+    Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Codec, Data, Error, GrantOf,
+    Hash, IndexSpec, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id,
     ctor_index, ctor_relations, delete_keyed, element_types, heap_root, index_ctors, index_keys,
     indexes, micros, moved, oplog, owner, pending, planned, read, refusal, rel_id, relation,
     row_key, row_type, rows, steps,
@@ -344,10 +344,11 @@ impl Catalog {
             .and_then(|()| kernel::validate_normal(schema, normal.terms(), &normal.roots()))
             .map_err(|e| Error::from(Broken::IllTyped(e)))?;
         admit::reports(schema, &normal)?;
-        for spec in indexes(schema, texts).values() {
+        let specs = indexes(schema, texts);
+        for spec in specs.values() {
             index_keys(schema, Some(&normal), spec, &self.hosts)?;
         }
-        let catalog = self.planned_after(schema, texts, rewritten)?;
+        let catalog = self.planned_after(schema, &specs, rewritten)?;
         // The pass before this one is credited with normalising it.
         let admitted = move || drop(unadmitted(&held, norm::program(&held), &over));
         let why = account.pay(admitted, || delta::refusals(schema, &normal, &catalog));
@@ -400,23 +401,25 @@ impl Catalog {
         let compiled = to.check_new().ok()?;
         let to = Checked::new(to, compiled).ok()?;
         let every = to.schema().ids().relation_ids().map(|(_, id)| id).collect();
-        let over = self.planned_after(to.schema(), &to.texts, &every).ok()?;
+        let over = self
+            .planned_after(to.schema(), &indexes(to.schema(), &to.texts), &every)
+            .ok()?;
         unadmitted(&to.compiled, norm::new_program(&to.compiled), &over)
     }
 
-    /// Returns the planner's description of `schema`, whose index element texts are `texts`, once a
-    /// migration that rewrites the relations `rewritten` names is built over this catalog.
+    /// Returns the planner's description of `schema`, whose indexes are `specs`, once a migration
+    /// that rewrites the relations `rewritten` names is built over this catalog.
     fn planned_after(
         &self,
         schema: &Schema,
-        texts: &ElementTexts,
+        specs: &BTreeMap<CatIndexId, IndexSpec>,
         rewritten: &BTreeSet<CatRelId>,
     ) -> Result<plan::Catalog, Error> {
         let heaps: BTreeMap<(RelId, u32), HeapId> = (self.heap_ids(schema, rewritten)?)
             .into_iter()
             .map(|(rc, id)| (rc, HeapId::from_raw(u64::from(id))))
             .collect();
-        Ok(planned(schema, indexes(schema, texts).values(), &heaps))
+        Ok(planned(schema, specs.values(), &heaps))
     }
 
     /// Returns the catalog of `next`, the source after migration `file` of `text`, as `m.x`
