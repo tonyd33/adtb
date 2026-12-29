@@ -12,7 +12,7 @@ use adtb_testkit::Rng;
 use adtb_testkit::crash::{run_process, silence_fatal_panics};
 use adtb_testkit::seeds::{assert_reached, share, sweep};
 
-use crate::runtime::OpKind;
+use crate::runtime::{IoError, OpKind};
 use crate::storage::backup::restore_file;
 use crate::storage::{Finding, HEADER_LEN, OpenError, Options, PageKind, Pager, Pid};
 use crate::test_world::backup_with;
@@ -85,11 +85,18 @@ fn number(page: &[u8]) -> u64 {
 }
 
 /// Open the database and hold what it shows against `client`. Returns `None` when there is no file
-/// and no open has shown one: the restore that ended before its last force made none.
-fn shown(rt: SimRuntime, options: &Options, client: &mut Client) -> Option<Pager<SimRuntime>> {
+/// and no open has shown one: the restore that ended before its last force made none. Returns it too
+/// when `failing` ops failed the open's first force.
+fn shown(
+    rt: SimRuntime,
+    options: &Options,
+    client: &mut Client,
+    failing: bool,
+) -> Option<Pager<SimRuntime>> {
     let pager = match Pager::open(rt, options) {
         Ok((pager, _)) => pager,
         Err(OpenError::NotFound) if !client.shown => return None,
+        Err(OpenError::Io(IoError::Failed)) if failing => return None,
         Err(e) => panic!("open: {e:?}"),
     };
     let numbers: Vec<u64> = (client.pages.iter())
@@ -256,7 +263,12 @@ fn a_file_outlasts_a_loss_of_power_whatever_ended_the_processes_before() {
                             Some(n) => end_at_force(&rt, n),
                             None => rt.crash_after(after),
                         }
-                        let pager = shown(rt, &options, &mut client.borrow_mut());
+                        let pager = shown(
+                            rt,
+                            &options,
+                            &mut client.borrow_mut(),
+                            !last && faults.fail_p > 0.0,
+                        );
                         let Some(pager) = pager.filter(|_| !last) else {
                             return;
                         };
@@ -291,5 +303,30 @@ fn a_file_outlasts_a_loss_of_power_whatever_ended_the_processes_before() {
         ("commits", commits as usize, 1100),
     ] {
         assert_reached(what, count, share(SEEDS, floor));
+    }
+}
+
+/// Space: each force an open makes of the log it keeps and of its names, failed. The open answers
+/// the failure with no file left open, and the next open serves the file.
+#[test]
+fn an_open_answers_a_failed_first_force_and_the_next_serves_the_file() {
+    let options = options(NAME, 4096, 64 << 20);
+    let mut sim = Sim::new(1, Config::default());
+    made(&mut sim, &options, false);
+    let files = sim.files();
+    let segments = files.keys().filter(|p| p.contains("-log/")).count() as u64;
+    for n in 0..segments + 2 {
+        let mut sim = Sim::with_files(1, Config::default(), files.clone());
+        let outcome = sim.run(|rt| {
+            rt.arm(Match::kinds([OpKind::Sync, OpKind::SyncDir]));
+            rt.plan(Plan::new().at(n, Action::Fail(IoError::Failed)));
+            let failed = Pager::open(rt.clone(), &options).err();
+            assert_eq!(Some(OpenError::Io(IoError::Failed)), failed, "force {n}");
+            assert_eq!(0, rt.files_open(), "force {n}");
+            rt.disarm();
+            let (pager, _) = Pager::open(rt, &options).expect("the next open");
+            assert_eq!(Vec::<Finding>::new(), pager.verify().findings, "force {n}");
+        });
+        assert_eq!(Outcome::Finished, outcome, "force {n}");
     }
 }

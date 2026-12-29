@@ -561,23 +561,23 @@ impl Segments {
     /// one forced.
     ///
     /// An open that only reads forces nothing and builds nothing on the log.
+    ///
+    /// A failure is the open's to report: nothing is built on the log yet.
     pub(super) fn force<R: Runtime, S: LogSource>(
         &mut self,
         drv: &mut Driver<R>,
         log: &Accepted<S>,
-    ) -> Forced {
+    ) -> Result<Forced, Failed> {
         let s = log.found();
         let end = s.end;
         if !drv.only_reads() {
             let kept = self.files.range(..=end.get());
             let kept: Vec<FileId> = kept.map(|(_, f)| f.id).collect();
-            drv.sync_with_names(&kept, &[&self.dir, parent(&self.dir)]);
+            drv.sync_with_names(&kept, &[&self.dir, parent(&self.dir)])?;
             self.made = true;
         }
-        Forced {
-            end,
-            seq: s.last_seq.expect("a batch was accepted") + 1,
-        }
+        let seq = s.last_seq.expect("a batch was accepted") + 1;
+        Ok(Forced { end, seq })
     }
 
     /// Zero every nonzero block past the end of `log`, give a segment never written its length,

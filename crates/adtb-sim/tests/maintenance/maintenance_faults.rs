@@ -19,7 +19,7 @@ use adtb::{
     TxnCallOptions, TxnOptions,
 };
 use adtb_lang::textual::print;
-use adtb_sim::{Action, Config, Match, OpLog, Outcome, Plan, Planned, Sim, SimRuntime};
+use adtb_sim::{Action, Config, Match, Numbered, OpLog, Outcome, Plan, Planned, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_simkit::steps;
@@ -648,6 +648,23 @@ fn step_positions(marks: &[Mark], lead: usize) -> Vec<u64> {
 
 /// Fail each chosen write and force of `workload`, with floors on what the search reached. Returns
 /// what it reached.
+/// Returns the positions of the forces the migrating open makes of the log it keeps, before any
+/// other op the search fails; none of a workload that opens nothing.
+fn first_forces(workload: Workload, ops: &Numbered, ledger: &Ledger) -> Range<u64> {
+    let (start, _) = ledger.step_ops.expect("the baseline entered its step");
+    let forces = (ops.kinds().iter().zip(ops.paths()))
+        .skip(start as usize)
+        .take_while(|(kind, path)| {
+            let logged = |p: &String| p.starts_with(&format!("{FILE}-log/"));
+            **kind == OpKind::Sync && path.as_ref().is_some_and(logged)
+        });
+    let count = match workload.maintenance {
+        Maintenance::Migrate => forces.count() as u64,
+        Maintenance::Vacuum | Maintenance::Reindex => 0,
+    };
+    start..start + count
+}
+
 fn search_failures(workload: Workload) -> String {
     silence_fatal_panics();
     let name = workload.name;
@@ -659,6 +676,7 @@ fn search_failures(workload: Workload) -> String {
         run_workload(&rt, workload, &ledger, writes_and_forces()).expect("the baseline runs");
     });
     let also = step_positions(&ledger.lock().unwrap().marks(), lead);
+    let answered = first_forces(workload, &baseline.numbered(), &ledger.lock().unwrap());
     let (mut writes, mut syncs, mut in_action, mut data_writes, mut after_action) = (0, 0, 0, 0, 0);
     let (mut absent_in_action, mut absent, mut applied) = (0, 0, 0);
     let mut positions = BTreeSet::new();
@@ -692,9 +710,12 @@ fn search_failures(workload: Workload) -> String {
                 "{name} failure {at} of {}: stage ({}, {}), inside {struck_inside}",
                 failure.struck, mark.attempted, mark.acked
             );
+            let answer =
+                (answered.contains(&at)).then(|| Err("migrate: Io(Kind(Other))".to_owned()));
             assert_eq!(
-                None, failure.out,
-                "{label}: a failed write or force stops the process"
+                answer, failure.out,
+                "{label}: a failed write or force stops the process, but one of the log an open \
+                 keeps, which the open answers"
             );
             assert_reached("an acknowledgement before the fault", mark.acked, 1);
             if struck_inside {

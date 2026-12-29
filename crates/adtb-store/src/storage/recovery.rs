@@ -265,6 +265,7 @@ impl<R: Runtime> Pager<R> {
         let forced = {
             let mut segments = self.segments().lock(self.rt());
             self.io(|d| segments.force(d, &log))
+                .map_err(|f| OpenError::Io(f.cause()))?
         };
         self.log().resume(forced);
         self.evidence().recovered_to(&Replaying(()), end);

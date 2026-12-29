@@ -590,7 +590,10 @@ through `adtb_sys::fatal::fatal`, which first sets the `Stop` of the
 database whose driver failed. A pager holds one `Stop`, shared by its
 drivers and by the spill files of the calls on it; a driver used before
 a database opens, or outside any, stops no other. `adtb` re-exports
-neither `fatal` nor `Stop`. From then on, on that database:
+neither `fatal` nor `Stop`. The first force of an open, of the log it keeps
+([storage.md §7](storage.md#7-recovery)), raises nothing: nothing rests on
+it yet, so the open answers its failure as `OpenError::Io`. Once a failure
+is raised, on that database:
 
 - A call that enters the engine (a query or statement, `begin`, a
   transaction's call, commit or rollback, a registered call, a role

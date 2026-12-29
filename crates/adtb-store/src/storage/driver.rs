@@ -285,37 +285,45 @@ impl<R: Runtime> Driver<R> {
         Ok((buf, n + more))
     }
 
-    /// Run `ops`, all in flight at once, unless the database is stopped, and stop it at the first
-    /// that fails, a failure of `context`.
-    fn all(&mut self, context: &str, ops: impl Iterator<Item = Op>) {
+    /// Run `ops`, all in flight at once, unless the database is stopped. Returns the first failure
+    /// once every one has completed.
+    fn all(&mut self, ops: impl Iterator<Item = Op>) -> Result<(), Failed> {
         if self.stop.refuse().is_err() {
-            return;
+            return Ok(());
         }
         let tickets: Vec<Ticket> = ops.map(|op| self.submit(op)).collect();
+        let mut done = Ok(());
         for t in tickets {
-            if let Err(e) = self.wait(t).result {
-                self.failed(context, e);
-            }
+            done = done.and(self.wait(t).result.map(drop));
         }
+        done.map_err(Failed)
     }
 
     /// Write every buffer at its offset of `file`, all in flight at once, unless the database is
     /// stopped.
     pub(crate) fn write_all(&mut self, writes: Vec<(FileId, u64, AlignedBuf)>) {
         let op = |(file, offset, buf)| Op::Write { file, offset, buf };
-        self.all("write", writes.into_iter().map(op));
+        if let Err(e) = self.all(writes.into_iter().map(op)) {
+            self.failed("write", e.0);
+        }
     }
 
     pub(crate) fn sync_all(&mut self, files: &[FileId]) {
-        self.sync_with_names(files, &[]);
+        if let Err(e) = self.sync_with_names(files, &[]) {
+            self.failed("sync", e.0);
+        }
     }
 
     /// Force every file of `files` and the names in every directory of `dirs`, all in flight at
-    /// once.
-    pub(crate) fn sync_with_names(&mut self, files: &[FileId], dirs: &[&str]) {
+    /// once. A failure stops no database.
+    pub(crate) fn sync_with_names(
+        &mut self,
+        files: &[FileId],
+        dirs: &[&str],
+    ) -> Result<(), Failed> {
         let files = files.iter().map(|&file| Op::Sync { file });
         let names = dirs.iter().map(|&dir| Op::SyncDir { dir: dir.into() });
-        self.all("sync", files.chain(names));
+        self.all(files.chain(names))
     }
 
     pub(crate) fn sync_dir(&mut self, dir: &str) {
