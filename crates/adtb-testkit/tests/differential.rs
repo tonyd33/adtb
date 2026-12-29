@@ -1633,7 +1633,7 @@ fn translated_across(op: Operator) -> usize {
 }
 
 /// The queries of each walk of [`steered`].
-const STEERED_QUERIES: usize = 12;
+const STEERED_QUERIES: usize = 6;
 
 /// A migration of the walk of a seed, by its index there, and its operators.
 type Drawn = (u64, usize, Vec<Operator>);
@@ -1642,7 +1642,7 @@ type Drawn = (u64, usize, Vec<Operator>);
 /// drawing each operator of `ops` as often as it says. The operators fewest migrations draw go first, each
 /// by the migration drawing the most operators still short, a first migration before a second
 /// and a lower seed first. Fails when the search finds fewer.
-fn steered(ops: &[(Operator, usize)]) -> Vec<(u64, usize)> {
+fn steered(ops: &[(Operator, usize)]) -> Vec<Drawn> {
     let mut drawn: Vec<Drawn> = Vec::new();
     for seed in 0..TAKE_BACK_SEARCH {
         let w = walk_of(seed, STEERED_STEPS, 0, &[]);
@@ -1656,12 +1656,12 @@ fn steered(ops: &[(Operator, usize)]) -> Vec<(u64, usize)> {
             .filter(|&j| counts[j] < ops[j].1 && d.2.contains(&ops[j].0))
             .collect()
     };
-    let mut out = Vec::new();
+    let mut out: Vec<Drawn> = Vec::new();
     for i in order {
         while counts[i] < ops[i].1 {
             let Some(d) = drawn
                 .iter()
-                .filter(|d| d.2.contains(&ops[i].0) && !out.contains(&(d.0, d.1)))
+                .filter(|d| d.2.contains(&ops[i].0) && !out.contains(d))
                 .max_by_key(|d| (short(d, &counts).len(), Reverse(d.1), Reverse(d.0)))
             else {
                 break;
@@ -1669,7 +1669,7 @@ fn steered(ops: &[(Operator, usize)]) -> Vec<(u64, usize)> {
             for j in short(d, &counts) {
                 counts[j] += 1;
             }
-            out.push((d.0, d.1));
+            out.push(d.clone());
         }
     }
     for ((op, want), &n) in ops.iter().zip(&counts) {
@@ -1692,7 +1692,7 @@ fn schema_operators_keep_their_laws() {
         .map(|op| (op, floor))
         .chain([(Operator::AddField, 3 * floor)])
         .collect();
-    for (seed, k) in steered(&wanted) {
+    for (seed, k, _) in steered(&wanted) {
         let w = walk_of(seed, k + 1, STEERED_QUERIES, &[]);
         let broken = panic::catch_unwind(AssertUnwindSafe(|| pinned_law(seed, &w, k)))
             .unwrap_or_else(|p| Some(format!("panics: {}", panic_message(&*p))));

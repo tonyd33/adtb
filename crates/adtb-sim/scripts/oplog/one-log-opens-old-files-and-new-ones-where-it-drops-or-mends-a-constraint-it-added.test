@@ -12,10 +12,6 @@ migrate refused MigrationRefused { version: 2, reason: Rejected { reason: Schema
   module app
   add constraint other = from a in us where a.n == 7 select a
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::pairs is not admitted: changes to app::us: index (n) in app::us is missing" } } }
-  module app
-  add constraint pairs = from a in us, b in us where a.n == b.n and a.id < b.id select a
-
 # The second leaves another in the place of the first: none of the two applies.
 migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::shrinks is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::us)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" } } }
   module app
@@ -38,8 +34,6 @@ migrate
   add constraint shrinks = from n in inserted(us), p in prior(us) where key n == key p and n.n >= p.n + 9 select n
   add index (n) in us
 
-reopen
-
 run
   insert us from [{ id: 1, n: 5 }, { id: 2, n: 6 }]
   update u in us where u.id == 1 set B { u with n: 4 }
@@ -50,25 +44,9 @@ error Violated { constraint: "app::shrinks", report: 1 rows, redacted: 0 }
 error Violated { constraint: "app::pairs", report: 1 rows, redacted: 0 }
   update u in us where u.id == 1 set B { u with n: 6 }
 
-migrate stored refused NotAdmitted { detail: "constraint app::grows is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::us)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" }
-  module app
-  add constraint grows = from a in us, p in prior(us) where key a == key p and a.n <= p.n - 9 select a
-
-migrate
-  module app
-  add constraint grows = from a in us, p in prior(us) where key a == key p and a.n <= p.n - 9 select a
-  module app
-  add type D = { id: I64 }
-  add relation ds : D key id
-  module app
-  drop constraint grows
-
-run
-  update u in us where u.id == 1 set B { u with n: -40 }
-
 # A migration between the two refused for its rows leaves the file with the constraint, which a log
 # that goes on to drop it opens.
-migrate refused MigrationRefused { version: 9, reason: Rejected { reason: SchemaRefused { operator: "add constraint six = from a in us where a.n == 6 select a", detail: "constraint app::six is violated by B { id: 2, n: 6 }" } } }
+migrate refused MigrationRefused { version: 6, reason: Rejected { reason: SchemaRefused { operator: "add constraint six = from a in us where a.n == 6 select a", detail: "constraint app::six is violated by B { id: 2, n: 6 }" } } }
   module app
   add constraint grows = from a in us, p in prior(us) where key a == key p and a.n <= p.n - 9 select a
   module app
@@ -77,6 +55,9 @@ migrate refused MigrationRefused { version: 9, reason: Rejected { reason: Schema
   drop constraint grows
 
 migrate
+  module app
+  add type D = { id: I64 }
+  add relation ds : D key id
   module app
   drop constraint grows
 

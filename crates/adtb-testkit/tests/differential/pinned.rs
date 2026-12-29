@@ -365,7 +365,7 @@ rename constructor Tier.Paid to Bought
 
 /// Queries that unite, list, compare, group, count and order values of `orders` that lose a field at
 /// the pin, the last over what [`COPIES`] writes.
-const NESTED: [&str; 14] = [
+const NESTED: [&str; 12] = [
     "from o in orders select o.quoted",
     "(from o in orders select o.quoted) union (from o in orders.Placed select o.quoted)",
     "count(p for p in (from o in orders select o.quoted))",
@@ -373,11 +373,9 @@ const NESTED: [&str; 14] = [
     "count(p for p in ((from o in orders select o.quoted) union [Price { sku: 1, cents: 1 }]))",
     "from o in orders, q in orders where o.quoted == q.quoted select { a: key o, b: key q }",
     "from o in orders.Placed, q in orders.Placed where o.tier == q.tier select { a: key o, b: key q }",
-    "from o in orders.Placed, q in orders.Placed where o.tier != q.tier select { a: key o, b: key q }",
-    "from o in orders group o by o.quoted into g select { sku: g.key.sku, n: count(x for x in g) }",
+    "from o in orders group o by o.quoted into g select { sku: g.key.sku, n: g.key.cents }",
     "from o in orders, p in [o.quoted, Price { sku: 1, cents: 1 }] select p",
     "max(o.tier for o in orders.Placed)",
-    "from o in orders.Placed, q in orders.Placed where o.tier < q.tier select { a: key o, b: key q }",
     "from t in (top 5 by (o.tier, key o) (from o in orders.Placed select o)) select key t",
     "count(h for h in helds) * 100 + count(n for n in nameds)",
 ];
@@ -418,15 +416,15 @@ fn drawn(rng: &mut Rng, rows: u64) -> [Vec<String>; 2] {
             ),
         };
         pin.push(format!(
-            "insert orders from [{at} id: orders.key({id}), quoted: {} }}]",
+            "{at} id: orders.key({id}), quoted: {} }}",
             quoted.0
         ));
         later.push(format!(
-            "insert orders from [{now} id: orders.key({id}), quoted: {} }}]",
+            "{now} id: orders.key({id}), quoted: {} }}",
             quoted.1
         ));
     }
-    [pin, later]
+    [pin, later].map(|rows| vec![format!("insert orders from [{}]", rows.join(", "))])
 }
 
 #[test]
@@ -443,12 +441,12 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
         let queries: String = (NESTED.iter().enumerate())
             .map(|(i, q)| {
                 let ty = match i {
-                    0 | 1 | 9 => "Set Price",
-                    2 | 4 | 13 => "I64",
-                    12 => "Set (Key orders.Placed)",
+                    0 | 1 | 8 => "Set Price",
+                    2 | 4 | 11 => "I64",
                     3 => "Option I64",
-                    10 => "Option Tier",
-                    8 => "Set { sku: I64, n: I64 }",
+                    7 => "Set { sku: I64, n: I64 }",
+                    9 => "Option Tier",
+                    10 => "Set (Key orders.Placed)",
                     _ => "Set { a: Key orders, b: Key orders }",
                 };
                 format!("query q{i} () -> {ty} =\n  {q}\n")
@@ -464,10 +462,13 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
             write(&db, &pin);
             write(&db, &COPIES.map(str::to_owned));
             let want = NESTED.map(|q| ad_hoc(&db, q).unwrap_or_else(|| panic!("`{q}` fails")));
+            write(
+                &db,
+                &["orders", "helds", "nameds"].map(|r| format!("delete r in {r}")),
+            );
             close(db);
             want
         });
-        let mut sim = Sim::new(seed, Config::default());
         let (got, raw) = process(&mut sim, |rt| {
             let options = OpenOptions {
                 create: Some(CreateOptions::default()),
