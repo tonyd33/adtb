@@ -1151,6 +1151,19 @@ impl SimRuntime {
         }
     }
 
+    /// Let the other threads run while the calling thread, which unwinds, waits for a lock one of
+    /// them may hold. Return at once when the process has ended: they then unwind on their own.
+    fn yield_unwinding(&self) {
+        let mut st = lock(&self.shared.state);
+        let ended = !matches!(st.phase, Phase::Running) || st.process != self.process;
+        if ended || crashed_at_panic(&self.shared, &mut st) {
+            return;
+        }
+        let me = st.current;
+        st.threads[me].waiting = true;
+        drop(switch(&self.shared, st, me));
+    }
+
     fn reschedule<'a>(&'a self, st: Guard<'a>) -> Guard<'a> {
         let me = st.current;
         match switch(&self.shared, st, me) {
@@ -1402,6 +1415,9 @@ impl Threads for SimRuntime {
     }
 
     fn yield_waiting(&self) {
+        if thread::panicking() {
+            return self.yield_unwinding();
+        }
         let Some(mut st) = self.enter() else { return };
         let me = st.current;
         st.threads[me].waiting = true;

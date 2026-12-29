@@ -12,10 +12,12 @@ use adtb::{
 };
 use adtb_sim::{Action, Config, Match, Outcome, Plan, Sim, SimRuntime};
 use adtb_simkit::{api, open};
+use adtb_sys::lock::Lock;
 use adtb_sys::pages::PageMemory;
 use adtb_sys::runtime::{FatalIo, IoError, OpKind};
 use adtb_testkit::common;
 use adtb_testkit::crash::silence_fatal_panics;
+use adtb_testkit::profile::sweep;
 
 const PAGE: usize = 4096;
 const APP: &str = r"module app
@@ -721,7 +723,7 @@ fn a_fatal_io_failure_on_a_maintenance_thread_stops_its_database_and_loses_no_ac
     let mut acked = 0;
     for thread in ["background", "vacuum", "checkpoint"] {
         let mut struck = 0;
-        for seed in adtb_testkit::profile::sweep(0..2) {
+        for seed in sweep(0..2) {
             let h = halt_on(seed, thread);
             let missing: Vec<_> = h.acked.iter().filter(|k| !h.reopened.contains(k)).collect();
             assert_eq!(
@@ -749,4 +751,47 @@ fn a_fatal_io_failure_on_a_maintenance_thread_stops_its_database_and_loses_no_ac
         acked >= 1,
         "{acked} acknowledged commits read back, under 1"
     );
+}
+
+/// A lock its drop takes.
+struct TakesAtDrop<'a>(&'a Lock<u32>, &'a SimRuntime);
+
+impl Drop for TakesAtDrop<'_> {
+    fn drop(&mut self) {
+        *self.0.lock(self.1) += 1;
+    }
+}
+
+#[test]
+fn a_thread_that_unwinds_past_a_lock_another_holds_waits_until_it_is_released() {
+    for seed in sweep(0..8) {
+        let mut sim = Sim::new(seed, Config::default());
+        let outcome = sim.run(|rt| {
+            let held = Arc::new(Lock::new(0));
+            let (theirs, rt2) = (held.clone(), rt.clone());
+            let taken = Arc::new(AtomicBool::new(false));
+            let seen = taken.clone();
+            let holder = rt.spawn("holder", move || {
+                let mut guard = theirs.lock(&rt2);
+                seen.store(true, Ordering::SeqCst);
+                for _ in 0..20 {
+                    rt2.yield_now();
+                }
+                *guard += 10;
+            });
+            while !taken.load(Ordering::SeqCst) {
+                rt.yield_now();
+            }
+            let unwound = catch_unwind(AssertUnwindSafe(|| {
+                let _takes = TakesAtDrop(&held, &rt);
+                assert_eq!(None, held.try_lock().map(|n| *n), "seed {seed}: held");
+                panic::resume_unwind(Box::new("unwinds"));
+            }));
+            let payload = unwound.expect_err("the closure unwinds");
+            assert_eq!(Some(&"unwinds"), payload.downcast_ref(), "seed {seed}");
+            assert_eq!(11, *held.lock(&rt), "seed {seed}");
+            rt.join(holder);
+        });
+        assert_eq!(Outcome::Finished, outcome, "seed {seed}");
+    }
 }
