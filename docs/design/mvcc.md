@@ -819,7 +819,9 @@ above cover writes after the read; this covers writes before it.
 
 A version a failed statement took back is one no transaction can ever
 see, so nothing another transaction reads or writes comes before or
-after it: a read that meets it records nothing.
+after it: a read that meets it records nothing, and a statement's
+inserts are checked against the locks only once no constraint refuses
+the statement.
 
 Range locks are next-key ranges, not leaf pages. Each range lock
 carries the constructor set the query read, as a set over the index's

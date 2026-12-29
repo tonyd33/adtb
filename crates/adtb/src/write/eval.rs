@@ -1194,9 +1194,10 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             }
         }
         drop(keys);
-        self.apply(&set, &mut viol)?;
+        let entered = self.apply(&set, &mut viol)?;
         self.check(set.change(), &mut viol)?;
         refuse(viol, |named| self.read_free(set.change(), named))?;
+        self.inserted(set.change(), &entered)?;
         self.changes.borrow_mut().record(&set);
         Ok(set.change().counts())
     }

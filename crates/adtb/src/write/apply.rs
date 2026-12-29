@@ -6,13 +6,16 @@ use adtb_lang::types::RelId;
 
 use crate::exec::{Arena, Footprint, Grant, Held, Val, to_stored};
 use crate::heap::{self, Heap, Refused, Successor, Superseded, Unencodable, WriteTarget};
-use crate::key::{Entry, Tid, Value};
+use crate::key::{CtorId, Entry, Tid, Value};
 use crate::mvcc::{Logged, Reader, Write, Xid};
 use crate::plan::{HeapId, IndexId};
 use crate::runtime::Runtime;
 use crate::steps::Step;
 
+use adtb_store::storage::Pid;
+
 use super::admit::Admitted;
+use super::change::ChangeSet;
 use super::eval::Stmt;
 use super::keyed::KeyRow;
 use super::violation::{Violations, Violator, shared, violate, violate_key};
@@ -81,6 +84,21 @@ struct UniqueKey {
 impl Footprint for UniqueKey {
     fn footprint(&self) -> usize {
         self.rel.footprint() + self.index.footprint() + self.key.footprint()
+    }
+}
+
+/// An entry a statement made: the root of its index, its encoded key, and the constructor and
+/// heap of the version it names.
+pub(super) struct Entered {
+    index: Pid,
+    key: Vec<u8>,
+    ctor: CtorId,
+    heap: u32,
+}
+
+impl Footprint for Entered {
+    fn footprint(&self) -> usize {
+        size_of::<Self>() + self.key.footprint()
     }
 }
 
@@ -225,13 +243,25 @@ impl<R: Runtime> Stmt<'_, R> {
         Ok(())
     }
 
-    fn inserted_into(&self, heap: HeapId) -> Result<(), Error> {
-        let id = self.heap(heap).id().get();
-        self.db
-            .session
-            .ser
-            .lock(&self.db.rt)
-            .insert_heap(self.tx.serial()?, id)?;
+    /// Record the rows of `set` the statement inserted, and `entered`, their entries, against the
+    /// SIREAD locks on them.
+    ///
+    /// Preconditions: no constraint refuses the statement, so what is recorded is of versions its
+    /// transaction leaves.
+    pub(super) fn inserted(&self, set: &ChangeSet, entered: &[Entered]) -> Result<(), Error> {
+        let sid = self.tx.serial()?;
+        let mut last = None;
+        for ((rel, c), _) in set.plus() {
+            if last.replace((*rel, *c)) != Some((*rel, *c)) {
+                let heap = self.heap(self.rel(*rel).ctors[*c as usize].heap).id();
+                let mut ser = self.db.session.ser.lock(&self.db.rt);
+                ser.insert_heap(sid, heap.get())?;
+            }
+        }
+        for e in entered {
+            let mut ser = self.db.session.ser.lock(&self.db.rt);
+            ser.insert_entry(sid, e.index, &e.key, e.ctor, e.heap)?;
+        }
         Ok(())
     }
 
@@ -239,11 +269,17 @@ impl<R: Runtime> Stmt<'_, R> {
     /// conflicts its new versions meet.
     ///
     /// Postconditions: the statement's reads see every row `set` inserts, two rows of one key
-    /// included, and none it deletes.
-    pub(super) fn apply(&self, set: &Admitted, viol: &mut Violations) -> Result<(), Error> {
+    /// included, and none it deletes. Returns the entries it made, for [`Stmt::inserted`] to
+    /// record.
+    pub(super) fn apply(
+        &self,
+        set: &Admitted,
+        viol: &mut Violations,
+    ) -> Result<Held<Vec<Entered>>, Error> {
         let (plus, minus) = (set.plus(), set.minus());
+        let mut entered: Held<Vec<Entered>> = self.rows_in().held();
         if plus.is_empty() && minus.is_empty() {
-            return Ok(());
+            return Ok(entered);
         }
         let mut olds: Olds = self.rows_in().held();
         for ((r, c), v) in minus {
@@ -271,13 +307,13 @@ impl<R: Runtime> Stmt<'_, R> {
         }
         let mut groups: Groups = self.rows_in().held();
         for w in written.iter() {
-            self.entries(w, viol, &mut groups)?;
+            self.entries(w, viol, &mut groups, &mut entered)?;
         }
         for (UniqueKey { rel, index, .. }, (name, group)) in groups.iter() {
             let row = &self.rel(*rel).elem;
             violate(viol, Violator::Unique(*index), name, row, shared([group]))?;
         }
-        Ok(())
+        Ok(entered)
     }
 
     /// Write the row of key `key` of `rel` that the statement deletes, inserts or replaces,
@@ -323,7 +359,6 @@ impl<R: Runtime> Stmt<'_, R> {
                     .record(room, heap, heap)?;
                 drop(undo);
                 self.superseded(old)?;
-                self.inserted_into(heap)?;
                 if !up.heap_only {
                     written.push(Written {
                         rel,
@@ -354,7 +389,6 @@ impl<R: Runtime> Stmt<'_, R> {
                     .record(room, from, to)?;
                 drop(undo);
                 self.superseded(old)?;
-                self.inserted_into(to)?;
                 written.push(Written {
                     rel,
                     ctor: *d,
@@ -381,7 +415,6 @@ impl<R: Runtime> Stmt<'_, R> {
         drop(undo);
         self.tx.inserted(heap, h, tid)?;
         self.db.session.steps.at(Step::WriteInserted);
-        self.inserted_into(heap)?;
         Ok(Written {
             rel,
             ctor: d,
@@ -411,6 +444,7 @@ impl<R: Runtime> Stmt<'_, R> {
         w: &Written,
         viol: &mut Violations,
         groups: &mut Groups,
+        entered: &mut Held<Vec<Entered>>,
     ) -> Result<(), Error> {
         let r = self.rel(w.rel);
         let heap = r.ctors[w.ctor as usize].heap;
@@ -460,14 +494,13 @@ impl<R: Runtime> Stmt<'_, R> {
                 }
             };
             stored.index.insert(&self.db.pager, &entry)?;
-            self.db.session.ser.lock(&self.db.rt).insert_entry(
-                self.tx.serial()?,
-                stored.index.tree().root(),
-                &encoded,
-                ctor,
-                own,
-            )?;
             drop(latch);
+            entered.push(Entered {
+                index: stored.index.tree().root(),
+                key: encoded,
+                ctor,
+                heap: own,
+            })?;
         }
         Ok(())
     }
