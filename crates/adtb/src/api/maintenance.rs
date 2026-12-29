@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use adtb_lang::ids::engine_rel;
@@ -84,8 +83,6 @@ pub(super) struct Background<R: Runtime> {
     vacuumer: Arc<Daemon<R>>,
     /// The engine whose stored plans a gather of statistics replans.
     engine: Lock<GatedWeak<Engine<R>>>,
-    /// Set while a gather's replan has failed and the next vacuum owes it.
-    replan_owed: AtomicBool,
 }
 
 /// One pass over the file.
@@ -145,7 +142,6 @@ impl<R: Runtime> Background<R> {
             schema,
             born,
             engine: Lock::new(GatedWeak::new()),
-            replan_owed: AtomicBool::new(false),
             scrubber: Daemon::changing(rt.clone(), Role::Background, &standstill),
             vacuumer: Daemon::changing(rt.clone(), Role::Vacuum, &standstill),
             rt,
@@ -307,11 +303,11 @@ impl<R: Runtime> Background<R> {
                     self.rt.now() + RETRY
                 }
                 Due::Now(target) if budget > 0.0 => match self.vacuum(target) {
-                    Ok(Some(_)) => {
+                    Ok(true) => {
                         last = Some(target);
                         continue;
                     }
-                    Ok(None) => self.rt.now() + VACUUM_YIELD,
+                    Ok(false) => self.rt.now() + VACUUM_YIELD,
                     Err(write::Error::Exec(exec::Error::Cancelled)) => {
                         self.vacuum_yield(run);
                         continue;
@@ -365,21 +361,16 @@ impl<R: Runtime> Background<R> {
     }
 
     /// Vacuum `target` in the background, a pass of its own, and replan the stored plans of the
-    /// engine when the vacuum gathered statistics or an earlier replan failed. A failed replan
-    /// leaves the vacuum's outcome as it was and is owed to the next vacuum.
-    fn vacuum(&self, target: Target) -> Result<Option<bool>, write::Error> {
+    /// engine that read statistics gathered. A failed replan leaves the vacuum's outcome as it was
+    /// and is owed to the next vacuum. Returns whether it vacuumed: not while another holds the
+    /// vacuum lock.
+    fn vacuum(&self, target: Target) -> Result<bool, write::Error> {
         let _pass = self.verifier.db.mapping();
         let done = self.verifier.db.vacuum_background(target)?;
         let engine = self.engine.lock(&self.rt).upgrade();
-        let gathered = done == Some(true);
-        if (gathered || self.replan_owed.load(Ordering::Acquire))
-            && let Some(e) = &engine
-        {
-            let failed = (e
-                .enter()
-                .replan(Charge::Own, &write::Stop::parking(OwnThread::current())))
-            .is_err();
-            self.replan_owed.store(failed, Ordering::Release);
+        if let Some(e) = &engine {
+            let stop = write::Stop::parking(OwnThread::current());
+            e.enter().replan(Charge::Own, &stop).ok();
         }
         Ok(done)
     }

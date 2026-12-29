@@ -14,8 +14,7 @@ use adtb_sys::lock::{Lock, LockGuard};
 
 use crate::exec;
 use crate::mvcc::{Conflict, On, Xid};
-use crate::plan::IndexId;
-use crate::plan::Node;
+use crate::plan::{HeapId, IndexId, Node};
 use crate::runtime::Runtime;
 
 use super::{Bounds, Broken, Database, Error, Recorded, Text, Txn, either};
@@ -65,6 +64,13 @@ impl HeldPlan {
     /// Returns the id of its row of `catalog::plans`, `None` when it has none.
     pub(crate) fn plan(&self) -> Option<i64> {
         self.plan
+    }
+
+    /// Returns whether one of its programs reads a heap of `heaps`: its plan's estimates are of the
+    /// statistics of the heaps they read.
+    fn reads_any(&self, heaps: &BTreeMap<HeapId, u64>) -> bool {
+        let planned = self.terms.values().filter_map(|t| t.as_ref().ok());
+        (planned.flat_map(|t| &t.program.reads().heaps)).any(|h| heaps.contains_key(h))
     }
 
     /// Returns the plan and program of term `t`.
@@ -165,6 +171,20 @@ impl HeldSlots {
     /// Returns what the calls of callable `at` run, `None` when nothing is held for it.
     pub(crate) fn runs<R: Runtime>(&self, h: &Holding<'_, R>, at: usize) -> Option<Runs> {
         self.0.lock(h.rt).get(&at).map(|(_, runs)| runs.clone())
+    }
+
+    /// Returns whether a gather of a heap of `heaps` may move the estimates of the plan of callable
+    /// `at`: not when its programs read none of them.
+    pub(crate) fn estimates_from<R: Runtime>(
+        &self,
+        h: &Holding<'_, R>,
+        at: usize,
+        heaps: &BTreeMap<HeapId, u64>,
+    ) -> bool {
+        match self.0.lock(h.rt).get(&at) {
+            Some((_, Runs::Held(held))) => held.reads_any(heaps),
+            Some((_, Runs::Unplanned(_))) | None => true,
+        }
     }
 
     /// Hold `runs`, current as of place `replan` in the order of replans, for the calls of

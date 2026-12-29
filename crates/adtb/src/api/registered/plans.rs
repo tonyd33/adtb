@@ -20,7 +20,7 @@ use super::super::stop::Stops;
 use super::super::text::Payer;
 use super::super::{Engine, OpenError, TxnId};
 use super::{Callable, Checked, Entry, prepared};
-use crate::plan::{Node, json_text};
+use crate::plan::{HeapId, Node, json_text};
 
 /// The fields of a row of `catalog::plans`, in the order [`Engine::replan_in`] gives them.
 const PLAN: [CatFieldId; 8] = [
@@ -36,12 +36,13 @@ const PLAN: [CatFieldId; 8] = [
 
 /// Which queries and transactions a replan plans, and when it writes a row for one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in super::super) enum Owed {
+pub(in super::super) enum Owed<'g> {
     /// Each one, writing a row where it has no `Current` row, or one whose grant or release is
     /// not the engine's, or whose plan, its figures hidden, differs.
     Shape,
-    /// Those with a `Current` row, writing a row where its plan differs.
-    Changed,
+    /// Those with a `Current` row whose plan reads a heap of these, gathered again, writing a row
+    /// where its plan differs.
+    Gathered(&'g BTreeMap<HeapId, u64>),
     /// Each one, writing a row where it has no `Current` row or its plan differs.
     Both,
 }
@@ -165,7 +166,7 @@ impl Stored {
         layout: &EngineRow<8>,
         node: &Node,
         grant: &Val,
-        owed: Owed,
+        owed: Owed<'_>,
     ) -> Option<Replanned> {
         if layout.get(&self.row, 5) != Some(grant) {
             return Some(Replanned::Grant);
@@ -244,10 +245,9 @@ impl<R: Runtime> Engine<R> {
         Ok(self.stored_plans(tx)?.0.remove(&call))
     }
 
-    /// Plan in `tx` each callable of `served` that `owed` covers: under [`Owed::Changed`] only
-    /// those with a `Current` row. For each query and transaction whose `Current` row of
-    /// `catalog::plans` `owed` replaces, or that has none, pass to `write` that row's deletion,
-    /// the row marked `Superseded` and its plan as its new `Current` row, recording in its
+    /// Plan in `tx` each callable of `served` that `owed` covers. For each query and transaction
+    /// whose `Current` row of `catalog::plans` `owed` replaces, or that has none, pass to `write`
+    /// that row's deletion, the row marked `Superseded` and its plan as its new `Current` row, recording in its
     /// document why it replaced the row. Returns what each runs, as `tx` commits them, and
     /// whether it wrote a row.
     ///
@@ -261,7 +261,7 @@ impl<R: Runtime> Engine<R> {
         &self,
         tx: &write::Txn,
         served: &[&Checked],
-        owed: Owed,
+        owed: Owed<'_>,
         new: Option<&Payer>,
         call_id: &dyn Fn(&Checked, &str) -> Option<i64>,
         write: &mut dyn FnMut(RelId, bool, Val),
@@ -282,11 +282,17 @@ impl<R: Runtime> Engine<R> {
             let grant = self.db.call_grant(c.header.as_ref().map(Header::share));
             let grant = Val::Int(i64::try_from(grant).unwrap_or(i64::MAX));
             let payer = new.map(Payer::for_a_run);
-            let covers = |e: &Entry| {
+            let covers = |at: usize, e: &Entry| {
                 let row = (e.kind != Callable::Fn)
                     .then(|| call_id(c, &e.name))
                     .flatten();
-                let covered = owed != Owed::Changed || row.is_some_and(|r| stored.contains_key(&r));
+                let covered = match owed {
+                    Owed::Shape | Owed::Both => true,
+                    Owed::Gathered(heaps) => {
+                        row.is_some_and(|r| stored.contains_key(&r))
+                            && c.held.estimates_from(&self.db.calls_held(), at, heaps)
+                    }
+                };
                 covered.then_some(row)
             };
             for PlannedCall {
@@ -369,16 +375,27 @@ impl<R: Runtime> Engine<R> {
         Ok(out)
     }
 
-    /// Replan each stored plan of a served bundle whose plan changed, as
-    /// [`Engine::replanned`] does.
+    /// Replan, as [`Engine::replanned`] does, each stored plan of a served bundle that reads a
+    /// heap gathered since the plans that read it were last replanned. One that fails leaves those
+    /// heaps to the next.
     pub(in super::super) fn replan(
         &self,
         charge: Charge<'_>,
         stop: &write::Stop,
     ) -> Result<(), write::Error> {
+        let gathers = self.db.unplanned_gathers();
+        if gathers.is_empty() {
+            return Ok(());
+        }
         let served: Vec<_> = self.registered.lock(&self.rt).clone();
-        let served: Vec<&Checked> = served.iter().map(|c| &**c).collect();
-        self.replanned(&served, Owed::Changed, None, charge, stop)
+        let moved = |c: &Checked| {
+            let held = self.db.calls_held();
+            (0..c.entries.len()).any(|at| c.held.estimates_from(&held, at, &gathers))
+        };
+        let served: Vec<&Checked> = served.iter().map(|c| &**c).filter(|c| moved(c)).collect();
+        self.replanned(&served, Owed::Gathered(&gathers), None, charge, stop)?;
+        self.db.replanned_after(&gathers);
+        Ok(())
     }
 
     /// Record `release` in place of the engine's in each `Current` row of `catalog::plans`, as
@@ -440,7 +457,7 @@ impl<R: Runtime> Engine<R> {
     fn replanned(
         &self,
         served: &[&Checked],
-        owed: Owed,
+        owed: Owed<'_>,
         new: Option<&Payer>,
         charge: Charge<'_>,
         stop: &write::Stop,
@@ -470,7 +487,7 @@ impl<R: Runtime> Engine<R> {
     fn replanned_once(
         &self,
         served: &[&Checked],
-        owed: Owed,
+        owed: Owed<'_>,
         new: Option<&Payer>,
         charge: Charge<'_>,
         stop: &write::Stop,
@@ -592,13 +609,13 @@ impl<R: Runtime> Engine<R> {
         tx: &write::Txn,
         c: &Checked,
         payer: Option<&Payer>,
-        covers: impl Fn(&Entry) -> Option<Option<i64>>,
+        covers: impl Fn(usize, &Entry) -> Option<Option<i64>>,
     ) -> Result<Vec<PlannedCall>, write::Error> {
         let caller = self.owner_principal();
         let mut whole = None;
         let mut out = Vec::new();
         for (at, e) in c.entries.iter().enumerate() {
-            let Some(row) = covers(e) else {
+            let Some(row) = covers(at, e) else {
                 continue;
             };
             let (mut p, t) = prepared(c, e, &[], caller.clone());

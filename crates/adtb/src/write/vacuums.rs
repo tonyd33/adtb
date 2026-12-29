@@ -618,7 +618,6 @@ impl<'d, R: Runtime> VacuumHold<'d, R> {
         Ok(Vacuumed {
             ctors: Vec::new(),
             report,
-            gathered: false,
         })
     }
 

@@ -1,7 +1,8 @@
 # Registration stores each registered query's plan in catalog::plans as its Current row, and explain
 # of a call prints that row. A gather whose statistics drift replans: the new plan is added as the
 # Current row and the earlier one is marked Superseded. A bundle an open registers is planned in
-# that registration, and a gather replans it as it does a bundle the command registers.
+# that registration, and a gather replans it as it does a bundle the command registers. A gather of a
+# relation no query reads replans none, though the rows of one they read have changed since.
 seed 43
 use auth
 bundle names-1.0 pins 1 edition "2026-10" use names
@@ -76,3 +77,29 @@ Set total
     Scan users.User  est 4
     Filter
     Emit
+
+run
+  insert users { name: "eli", tier: Free }
+
+run
+  insert identities.Google { user: users.key(1), gid: "g1" }
+
+run
+  vacuum identities
+
+query
+  from p in catalog::plans where p.state == Current select { id: p.id, query: p.query.name }
+----
+{ id: plans.key(2), query: "add" }
+{ id: plans.key(6), query: "names" }
+{ id: plans.key(7), query: "tiered" }
+
+run
+  vacuum users
+
+query
+  from p in catalog::plans where p.state == Current select { id: p.id, query: p.query.name }
+----
+{ id: plans.key(2), query: "add" }
+{ id: plans.key(8), query: "names" }
+{ id: plans.key(9), query: "tiered" }

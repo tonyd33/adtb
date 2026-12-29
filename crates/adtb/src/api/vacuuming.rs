@@ -176,8 +176,8 @@ impl<R: Runtime> Engine<R> {
         }
     }
 
-    /// Vacuum `rel`, then replan the stored plans under the grant `charge` names when it gathered
-    /// statistics.
+    /// Vacuum `rel`, then replan the stored plans that read statistics gathered, under the grant
+    /// `charge` names.
     pub(super) fn vacuum(
         &self,
         rel: RelId,
@@ -186,9 +186,7 @@ impl<R: Runtime> Engine<R> {
     ) -> Result<Vacuumed, write::Error> {
         let stop = waiting.stop(self.rt.now());
         let done = self.db.vacuum(rel, &stop)?;
-        if done.gathered() {
-            self.replan(charge, &stop)?;
-        }
+        self.replan(charge, &stop)?;
         Ok(done)
     }
 }

@@ -34,6 +34,10 @@ use super::{Database, EngineRow, Error, Stop, VacuumHold};
 #[derive(Debug, Default)]
 struct Kept {
     gathered: Option<Gathered>,
+    /// The gathers so far.
+    gathers: u64,
+    /// How many of them the stored plans that read the heap were replanned after.
+    replanned: u64,
     /// Inserted less deleted by commits after the snapshot of the last gather.
     net: i64,
     /// Inserted and deleted by those commits.
@@ -424,6 +428,25 @@ impl<R: Runtime> Database<R> {
         out
     }
 
+    /// Returns each heap gathered since the stored plans that read it were last replanned, with the
+    /// gathers of it so far.
+    pub(crate) fn unplanned_gathers(&self) -> BTreeMap<HeapId, u64> {
+        (self.stats.heaps.lock(&self.rt).iter())
+            .filter(|(_, k)| k.gathers > k.replanned)
+            .map(|(h, k)| (*h, k.gathers))
+            .collect()
+    }
+
+    /// Count the stored plans that read each heap of `gathers` as replanned after so many gathers
+    /// of it.
+    pub(crate) fn replanned_after(&self, gathers: &BTreeMap<HeapId, u64>) {
+        let mut heaps = self.stats.heaps.lock(&self.rt);
+        for (heap, n) in gathers {
+            let kept = heaps.entry(*heap).or_default();
+            kept.replanned = kept.replanned.max(*n);
+        }
+    }
+
     /// Returns what `sys::ctor_stats` counts of each constructor relation.
     fn ctor_counts(&self) -> Vec<CtorCounts> {
         (self.constructor_relations().into_iter())
@@ -615,7 +638,6 @@ impl<R: Runtime> Database<R> {
 impl<R: Runtime> VacuumHold<'_, R> {
     /// Gather the statistics of each constructor relation of `rel` whose statistics are stale,
     /// within the budget of [`Database::pacer`], sleeping on `io` and stopping as `stop` says.
-    /// Returns whether it gathered any.
     ///
     /// Each gather holds a snapshot. One pressed by [`Database::press_gathers`] stops, leaving its
     /// relation to the background worker, but one that `ends` goes on at once past the budget.
@@ -625,7 +647,7 @@ impl<R: Runtime> VacuumHold<'_, R> {
         stop: &Stop,
         io: &mut Option<R::Io>,
         ends: bool,
-    ) -> Result<bool, Error> {
+    ) -> Result<(), Error> {
         let db = self.db();
         let from = db.rt.now();
         let pressed = || {
@@ -643,31 +665,29 @@ impl<R: Runtime> VacuumHold<'_, R> {
             paced && (ends || !pressed())
         };
         let ofs = db.constructor_relations();
-        let mut gathered = false;
         for of in ofs.into_iter().filter(|o| o.rel == rel) {
             match self.gather(of, &mut pace) {
-                Ok(any) => gathered |= any,
+                Ok(()) => {}
                 Err(Error::Exec(exec::Error::Cancelled)) => {
                     let poke = db.session.dead.lock(&db.rt).wake();
                     if let Some(p) = poke {
                         p.poke(&db.rt);
                     }
-                    return halted.take().map_or(Ok(gathered), Err);
+                    return halted.take().map_or(Ok(()), Err);
                 }
                 Err(e) => return Err(e),
             }
         }
         db.pacer.charge(&db.rt, began);
         db.session.dead.lock(&db.rt).gathered(rel);
-        Ok(gathered)
+        Ok(())
     }
 
     /// Gather the statistics of `of` when they are stale and its heap is not quarantined.
-    /// Returns whether it gathered them.
-    fn gather(&self, of: Of, pace: &mut dyn FnMut() -> bool) -> Result<bool, Error> {
+    fn gather(&self, of: Of, pace: &mut dyn FnMut() -> bool) -> Result<(), Error> {
         let db = self.db();
         if db.quarantined_heap(of.heap) {
-            return Ok(false);
+            return Ok(());
         }
         if !db
             .stats
@@ -677,7 +697,7 @@ impl<R: Runtime> VacuumHold<'_, R> {
             .or_default()
             .stale()
         {
-            return Ok(false);
+            return Ok(());
         }
         let hold = {
             let _gate = db.stats.gate.write(&db.rt);
@@ -694,8 +714,9 @@ impl<R: Runtime> VacuumHold<'_, R> {
         let gathered = scanned?;
         let (net, changed) = pending.unwrap_or_default();
         kept.gathered = Some(gathered);
+        kept.gathers += 1;
         kept.net = net;
         kept.changed = changed;
-        Ok(true)
+        Ok(())
     }
 }

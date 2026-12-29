@@ -517,7 +517,9 @@ plans.
 A stored plan is also replanned:
 
 - when the statistics of a heap it reads are gathered again and its
-  estimates move, adding a row;
+  estimates move, adding a row. A vacuum plans again only the callables
+  whose programs read a heap gathered since their last replan, so one
+  whose replan fails leaves those to the next vacuum;
 - when the indexes quarantined are not those it was planned without,
   before the next call in a transaction of its own (§6).
 

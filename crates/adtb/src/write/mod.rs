@@ -514,16 +514,6 @@ pub(crate) struct Vacuumed {
     /// What it did to the heap of each constructor, by constructor id.
     pub ctors: Vec<(CtorId, vacuum::Freed)>,
     pub report: vacuum::Report,
-    /// Whether it gathered the statistics of a constructor relation of the relation.
-    gathered: bool,
-}
-
-impl Vacuumed {
-    /// Returns whether the vacuum gathered the statistics of a constructor relation of the
-    /// relation.
-    pub(crate) fn gathered(&self) -> bool {
-        self.gathered
-    }
 }
 
 /// The relation variables of a schema over their heaps and indexes, and the transactions that
@@ -1167,19 +1157,20 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Vacuum `target` as the background worker, if no one holds the vacuum lock, stopping with
-    /// `Cancelled` once another caller waits for the lock. Returns whether it gathered statistics,
-    /// `None` if another holds the lock.
-    pub(crate) fn vacuum_background(&self, target: Target) -> Result<Option<bool>, Error> {
+    /// `Cancelled` once another caller waits for the lock. Returns whether it did: not while another
+    /// holds the lock.
+    pub(crate) fn vacuum_background(&self, target: Target) -> Result<bool, Error> {
         let _running = self.running("background vacuum");
         let stop = Stop::parking(OwnThread::current());
         let Some(one) = self.try_hold_yielding(stop.cancel.clone()) else {
-            return Ok(None);
+            return Ok(false);
         };
         match target {
-            Target::Rel(rel) => one.vacuum(rel, &stop).map(|v| Some(v.gathered)),
-            Target::Rows => one.vacuum_rows(&stop).map(|v| Some(v.gathered)),
-            Target::Gather(rel) => one.gather_stale(rel, &stop, &mut None, true).map(Some),
+            Target::Rel(rel) => one.vacuum(rel, &stop).map(drop)?,
+            Target::Rows => one.vacuum_rows(&stop).map(drop)?,
+            Target::Gather(rel) => one.gather_stale(rel, &stop, &mut None, true)?,
         }
+        Ok(true)
     }
 
     /// Returns term `t`, item `item` of `text`, as a statement of `tx` bounded by `bounds`,
@@ -1488,15 +1479,11 @@ impl<R: Runtime> VacuumHold<'_, R> {
         let pages = (report.scanned - report.removed) as u64;
         db.vacuumed(rel, started, horizon, &freed, pages, kept);
         db.swept(shown.iter().map(|(_, h)| *h), report.clean_below);
-        let gathered = self.gather_stale(rel, stop, &mut io, false)?;
+        self.gather_stale(rel, stop, &mut io, false)?;
         let ctors = (shown.iter())
             .map(|(id, heap)| (*id, report.heaps.get(heap).copied().unwrap_or_default()))
             .collect();
-        Ok(Vacuumed {
-            ctors,
-            report,
-            gathered,
-        })
+        Ok(Vacuumed { ctors, report })
     }
 }
 
