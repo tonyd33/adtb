@@ -10,13 +10,16 @@ use super::{Error, HeapNo};
 pub enum Undo {
     /// Delete the version at this TID, which this transaction inserted.
     Kill(Tid, Xid),
+    /// Delete the heap-only version at this TID, which this transaction inserted and no index entry
+    /// names.
+    KillHeapOnly(Tid, Xid),
     /// Clear the deleter of the version at this TID, which this transaction set.
     Restore(Tid, Xid),
 }
 
 impl Undo {
     pub fn tid(self) -> Tid {
-        let (Undo::Kill(tid, _) | Undo::Restore(tid, _)) = self;
+        let (Undo::Kill(tid, _) | Undo::KillHeapOnly(tid, _) | Undo::Restore(tid, _)) = self;
         tid
     }
 }

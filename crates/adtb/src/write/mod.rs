@@ -1217,12 +1217,13 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Count each version `ran` inserted as dead in `tx`, and undo the effects of `ran` on the
-    /// file, the last first, unless the transaction `ends`.
+    /// file, the last first, each once what it learned is recorded, unless the transaction `ends`.
     fn take_back(&self, tx: &Txn, ran: &[eval::Stmt<'_, R>], ends: bool) -> Result<(), Error> {
+        use crate::heap::Undo as Change;
         let mut changed = tx.held.changed.borrow_mut();
         for s in ran {
             for u in s.undo.borrow().iter() {
-                if let (heap, crate::heap::Undo::Kill(..)) = u {
+                if let (heap, Change::Kill(..) | Change::KillHeapOnly(..)) = u {
                     changed.entry(*heap).or_default().undone += 1;
                 }
             }
@@ -1230,7 +1231,9 @@ impl<R: Runtime> Database<R> {
         if ends {
             return Ok(());
         }
-        ran.iter().rev().try_for_each(eval::Stmt::undo)
+        drop(changed);
+        (ran.iter().rev().try_for_each(eval::Stmt::undo))
+            .map_err(|error| self.conflicted(tx.named(), error))
     }
 
     /// Returns every row of every relation variable the catalog describes, as `tx` reads them.

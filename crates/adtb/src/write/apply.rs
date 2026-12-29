@@ -39,6 +39,8 @@ pub(super) type Undo = (HeapId, heap::Undo);
 pub(super) struct UndoLog {
     list: Vec<Undo>,
     arena: Arena,
+    /// The least constraint that refused the statement.
+    pub(super) refused: Option<String>,
 }
 
 impl UndoLog {
@@ -46,6 +48,7 @@ impl UndoLog {
         UndoLog {
             list: Vec::new(),
             arena: grant.arena(),
+            refused: None,
         }
     }
 
@@ -423,13 +426,16 @@ impl<R: Runtime> Stmt<'_, R> {
         })
     }
 
-    /// Take back every heap change the statement made, newest first. Its index entries stay,
-    /// naming versions no snapshot sees.
+    /// Take back every heap change the statement made, newest first, once the keys its outcome
+    /// told to be free are read. Its index entries stay, naming versions no snapshot sees.
     ///
     /// Errors:
+    /// - A serialization failure, when the read of a key makes one.
+    /// - A refusal of an index page, when a key cannot be read.
     /// - A refusal of the page of a version the statement wrote that is not there as the
     ///   statement's.
     pub(super) fn undo(&self) -> Result<(), Error> {
+        self.read_free()?;
         for (heap, u) in self.undo.borrow_mut().drain_newest() {
             self.db.session.steps.at(Step::TakeBack);
             (self.heap(heap).take_back(&self.db.pager, u)).map_err(undo_failure)?;

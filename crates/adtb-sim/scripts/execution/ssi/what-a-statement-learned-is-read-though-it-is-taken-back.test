@@ -1,0 +1,161 @@
+# What a statement learned stays learned when a later failure of its call takes it back: that a key
+# or a unique value was free. Transaction A writes a note of it. B, which counted no note, takes the
+# key. Each alone before the other would have seen what the other did, so the second to commit fails.
+migrate
+  module app
+  add module app
+  add type User = { id: I64, mail: Text, n: I64 }
+  add relation users : User key id unique (mail)
+  add constraint zero = from u in users where u.n < 0 select u.id
+  add type Note = { id: I64 }
+  add relation notes : Note key id
+
+run
+  insert users { id: 9, mail: "taken", n: 0 }
+
+# A later item refused by a key.
+begin a1
+
+begin b1 id B1
+
+in a1 error KeyViolation { relation: "app::users", key: "users.key(9)" }
+  insert users { id: 1, mail: "a", n: 0 }
+  insert users { id: 9, mail: "x", n: 0 }
+
+in b1 query
+  count(n for n in notes where n.id == 1)
+----
+0
+
+in a1 run
+  insert notes { id: 1 }
+
+in b1 run
+  insert users { id: 1, mail: "b1", n: 0 }
+
+commit a1
+
+commit b1 retry Serialization { txn: $B1, on: "app::notes.Note" }
+
+# A unique value a later refusal leaves free.
+begin a2
+
+begin b2 id B2
+
+in a2 error KeyViolation { relation: "app::users", key: "users.key(9)" }
+  insert users { id: 2, mail: "b", n: 0 }
+  insert users { id: 9, mail: "x", n: 0 }
+
+in b2 query
+  count(n for n in notes where n.id == 2)
+----
+0
+
+in a2 run
+  insert notes { id: 2 }
+
+in b2 run
+  insert users { id: 3, mail: "b", n: 0 }
+
+commit a2
+
+commit b2 retry Serialization { txn: $B2, on: "app::notes.Note" }
+
+# An update to a free unique value.
+begin a3
+
+begin b3 id B3
+
+in a3 error KeyViolation { relation: "app::users", key: "users.key(9)" }
+  update u in users where u.id == 9 set User { u with mail: "c" }
+  insert users { id: 9, mail: "x", n: 0 }
+
+in b3 query
+  count(n for n in notes where n.id == 3)
+----
+0
+
+in a3 run
+  insert notes { id: 3 }
+
+in b3 run
+  insert users { id: 4, mail: "c", n: 0 }
+
+commit a3
+
+commit b3 retry Serialization { txn: $B3, on: "app::notes.Note" }
+
+# A later item refused by a constraint.
+begin a4
+
+begin b4 id B4
+
+in a4 error Violated { constraint: "app::zero", report: 1 rows, redacted: 0 }
+  insert users { id: 5, mail: "d", n: 0 }
+  insert users { id: 6, mail: "e", n: -1 }
+
+in b4 query
+  count(n for n in notes where n.id == 4)
+----
+0
+
+in a4 run
+  insert notes { id: 4 }
+
+in b4 run
+  insert users { id: 5, mail: "b5", n: 0 }
+
+commit a4
+
+commit b4 retry Serialization { txn: $B4, on: "app::notes.Note" }
+
+# A later item that faults.
+begin a5
+
+begin b5 id B5
+
+in a5 error Faulted { fault: DivisionByZero }
+  insert users { id: 7, mail: "f", n: 0 }
+  insert notes { id: 1 / count(n for n in notes where n.id == 0) }
+
+in b5 query
+  count(n for n in notes where n.id == 5)
+----
+0
+
+in a5 run
+  insert notes { id: 5 }
+
+in b5 run
+  insert users { id: 7, mail: "b7", n: 0 }
+
+commit a5
+
+commit b5 retry Serialization { txn: $B5, on: "app::notes.Note" }
+
+# A key of a temp relation, refused once the file's part of the statement stood.
+begin a6
+
+begin b6 id B6
+
+in a6 run
+  temp relation t : { k: I64 } key k
+  insert t { k: 5 }
+
+in a6 error KeyViolation { relation: "temp::t", key: "t.key(5)" }
+  (insert users { id: 8, mail: "g", n: 0 }, insert t { k: 5 })
+
+in b6 query
+  count(n for n in notes where n.id == 6)
+----
+0
+
+in a6 run
+  insert notes { id: 6 }
+
+in b6 run
+  insert users { id: 8, mail: "b8", n: 0 }
+
+commit a6
+
+commit b6 retry Serialization { txn: $B6, on: "app::notes.Note" }

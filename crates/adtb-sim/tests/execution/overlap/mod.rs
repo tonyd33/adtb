@@ -21,7 +21,7 @@ use adtb_testkit::search::Files;
 use model::{Got, M, Read, Refusal, State, Stmt, Txn, Write};
 
 const FILE: &str = "overlap.adt";
-const SEEDS: Range<u64> = 0..16;
+const SEEDS: Range<u64> = 0..18;
 /// The rounds of one database: writes alone, then a few clients at once.
 const ROUNDS: usize = 24;
 const WRITES_ALONE: usize = 3;
@@ -46,25 +46,38 @@ struct Plan {
     pause: u64,
 }
 
+/// A round of two clients, one of which learns a fact and logs it, and the other counts what is
+/// logged and changes a fact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pair {
+    /// Facts of the rows held.
+    Held,
+    /// The id in focus names no row of `ms`: the first client may learn that by a refusal, and the
+    /// second inserts a row there.
+    Free,
+}
+
 /// A generator of statements over few rows, most of them over one id, team and `w`.
 #[derive(Clone)]
 struct Draw {
     r: Rng,
     focus: (i64, i64, i64),
-    /// Whether the round is of two clients, one of which learns a fact and logs it, and the other
-    /// counts what is logged and changes a fact.
-    pair: bool,
+    pair: Option<Pair>,
 }
 
 impl Draw {
     fn new(mut r: Rng) -> Draw {
         let focus = (id(&mut r), team(&mut r), w(&mut r));
-        let pair = r.below(4) > 0;
+        let pair = match r.below(6) {
+            0 => None,
+            1 | 2 => Some(Pair::Held),
+            _ => Some(Pair::Free),
+        };
         Draw { r, focus, pair }
     }
 
     fn near(&mut self, focus: i64, any: fn(&mut Rng) -> i64) -> i64 {
-        if self.r.below(if self.pair { 4 } else { 2 }) > 0 {
+        if self.r.below(if self.pair.is_some() { 4 } else { 2 }) > 0 {
             focus
         } else {
             any(&mut self.r)
@@ -149,36 +162,59 @@ impl Draw {
         }
     }
 
-    /// Returns what a client of a pair calls: the first learns, by what may be refused, and logs
-    /// it, and the second counts what is logged and changes.
-    fn half(&mut self, client: usize) -> Plan {
+    /// Returns a write that may be refused, or that finds free what another client may take.
+    fn learns(&mut self) -> Write {
         let (id, team, w, ctor) = (self.id(), self.team(), self.w(), self.r.below(3) as i64);
-        let (m, own, cap) = (self.id(), self.id(), self.r.below(4) as i64);
-        let write = if client == 0 {
-            match self.r.below(8) {
-                0..=2 => Write::Insert { ctor, id, team, w },
-                3 => Write::InsertTeam(team, cap),
-                4 => Write::Refer { id, m, own },
-                5 => Write::Swap(m, id),
-                6 => Write::Share(team),
-                _ => self.write(),
-            }
-        } else {
-            match self.r.below(8) {
-                0 | 1 => Write::Delete(id),
-                2 => Write::DeleteTeam(team),
-                3 | 4 => Write::Insert { ctor, id, team, w },
-                5 => Write::Retag(id, ctor),
-                6 => Write::SetCap(team, cap),
-                _ => self.write(),
-            }
+        match self.r.below(8) {
+            0..=2 => Write::Insert { ctor, id, team, w },
+            3 => Write::InsertTeam(team, self.r.below(4) as i64),
+            4 => Write::Refer {
+                id,
+                m: self.id(),
+                own: self.id(),
+            },
+            5 => Write::Swap(self.id(), id),
+            6 => Write::Share(team),
+            _ => self.write(),
+        }
+    }
+
+    /// Returns a write that takes or frees what another client may learn of.
+    fn changes(&mut self) -> Write {
+        let (id, team, w, ctor) = (self.id(), self.team(), self.w(), self.r.below(3) as i64);
+        match self.r.below(8) {
+            0 | 1 => Write::Delete(id),
+            2 => Write::DeleteTeam(team),
+            3 | 4 => Write::Insert { ctor, id, team, w },
+            5 => Write::Retag(id, ctor),
+            6 => Write::SetCap(team, self.r.below(4) as i64),
+            _ => self.write(),
+        }
+    }
+
+    /// Returns what a client of a pair calls: the first learns, by a text of one item or more that
+    /// may be refused, and logs it, and the second counts what is logged and changes.
+    fn half(&mut self, pair: Pair, client: usize) -> Plan {
+        let inserts = Write::Insert {
+            ctor: self.r.below(3) as i64,
+            id: self.focus.0,
+            team: 1 + self.r.below(4) as i64,
+            w: self.w(),
         };
+        let free = pair == Pair::Free && self.r.below(4) > 0;
+        let mut writes: Vec<Stmt> = free.then_some(Stmt::Write(inserts)).into_iter().collect();
+        if client == 0 {
+            let more = 0..3 - self.r.below(3) - u64::from(free);
+            writes.extend(more.map(|_| Stmt::Write(self.learns())));
+        } else if !free {
+            writes.push(Stmt::Write(self.changes()));
+        }
         let mark = match client {
             0 => Stmt::Write(Write::Log(1)),
             _ => Stmt::Read(Read::Logged(1)),
         };
         let limited = self.r.below(8) == 0;
-        let mut calls = vec![(vec![Stmt::Write(write)], limited), (vec![mark], false)];
+        let mut calls = vec![(writes, limited), (vec![mark], false)];
         if client == 1 {
             calls.reverse();
         }
@@ -192,8 +228,8 @@ impl Draw {
 
     /// Returns a transaction of client `client`.
     fn plan(&mut self, client: usize) -> Plan {
-        if self.pair {
-            return self.half(client);
+        if let Some(pair) = self.pair {
+            return self.half(pair, client);
         }
         let kind = match self.r.below(10) {
             0..=6 => Kind::Interactive,
@@ -304,7 +340,12 @@ impl Tally {
         for (stmts, got) in calls {
             match got {
                 Got::Refused(Refusal::Fault(name) | Refusal::Violated(name, _)) => {
-                    self.add(format!("went on after {name}"), 1);
+                    let of = if name.starts_with("app::rs.") {
+                        "app::rs"
+                    } else {
+                        name
+                    };
+                    self.add(format!("went on after {of}"), 1);
                 }
                 Got::Stopped => self.add("went on after a limit", 1),
                 Got::Rows(_) => {
@@ -405,7 +446,7 @@ impl History {
     }
 
     fn client(&self, rt: &SimRuntime, client: usize, mut draw: Draw) {
-        let txns = if draw.pair {
+        let txns = if draw.pair.is_some() {
             1
         } else {
             1 + draw.r.below(2) as usize
@@ -498,7 +539,7 @@ fn round(
     draw: &mut Draw,
     start: &State,
 ) -> Result<State, String> {
-    let clients = if draw.pair {
+    let clients = if draw.pair.is_some() {
         2
     } else {
         2 + draw.r.below(3) as usize
@@ -558,6 +599,10 @@ fn history(seed: u64, tally: &mut Tally) -> Vec<String> {
         for n in 0..ROUNDS {
             let mut draw = Draw::new(Rng::new(r.next_u64()));
             let start = fill(&h.db, &mut draw, state);
+            if draw.pair == Some(Pair::Free) {
+                let free = |id: &i64| start.ms.iter().all(|m| m.id != *id);
+                draw.focus.0 = (1..).find(free).expect("few ids are held");
+            }
             state = match round(&h, &rt, &mut draw, &start) {
                 Ok(end) => end,
                 Err(shown) => {
@@ -580,40 +625,38 @@ fn history(seed: u64, tally: &mut Tally) -> Vec<String> {
 
 /// The fewest of each thing a default run reaches, half of what it does.
 const FLOORS: &[(&str, usize)] = &[
-    ("committed Deferrable", 19),
-    ("committed Interactive", 368),
-    ("committed ReadOnly", 21),
-    ("committed Text", 15),
-    ("orders other than of the answers", 62),
-    ("serialization failures", 51),
-    ("went on after DivisionByZero", 7),
+    ("committed Deferrable", 15),
+    ("committed Interactive", 382),
+    ("committed ReadOnly", 16),
+    ("committed Text", 9),
+    ("orders other than of the answers", 59),
+    ("serialization failures", 74),
+    ("went on after DivisionByZero", 13),
     ("went on after NoSuchRow", 2),
-    ("went on after a limit", 1),
-    ("went on after app::full", 12),
-    ("went on after app::ms.key", 79),
-    ("went on after app::ms.team", 16),
+    ("went on after a limit", 3),
+    ("went on after app::full", 20),
+    ("went on after app::ms.key", 66),
+    ("went on after app::ms.team", 63),
     ("went on after app::ms.unique(w) in Act", 3),
     ("went on after app::pair", 2),
-    ("went on after app::rs.R.m", 1),
-    ("went on after app::rs.R.own", 1),
-    ("went on after app::rs.key", 2),
-    ("went on after app::teams.key", 28),
-    ("Read Range", 17),
-    ("Read RangeAct", 9),
-    ("Read Counts", 14),
-    ("Read Without", 12),
-    ("Read Least", 10),
-    ("Read Paths", 13),
-    ("Write Bump", 5),
-    ("Write DeleteTeam", 17),
-    ("Write InsertIfRoom", 5),
-    ("Write InsertOrSkip", 8),
-    ("Write Insert", 30),
-    ("Write Refer", 30),
-    ("Write Retag", 29),
+    ("went on after app::teams.key", 33),
+    ("Read Range", 11),
+    ("Read RangeAct", 7),
+    ("Read Counts", 7),
+    ("Read Without", 5),
+    ("Read Least", 8),
+    ("Read Paths", 7),
+    ("Write Bump", 2),
+    ("Write DeleteTeam", 18),
+    ("Write InsertIfRoom", 1),
+    ("Write InsertOrSkip", 2),
+    ("Write Insert", 57),
+    ("Write Refer", 19),
+    ("Write Retag", 19),
     ("Write RetagRange", 5),
-    ("Write Swap", 12),
+    ("Write Swap", 9),
     ("Write Upsert", 4),
+    ("went on after app::rs", 1),
 ];
 
 #[test]

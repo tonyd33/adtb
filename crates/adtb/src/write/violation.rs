@@ -158,12 +158,8 @@ pub(super) fn denial_row(normal: &NormalProgram, of: DenialIdx) -> Option<Ty> {
     }
 }
 
-/// Fail with the violation of least name in `viol`, if it holds any, once `learned` recorded what
-/// a refusal by the constraint it is given the name of tells of the others.
-pub(super) fn refuse(
-    viol: Violations,
-    learned: impl FnOnce(&str) -> Result<(), Error>,
-) -> Result<(), Error> {
+/// Fail with the violation of least name in `viol`, if it holds any, passing that name to `told`.
+pub(super) fn refuse(viol: Violations, told: impl FnOnce(&str)) -> Result<(), Error> {
     let key = viol
         .keys
         .into_iter()
@@ -177,7 +173,7 @@ pub(super) fn refuse(
         other.as_ref().map(|(_, report)| &report.name),
     ];
     if let Some(name) = names.into_iter().flatten().min() {
-        learned(name)?;
+        told(name);
     }
     let rejection = match (key, other) {
         (None, None) => return Ok(()),

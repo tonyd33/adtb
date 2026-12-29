@@ -76,7 +76,7 @@ impl Heap {
                     self.id(),
                     (updated, self.superseded(at, change)),
                     Some(Undo::Restore(at, xid)),
-                    Some(Undo::Kill(t, xid)),
+                    Some(Undo::KillHeapOnly(t, xid)),
                 );
             }
             tries += 1;

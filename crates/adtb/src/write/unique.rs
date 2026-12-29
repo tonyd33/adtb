@@ -1,22 +1,22 @@
 //! What a statement learns of the unique indexes its new rows enter. The rows that hold a key come
-//! from a probe only once their SIREAD locks are taken, and a refusal goes out only once the keys
-//! it tells to be free are locked.
+//! from a probe only once their SIREAD locks are taken, and a version is taken back only once the
+//! keys it tells to be free are locked.
 
 use adtb_lang::types::RelId;
 use adtb_store::btree::IndexLatched;
 use adtb_store::storage::Pid;
 
-use crate::exec::{Footprint, Held, Val};
-use crate::heap::{self, Flags, Heap, Link, Refused, Slots};
-use crate::key::{Entry, Tid};
+use crate::exec::{Footprint, Held, ProbeBounds, Val};
+use crate::heap::{self, Flags, Heap, Link, Refused, Slots, Undo};
+use crate::key::{Entry, Tid, Value};
 use crate::mvcc::{Probe, StatusError, Xid};
 use crate::plan::{HeapId, IndexId};
 use crate::runtime::Runtime;
 use crate::steps::Step;
 
 use super::Error;
-use super::change::ChangeSet;
 use super::eval::Stmt;
+use super::schema::{Indexed, Rel};
 
 /// A version that holds a key a statement inserts, read under its SIREAD lock.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -108,29 +108,58 @@ impl<R: Runtime> Stmt<'_, R> {
         Ok(self.row(rel, holder.ctor, &version.row)?)
     }
 
-    /// Record that the statement, refused by the constraint `named`, read that no other row holds
-    /// a key of a row `set` inserts, in each unique whose name comes no later: a row there would
-    /// have been refused first.
+    /// Record that the statement read that no other row holds a key of a version it is to take
+    /// back, in each unique it tells that of: every one when no constraint refused it, else those
+    /// whose name comes no later than the least that did, as a row there would have refused first.
     ///
-    /// Preconditions: the statement's entries are in the indexes and its changes are not taken
-    /// back, so an insert of one of the keys waits for the statement's transaction until then.
-    pub(super) fn read_free(&self, set: &ChangeSet, named: &str) -> Result<(), Error> {
-        for ((rel, c), row) in set.plus() {
-            let r = self.rel(*rel);
-            let row = self.stored(r.ctors[*c as usize].heap, row)?;
-            for (id, ix) in &r.indexes {
-                if ix.unique.as_deref().is_none_or(|name| name > named) {
-                    continue;
+    /// Preconditions: none of its changes is taken back, so an insert of one of the keys waits for
+    /// the statement's transaction until then.
+    pub(super) fn read_free(&self) -> Result<(), Error> {
+        let grant = &super::grant::unbounded();
+        let check = &|| Ok(());
+        let log = self.undo.borrow();
+        for (heap, change) in log.iter() {
+            let Undo::Kill(tid, _) = change else {
+                continue;
+            };
+            let Some(version) = self.heap(*heap).read(&self.db.pager, *tid)? else {
+                continue;
+            };
+            let (r, c) = self.rel_of(*heap);
+            for key in self.keys(r, c, &version.row) {
+                let (id, ix, key) = key?;
+                let told = |name: &String| log.refused.as_ref().is_none_or(|least| name <= least);
+                if ix.unique.as_ref().is_some_and(told) {
+                    let ctors = &self.db.bindings.indexes()[&id].ctors;
+                    let routes = r.routes(ctors.values().copied());
+                    let bounds = ProbeBounds { grant, check };
+                    self.store.probe(id, &key, &routes, bounds)?;
                 }
-                let types = self.store.key_types(*id)?;
-                let Some(key) = ix.keys.key(*c, &row, &types)? else {
-                    continue;
-                };
-                let ctors = &self.db.bindings.indexes()[id].ctors;
-                self.probe(*id, &key, &r.routes(ctors.values().copied()))?;
             }
         }
         Ok(())
+    }
+
+    /// Returns the relation whose rows `heap` holds, with the position of their constructor.
+    fn rel_of(&self, heap: HeapId) -> (&Rel, u32) {
+        let at = |r: &Rel| r.ctors.iter().position(|c| c.heap == heap);
+        let found = (self.db.rels.values()).find_map(|r| Some((r, at(r)? as u32)));
+        found.expect("a statement writes the heaps of relations")
+    }
+
+    /// Returns each index of `r` with an entry for the stored row `row` of constructor `c`, with
+    /// the key of the entry.
+    pub(super) fn keys<'k>(
+        &'k self,
+        r: &'k Rel,
+        c: u32,
+        row: &'k [Value],
+    ) -> impl Iterator<Item = Result<(IndexId, &'k Indexed, Vec<Value>), Error>> {
+        r.indexes.iter().filter_map(move |(id, ix)| {
+            let key = |types: Vec<_>| ix.keys.key(c, row, &types);
+            let key = self.store.key_types(*id).and_then(key).transpose()?;
+            Some(key.map(|key| (*id, ix, key)).map_err(Error::from))
+        })
     }
 
     /// Record that the statement read each of `held`.

@@ -735,8 +735,11 @@ Postconditions:
 - A refusal is by the violated constraint of least name
   ([../spec/constraints.md §7](../spec/constraints.md#7-checking-and-violation-reports)),
   so it tells that no other row holds a key the statement inserted into a
-  unique of no later name. Before the statement is taken back, a range lock is taken on
-  each such key, over every constructor of the index.
+  unique of no later name. A statement no constraint refused tells that
+  of every key it inserted, though a fault, a limit or a later statement
+  of its call then takes it back. Before a statement is taken back, a
+  range lock is taken on each key it tells to be free, over every
+  constructor of the index.
 
 Invariant: a key may hold several entries, at most one of them for a
 live version. No other constructor's heap is locked.
@@ -819,7 +822,8 @@ above cover writes after the read; this covers writes before it.
 
 A version a failed statement took back is one no transaction can ever
 see, so nothing another transaction reads or writes comes before or
-after it: a read that meets it records nothing, and a statement's
+after it, but for the keys its own transaction learned to be free by it
+(§7): a read that meets it records nothing, and a statement's
 inserts are checked against the locks only once no constraint refuses
 the statement.
 

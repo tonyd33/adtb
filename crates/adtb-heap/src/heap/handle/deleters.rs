@@ -62,7 +62,7 @@ impl Heap {
         write.latch(&[(self, pid)])?;
         let copy = write.stage().read(pager, Rank::Heap(pid))?;
         let header = self.header_at(&copy, tid).filter(|h| match undo {
-            Undo::Kill(_, xid) => h.writers.inserted_by(xid),
+            Undo::Kill(_, xid) | Undo::KillHeapOnly(_, xid) => h.writers.inserted_by(xid),
             Undo::Restore(_, xid) => h.writers.deleted_by(xid),
         });
         let Some(header) = header else {
@@ -72,7 +72,7 @@ impl Heap {
         let target = WriteTarget::checked(tid, header);
         let stage = write.stage();
         match undo {
-            Undo::Kill(_, xid) => {
+            Undo::Kill(_, xid) | Undo::KillHeapOnly(_, xid) => {
                 let deleted = |w: Writers| w.superseded_by(xid);
                 self.supersede(stage, pager, target, deleted, None, Flags::TAKEN_BACK)?;
             }
