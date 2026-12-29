@@ -46,7 +46,8 @@ fn seconds(o: jiff::tz::Offset) -> i64 {
 
 /// Returns the offset of zone `tz` at instant `micros`, in microseconds.
 fn offset_at(tz: &TimeZone, micros: i64) -> i64 {
-    let ts = Timestamp::from_microsecond(into_window(micros))
+    // jiff rounds an instant to a second toward 1970, past a transition before then.
+    let ts = Timestamp::from_second(into_window(micros).div_euclid(MICROS_PER_SECOND))
         .expect("the window is within jiff's range");
     seconds(tz.to_offset(ts))
 }

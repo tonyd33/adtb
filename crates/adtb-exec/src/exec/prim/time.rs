@@ -146,8 +146,9 @@ fn civil(local: i64) -> DateTime {
 
 /// Returns the offset in microseconds of `zone` at instant `i`.
 fn offset_at(zone: &TimeZone, i: i64) -> i64 {
-    let t = into_rules(i);
-    let ts = Timestamp::from_microsecond(t).expect("an instant inside the rules' range");
+    // jiff rounds an instant to a second toward 1970, past a transition before then.
+    let t = into_rules(i).div_euclid(1_000_000);
+    let ts = Timestamp::from_second(t).expect("an instant inside the rules' range");
     i64::from(zone.to_offset(ts).seconds()) * 1_000_000
 }
 
