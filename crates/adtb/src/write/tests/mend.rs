@@ -10,7 +10,7 @@ use std::time::Duration;
 use adtb_sim::{Config, Match, Sim, SimRuntime};
 use adtb_testkit::common::sleep_on;
 use adtb_testkit::process::run;
-use adtb_testkit::profile::{assert_reached, deep};
+use adtb_testkit::profile::{assert_reached, deep, draw_until};
 use adtb_testkit::search::{Files, each_crash_image_under};
 
 use crate::btree::BTree;
@@ -303,6 +303,7 @@ fn mended(rt: &SimRuntime, db: &Database<SimRuntime>) -> Option<Mended> {
 /// the mend pass ran exactly when the image's log ends at no clean close and left nothing to
 /// mend. Returns what each image held for the pass before it was reopened.
 fn crashes_mend(
+    seed: u64,
     files: &Files,
     most: u64,
     workload: impl FnOnce(&SimRuntime, &Arc<Database<SimRuntime>>) + 'static,
@@ -316,7 +317,7 @@ fn crashes_mend(
     each_crash_image_under(
         switching,
         files,
-        SEED,
+        seed,
         most,
         2,
         Box::new(move |rt| {
@@ -367,13 +368,17 @@ fn crashes_mend(
 #[test]
 fn a_crash_writing_values_out_of_line_leaves_what_the_pass_mends() {
     let files = written().files();
-    let found = crashes_mend(&files, 28, |_, db| {
-        for _ in 0..12 {
-            write(db, &wide_rows(1));
-        }
+    let mut unsettled = 0;
+    draw_until([SEED], SEED + 1..SEED + 8, &mut |seed| {
+        let found = crashes_mend(seed, &files, 28, |_, db| {
+            for _ in 0..12 {
+                write(db, &wide_rows(1));
+            }
+        });
+        unsettled += reach(&found).unsettled;
+        unsettled == 0
     });
-    let reached = reach(&found);
-    assert_reached("an unsettled directory", reached.unsettled, 1);
+    assert_reached("an unsettled directory", unsettled, 1);
 }
 
 #[test]
@@ -384,7 +389,7 @@ fn a_crash_during_a_vacuum_leaves_what_the_pass_mends() {
         write(&db, "  delete w in wides where w.a != \"\"\n");
         db.close().expect("the database closes");
     });
-    let found = crashes_mend(&sim.files(), 16, |_, db| {
+    let found = crashes_mend(SEED, &sim.files(), 16, |_, db| {
         db.testing().vacuum("app::wides").expect("the vacuum runs");
     });
     assert_reached("an overcounted head", reach(&found).overcounted, 1);
@@ -395,7 +400,7 @@ fn a_crash_during_the_mend_pass_leaves_a_file_the_next_open_finishes() {
     let files = planted();
     let mut sim = Sim::with_files(SEED, Config::default(), files.clone());
     let planted = run(&mut sim, |rt| leftovers(&rt));
-    let found = crashes_mend(&files, 16, |rt, db| {
+    let found = crashes_mend(SEED, &files, 16, |rt, db| {
         let pass = mended(rt, db).expect("an unclean open mends");
         assert!(pass.finished(), "{pass:?}");
     });

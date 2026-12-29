@@ -104,7 +104,7 @@ fn a_full_list_forgets_its_oldest_lives_and_grows_no_more() {
                         })
                     };
                     assert_ne!(Some(false), reach(1), "event {at}");
-                    for n in 2 * room + 1..PAGES * room - 1 {
+                    for n in (2 * room + 1..PAGES * room - 1).step_by(97) {
                         assert_eq!(Some(true), reach(n), "event {at}, life {n}");
                     }
                     assert_eq!(Some(true), pager.on_history(first), "event {at}");

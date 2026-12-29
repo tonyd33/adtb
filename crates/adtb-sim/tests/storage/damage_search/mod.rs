@@ -1272,7 +1272,8 @@ fn wide() -> (u64, usize) {
     if every_case() { (6, 2) } else { (2, 1) }
 }
 
-/// Search each of the faults `of` picks with a vacuum beside each write, and fail on a fault with
+/// Search each of the faults `of` picks with a vacuum beside each write but those of the list of
+/// lives, which no vacuum reads or writes, and fail on a fault with
 /// fewer cases a vacuum overlapped than the tier asks, or a violation no known failure names.
 /// Returns what the searches found.
 fn vacuum(of: impl Fn(Fault) -> bool) -> String {
@@ -1289,7 +1290,9 @@ fn vacuum(of: impl Fn(Fault) -> bool) -> String {
     let mut overlapped = BTreeMap::new();
     let mut text = String::new();
     for fault in FAULTS.into_iter().filter(|f| of(*f)) {
-        let s = search(fault, kinds(fault), &tier, true);
+        let mut kinds = kinds(fault);
+        kinds.retain(|k| *k != Kind::Lives);
+        let s = search(fault, kinds, &tier, true);
         overlapped.insert(fault, s.overlapped);
         text += &format!(
             "concurrent {fault:?}: cases {:?}, {} with a vacuum during a write\n",

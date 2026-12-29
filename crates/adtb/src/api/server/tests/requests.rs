@@ -7,7 +7,7 @@ use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_store::faults::{self, Step, armed};
 use adtb_testkit::Rng;
 use adtb_testkit::process;
-use adtb_testkit::profile::{assert_reached, sweep};
+use adtb_testkit::profile::{assert_reached, draw_until, sweep};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -530,8 +530,20 @@ fn the_sessions_of_a_client_run_each_number_once_while_its_records_are_purged() 
     const CALLS: usize = 5;
     // The wall clock of each open, in hours from the first.
     const WALLS: [i64; 3] = [0, -3, 10_000];
+    const CASES: [&str; 9] = [
+        "new",
+        "late",
+        "sent again",
+        "its own past the window",
+        "purged",
+        "below the mark",
+        "a reply below the mark",
+        "reused",
+        "past i64::MAX",
+    ];
     let mut met: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for seed in sweep(40..42) {
+    let kept = sweep(40..42);
+    draw_until(kept.clone(), kept.end..kept.end + 40, &mut |seed| {
         let known = Arc::new(Mutex::new(Sessions {
             next: 1,
             set: 24 * HOUR,
@@ -612,19 +624,10 @@ fn the_sessions_of_a_client_run_each_number_once_while_its_records_are_purged() 
         for (what, n) in &known.lock().unwrap().met {
             *met.entry(what).or_default() += n;
         }
-    }
+        CASES.iter().any(|what| !met.contains_key(what))
+    });
     println!("{met:?}");
-    for what in [
-        "new",
-        "late",
-        "sent again",
-        "its own past the window",
-        "purged",
-        "below the mark",
-        "a reply below the mark",
-        "reused",
-        "past i64::MAX",
-    ] {
+    for what in CASES {
         assert_reached(what, met.get(what).copied().unwrap_or(0), 1);
     }
 }

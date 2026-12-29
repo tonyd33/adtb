@@ -1158,7 +1158,7 @@ fn calls_across_network_faults_settle_as_in_process_and_keep_every_commit() {
             || r.found < FOUND
             || r.unwritten < 1
     };
-    profile::draw_until(profile::sweep(70..94), 94..470, &mut |seed| {
+    profile::draw_until(profile::sweep(94..118), 118..470, &mut |seed| {
         let run = run(seed);
         reached.tls += usize::from(run.tls);
         judge_requests(seed, &run, &mut reached);
