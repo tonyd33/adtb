@@ -407,6 +407,20 @@ impl<R: Runtime> Stmt<'_, R> {
         Ok(())
     }
 
+    /// Record that the statement read each version of `found`, by constructor, heap and TID, whose
+    /// being there refuses it.
+    fn read_conflicts(&self, found: &[(u32, HeapId, Tid)]) -> Result<(), Error> {
+        self.db.session.steps.at(Step::VersionRead);
+        for &(_, heap, tid) in found {
+            self.db.session.ser.lock(&self.db.rt).read_tuple(
+                self.tx.serial()?,
+                self.heap(heap).id().get(),
+                tid,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Insert the entries of written version `w` into every index over its constructor,
     /// checking each unique against the latest committed state.
     fn entries(
@@ -434,6 +448,7 @@ impl<R: Runtime> Stmt<'_, R> {
                 .expect("an index over a constructor holds its id")
                 .0;
             let encoded = stored.index.schema().encode(&key)?;
+            let mut read = None;
             let latch = 'probe: loop {
                 let latch = self.db.latches[id].lock(&self.db.rt);
                 let Some(name) = &ix.unique else {
@@ -501,6 +516,14 @@ impl<R: Runtime> Stmt<'_, R> {
                 }
                 if conflicts.is_empty() {
                     break latch;
+                }
+                if read.as_ref() != Some(&conflicts) {
+                    drop(latch);
+                    self.read_conflicts(&conflicts)?;
+                    // Probe again under the locks: a write that changed a version before its
+                    // lock found no reader to conflict with.
+                    read = Some(conflicts);
+                    continue;
                 }
                 if ix.desc.id == r.key_index {
                     let key = self.key_of(w.rel, w.row)?;

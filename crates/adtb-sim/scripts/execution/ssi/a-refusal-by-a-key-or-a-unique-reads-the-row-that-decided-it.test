@@ -1,0 +1,174 @@
+# Transaction A learns from a refusal that a user is there and writes a note. B, which counted no
+# such note, takes the user away. Each alone before the other would have seen what the other did,
+# so the second to commit fails. A write of a user no refusal of A met fails neither.
+migrate
+  module app
+  add module app
+  add type User { id: I64, mail: Text, n: I64 } = Free | Paid
+  add relation users : User key id unique (mail)
+  add type Note = { id: I64 }
+  add relation notes : Note key id
+  add relation gone : Note key id
+
+run
+  insert users.Free from [{ id: 1, mail: "a", n: 0 }, { id: 2, mail: "b", n: 0 }, { id: 3, mail: "c", n: 0 }]
+  insert users.Free from [{ id: 4, mail: "d", n: 0 }, { id: 5, mail: "e", n: 0 }, { id: 6, mail: "f", n: 0 }]
+  insert users.Free from [{ id: 7, mail: "g", n: 0 }, { id: 8, mail: "h", n: 0 }, { id: 9, mail: "i", n: 0 }]
+
+# An insert at a key that is taken.
+begin a1
+
+begin b1 id B
+
+in a1 error KeyViolation { relation: "app::users", key: "users.key(1)" }
+  insert users.Free { id: 1, mail: "z", n: 0 }
+
+in b1 query
+  count(n for n in notes where n.id == 1)
+----
+0
+
+in a1 run
+  insert notes { id: 1 }
+
+in b1 run
+  delete u in users where u.id == 1
+
+commit a1
+
+commit b1 retry Serialization { txn: $B, on: "app::notes.Note" }
+
+# An insert of a unique value that is taken, by a row of another constructor.
+begin a2
+
+begin b2 id C
+
+in a2 error Violated { constraint: "app::users.unique(mail)", report: 2 rows, redacted: 0 }
+  insert users.Paid { id: 20, mail: "b", n: 0 }
+
+in b2 query
+  count(n for n in notes where n.id == 2)
+----
+0
+
+in a2 run
+  insert notes { id: 2 }
+
+in b2 run
+  update u in users.Free where u.id == 2 set Free { u with mail: "y" }
+
+commit a2
+
+commit b2 retry Serialization { txn: $C, on: "app::notes.Note" }
+
+# An update to a unique value that is taken.
+begin a3
+
+begin b3 id D
+
+in a3 error Violated { constraint: "app::users.unique(mail)", report: 2 rows, redacted: 0 }
+  update u in users.Free where u.id == 4 set Free { u with mail: "c" }
+
+in b3 query
+  count(n for n in notes where n.id == 3)
+----
+0
+
+in a3 run
+  insert notes { id: 3 }
+
+in b3 run
+  delete u in users where u.id == 3
+
+commit a3
+
+commit b3 retry Serialization { txn: $D, on: "app::notes.Note" }
+
+# A text whose second item is refused, met by a row an update moved along its page.
+run
+  update u in users.Free where u.id == 5 set Free { u with n: 1 }
+
+begin a4
+
+begin b4 id F
+
+in a4 error KeyViolation { relation: "app::users", key: "users.key(5)" }
+  insert notes { id: 40 }
+  insert users.Free { id: 5, mail: "z", n: 0 }
+
+in b4 query
+  count(n for n in notes where n.id == 4)
+----
+0
+
+in a4 run
+  insert notes { id: 4 }
+
+in b4 run
+  delete u in users where u.id == 5
+
+commit a4
+
+commit b4 retry Serialization { txn: $F, on: "app::notes.Note" }
+
+# A reader saw what the deleting transaction wrote and no note, so A, to be before the delete, fails.
+begin a5 id G
+
+begin b5
+
+in a5 error KeyViolation { relation: "app::users", key: "users.key(6)" }
+  insert users.Free { id: 6, mail: "z", n: 0 }
+
+in b5 run
+  delete u in users where u.id == 6
+  insert gone { id: 6 }
+
+commit b5
+
+begin read only r5
+
+in r5 query
+  { gone: count(g for g in gone), notes: count(n for n in notes where n.id == 5) }
+----
+{ gone: 1, notes: 0 }
+
+commit r5
+
+in a5 retry Serialization { txn: $G, on: "app::users.Free" }
+  insert notes { id: 5 }
+
+rollback a5
+
+# A write of a user the refusal did not meet.
+begin a6
+
+begin b6
+
+in a6 error KeyViolation { relation: "app::users", key: "users.key(7)" }
+  insert users.Free { id: 7, mail: "z", n: 0 }
+
+in b6 query
+  count(n for n in notes where n.id == 6)
+----
+0
+
+in a6 run
+  insert notes { id: 6 }
+
+in b6 run
+  delete u in users where u.id == 8
+
+commit a6
+
+commit b6
+
+query rowsort
+  from u in users select u.id
+----
+1
+2
+3
+4
+5
+7
+9

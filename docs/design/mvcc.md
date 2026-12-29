@@ -728,6 +728,10 @@ Postconditions:
   other fails the waiter with a serialization failure instead.
 - An inserter never waits for itself, and never fails or conflicts on a
   version it deleted.
+- A conflict is a read of the version found: its SIREAD tuple lock is
+  taken and the key probed again before the conflict is decided, so a
+  transaction that goes on after the refusal conflicts with a concurrent
+  update, delete or retag of that version (§8.4).
 
 Invariant: a key may hold several entries, at most one of them for a
 live version. No other constructor's heap is locked.
@@ -797,7 +801,7 @@ its writes cover and records a rw-antidependency for each.
 
 | Lock | Taken by | Conflicts with |
 | --- | --- | --- |
-| Tuple `(heap, tid)` | reading a version | an update, delete or retag of that version |
+| Tuple `(heap, tid)` | reading a version, or being refused by one that holds the key or unique value inserted (§7) | an update, delete or retag of that version |
 | Index range `(index, lo, hi, ctors)` | an index scan or probe, over the gaps between the entries it saw | an insert of an entry in `[lo, hi]` whose constructor is in `ctors` |
 | Heap `(heap)` | a sequential scan of a heap, from before it lists the heap's pages | any insert into that heap |
 | Schema version `(v)` | every statement, for the schema version it runs at | the commit of a migration producing a later version |

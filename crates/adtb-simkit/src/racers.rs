@@ -65,7 +65,7 @@ impl Txn {
         self.sent = Some(match req {
             Req::Append(key, elem) => Logged::Append { key, elem },
             Req::Read(key) => Logged::Read { key },
-            Req::Text(_) | Req::Commit | Req::Abort => Logged::Nothing,
+            Req::Text(_) | Req::Refused(..) | Req::Commit | Req::Abort => Logged::Nothing,
         });
         self.worker.send(&self.rt, req);
     }

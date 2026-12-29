@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use adtb::runtime::Threads;
 use adtb::testing::{Change, Step, StepFn};
-use adtb::{OpenOptions, TxnCallOptions};
+use adtb::{Error, OpenOptions, RejectReason, TxnCallOptions};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::elle::{self, Elems, Kind, Reply, Req, Worker, simulate_on};
 use adtb_simkit::steps::Stop;
@@ -35,7 +35,8 @@ const WRITES: [Write; 5] = [
 
 /// A read of one row of `cells`: by its key, by a scan of the whole heap, by a scan that stops
 /// at the row while it has its first value, by a probe of the index on `m` fetching each version
-/// it names, or by a range of that index over both constructors.
+/// it names, by a range of that index over both constructors, or by an insert at its key that is
+/// refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Read {
     Key,
@@ -43,9 +44,17 @@ enum Read {
     Early,
     Probe,
     Range,
+    Taken,
 }
 
-const READS: [Read; 5] = [Read::Key, Read::Scan, Read::Early, Read::Probe, Read::Range];
+const READS: [Read; 6] = [
+    Read::Key,
+    Read::Scan,
+    Read::Early,
+    Read::Probe,
+    Read::Range,
+    Read::Taken,
+];
 
 /// The value a read gives a row: 0 before any write, more after any write but a delete.
 const VALUE: &str = "c.n + c.m + (match c | Even e -> 0 | Odd o -> 1)";
@@ -73,11 +82,12 @@ impl Write {
     }
 
     /// Returns the reads that meet the write: a read by key or by an early scan of a row it
-    /// lacks reaches no step of its own.
+    /// lacks reaches no step of its own, and a refusal of its key tells only that a row is there.
     fn reads(self) -> &'static [Read] {
         match self {
             Write::Insert => &[Read::Scan, Read::Probe, Read::Range],
-            _ => &READS,
+            Write::Delete => &READS,
+            _ => &READS[..5],
         }
     }
 
@@ -100,6 +110,17 @@ impl Read {
     /// Returns the request reading row `id`.
     fn row(self, id: i64) -> Req {
         Req::Text(match self {
+            Read::Taken => {
+                return Req::Refused(
+                    format!("insert cells.Even {{ id: {id}, n: 5, m: 5, pad: \"\" }}"),
+                    Error::Rejected {
+                        reason: RejectReason::KeyViolation {
+                            relation: "elle::cells".to_owned(),
+                            key: format!("cells.key({id})"),
+                        },
+                    },
+                );
+            }
             Read::Key => format!("from c in cells where c.id == {id} select {VALUE}"),
             Read::Scan => format!("from c in cells select c.id * 10 + {VALUE}"),
             Read::Probe => format!("from c in cells where c.m == 0 select c.id * 10 + {VALUE}"),
@@ -121,6 +142,7 @@ impl Read {
     fn values(self, id: i64, reply: Vec<i64>) -> Vec<i64> {
         match self {
             Read::Key | Read::Early => reply,
+            Read::Taken => vec![0],
             Read::Scan | Read::Probe | Read::Range => reply
                 .into_iter()
                 .filter(|v| v / 10 == id)
@@ -334,10 +356,10 @@ fn stopped_write(
     }
 }
 
-/// Run the write skew of `write` and `read` over rows A and B of `cells`: side 2 reads B and
-/// writes A; side 1 reads A, meeting side 2's write as `at` says, then writes B. Side 2 ends
-/// before side 1 writes. Returns the history with a final read of both rows, and the steps of the
-/// side `at` stops.
+/// Run the write skew of `write` and `read` over rows A and B of `cells`: side 2 reads B, by its
+/// key when `read` is a refusal, and writes A; side 1 reads A, meeting side 2's write as `at`
+/// says, then writes B. Side 2 ends before side 1 writes. Returns the history with a final read of
+/// both rows, and the steps of the side `at` stops.
 fn skew(write: Write, read: Read, at: At, seed: u64) -> (Vec<iso::Txn>, Steps) {
     simulate_on(
         seed,
@@ -345,7 +367,8 @@ fn skew(write: Write, read: Read, at: At, seed: u64) -> (Vec<iso::Txn>, Steps) {
         &options(),
         Box::new(|rt, e| {
             let (mut one, mut two) = (Side::start(rt, e, 1, write), Side::start(rt, e, 2, write));
-            two.read(rt, read, B, 1);
+            let other = if read == Read::Taken { Read::Key } else { read };
+            two.read(rt, other, B, 1);
             let none = || Steps {
                 stopped: None,
                 reached: vec![],
@@ -499,8 +522,12 @@ fn some_steps(
 
 /// The fewest stops of each side at the steps of each step function a run makes: half a
 /// default run's.
-const FLOORS: &[(&str, StepFn, usize)] =
-    &[("writer", StepFn::Write, 21), ("reader", StepFn::Read, 24)];
+const FLOORS: &[(&str, StepFn, usize)] = &[
+    ("writer", StepFn::Write, 21),
+    ("reader", StepFn::Read, 24),
+    ("reader", StepFn::Write, 1),
+    ("reader", StepFn::TakeBack, 1),
+];
 
 /// Count each of `stops` under `side` and its step function in `hits`.
 fn hit(
@@ -541,20 +568,23 @@ fn a_read_and_a_write_of_a_version_stopped_at_a_spread_of_each_others_steps_leav
                 .find(|(r, _, _)| *r == read)
                 .expect("every read is listed");
             for seed in sweep(SEEDS) {
-                cases += 1;
                 *read_cases += 1;
                 let (history, _) = skew(write, read, At::Before, seed);
                 let case = format!("{write:?} {read:?} seed {seed} before the write");
                 judged.judge(&history, case);
-                let stops = some_steps(write, read, seed, At::Writer, &mut judged);
-                if stops.contains(&write.changed()) {
-                    between += 1;
+                // An insert at the key of a row a stopped writer changed waits for that writer.
+                if read != Read::Taken {
+                    cases += 1;
+                    let stops = some_steps(write, read, seed, At::Writer, &mut judged);
+                    if stops.contains(&write.changed()) {
+                        between += 1;
+                    }
+                    hit(&mut hits, "writer", &stops);
                 }
-                hit(&mut hits, "writer", &stops);
                 let stops = some_steps(write, read, seed, At::Reader, &mut judged);
                 hit(&mut hits, "reader", &stops);
                 let lock = match read {
-                    Read::Key | Read::Probe | Read::Range => Step::VersionRead,
+                    Read::Key | Read::Probe | Read::Range | Read::Taken => Step::VersionRead,
                     Read::Scan => Step::ScanRead,
                     Read::Early => Step::ScanStopped,
                 };

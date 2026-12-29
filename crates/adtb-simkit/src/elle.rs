@@ -242,6 +242,9 @@ pub enum Req {
     Read(i64),
     /// Run ad hoc text; the reply holds the integers of its last result.
     Text(String),
+    /// Run ad hoc text that fails with the error; the reply then holds nothing and the
+    /// transaction goes on.
+    Refused(String, Error),
     Commit,
     Abort,
 }
@@ -315,6 +318,13 @@ impl Worker {
                                 .map(|rows| rows.map(|v| int(&v.expect("a row"))).collect())
                                 .unwrap_or_default()
                         })
+                }
+                Req::Refused(text, refusal) => {
+                    match tx.query_text(&text, &[], &TxnCallOptions::default()) {
+                        Err(e) if e == refusal => Ok(vec![]),
+                        Err(e) => Err(e),
+                        Ok(_) => panic!("{text} is not refused with {refusal:?}"),
+                    }
                 }
                 Req::Commit => return reply(tx.commit(None).map(|_| vec![])),
                 Req::Abort => return reply(tx.rollback().map(|()| vec![])),
