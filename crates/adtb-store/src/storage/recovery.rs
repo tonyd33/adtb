@@ -150,8 +150,8 @@ pub(crate) struct Recovered {
     pages: u64,
     /// Whether the read-in gate is armed.
     armed: Arming,
-    /// Each life the retained log holds, with the LSN of its first batch read.
-    retained: BTreeMap<Life, Lsn>,
+    /// The lives of the retained log below the first batch replayed.
+    below: BTreeMap<Life, Lsn>,
 }
 
 impl<R: Runtime> Pager<R> {
@@ -249,7 +249,7 @@ impl<R: Runtime> Pager<R> {
             begun,
             pages,
             armed,
-            retained,
+            below,
         } = self.recover()?;
         if let Arming::Failed(why) = &armed {
             self.keep_unarmed(why.clone());
@@ -266,8 +266,8 @@ impl<R: Runtime> Pager<R> {
             self.load_marks(marks)?;
         }
         self.load_damage_list(opening)?;
-        self.load_lives(&begun);
-        if let Some(finding) = self.other_life(retained) {
+        // A crash may have torn a page of the list, which its image in the log has mended since.
+        if let Some(finding) = self.load_lives(&begun, &below) {
             return Err(OpenError::Log(finding));
         }
         self.start_recording();
@@ -327,6 +327,10 @@ impl<R: Runtime> Pager<R> {
         let mut begun = s.opened.clone();
         if begun.is_empty() && logged || self.reads_only() && !logged {
             begun.push((header.start, header.opened));
+        }
+        let below = log.lives_below();
+        if let Some(finding) = self.foreign_life(header.lives, &begun, &below) {
+            return Err(OpenError::Log(finding));
         }
         if self.reads_only() && !self.recovered(&mut log, redo)? {
             return Err(OpenError::Unrecovered);
@@ -409,12 +413,12 @@ impl<R: Runtime> Pager<R> {
             "recovery left a dirty page"
         );
         let pages = self.count_file_groups(&replay.replaying);
-        let (armed, retained) = self.arm();
+        let armed = self.arm();
         Ok(Recovered {
             begun,
             pages,
             armed,
-            retained,
+            below,
             recovery: Recovery {
                 end,
                 applied: replay.applied,

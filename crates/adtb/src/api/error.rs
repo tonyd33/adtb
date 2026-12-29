@@ -13,7 +13,7 @@ use crate::exec::{self, Exceeded, Val};
 use crate::mvcc::{Conflict, On};
 use crate::runtime::Runtime;
 use crate::write::{self, Rejection};
-use adtb_store::storage::{MarkFailure, Quarantine};
+use adtb_store::storage::{FILE_FORMAT, MarkFailure, Quarantine};
 
 pub use crate::exec::Fault;
 
@@ -934,7 +934,8 @@ impl fmt::Display for OpenError {
             }
             OpenError::FormatTooOld { format } => write!(
                 f,
-                "the file is of the older format {format}, which this release does not open"
+                "the file is of format {format} and this release opens format {FILE_FORMAT}: dump it \
+                 with the build that wrote it and restore the dump here"
             ),
             OpenError::Corrupt { detail } => write!(f, "the file is corrupt: {detail}"),
             OpenError::Diverged { version } => {

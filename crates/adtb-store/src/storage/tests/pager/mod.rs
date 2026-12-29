@@ -1156,7 +1156,7 @@ fn rot_latent_errors_and_misdirected_and_lost_writes_on_real_files_are_refused_n
         refused: REAL_EVERY_REFUSED,
         ..floors(1, 0, 0)
     };
-    crash_row(Pool, Every, Plain, 4..6, floors);
+    crash_row(Pool, Every, Plain, 6..8, floors);
 }
 
 /// Crash at every flush, two images of each and one layout unless the profile is `deep`, which

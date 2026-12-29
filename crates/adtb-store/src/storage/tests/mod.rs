@@ -224,6 +224,17 @@ fn header_copy_round_trips_and_binds_its_copy_number() {
     assert_eq!(None, FileHeader::decode(1, &torn));
 }
 
+/// Contract: a build of file format 11 told that a file is newer than it opens.
+///
+/// It reads layout 3, a `u32` count at byte 2048 that is at most 127, then the highest format.
+#[test]
+fn a_header_reads_as_a_newer_format_to_a_build_of_format_11() {
+    let bytes = header(4).encode(1);
+    let at = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    assert_eq!((3, 0), (at(12), at(2048)));
+    assert_eq!([2, 0], bytes[58..60], "the highest format");
+}
+
 #[test]
 fn a_header_written_names_the_marks_and_list_pages_as_they_are_at_the_write() {
     let (bed, pager) = created("header-owners");

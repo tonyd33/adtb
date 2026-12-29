@@ -1,4 +1,3 @@
-#[cfg(test)]
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -864,6 +863,26 @@ impl<S: LogSource> Accepted<S> {
 
     pub(super) fn image(&self) -> &LogImage<S> {
         &self.img
+    }
+
+    /// Returns each life a block below the first batch accepted is of, but that batch's, with the
+    /// LSN of the lowest.
+    pub(super) fn lives_below(&mut self) -> BTreeMap<Life, Lsn> {
+        let mut lives = BTreeMap::new();
+        let mut next = self.img.first();
+        while let Some(at) = next.filter(|&at| at < self.from) {
+            if let Slot::Bytes(b) = self.img.slot(at)
+                && let BlockState::Valid(h, _) = read_block(at, &b)
+                && h.file_id == self.img.file_id
+            {
+                lives.entry(h.life).or_insert(at);
+            }
+            next = self.img.block_from(at.plus(self.img.block as u64));
+        }
+        if let Some(first) = batch_at(&mut self.img, self.from) {
+            lives.remove(&first.life);
+        }
+        lives
     }
 
     /// Read each batch accepted again and give it to `visit`. Fail at the first block the device

@@ -61,7 +61,7 @@ query
 command
   verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:02.656017Z, where: "the log archive `store`: the log before 1/475136@2972066141473059253 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:02.667269Z, where: "the log archive `store`: the log before 1/475136@2972066141473059253 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }
 
 run
   backup to "since"

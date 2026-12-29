@@ -127,14 +127,14 @@ offset  size  field
 1040    16m   (u64 LSN of the block, u64 kind 1)
 2032    4     length of the compaction note (§10.5) past byte 4096, 0 when the header names none
 2036    4     crc32c over the note, seeded with the copy number; 0 with no note
-2040    8     zero
-2048    8     number of the file's last life (§5.4)
-2056    8     number of the life before it that logged a batch, 0 for none
-2064    8     LSN where that one ended
-2072    8     LSN where the last life starts
-2080    8     an LSN the log was forced to
-2088    8     page id of the newest page of the list of lives, 0 before the page exists
-2096    8     the greatest end of a backup taken of the file or that made it, 0 for none
+2040    16    zero: a build of format 11 reads a count at 2048, and so finds the format and refuses the file as newer
+2056    8     number of the file's last life (§5.4)
+2064    8     number of the life before it that logged a batch, 0 for none
+2072    8     LSN where that one ended
+2080    8     LSN where the last life starts
+2088    8     an LSN the log was forced to
+2096    8     page id of the newest page of the list of lives, 0 before the page exists
+2104    8     the greatest end of a backup taken of the file or that made it, 0 for none
 4088    8     allocation bitmap groups started (§1.1) as of the last checkpoint
 ```
 
@@ -788,7 +788,11 @@ once lives are forgotten and the number is not listed.
 
 Who asks it:
 
-- An open, of each life the retained log holds (§7).
+- An open, of each life a block of the retained log below its redo point is of
+  (§7). It reads the list from the device and asks before it writes anything, so
+  an open this refuses changes no file. When a crash tore a page of the list it
+  asks again once replay mended the page, after pages of its own log are
+  written.
 - An incremental backup, of the life and end of the chain's last link, once
   the file ids agree. One not held is refused as of another history, one not
   known as forgotten.
@@ -1228,7 +1232,8 @@ its checksum may be one a crash tore as an open or a checkpoint wrote it, or
 one damaged since, and it cannot tell which unless the log ends at a close and
 the other copy names an older checkpoint: then the copy the close wrote whole
 was damaged since. Only that one is a finding of the open, kept in
-`sys::verify_findings`. `adtb verify`, whose own open writes too, names either.
+`sys::verify_findings`. When the last batch of the close entered a new segment
+both copies name one checkpoint, and the damage is no finding of the open. `adtb verify`, whose own open writes too, names either.
 
 Invariant: `Log::durable()` is at or below the end of what is forced,
 from the open on. An open that only reads forces nothing, writes nothing

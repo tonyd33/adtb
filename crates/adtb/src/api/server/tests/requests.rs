@@ -531,7 +531,7 @@ fn the_sessions_of_a_client_run_each_number_once_while_its_records_are_purged() 
     // The wall clock of each open, in hours from the first.
     const WALLS: [i64; 3] = [0, -3, 10_000];
     let mut met: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for seed in sweep(36..37) {
+    for seed in sweep(40..42) {
         let known = Arc::new(Mutex::new(Sessions {
             next: 1,
             set: 24 * HOUR,

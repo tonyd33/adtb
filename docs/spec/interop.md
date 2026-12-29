@@ -1027,7 +1027,8 @@ A database is its file and its log directory together. A copy is put
 back by removing both and writing both. When a copy is written over standing
 files, or one of the two is put back alone, an open serves the copy or the
 standing file whole, or it is refused as `Corrupt` and changes no file but the
-header copies and the log's discarded tail. The refusal names the two histories
+header copies and the log's discarded tail. A file so served may lack a segment
+of its log below where the open began, and then takes no write. The refusal names the two histories
 that met and the log position, or how far the log goes and how far it was
 forced, and what to remove or put back. One case has no refusal: when a
 file that was in use or crashed has its log replaced by an older copy of the

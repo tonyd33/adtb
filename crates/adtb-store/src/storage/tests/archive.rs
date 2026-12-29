@@ -1,8 +1,9 @@
 //! The continuous log archive: complete segments copied in order under the file's id and epoch.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
-use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
+use adtb_sim::{Action, Config, Crash, Match, Outcome, Plan, Sim, SimRuntime};
 use adtb_testkit::process;
 use adtb_testkit::search::{self, Files};
 
@@ -479,4 +480,33 @@ fn a_new_file_after_a_position_archives_its_own_log_from_the_start() {
     });
     assert_eq!(ok(3 * SEGMENT), status);
     assert_one(&sim.files(), &format!("{FILE}-log"), (0, 3 * SEGMENT));
+}
+
+/// Contract: a backup that ends past where an archive begins is one a restore through it reads,
+/// also after the power fails as the backup returns.
+#[test]
+fn an_archive_begun_late_asks_for_no_backup_once_one_was_taken() {
+    let mut sim = rooted(19, DEST);
+    process::run(&mut sim, |rt| {
+        let pager = Pager::create(rt, &options(FILE)).unwrap();
+        fill(&pager, 3);
+        pager.release_session_log();
+        pager.flush_pages(usize::MAX);
+        pager.checkpoint();
+        assert!(pager.recycle_log() > 0);
+        pager.close();
+    });
+    sim.set_crash(Crash::Power);
+    let outcome = sim.run(|rt| {
+        let (pager, _) = Pager::open(rt.clone(), &options(FILE)).unwrap();
+        let archiver = Archiver::new(pager.clone(), DEST);
+        archiver.archive();
+        assert!(archiver.status().gap.is_some(), "the log's start is gone");
+        backup_with(&pager, "bk", &mut |_, _| true).unwrap();
+        rt.crash_after(Duration::ZERO);
+        pager.checkpoint();
+    });
+    assert_eq!(Outcome::Crashed, outcome);
+    let (status, _) = archived(20, sim.files(), |_| {});
+    assert_eq!(None, status.gap);
 }

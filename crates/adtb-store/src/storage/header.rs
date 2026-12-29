@@ -25,7 +25,9 @@ const LAYOUT: u32 = 3;
 const CHECKSUM: usize = 8;
 const ATOMIC_PAGE_WRITES: u16 = 1;
 const BITMAP_GROUPS: usize = REGION - 8;
-const LIFE: usize = 2048;
+/// Past eight zero bytes, the first four of which an older layout reads as a count of at most 127:
+/// it then finds the format of the file, and refuses it as newer.
+const LIFE: usize = 2056;
 /// The end of the encryption parameters.
 const DAMAGE_LIST: usize = 1024;
 const LOG_DAMAGE: usize = DAMAGE_LIST + 8;

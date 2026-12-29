@@ -406,8 +406,8 @@ fn a_damaged_status_page_reads_the_catalog_only_when_the_log_proves_its_commit()
         db.close().unwrap();
     });
     let (retained, retained_status) = seeded(31, status_page);
-    let (gone, gone_status) = with_old_segments_gone(36);
-    let mut intact = Sim::with_files(36, Config::default(), gone.clone());
+    let (gone, gone_status) = with_old_segments_gone(40);
+    let mut intact = Sim::with_files(40, Config::default(), gone.clone());
     finished(&mut intact, |rt| {
         let db = open::open(&rt, FILE, &none(), &open::options(2)).unwrap();
         assert!(holds_users(&db), "the status page settles it");
@@ -424,7 +424,7 @@ fn a_damaged_status_page_reads_the_catalog_only_when_the_log_proves_its_commit()
         ),
         ("aborted", c.seed, aborted.files(), c.status, false),
         ("retained", 31, retained, retained_status, true),
-        ("gone", 36, gone, gone_status, false),
+        ("gone", 40, gone, gone_status, false),
     ];
     let (mut got, mut want) = (Vec::new(), Vec::new());
     for (name, seed, files, status, read) in rows {

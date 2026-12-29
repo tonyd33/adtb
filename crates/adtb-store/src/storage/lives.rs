@@ -111,6 +111,46 @@ impl Lives {
             end: Lsn::MIN,
         });
     }
+
+    /// Returns the finding of the first life of `held`, each with the LSN of a block of it, that is
+    /// not one of the file's, none while the list has forgotten some.
+    fn other_life(&self, held: &BTreeMap<Life, Lsn>) -> Option<LogFinding> {
+        let listed = |life| self.lived.iter().any(|l| l.life == life);
+        let other = held
+            .iter()
+            .filter(|&(&life, _)| !self.forgot && !listed(life));
+        let (&found, &lsn) = other.min_by_key(|&(_, lsn)| lsn)?;
+        let ours = self.lived.last()?.life;
+        let problem = LogProblem::OtherLife { ours, found };
+        Some(LogFinding { lsn, problem })
+    }
+}
+
+/// Read the list whose newest page is `next` up to the first page `read` refuses,
+/// which forgets it with every older one, and list after it the lives of `begun`, each with
+/// where it starts and the one before the next, that began after the last listed.
+fn list(mut next: Pid, begun: &[(Lsn, Begun)], read: impl Fn(Pid) -> Option<Listed>) -> Lives {
+    let mut lives = Lives {
+        forgot: next == Pid::NONE,
+        ..Lives::default()
+    };
+    while next != Pid::NONE && lives.pages.len() < PAGES {
+        let Some(listed) = read(next) else {
+            (lives.lost, lives.forgot) = (Some(next), true);
+            break;
+        };
+        lives.pages.insert(0, next);
+        lives.lived.splice(0..0, listed.lived);
+        lives.forgot |= listed.forgot;
+        next = listed.older;
+    }
+    lives.changed = lives.lived.len().saturating_sub(1);
+    let last = lives.lived.last().map(|l| l.life);
+    let listed = begun.iter().rposition(|(_, o)| Some(o.life) == last);
+    for &(start, opened) in &begun[listed.map_or(0, |at| at + 1)..] {
+        lives.begin(opened, start);
+    }
+    lives
 }
 
 impl<R: Runtime> Pager<R> {
@@ -126,32 +166,35 @@ impl<R: Runtime> Pager<R> {
         lives.pages.contains(&pid) || lives.lost == Some(pid)
     }
 
-    /// Read the list into memory up to the first page a read refuses, which forgets it with every
-    /// older one, and list after it the lives of `begun`, each with where it starts and the one
-    /// before the next, that began after the last listed.
-    pub(super) fn load_lives(&self, begun: &[(Lsn, Begun)]) {
-        let mut next = self.lives_page();
-        let mut lives = Lives {
-            forgot: next == Pid::NONE,
-            ..Lives::default()
-        };
-        while next != Pid::NONE && lives.pages.len() < PAGES {
-            let Ok(listed) = self.read_decoded(next, decode) else {
-                (lives.lost, lives.forgot) = (Some(next), true);
-                break;
-            };
-            lives.pages.insert(0, next);
-            lives.lived.splice(0..0, listed.lived);
-            lives.forgot |= listed.forgot;
-            next = listed.older;
-        }
-        lives.changed = lives.lived.len().saturating_sub(1);
-        let last = lives.lived.last().map(|l| l.life);
-        let listed = begun.iter().rposition(|(_, o)| Some(o.life) == last);
-        for &(start, opened) in &begun[listed.map_or(0, |at| at + 1)..] {
-            lives.begin(opened, start);
-        }
+    /// Returns the finding of the first life of `held` that is not one of the file's, as its list
+    /// lies on the device before the log is replayed, which `begun` goes on. Reads the file and
+    /// writes nothing.
+    pub(super) fn foreign_life(
+        &self,
+        newest: Pid,
+        begun: &[(Lsn, Begun)],
+        held: &BTreeMap<Life, Lsn>,
+    ) -> Option<LogFinding> {
+        let lives = list(newest, begun, |pid| {
+            let (size, at) = (self.page_size(), pid.get() * self.page_size() as u64);
+            let (page, _) = self.io(|d| d.read(self.data(), at, size)).ok()?;
+            (page::verify(pid, &page) == page::Verdict::Valid).then(|| decode(&page).ok())?
+        });
+        lives.other_life(held)
+    }
+
+    /// Read the list into memory, each page of it as the pool holds it. Returns what
+    /// [`Pager::foreign_life`] does of it.
+    pub(super) fn load_lives(
+        &self,
+        begun: &[(Lsn, Begun)],
+        held: &BTreeMap<Life, Lsn>,
+    ) -> Option<LogFinding> {
+        let read = |pid| self.read_decoded(pid, decode).ok();
+        let lives = list(self.lives_page(), begun, read);
+        let found = lives.other_life(held);
         *self.lives().lock(self.rt()) = lives;
+        found
     }
 
     /// Write what changed of the list in memory to its pages. A page past the bound takes the place
@@ -211,20 +254,6 @@ impl<R: Runtime> Pager<R> {
             }
         })?;
         Ok(())
-    }
-
-    /// Returns the finding of the first life of `held`, each with the LSN of a batch of it, that is
-    /// not one of the file's, none while the list has forgotten some.
-    pub(super) fn other_life(&self, held: BTreeMap<Life, Lsn>) -> Option<LogFinding> {
-        let lives = self.lives().lock(self.rt());
-        let listed = |life| lives.lived.iter().any(|l| l.life == life);
-        let other = held
-            .into_iter()
-            .filter(|&(life, _)| !lives.forgot && !listed(life));
-        let (found, lsn) = other.min_by_key(|&(_, lsn)| lsn)?;
-        let ours = lives.lived.last()?.life;
-        let problem = LogProblem::OtherLife { ours, found };
-        Some(LogFinding { lsn, problem })
     }
 
     /// Give a new file its list, of the life that ended at `after` when given and the one `opened`

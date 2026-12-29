@@ -184,7 +184,7 @@ fn a_page_read_unchecked_is_refused_once_reads_are_checked() {
         let pages = client.world.lock().unwrap().pages.clone();
         let logged =
             || Match::kind(OpKind::Read).prefixed(&format!("{}/", options(layout).log_dir()));
-        let mut n = 0;
+        let (mut n, mut most) = (0, 0);
         loop {
             let case = format!("seed {seed}: log read {n}");
             let mut sim = Sim::with_files(seed, Config::default(), files.clone());
@@ -220,7 +220,8 @@ fn a_page_read_unchecked_is_refused_once_reads_are_checked() {
                 reached += 1;
             }
             n += 1;
-            if n >= reads {
+            most = reads.max(most);
+            if n >= most {
                 break;
             }
         }

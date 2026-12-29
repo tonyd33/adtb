@@ -23,6 +23,10 @@ use adtb_store::storage::{Damage as PageDamage, Finding, PageError, Pid, Quarant
 use adtb_store::storage::{Holder, LATCHES_PER_THREAD, Phase};
 
 const RUNS: u64 = 12;
+/// The runs after those, of the plan that is `late`.
+const LATE: u64 = 8;
+/// The commits of such a run, whose pages its pool holds or writes back with no eviction.
+const LATE_ROWS: usize = 136;
 const WORKERS: usize = 2;
 const POOL_BYTES: u64 = 256 * 1024;
 const NAME_PAD: usize = 6000;
@@ -54,10 +58,10 @@ mod pool {
     fn only_reported_damage_is_blamed_and_loses_commits_and_lasting_damage_is_found() {
         let backend = Backend::Pool { threads: 4 };
         let mut reached = Reached::default();
-        for seed in 0..deep(RUNS) {
+        for seed in 0..deep(RUNS) + deep(LATE) {
             let held = scratch(backend, seed);
             let rt = OsRuntime::with_faults(held.path(), backend, calm(seed));
-            let db = Database::open_in(rt.clone(), DATA, &Log::new([CUSTOMERS]), &create())
+            let db = Database::open_in(rt.clone(), DATA, &Log::new([CUSTOMERS]), &create(seed))
                 .unwrap_or_else(|e| panic!("seed {seed}: create: {e:?}"));
             let commits = commit_under_faults(seed, &rt, db, &mut reached);
             let faulted = rt;
@@ -80,10 +84,10 @@ mod uring {
             return;
         };
         let mut reached = Reached::default();
-        for seed in 0..deep(RUNS) {
+        for seed in 0..deep(RUNS) + deep(LATE) {
             let held = scratch(backend, seed);
             let rt = OsRuntime::with_faults(held.path(), backend, calm(seed));
-            let db = Database::open_in(rt.clone(), DATA, &Log::new([CUSTOMERS]), &create())
+            let db = Database::open_in(rt.clone(), DATA, &Log::new([CUSTOMERS]), &create(seed))
                 .unwrap_or_else(|e| panic!("seed {seed}: create: {e:?}"));
             let commits = commit_under_faults(seed, &rt, db, &mut reached);
             let faulted = rt;
@@ -103,11 +107,12 @@ fn scratch(backend: Backend, seed: u64) -> Scratch {
 
 /// Returns the options creating each run's database, with a pool small enough that the reads of
 /// every name read pages it evicted.
-fn create() -> OpenOptions {
+fn create(seed: u64) -> OpenOptions {
+    let late = seed >= deep(RUNS);
     OpenOptions {
         create: Some(CreateOptions::default()),
         workers: Some(WORKERS),
-        pool_bytes: Some(POOL_BYTES),
+        pool_bytes: Some(if late { 8 * POOL_BYTES } else { POOL_BYTES }),
         ..OpenOptions::default()
     }
 }
@@ -170,10 +175,25 @@ struct Plan {
     fails: bool,
     spare_log: bool,
     crash: bool,
+    /// Whether the run draws no fault and crashes amid its commits, with every page written since the
+    /// last force unforced. A judgement forces the data file, so a run judged first loses none.
+    late: bool,
 }
 
 impl Plan {
     fn of(seed: u64) -> Plan {
+        if seed >= deep(RUNS) {
+            return Plan {
+                kind: Kind::Latent,
+                faults: calm(seed),
+                burst: calm(seed),
+                verify: None,
+                fails: false,
+                spare_log: true,
+                crash: true,
+                late: true,
+            };
+        }
         let kind = KINDS[(seed % 3) as usize];
         let group = seed / 3 % 4;
         let fails = group == 0 && kind == Kind::Latent;
@@ -206,6 +226,7 @@ impl Plan {
             fails,
             spare_log: group != 2,
             crash: group > 0,
+            late: false,
         }
     }
 }
@@ -307,8 +328,8 @@ impl Reached {
         assert_reached(failed, self.failed, floor(1));
         let forced = "a fatal I/O failure forced within an insert's commit";
         assert_reached(forced, self.forced, floor(1));
-        assert_reached("an unforced write a crash dropped", self.lost, floor(2));
-        assert_reached("an unforced write a crash tore", self.torn, floor(2));
+        assert_reached("an unforced write a crash dropped", self.lost, floor(300));
+        assert_reached("an unforced write a crash tore", self.torn, floor(200));
     }
 }
 
@@ -719,7 +740,8 @@ fn workload(
 ) {
     let failed =
         |what: &str, e: &Error| judged(seed, db, rt, what, |judge| damage_failure(judge, what, e));
-    for i in 0..rows() {
+    let count = if plan.late { LATE_ROWS } else { rows() };
+    for i in 0..count {
         match insert((seed, i), db, commits) {
             Some(Ok(())) => {}
             Some(Err(e)) => {
@@ -728,7 +750,7 @@ fn workload(
             }
             None => return,
         }
-        if i % 5 == 4 {
+        if i % 5 == 4 && !plan.late {
             let what = format!("the read after commit {i}");
             match call(seed, db, &what, || answers(db, NAMES)) {
                 Some(Ok(got)) => only_written(seed, &what, commits, &got),
@@ -742,6 +764,9 @@ fn workload(
                 }
             }
         }
+    }
+    if plan.late {
+        return;
     }
     if plan.fails {
         let came = fail_next_force(seed, db, rt);
@@ -861,7 +886,7 @@ fn commit_under_faults(
     workload(seed, &db, rt, &plan, &mut commits);
     reached.forced += commits.forced;
     reached.failed += commits.storage - commits.forced;
-    if commits.storage == 0 {
+    if commits.storage == 0 && !plan.late {
         rt.set_faults(calm(seed));
         let what = "the faulted database";
         let mut planted = Vec::new();

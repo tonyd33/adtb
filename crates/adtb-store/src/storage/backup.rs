@@ -538,7 +538,10 @@ impl<R: Runtime> Pager<R> {
         let done = self.build_aside(fs, run, holders, &aside, base);
         let done = done.and_then(|manifest| fs.publish(&aside, to, taken).map(|()| manifest));
         match &done {
-            Ok(manifest) => self.header().backed_up(self.rt(), manifest.end.lsn),
+            Ok(manifest) => {
+                self.header().backed_up(self.rt(), manifest.end.lsn);
+                self.write_header(None);
+            }
             Err(_) => drop(fs.discard(&aside)),
         }
         done

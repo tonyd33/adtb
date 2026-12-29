@@ -3,13 +3,15 @@
 //! and the pages of a file hold what those of one history, or of a prefix of it, left.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 use adtb_testkit::Rng;
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, draw_until, sweep};
 use adtb_testkit::search::Files;
 
+use crate::runtime::{IoError, OpKind};
 use crate::storage::header::{FileHeader, choose};
 use crate::storage::{
     self, Archiver, BackupError, BackupRun, HEADER_LEN, Life, LogFinding, LogProblem, Lsn,
@@ -340,7 +342,7 @@ enum Shows {
 /// the file's, which `whole` denies, that a link it adds to the chain restores to what it
 /// holds, and that what it goes on to write reads after another open.
 fn judged(p: &Pair, files: Files, whole: bool, at: &str) -> (Shows, Option<bool>) {
-    let mut sim = Sim::with_files(3, Config::default(), files);
+    let mut sim = Sim::with_files(3, Config::default(), files.clone());
     let mut history = Vec::new();
     let shown = process::run(&mut sim, |rt| {
         let pager = match Pager::open(rt.clone(), &options("f")) {
@@ -391,6 +393,9 @@ fn judged(p: &Pair, files: Files, whole: bool, at: &str) -> (Shows, Option<bool>
         }
         (shows, Some(linked))
     });
+    if matches!(shown.0, Shows::Lost | Shows::OtherLife | Shows::Refused) {
+        assert_eq!(files, sim.files(), "{at}: a refused open wrote");
+    }
     if shown.1.is_some() && whole {
         process::run(&mut sim, |rt| {
             let (pager, _) = Pager::open(rt, &options("f")).unwrap();
@@ -632,4 +637,111 @@ fn a_restore_that_cuts_a_batch_ends_its_history_at_the_last_commit_kept() {
             assert_eq!(Some(BackupError::OtherLife(theirs)), refused.err());
         }
     });
+}
+
+/// The device ops a search of an archive pass goes on by.
+const STRIDE: usize = 4;
+
+/// Open the file, archive its log, write `value` in one commit, archive again and close it. Returns
+/// `None` when the open or the commit failed.
+fn archived_once(rt: &SimRuntime, pages: &[Pid], value: u64) -> Option<()> {
+    let (pager, _) = Pager::open(rt.clone(), &options("f")).ok()?;
+    let archiver = Archiver::new(pager.clone(), "store");
+    archiver.archive();
+    let write = |held: &mut [&mut [u8]]| {
+        held[0][HEADER_LEN..HEADER_LEN + 8].copy_from_slice(&value.to_le_bytes());
+    };
+    pager.commit(value, &pages[..1], write).ok()?;
+    pager.flush_log();
+    archiver.archive();
+    pager.close();
+    Some(())
+}
+
+/// Contract: an open, an archive pass and a commit that a crash ends, or that meet a full disk,
+/// leave the history whole up to the commit, and the archive of the next
+/// open restores what that open holds.
+///
+/// Space: a file in use x every [`STRIDE`]th device event of the three, one image a crash there may
+/// leave, and every [`STRIDE`]th write of them failing as full.
+#[test]
+fn a_crash_or_a_full_disk_in_an_archive_pass_loses_nothing() {
+    let (from, pages) = first(5);
+    let run = Run {
+        n: 40,
+        base: 10_000,
+        links: false,
+        recycles: false,
+        quiet: false,
+        closes: false,
+    };
+    let mut from = went_on(6, &from, &pages, run);
+    from.files.insert("store/keep".to_owned(), Vec::new());
+    let value = 20_000;
+    let mut after = from.history.clone();
+    after.push((value, vec![0]));
+    let judge = |files: Files, case: String| {
+        let mut sim = Sim::with_files(9, Config::default(), files);
+        process::run(&mut sim, |rt| {
+            let (pager, _) = Pager::open(rt.clone(), &options("f")).unwrap();
+            let got = held(&pager, &pages).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            let whole = [state(&from.history), state(&after)];
+            assert!(
+                whole.contains(&got),
+                "{case}: {got:?}, not one of {whole:?}"
+            );
+            assert_sound(&pager, true, &case);
+            backup_with(&pager, "whole", &mut |_, _| true).unwrap();
+            let end = pager.durable().get();
+            let mut last = 0;
+            while pager.durable().get() < end + 2 * SEGMENT {
+                last += 1;
+                let write = |held: &mut [&mut [u8]]| {
+                    held[0][HEADER_LEN..HEADER_LEN + 8].copy_from_slice(&u64::to_le_bytes(last));
+                };
+                pager.commit(30_000 + last, &pages[1..2], write).unwrap();
+                pager.flush_log();
+            }
+            let archiver = Archiver::new(pager.clone(), "store");
+            archiver.archive();
+            assert_eq!(None, archiver.status().failure, "{case}");
+            pager.close();
+            let latest = Point::Latest;
+            storage::restore_to(&rt, "whole", "r", "r-log", Some("store"), latest)
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            let (copy, _) = Pager::open(rt, &options("r")).unwrap();
+            let restored = held(&copy, &pages).unwrap();
+            assert_eq!(got[0], restored[0], "{case}");
+            assert!((1..=last).contains(&restored[1]), "{case}: {restored:?}");
+        });
+    };
+    let mut sim = Sim::with_files(7, Config::default(), from.files.clone());
+    sim.record();
+    process::run(&mut sim, |rt| archived_once(&rt, &pages, value).unwrap());
+    let recording = sim.recording();
+    for at in (0..=recording.len()).step_by(STRIDE) {
+        for image in recording.images(at, 1, at as u64) {
+            judge(image, format!("a crash at event {at}"));
+        }
+    }
+    let writes = || Match::kind(OpKind::Write);
+    let mut stopped = 0;
+    for at in (0_u64..).step_by(STRIDE) {
+        let mut sim = Sim::with_files(7, Config::default(), from.files.clone());
+        let mut made = 0;
+        let ended = catch_unwind(AssertUnwindSafe(|| {
+            sim.run(|rt| {
+                rt.arm(writes());
+                rt.plan(Plan::new().at(at, Action::Fail(IoError::Full)));
+                archived_once(&rt, &pages, value);
+                made = rt.disarm();
+            })
+        }));
+        if ended.is_ok() && made <= at {
+            break;
+        }
+        stopped += usize::from(ended.is_err());
+        judge(sim.files(), format!("write {at} met a full disk"));
+    }
+    assert_reached("a full disk ended the process", stopped, 4);
 }

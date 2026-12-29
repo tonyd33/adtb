@@ -21,7 +21,7 @@ reopen
 query
   from f in sys::verify_findings select f
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.502549Z, where: "page 0, a copy of the file header, failed its checksum" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.502984Z, where: "page 0, a copy of the file header, failed its checksum" }
 
 close
 
@@ -32,7 +32,7 @@ reopen
 command
   verify
 ----
-Checksum { id: verify_findings.key(3), run: RunId(3), at: 2026-01-01T00:00:00.683848Z, where: "a page no fault names fails its checksum" }
+Checksum { id: verify_findings.key(3), run: RunId(3), at: 2026-01-01T00:00:00.697225Z, where: "a page no fault names fails its checksum" }
 
 reopen
 
