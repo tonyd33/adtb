@@ -53,6 +53,7 @@ scripts/checker/adhoc-result-sums-are-inferred.test: a ProbeChecked step in the 
 scripts/checker/generic-constructor-arguments-come-from-the-expected-type-or-fields.test: a ProbeChecked step in the setup
 scripts/checker/take-and-after-need-a-determinate-order.test: a ProbeChecked step in the setup
 scripts/commands/apply-migrations-applies-each-file-as-its-version.test: a FileRoot step in the setup
+scripts/commands/apply-migrations-judges-each-file-alone-so-that-a-refused-set-leaves-a-database-that-serves.test: a FileRoot step in the setup
 scripts/commands/apply-migrations-keeps-the-query-windows.test: a Host step in the setup
 scripts/commands/apply-migrations-refuses-a-set-the-log-does-not-continue.test: a FileRoot step in the setup
 scripts/commands/apply-migrations-stops-at-the-first-refused-migration.test: a FileRoot step in the setup

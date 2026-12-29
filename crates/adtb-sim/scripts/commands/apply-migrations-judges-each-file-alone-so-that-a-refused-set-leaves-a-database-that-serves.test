@@ -1,0 +1,21 @@
+# A file of a set that adds a constraint this build does not admit is refused though the next
+# drops it: were that next one refused, for its rows here, the running database would stand at a
+# version it does not open. It serves on at the version before.
+seed 53
+option file_root ../fixtures/files
+use auth
+reopen
+
+run
+  insert users { name: "ann", tier: Free }
+
+adhoc error SchemaRefused { operator: "", detail: "constraint auth::kept is not admitted: a statement that changes nothing may violate it, as it reads `prior(auth::users)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" }
+  apply migrations "migrations/0002-unadmitted.adt" "migrations/0003-drops-and-is-violated.adt"
+
+run
+  insert users { name: "bo", tier: Free }
+
+query
+  { versions: count(m for m in catalog::migrations), users: count(u for u in users) }
+----
+{ versions: 1, users: 2 }

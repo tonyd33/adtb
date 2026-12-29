@@ -55,7 +55,10 @@ pub(super) fn migrate<R: Runtime>(
                 role: super::OWNER_ROLE,
                 principal: &principal,
                 commit: &commit,
-                later: &log.migrations[at + 1..],
+                later: match log.alone {
+                    true => &[],
+                    false => &log.migrations[at + 1..],
+                },
             };
             catalog.migrate_by(pager, txns, text, &mut account, author)
         } else {
@@ -185,7 +188,8 @@ fn stored_not_normal(e: norm::Error) -> catalog::Error {
 }
 
 impl<R: Runtime> Engine<R> {
-    /// Returns the log of this file's migrations before the first of `set`, then `set`.
+    /// Returns the log of this file's migrations before the first of `set`, then `set`, each judged
+    /// alone.
     ///
     /// Fail with `Invalid` naming the numbers when those of `set` are out of order, repeat or
     /// have a gap, when its first migration above the current version is not the next, and when
@@ -217,11 +221,15 @@ impl<R: Runtime> Engine<R> {
         }
         let kept = usize::try_from(first - 1).expect("a version below the current fits a usize");
         let stored = self.catalog.source().log().iter().take(kept);
-        let log = Log::new(
-            stored
-                .map(|m| m.text().to_owned())
-                .chain(set.iter().map(|(_, t)| t.clone())),
-        );
+        // A refusal of a later migration of the set must leave a version this engine opens.
+        let log = Log {
+            alone: true,
+            ..Log::new(
+                stored
+                    .map(|m| m.text().to_owned())
+                    .chain(set.iter().map(|(_, t)| t.clone())),
+            )
+        };
         diverged(&self.catalog, &log).map_err(lifted)?;
         Ok(log)
     }

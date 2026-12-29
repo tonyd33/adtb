@@ -1,0 +1,2 @@
+module auth
+add constraint kept = from a in users, p in prior(users) where key a == key p and a.name == p.name select a

@@ -153,12 +153,15 @@ const URING_ENTRIES: u32 = 256;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Log {
     migrations: Vec<String>,
+    /// Whether each migration is judged with no regard to those after it.
+    alone: bool,
 }
 
 impl Log {
     pub fn new<S: Into<String>>(migrations: impl IntoIterator<Item = S>) -> Log {
         Log {
             migrations: migrations.into_iter().map(Into::into).collect(),
+            alone: false,
         }
     }
 }
