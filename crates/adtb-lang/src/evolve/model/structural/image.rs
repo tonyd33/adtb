@@ -6,7 +6,7 @@ use crate::evolve::model::op::{Res, broken, refuse};
 use crate::evolve::model::reselect::reselected;
 use crate::evolve::model::*;
 use crate::evolve::{RowMap, Unnested};
-use crate::schema::{FieldDef, Schema};
+use crate::schema::{FieldDef, Schema, same_keys};
 use crate::span::Span;
 use crate::types::{KeyCtors, RelRef};
 
@@ -573,7 +573,7 @@ impl Model {
         };
         let keys = |r: &RelRef, (a, b): (&KeyCtors, &KeyCtors)| match r {
             RelRef::Declared(r) if ps.relation(*r).elem_def == def => Some(merged(a) == merged(b)),
-            _ => None,
+            _ => Some(same_keys(ps, *r, a, b)),
         };
         let mut routes = Vec::new();
         for &s in sources {

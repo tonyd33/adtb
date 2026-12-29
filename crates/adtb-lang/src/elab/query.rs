@@ -576,7 +576,7 @@ impl Checker<'_> {
             return true;
         }
         let (na, nb) = (self.terms.node(a), self.terms.node(b));
-        if !na.ty.alike(&nb.ty) {
+        if !na.ty.alike_in(self.schema, &nb.ty) {
             return false;
         }
         let b = &nb.kind;

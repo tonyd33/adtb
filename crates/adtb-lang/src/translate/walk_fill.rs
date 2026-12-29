@@ -5,7 +5,7 @@ use crate::capability::RootKind;
 use crate::evolve::Failed;
 use crate::kernel::{Build, Terms, Tm, Var};
 use crate::norm::Totality;
-use crate::schema::{DefaultValue, Schema, ctor};
+use crate::schema::{DefaultValue, Schema, ctor, subtype};
 use crate::textual::{key_field_ty, key_names};
 use crate::translate::walk::{CaseArm, Spliced};
 use crate::types::*;
@@ -54,7 +54,13 @@ impl Walk<'_, '_> {
         }
         let mut lacks = Vec::new();
         for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {
-            if given.gives(&n) {
+            if let Some(&value) = given.fields.get(&n) {
+                if !subtype(self.map.to, out.ty(value), &fty) {
+                    let schema = self.map.to;
+                    let (held, takes) = (schema.show_ty(out.ty(value)), schema.show_ty(&fty));
+                    let why = format!("it writes into `{n}`, a `{takes}`, a value of `{held}`");
+                    return Err(refused(None, why));
+                }
                 continue;
             }
             let lacked = Lacked {

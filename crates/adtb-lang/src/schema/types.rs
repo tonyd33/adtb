@@ -479,9 +479,7 @@ impl Resolver<'_> {
                 ));
             }
             (Some(sel), RelRef::Declared(rel)) => match schema.key_sel(rel, sel) {
-                Ok(set) => {
-                    KeyCtors::of_row(schema.normalize_ctors(schema.relation(rel).elem_def, set))
-                }
+                Ok(set) => KeyCtors::Only(set),
                 Err(_) if late => KeyCtors::Late(written(sel)),
                 Err(e) => return Err(Diag::new(r.span, e)),
             },

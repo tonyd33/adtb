@@ -55,20 +55,35 @@ fn union(
     }
 }
 
-/// Returns whether every row key `a` admits, key `b` admits.
-fn key_subset(a: &KeyCtors, b: &KeyCtors) -> bool {
+/// Returns whether every row of `rel` key `a` admits, key `b` admits.
+fn key_subset(schema: &Schema, rel: RelRef, a: &KeyCtors, b: &KeyCtors) -> bool {
     match (a, b) {
         (_, KeyCtors::All | KeyCtors::Late(_)) => true,
-        (KeyCtors::All | KeyCtors::Late(_), KeyCtors::Only(_)) => false,
+        (KeyCtors::All, KeyCtors::Only(b)) => schema.covers(rel, b),
+        (KeyCtors::Late(_), KeyCtors::Only(_)) => false,
         (KeyCtors::Only(a), KeyCtors::Only(b)) => a.iter().all(|c| b.contains(c)),
     }
 }
 
-/// Returns the selection of the keys of rows of type `def` that `a` or `b` admits.
-fn key_union(schema: &Schema, def: TypeId, a: &KeyCtors, b: &KeyCtors) -> KeyCtors {
+/// Returns whether `a` and `b` admit the same row keys of `rel`.
+pub(crate) fn same_keys(schema: &Schema, rel: RelRef, a: &KeyCtors, b: &KeyCtors) -> bool {
+    key_subset(schema, rel, a, b) && key_subset(schema, rel, b, a)
+}
+
+impl Ty {
+    /// Returns whether `self` and `other` are alike as [`Ty::alike`] states, a key of a relation
+    /// being alike to one of a selection of its every constructor in `schema`.
+    pub(crate) fn alike_in(&self, schema: &Schema, other: &Ty) -> bool {
+        self.alike_keyed(other, &|&r, (x, y)| Some(same_keys(schema, r, x, y)))
+    }
+}
+
+/// Returns the selection of the keys of rows that `a` or `b` admits.
+fn key_union(a: &KeyCtors, b: &KeyCtors) -> KeyCtors {
     match (a, b) {
         (KeyCtors::Only(a), KeyCtors::Only(b)) => {
-            KeyCtors::of_row(union(schema, def, &Some(a.clone()), &Some(b.clone())))
+            let both: BTreeSet<u32> = a.iter().chain(b).copied().collect();
+            KeyCtors::Only(both.into_iter().collect())
         }
         (KeyCtors::All | KeyCtors::Late(_), _) | (_, KeyCtors::All | KeyCtors::Late(_)) => {
             KeyCtors::All
@@ -141,7 +156,7 @@ pub fn subtype(schema: &Schema, a: &Ty, b: &Ty) -> bool {
                 })
         }
         (Ty::Key { rel: r1, ctors: c1 }, Ty::Key { rel: r2, ctors: c2 }) => {
-            r1 == r2 && key_subset(c1, c2)
+            r1 == r2 && key_subset(schema, *r1, c1, c2)
         }
         (Ty::Set(x) | Ty::NonEmpty(x), Ty::Set(y)) | (Ty::NonEmpty(x), Ty::NonEmpty(y)) => {
             subtype(schema, x, y)
@@ -214,13 +229,10 @@ fn least_above(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
                 rel: RelRef::Declared(r2),
                 ctors: c2,
             },
-        ) if r1 == r2 => {
-            let def = schema.relation(*r1).elem_def;
-            Some(Ty::Key {
-                rel: RelRef::Declared(*r1),
-                ctors: key_union(schema, def, c1, c2),
-            })
-        }
+        ) if r1 == r2 => Some(Ty::Key {
+            rel: RelRef::Declared(*r1),
+            ctors: key_union(c1, c2),
+        }),
         (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => Some(Ty::Fn(
             Box::new(meet(schema, p1, p2)?),
             Box::new(least_above(schema, r1, r2)?),
@@ -418,7 +430,8 @@ pub(crate) fn held_field(schema: &Schema, ty: &Ty, name: &str) -> Option<Ty> {
         }
     };
     let first = &all[*set.first()? as usize];
-    (first.fields.iter().filter(|f| f.name == name)).find_map(|f| shared_field(all, args, set, f))
+    (first.fields.iter().filter(|f| f.name == name))
+        .find_map(|f| shared_field(schema, all, args, set, f))
 }
 
 fn field_named<'t>(fs: &'t Fields, name: &str) -> Option<&'t Ty> {
@@ -445,10 +458,17 @@ fn shared_by(schema: &Schema, rest: &[&Fields], name: &str, ty: &Ty) -> bool {
 
 /// Returns the type of `f`, a field of one constructor of `all`, under `args` when each
 /// constructor of `set` declares it at that type.
-fn shared_field(all: &[CtorDef], args: &[Ty], set: &[u32], f: &FieldDef) -> Option<Ty> {
+fn shared_field(
+    schema: &Schema,
+    all: &[CtorDef],
+    args: &[Ty],
+    set: &[u32],
+    f: &FieldDef,
+) -> Option<Ty> {
     let ty = f.ty.subst(args);
     let declares = |c: &u32| {
-        (all[*c as usize].fields.iter()).any(|g| g.name == f.name && g.ty.subst(args).alike(&ty))
+        (all[*c as usize].fields.iter())
+            .any(|g| g.name == f.name && g.ty.subst(args).alike_in(schema, &ty))
     };
     set.iter().all(declares).then_some(ty)
 }
@@ -487,7 +507,7 @@ pub(crate) fn fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
                 return out;
             };
             for f in &all[first as usize].fields {
-                if let Some(fty) = shared_field(all, args, &set, f) {
+                if let Some(fty) = shared_field(schema, all, args, &set, f) {
                     out.push((f.name.clone(), fty));
                 }
             }

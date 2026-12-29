@@ -1086,7 +1086,7 @@ impl Checker<'_> {
             Ty::Data { def, args, .. } => Ty::Data {
                 def: *def,
                 args: args.clone(),
-                ctors,
+                ctors: ctors.and_then(|s| self.schema.normalize_ctors(*def, s)),
             },
             t => t.clone(),
         };
@@ -1117,8 +1117,7 @@ impl Checker<'_> {
     fn select(&mut self, x: &Expr, sel: &ast::CtorSel, span: Span) -> R<Out> {
         if let Some(rel) = self.relation_name(x) {
             let set = self.relation_sel(rel, sel).map_err(|e| diag(span, e))?;
-            let def = self.schema.relation(rel).elem_def;
-            return Ok(self.rel_out(rel, self.schema.normalize_ctors(def, set)));
+            return Ok(self.rel_out(rel, Some(set)));
         }
         let o = self.synth(x)?;
         let Some(elem) = self.elem_ty(&o.ty) else {
@@ -1222,11 +1221,8 @@ impl Checker<'_> {
             .ty
             .subst(r.elem_args());
         if !with_field.iter().all(|&c| {
-            def.field_named(c, &f.text)
-                .expect("filtered")
-                .ty
-                .subst(r.elem_args())
-                .alike(&fty)
+            let field = def.field_named(c, &f.text).expect("filtered");
+            (field.ty.subst(r.elem_args())).alike_in(self.schema, &fty)
         }) {
             return Err(diag(
                 f.span,

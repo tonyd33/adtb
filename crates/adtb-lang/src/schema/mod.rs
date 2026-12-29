@@ -66,6 +66,7 @@ pub(crate) use same::{
 pub(crate) use scope::HeldInScope;
 pub use scope::{Scope, Unbound};
 pub(crate) use temps::{TEMP_MODULE, Temp, TempRow};
+pub(crate) use ty::same_keys;
 pub(crate) use ty::{
     CtorField, ctor_fields, ctor_names, elem, fields, held_field, held_fields, key_value_ty, meet,
     occurs_in_field, restrict, sum_sel, sum_selected,
@@ -836,6 +837,14 @@ impl Schema {
         }
     }
 
+    /// Returns whether `set` holds every constructor of `rel`.
+    pub fn covers(&self, rel: RelRef, set: &CtorSet) -> bool {
+        let RelRef::Declared(rel) = rel else {
+            return false;
+        };
+        set.len() == self.ty(self.relation(rel).elem_def).ctors().len()
+    }
+
     /// Returns `None` for a selection naming every constructor, so `T.(every one)` is `T`.
     pub fn normalize_ctors(&self, def: TypeId, set: CtorSet) -> Option<CtorSet> {
         (set.len() != self.ty(def).ctors().len()).then_some(set)
@@ -979,6 +988,7 @@ impl Schema {
         };
         let sel = |def: TypeId, ctors: &Option<CtorSet>| match ctors {
             None => String::new(),
+            Some(cs) if cs.len() == self.ty(def).ctors().len() => String::new(),
             Some(cs) => {
                 let names: Vec<&str> = cs
                     .iter()

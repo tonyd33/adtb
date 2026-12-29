@@ -8,7 +8,7 @@ use crate::kernel::{
     Agg, Apart, Build, CaseArm, Conflict, Form, Frees, Kind, Prim, StatedVersion, Terms, Tm, Var,
     Write,
 };
-use crate::schema::{Committed, Schema, key_field_ty, subtype};
+use crate::schema::{Committed, Schema, join, key_field_ty, subtype};
 use crate::types::*;
 
 use super::map::Loss;
@@ -332,15 +332,27 @@ impl<'p, 'a> Walk<'p, 'a> {
         Ok(x)
     }
 
-    /// Bind variable `v` of a `let`, before its body is walked, at a type that holds `value`, the
-    /// translated term it names: the row a key names may be of a constructor the pin lacks.
-    fn let_var(&mut self, out: &mut Terms, v: Var, value: Tm) -> R<()> {
+    /// Bind variable `v`, before its body is walked, at a type that holds `ty`, that of the
+    /// translated value or element it names: the row a key names may be of a constructor the pin
+    /// lacks, and a key of one the set of its type gained.
+    fn bind_at(&mut self, out: &mut Terms, v: Var, ty: Ty) -> R<()> {
         let x = self.var(out, v)?;
-        let ty = out.ty(value).clone();
         if !subtype(self.map.to, &ty, &out.var_info(x).ty) {
             let name = out.var_info(x).name.clone();
             let x = out.var(&name, ty);
             self.vars.insert(v, x);
+        }
+        Ok(())
+    }
+
+    /// Bind the variable `kind` ranges with over a source at the type of the source's elements.
+    fn bind_elements(&mut self, out: &mut Terms, kind: &Kind) -> R<()> {
+        if let Kind::For(v, source, _)
+        | Kind::Agg { var: v, source, .. }
+        | Kind::Group { var: v, source, .. } = kind
+        {
+            let source = self.tm(out, *source, None)?;
+            self.bind_at(out, *v, elem(out.ty(source)).clone())?;
         }
         Ok(())
     }
@@ -704,7 +716,12 @@ impl<'p, 'a> Walk<'p, 'a> {
                 .map_err(|l| self.p.lost(&l, "parses"));
         }
         let mapped = self.ty_of(t, src_ty)?;
-        Ok(children_ty(self.map.to, out, kind, &mapped).unwrap_or(mapped))
+        let to = self.map.to;
+        let given = children_ty(to, out, kind, &mapped).or_else(|| {
+            let computed = Build::computed(to, out, kind).ok().flatten();
+            computed.filter(|ty| !subtype(to, ty, &mapped))
+        });
+        Ok(given.unwrap_or(mapped))
     }
 
     /// Returns the constructors at the later version that dereference `t` of the pin admits, those
@@ -746,6 +763,7 @@ impl<'p, 'a> Walk<'p, 'a> {
         } else {
             None
         };
+        self.bind_elements(out, kind)?;
         let mut children = Vec::new();
         for (i, (c, keeps)) in kind.children().into_iter().zip(carried).enumerate() {
             let at = (bound.filter(|_| i == 0)).or_else(|| site.filter(|_| keeps));
@@ -755,7 +773,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 None => x,
             });
             if let (Kind::Let(v, ..), [value]) = (kind, &children[..]) {
-                self.let_var(out, *v, *value)?;
+                self.bind_at(out, *v, out.ty(*value).clone())?;
             }
         }
         let mut bound = Vec::new();
@@ -1524,28 +1542,15 @@ fn restricted(schema: &Schema, ty: &Ty, k: u32) -> Ty {
 /// Returns the type of `kind`, a node of `out` at `schema` mapped to `mapped`, that its children
 /// give, for a kind whose value is one of its children's or a set of one, when that type exists.
 fn children_ty(schema: &Schema, out: &Terms, kind: &Kind, mapped: &Ty) -> Option<Ty> {
-    let join = |a: Tm, b: Tm| {
-        let (a, b) = (out.ty(a), out.ty(b));
-        if subtype(schema, a, b) {
-            Some(b.clone())
-        } else if subtype(schema, b, a) {
-            Some(a.clone())
-        } else {
-            None
-        }
-    };
     match kind.form() {
         Form::One(e) => Some(match mapped {
             Ty::NonEmpty(_) => Ty::NonEmpty(Box::new(out.ty(e).clone())),
             _ => Ty::Set(Box::new(out.ty(e).clone())),
         }),
-        Form::If(_, a, b) | Form::Union(a, b) => join(a, b),
+        Form::If(_, a, b) | Form::Union(a, b) => join(schema, out.ty(a), out.ty(b)),
         Form::Let(_, _, b) => Some(out.ty(b).clone()),
-        Form::Empty
-        | Form::For(..)
-        | Form::Case(..)
-        | Form::LetBang(..)
-        | Form::Block(..)
-        | Form::Whole => None,
+        Form::For(_, _, b) => (!subtype(schema, out.ty(b), mapped))
+            .then(|| Ty::Set(Box::new(elem(out.ty(b)).clone()))),
+        Form::Empty | Form::Case(..) | Form::LetBang(..) | Form::Block(..) | Form::Whole => None,
     }
 }

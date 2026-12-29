@@ -1,5 +1,5 @@
 -- type_equality: a comparison of two types for equality, by `==` or `!=`, by a call of `eq`, `ne`
--- or `alike`, or by `erase` on either side. An operand is a type when it is a name or a field
+-- `alike` or `alike_in`, or by `erase` on either side. An operand is a type when it is a name or a field
 -- ending in `ty`, a field `result` or `elem`, or a call of a function whose name ends in `ty` or
 -- is `erase`. A comparison with a type written in place, as `*ty == Ty::Unit`, or with `bool_ty()`,
 -- tests for that type and does not count, nor does a site in test code, as `TestGate` finds it.
@@ -32,7 +32,7 @@ operators = do {
 calls = do {
   c <- descendants_of_kind :call_expression;
   f <- pure c | #function | keep (is_kind :field_expression);
-  guard $ has (#field | keep (\n -> text n ~ r"^(eq|ne|alike)$")) f;
+  guard $ has (#field | keep (\n -> text n ~ r"^(eq|ne|alike|alike_in)$")) f;
   guard $ has (#value | keep is_type) f;
   guard $ not (tested c);
   return c;

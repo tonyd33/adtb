@@ -38,10 +38,10 @@ fn holds_sources(
             st.ctor_index(&src.name).is_some_and(|j| {
                 let b = &st.ctors()[j as usize].fields;
                 src.fields.len() == b.len()
-                    && src
-                        .fields
-                        .iter()
-                        .all(|f| b.iter().any(|g| g.name == f.name && g.ty.alike(&f.ty)))
+                    && src.fields.iter().all(|f| {
+                        b.iter()
+                            .any(|g| g.name == f.name && g.ty.alike_in(after, &f.ty))
+                    })
             })
         })
 }

@@ -170,6 +170,7 @@ impl IdWalk<'_> {
                     rel: self.relation_id(rel),
                     ctors: ctors
                         .committed()
+                        .filter(|c| !self.schema.covers(RelRef::Declared(rel), c))
                         .map(|c| self.ctor_ids(self.schema.relation(rel).elem_def, c)),
                 }
             }

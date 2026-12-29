@@ -205,7 +205,6 @@ impl<'a> Map<'a> {
     /// Returns the constructor set `set` of `def` at the later version, less the constructors
     /// it no longer has.
     pub fn set(&self, def: TypeId, set: &Option<CtorSet>, hide_new: bool) -> Option<CtorSet> {
-        let to = self.def(def)?;
         let set = match set {
             Some(s) => s.clone(),
             None if hide_new => (0..self.from.ty(def).ctors().len() as u32).collect(),
@@ -214,7 +213,7 @@ impl<'a> Map<'a> {
         let mut out: Vec<u32> = set.iter().filter_map(|&c| self.ctor(def, c)).collect();
         out.sort_unstable();
         out.dedup();
-        self.to.normalize_ctors(to, out)
+        Some(out)
     }
 
     /// Returns `ty` at the later version, a row naming the constructors it holds at the earlier
@@ -239,18 +238,20 @@ impl<'a> Map<'a> {
         Ok(match ty {
             Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => ty.clone(),
             Ty::Open(_) => return Err(Loss::Inferred),
-            Ty::Data { def, args, ctors } => Ty::Data {
-                def: self.def(*def).ok_or(Loss::Type(*def))?,
-                args: args
-                    .iter()
-                    .map(|a| self.ty_at(a, pinned))
-                    .collect::<Result<_, _>>()?,
-                ctors: self.set(
-                    *def,
-                    ctors,
-                    pinned == Narrow::All || pinned == Narrow::Rows && self.is_row(*def),
-                ),
-            },
+            Ty::Data { def, args, ctors } => {
+                let to = self.def(*def).ok_or(Loss::Type(*def))?;
+                let pinned_set =
+                    pinned == Narrow::All || pinned == Narrow::Rows && self.is_row(*def);
+                Ty::Data {
+                    def: to,
+                    args: args
+                        .iter()
+                        .map(|a| self.ty_at(a, pinned))
+                        .collect::<Result<_, _>>()?,
+                    ctors: (self.set(*def, ctors, pinned_set))
+                        .and_then(|s| self.to.normalize_ctors(to, s)),
+                }
+            }
             Ty::Key {
                 rel: RelRef::Ahead(a),
                 ctors,

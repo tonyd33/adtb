@@ -287,11 +287,13 @@ impl<'s> Totality<'s> {
                 reference,
                 admits,
             } => {
-                let narrowed = admits.is_some()
-                    && !matches!(terms.ty(*key), Ty::Key { ctors, .. } if match ctors {
-                        KeyCtors::All | KeyCtors::Late(_) => admits.is_none(),
-                        KeyCtors::Only(cs) => admits.as_ref() == Some(cs),
-                    });
+                let whole = |s| {
+                    matches!(terms.ty(*key), Ty::Key { rel, ctors } if match ctors {
+                        KeyCtors::All | KeyCtors::Late(_) => self.schema.covers(*rel, s),
+                        KeyCtors::Only(cs) => s == cs,
+                    })
+                };
+                let narrowed = admits.as_ref().is_some_and(|s| !whole(s));
                 Abort::faults_when(self.hiding || !reference || narrowed)
             }
             Kind::Call { func, .. } => match self.schema.function(*func).body {

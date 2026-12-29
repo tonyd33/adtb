@@ -133,8 +133,10 @@ Postconditions on every term `adtb-lang` returns:
 - Its constructor sets are listed: every `Rel`, `Transition`,
   `Restrict`, row type and key type carries the sorted, distinct
   constructor indices it ranges over, a named set already replaced by
-  its members. `None` on a `Rel`, `Transition`, row type or key type
-  means every constructor of the sum.
+  its members. `None` on a row type means every constructor of the sum,
+  and on a `Rel`, `Transition` or key type that the text names the
+  relation itself: a set or list of every constructor is listed, since
+  a later version may add one it does not hold.
 - Every `Case` names each constructor of its scrutinee's constructor
   set exactly once.
 - Every call of a generic function is instantiated: `Call.type_args`
@@ -436,7 +438,7 @@ with a `Let` binding a variable of a narrower type than its value.
 | `Caller` | `τ` is the type `Principal` names |
 | `Key(e)` | `ty(e)` is a row type of a declared sum whose relation `r` is statically known; `τ = Key r.S`, `S` the row type's set |
 | `KeyOf(r, e)` | `ty(e)` is `r`'s key value type (§6); `τ = Key r` |
-| `Deref { key, reference, admits }` | `ty(key) = Key r.S`; `admits` is a set `S'` within `S` (`None` for every constructor of `r`); `τ` is `r`'s row type at `S'`; a key naming no row of `S'` faults `NoSuchRow`, as a key naming no row does; the checker and normaliser build `S'` equal to `S`, and translation for a bundle hiding new constructors builds the constructors of the pin; `reference` holds when `key` is a reference field of a row, so a valid state has a row of `S` |
+| `Deref { key, reference, admits }` | `ty(key) = Key r.S`; `admits` is a set `S'` within `S` (`None` for a key of the relation itself); `τ` is `r`'s row type at `S'`; a key naming no row of `S'` faults `NoSuchRow`, as a key naming no row does; the checker and normaliser build `S'` equal to `S`, and translation for a bundle hiding new constructors builds the constructors of the pin; `reference` holds when `key` is a reference field of a row, so a valid state has a row of `S` |
 | `Tag(e)` | `ty(e)` is a declared sum or a row type of one; `τ = Tag N` |
 | `Try(e)` | `τ = Result ty(e) Fault` |
 | `Rel(r, S)` | `τ = Set` of `r`'s row type at `S` |

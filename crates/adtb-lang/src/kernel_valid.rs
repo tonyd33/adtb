@@ -504,9 +504,7 @@ impl Validator<'_> {
                 args.iter().try_for_each(|a| self.well_formed(a))
             }
             Ty::Key { rel, ctors } => match (rel, ctors) {
-                (RelRef::Declared(r), KeyCtors::Only(cs)) => {
-                    self.selection(&Some(cs.clone()), self.rel_ctors(*r))
-                }
+                (RelRef::Declared(r), KeyCtors::Only(cs)) => self.ctor_set(cs, self.rel_ctors(*r)),
                 (RelRef::Declared(_), KeyCtors::All | KeyCtors::Late(_))
                 | (RelRef::Ahead(_), KeyCtors::All | KeyCtors::Only(_) | KeyCtors::Late(_)) => {
                     Ok(())
@@ -601,7 +599,9 @@ impl Validator<'_> {
             Kind::Only(_) => Err("an `Only` is never produced".into()),
             Kind::Key(e) => self.key(*e, ty),
             Kind::Deref { key, admits, .. } => self.deref(*key, admits),
-            Kind::Rel(r, s) | Kind::Transition(_, r, s) => self.selection(s, self.rel_ctors(*r)),
+            Kind::Rel(r, s) | Kind::Transition(_, r, s) => {
+                (s.iter()).try_for_each(|s| self.ctor_set(s, self.rel_ctors(*r)))
+            }
             Kind::Restrict(e, s) => self.restricted(*e, s),
             Kind::EmptySet => {
                 element(ty)?;

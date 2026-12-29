@@ -1148,10 +1148,10 @@ impl Checker<'_> {
         let Some(first) = declared.iter().find_map(|(_, ty)| ty.clone()) else {
             return Ok(());
         };
-        let Some((c, ty)) = declared
-            .iter()
-            .find(|(_, ty)| !ty.as_ref().is_some_and(|ty| ty.alike(&first)))
-        else {
+        let Some((c, ty)) = declared.iter().find(|(_, ty)| {
+            !ty.as_ref()
+                .is_some_and(|ty| ty.alike_in(self.schema, &first))
+        }) else {
             return Ok(());
         };
         let (ctor, u) = (&t.ctors()[*c as usize].name, &root.text);

@@ -4,12 +4,12 @@ impl Checker<'_> {
     /// `r.S` as a set of rows.
     pub(super) fn rel_out(&mut self, rel: RelId, ctors: Option<CtorSet>) -> Out {
         let r = self.schema.relation(rel);
-        let ctors = ctors.and_then(|s| self.schema.normalize_ctors(r.elem_def, s));
+        let row = (ctors.clone()).and_then(|s| self.schema.normalize_ctors(r.elem_def, s));
         let elem = match &r.elem {
             Ty::Data { def, args, .. } => Ty::Data {
                 def: *def,
                 args: args.clone(),
-                ctors: ctors.clone(),
+                ctors: row,
             },
             t => t.clone(),
         };

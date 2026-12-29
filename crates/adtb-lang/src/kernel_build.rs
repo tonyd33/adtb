@@ -199,7 +199,7 @@ impl<'a> Build<'a> {
 
     /// Returns the type `kind`'s children give it, or `None` when its typing rule leaves the
     /// type open.
-    pub(super) fn computed(
+    pub(crate) fn computed(
         schema: &Schema,
         terms: &Terms,
         kind: &Kind,
@@ -517,13 +517,6 @@ impl<'a> Build<'a> {
     /// Preconditions:
     /// - `admits` is within the constructor set of the type of `key`.
     pub fn deref_within(&mut self, key: Tm, reference: bool, admits: Option<CtorSet>) -> Tm {
-        let admits = match self.terms.ty(key) {
-            Ty::Key {
-                rel: RelRef::Declared(r),
-                ..
-            } => self.selection(*r, admits),
-            _ => admits,
-        };
         self.typed(Kind::Deref {
             key,
             reference,
@@ -534,25 +527,15 @@ impl<'a> Build<'a> {
     /// Returns `admits` less the constructors the type of `key` excludes.
     fn within_key(&self, key: Tm, admits: Option<CtorSet>) -> Option<CtorSet> {
         let Ty::Key {
-            rel: RelRef::Declared(r),
-            ctors,
+            ctors: KeyCtors::Only(named),
+            ..
         } = self.terms.ty(key)
         else {
             return admits;
         };
-        let named = match ctors {
-            KeyCtors::All | KeyCtors::Late(_) => return admits,
-            KeyCtors::Only(named) => named,
-        };
-        let kept = match admits {
-            Some(mut s) => {
-                s.retain(|c| named.contains(c));
-                s
-            }
-            None => named.clone(),
-        };
-        let def = self.schema.relation(*r).elem_def;
-        self.schema.normalize_ctors(def, kept)
+        let mut kept = admits.unwrap_or_else(|| named.clone());
+        kept.retain(|c| named.contains(c));
+        Some(kept)
     }
 
     pub fn tag(&mut self, e: Tm) -> Tm {
@@ -563,20 +546,13 @@ impl<'a> Build<'a> {
         self.typed(Kind::Try(e))
     }
 
-    /// Returns the rows of `r` at `ctors`, a set naming every constructor read as `None`.
+    /// Returns the rows of `r` at `ctors`, `None` for the relation named whole.
     pub fn rel(&mut self, r: RelId, ctors: Option<CtorSet>) -> Tm {
-        let ctors = self.selection(r, ctors);
         self.typed(Kind::Rel(r, ctors))
     }
 
     pub fn transition(&mut self, t: Transition, r: RelId, ctors: Option<CtorSet>) -> Tm {
-        let ctors = self.selection(r, ctors);
         self.typed(Kind::Transition(t, r, ctors))
-    }
-
-    fn selection(&self, r: RelId, ctors: Option<CtorSet>) -> Option<CtorSet> {
-        let def = self.schema.relation(r).elem_def;
-        ctors.and_then(|s| self.schema.normalize_ctors(def, s))
     }
 
     pub fn restrict(&mut self, e: Tm, s: CtorSet) -> Tm {
