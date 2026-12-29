@@ -451,6 +451,7 @@ fn walk(j: &Joined<'_>, start: Option<Digest>, excused: &Excused, out: &mut Vec<
     let (mut next, mut previous) = start.map_or((0, [0; 32]), |a| (a.number + 1, a.hash));
     let mut before = start.map(|a| a.last);
     let mut held = BTreeSet::new();
+    let encodings = [NO_HISTORY, CATALOG_VERSION].map(|v| (v, audit_encoding(j.schema, v)));
     for s in &j.seals {
         let b = s.number;
         if b < next {
@@ -487,17 +488,10 @@ fn walk(j: &Joined<'_>, start: Option<Digest>, excused: &Excused, out: &mut Vec<
                 s.entries.len(),
                 entries.len()
             ));
-        } else if !(NO_HISTORY..=CATALOG_VERSION).contains(&s.version) {
-            out.push(format!(
-                "block {b}: its rows are encoded at catalog version {}, and this release \
-                 encodes versions {NO_HISTORY} to {CATALOG_VERSION}",
-                s.version
-            ));
-        } else {
-            let encoding = audit_encoding(j.schema, s.version);
+        } else if let Some((_, encoding)) = encodings.iter().find(|(v, _)| *v == s.version) {
             let mut uncovered = Vec::new();
             for (d, stored) in entries.iter().zip(&s.entries) {
-                uncovered.extend(entry(j, &encoding, b, d, stored, excused, out));
+                uncovered.extend(entry(j, encoding, b, d, stored, excused, out));
             }
             if let Some(first) = uncovered.iter().min() {
                 out.push(format!(
@@ -506,6 +500,12 @@ fn walk(j: &Joined<'_>, start: Option<Digest>, excused: &Excused, out: &mut Vec<
                     uncovered.len()
                 ));
             }
+        } else {
+            out.push(format!(
+                "block {b}: its rows are encoded at catalog version {}, and this release \
+                 encodes versions {NO_HISTORY} to {CATALOG_VERSION}",
+                s.version
+            ));
         }
         let bounds = (entries.first(), entries.last());
         if let (Some(first), Some(last)) = bounds
