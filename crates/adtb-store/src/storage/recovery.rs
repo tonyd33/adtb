@@ -345,7 +345,7 @@ impl<R: Runtime> Pager<R> {
         let block = log.image().block();
         let mut replays = false;
         log.each_batch(|batch| {
-            replays |= (batch.records(block))
+            replays |= (batch.outlines(block))
                 .any(|r| r.is_ok_and(|(lsn, r)| lsn >= redo && r.page().is_some()));
         })
         .map_err(OpenError::Log)?;

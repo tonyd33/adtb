@@ -301,7 +301,7 @@ pub(crate) fn folded<S: LogSource>(
         if batch.start().get() >= floor {
             return;
         }
-        for record in batch.records(block) {
+        for record in batch.outlines(block) {
             let Ok((lsn, record)) = record else {
                 whole = false;
                 return;

@@ -7,7 +7,7 @@ use super::crc::crc32c_skipping;
 #[cfg(test)]
 use super::log::CHUNK;
 use super::page::{array_at, blank};
-use super::record::{Malformed, Record};
+use super::record::{self, Held, Malformed, Record};
 use super::{Lsn, Pid};
 
 pub(super) const BLOCK_HEADER: usize = 56;
@@ -364,11 +364,26 @@ impl Batch {
         &self,
         block: usize,
     ) -> impl Iterator<Item = Result<(Lsn, Record), Malformed>> + '_ {
+        self.read(block)
+    }
+
+    /// Returns each record as [`Batch::records`] does, without the bytes of pages it holds.
+    pub(super) fn outlines(
+        &self,
+        block: usize,
+    ) -> impl Iterator<Item = Result<(Lsn, Record<()>), Malformed>> + '_ {
+        self.read(block)
+    }
+
+    fn read<'b, B: Held + 'b>(
+        &'b self,
+        block: usize,
+    ) -> impl Iterator<Item = Result<(Lsn, Record<B>), Malformed>> + 'b {
         let mut k = if self.decodes { 0 } else { self.data.len() };
         let undecoded = (!self.decodes).then_some(Err(Malformed));
         undecoded.into_iter().chain(std::iter::from_fn(move || {
             let rest = self.data.get(k..).filter(|rest| !rest.is_empty())?;
-            let next = Record::decode(rest, self.page_size);
+            let next = record::decode(rest, self.page_size);
             let at = data_lsn(self.start, k, block);
             k = next.as_ref().map_or(self.data.len(), |(_, n)| k + n);
             Some(next.map(|(record, _)| (at, record)))
@@ -380,7 +395,7 @@ impl Batch {
     pub(crate) fn cut_after(&self, last: Lsn, block: usize, file_id: &[u8; 16]) -> Option<Vec<u8>> {
         let mut k = 0;
         while k < self.data.len() {
-            let (_, n) = Record::decode(&self.data[k..], self.page_size).ok()?;
+            let (_, n) = record::decode::<()>(&self.data[k..], self.page_size).ok()?;
             if data_lsn(self.start, k, block) == last {
                 let data = &self.data[..k + n];
                 return Some(frame(
@@ -559,7 +574,7 @@ fn accept<S: LogSource>(
 fn decodes(data: &[u8], page_size: usize) -> bool {
     let mut k = 0;
     while k < data.len() {
-        match Record::decode(&data[k..], page_size) {
+        match record::decode::<()>(&data[k..], page_size) {
             Ok((_, n)) => k += n,
             Err(Malformed) => return false,
         }

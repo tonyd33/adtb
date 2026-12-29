@@ -151,7 +151,7 @@ impl LogReading {
         if after_gap {
             self.last.clear();
         }
-        for record in batch.records(block) {
+        for record in batch.outlines(block) {
             let Ok((lsn, record)) = record else {
                 self.last.clear();
                 return false;

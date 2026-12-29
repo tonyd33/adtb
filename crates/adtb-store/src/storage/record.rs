@@ -4,9 +4,37 @@ use super::{Lsn, Pid, Position};
 
 /// Bytes written at `offset` of a page.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Edit {
+pub struct Edit<B = Vec<u8>> {
     pub offset: u32,
-    pub bytes: Vec<u8>,
+    pub bytes: B,
+}
+
+/// The bytes of pages a decoded record holds: a copy of them, or none.
+pub(super) trait Held: Sized {
+    fn of(bytes: &[u8]) -> Self;
+
+    /// Returns the page of `size` bytes that is `kept` with a run of zeros at `at`.
+    fn page(kept: &[u8], at: usize, size: usize) -> Self;
+}
+
+impl Held for Vec<u8> {
+    fn of(bytes: &[u8]) -> Self {
+        bytes.to_vec()
+    }
+
+    fn page(kept: &[u8], at: usize, size: usize) -> Self {
+        let mut page = Vec::with_capacity(size);
+        page.extend_from_slice(&kept[..at]);
+        page.resize(size - (kept.len() - at), 0);
+        page.extend_from_slice(&kept[at..]);
+        page
+    }
+}
+
+impl Held for () {
+    fn of(_: &[u8]) -> Self {}
+
+    fn page(_: &[u8], _: usize, _: usize) -> Self {}
 }
 
 /// The root of the page LSN map, the least LSN it may have, and the tree's levels.
@@ -32,19 +60,19 @@ pub struct MapRoot {
         reason = "goes if the testing feature stops exposing it"
     )
 )]
-pub enum Record {
+pub enum Record<B = Vec<u8>> {
     /// `prev` is the page's LSN before the change.
     Change {
         pid: Pid,
         prev: Lsn,
-        edits: Vec<Edit>,
+        edits: Vec<Edit<B>>,
     },
     /// The whole page after the change that dirtied its clean frame; `prev` is its LSN before.
     /// Encoded without its longest run of zero bytes, as the run's offset and length.
     Image {
         pid: Pid,
         prev: Lsn,
-        page: Vec<u8>,
+        page: B,
     },
     /// `migrated` is the schema version the transaction's migration brought the database to.
     Commit {
@@ -310,7 +338,7 @@ fn len32(n: usize) -> u32 {
     u32::try_from(n).expect("log record field exceeds 4 GiB")
 }
 
-impl Record {
+impl<B> Record<B> {
     /// Returns the page the record changes, if it is a page record.
     #[cfg_attr(
         not(any(test, feature = "testing")),
@@ -327,7 +355,9 @@ impl Record {
             _ => None,
         }
     }
+}
 
+impl Record {
     #[cfg_attr(
         not(any(test, feature = "testing")),
         expect(
@@ -429,114 +459,113 @@ impl Record {
         out[start + 1..start + PREFIX].copy_from_slice(&body.to_le_bytes());
     }
 
-    /// Returns the record at the start of `bytes`, of a file whose pages are `page_size` bytes,
-    /// and the number of bytes it takes. A page record naming a file header page, an edit
-    /// outside the contents of a page of `page_size` bytes and an image whose zero run does not
-    /// fit such a page are malformed.
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
+    /// Returns what [`decode`] does, with a copy of the bytes of pages.
+    #[cfg(any(test, feature = "testing"))]
     pub fn decode(bytes: &[u8], page_size: usize) -> Result<(Record, usize), Malformed> {
-        let mut r = Reader { bytes };
-        let tag = r.take(1)?[0];
-        let len = r.u32()? as usize;
-        let mut b = Reader {
-            bytes: r.take(len)?,
-        };
-        let record = match tag {
-            CHANGE => {
-                let pid = Pid::from_raw(b.u64()?);
-                let prev = Lsn::from_raw(b.u64()?);
-                let n = b.u32()?;
-                let mut edits = Vec::new();
-                for _ in 0..n {
-                    let offset = b.u32()?;
-                    let len = b.u32()? as usize;
-                    if !edit_fits(offset as usize, len, page_size) {
-                        return Err(Malformed);
-                    }
-                    edits.push(Edit {
-                        offset,
-                        bytes: b.take(len)?.to_vec(),
-                    });
-                }
-                Record::Change { pid, prev, edits }
-            }
-            IMAGE => {
-                let pid = Pid::from_raw(b.u64()?);
-                let prev = Lsn::from_raw(b.u64()?);
-                let at = b.u32()? as usize;
-                let run = b.u32()? as usize;
-                let kept = std::mem::take(&mut b.bytes);
-                if at > kept.len() || kept.len().checked_add(run) != Some(page_size) {
+        decode(bytes, page_size)
+    }
+}
+
+/// Returns the record at the start of `bytes`, of a file whose pages are `page_size` bytes,
+/// and the number of bytes it takes. A page record naming a file header page, an edit
+/// outside the contents of a page of `page_size` bytes and an image whose zero run does not
+/// fit such a page are malformed. The record holds `B` of the bytes of pages.
+pub(super) fn decode<B: Held>(
+    bytes: &[u8],
+    page_size: usize,
+) -> Result<(Record<B>, usize), Malformed> {
+    let mut r = Reader { bytes };
+    let tag = r.take(1)?[0];
+    let len = r.u32()? as usize;
+    let mut b = Reader {
+        bytes: r.take(len)?,
+    };
+    let record = match tag {
+        CHANGE => {
+            let pid = Pid::from_raw(b.u64()?);
+            let prev = Lsn::from_raw(b.u64()?);
+            let n = b.u32()?;
+            let mut edits = Vec::new();
+            for _ in 0..n {
+                let offset = b.u32()?;
+                let len = b.u32()? as usize;
+                if !edit_fits(offset as usize, len, page_size) {
                     return Err(Malformed);
                 }
-                let mut page = Vec::with_capacity(page_size);
-                page.extend_from_slice(&kept[..at]);
-                page.resize(at + run, 0);
-                page.extend_from_slice(&kept[at..]);
-                Record::Image { pid, prev, page }
+                edits.push(Edit {
+                    offset,
+                    bytes: B::of(b.take(len)?),
+                });
             }
-            COMMIT => Record::Commit {
-                xid: b.u64()?,
-                wall_nanos: b.u64()?,
-                migrated: None,
-            },
-            MIGRATED_COMMIT => Record::Commit {
-                xid: b.u64()?,
-                wall_nanos: b.u64()?,
-                migrated: Some(b.u64()?),
-            },
-            ABORT => Record::Abort { xid: b.u64()? },
-            XID_ALLOCATION => Record::XidAllocation { next: b.u64()? },
-            CHECKPOINT => {
-                let redo = Lsn::from_raw(b.u64()?);
-                let n = b.u32()?;
-                let mut dirty = Vec::new();
-                for _ in 0..n {
-                    dirty.push((Pid::from_raw(b.u64()?), Lsn::from_raw(b.u64()?)));
-                }
-                let map = if b.is_empty() {
-                    None
-                } else {
-                    Some(map_root(&mut b)?)
-                };
-                Record::Checkpoint { redo, dirty, map }
-            }
-            MAP_ROOT => Record::MapRoot {
-                root: Pid::from_raw(b.u64()?),
-                height: b.u32()?,
-            },
-            SAFE_SNAPSHOT => {
-                let epoch = b.u64()?;
-                let lsn = Lsn::from_raw(b.u64()?);
-                Record::SafeSnapshot {
-                    at: Position { epoch, lsn },
-                    snapshot: std::mem::take(&mut b.bytes).to_vec(),
-                }
-            }
-            DAMAGED => {
-                let pid = Pid::from_raw(b.u64()?);
-                let kind = b.take(1)?[0];
-                let (a, c) = (Lsn::from_raw(b.u64()?), Lsn::from_raw(b.u64()?));
-                Record::Damaged {
-                    pid,
-                    damage: damage_of(kind, a, c).ok_or(Malformed)?,
-                }
-            }
-            FREED => Record::Freed {
-                pid: Pid::from_raw(b.u64()?),
-            },
-            CLOSED => Record::Closed,
-            _ => return Err(Malformed),
-        };
-        if !b.bytes.is_empty() || record.page().is_some_and(|(pid, _)| pid < Pid::FIRST_DATA) {
-            return Err(Malformed);
+            Record::Change { pid, prev, edits }
         }
-        Ok((record, PREFIX + len))
+        IMAGE => {
+            let pid = Pid::from_raw(b.u64()?);
+            let prev = Lsn::from_raw(b.u64()?);
+            let at = b.u32()? as usize;
+            let run = b.u32()? as usize;
+            let kept = std::mem::take(&mut b.bytes);
+            if at > kept.len() || kept.len().checked_add(run) != Some(page_size) {
+                return Err(Malformed);
+            }
+            let page = B::page(kept, at, page_size);
+            Record::Image { pid, prev, page }
+        }
+        COMMIT => Record::Commit {
+            xid: b.u64()?,
+            wall_nanos: b.u64()?,
+            migrated: None,
+        },
+        MIGRATED_COMMIT => Record::Commit {
+            xid: b.u64()?,
+            wall_nanos: b.u64()?,
+            migrated: Some(b.u64()?),
+        },
+        ABORT => Record::Abort { xid: b.u64()? },
+        XID_ALLOCATION => Record::XidAllocation { next: b.u64()? },
+        CHECKPOINT => {
+            let redo = Lsn::from_raw(b.u64()?);
+            let n = b.u32()?;
+            let mut dirty = Vec::new();
+            for _ in 0..n {
+                dirty.push((Pid::from_raw(b.u64()?), Lsn::from_raw(b.u64()?)));
+            }
+            let map = if b.is_empty() {
+                None
+            } else {
+                Some(map_root(&mut b)?)
+            };
+            Record::Checkpoint { redo, dirty, map }
+        }
+        MAP_ROOT => Record::MapRoot {
+            root: Pid::from_raw(b.u64()?),
+            height: b.u32()?,
+        },
+        SAFE_SNAPSHOT => {
+            let epoch = b.u64()?;
+            let lsn = Lsn::from_raw(b.u64()?);
+            Record::SafeSnapshot {
+                at: Position { epoch, lsn },
+                snapshot: std::mem::take(&mut b.bytes).to_vec(),
+            }
+        }
+        DAMAGED => {
+            let pid = Pid::from_raw(b.u64()?);
+            let kind = b.take(1)?[0];
+            let (a, c) = (Lsn::from_raw(b.u64()?), Lsn::from_raw(b.u64()?));
+            Record::Damaged {
+                pid,
+                damage: damage_of(kind, a, c).ok_or(Malformed)?,
+            }
+        }
+        FREED => Record::Freed {
+            pid: Pid::from_raw(b.u64()?),
+        },
+        CLOSED => Record::Closed,
+        _ => return Err(Malformed),
+    };
+    if !b.bytes.is_empty() || record.page().is_some_and(|(pid, _)| pid < Pid::FIRST_DATA) {
+        return Err(Malformed);
     }
+    Ok((record, PREFIX + len))
 }

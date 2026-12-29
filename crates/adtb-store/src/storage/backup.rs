@@ -1148,7 +1148,7 @@ fn log_ends<S: LogSource>(img: &mut LogImage<S>, manifest: &Manifest, end: Lsn) 
 /// the backup's start.
 fn holds_checkpoint(batch: &Batch, block: usize, manifest: &Manifest) -> bool {
     let at = manifest.header.checkpoint;
-    batch.records(block).any(|r| {
+    batch.outlines(block).any(|r| {
         matches!(r, Ok((lsn, Record::Checkpoint { redo, .. })) if lsn == at && redo == manifest.start.lsn)
     })
 }
