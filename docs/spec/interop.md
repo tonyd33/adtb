@@ -1020,6 +1020,13 @@ A verification that needs a host function the tool lacks leaves the backup
 unproven and names the function. A backup copies encrypted
 pages as they are stored ([security.md](security.md#95-backups-and-dumps)).
 
+A database is its file and its log directory together. A copy is put
+back by removing both and writing both. Writing a copy over standing
+files, or putting back one of the two, may leave log of the history
+abandoned beside the one put back, and an open or a backup then may mix
+the two with no finding. After it, only a copy or a backup made before is
+sound.
+
 ### 7.2 Point-in-time restore
 
 With a continuous archive of the log, a restore replays a backup and
