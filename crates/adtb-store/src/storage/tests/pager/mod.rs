@@ -589,19 +589,21 @@ impl Report {
 /// `ledger`, every transaction they show and each acknowledged commit the log lacks whose loss the
 /// round accounts for.
 fn judge(report: &mut Report, ledger: &Ledger, world: &World) {
+    let acknowledged = |x: u64| ledger.fate(x) == Some(Fate::Acknowledged);
     if let Some(redo) = report.checkpointed {
         let flushed = world
             .logged
             .iter()
-            .filter(|&(x, at)| *at < redo && ledger.fate(*x) == Some(Fate::Acknowledged));
+            .filter(|&(x, at)| *at < redo && acknowledged(*x));
         report.commits.extend(flushed.map(|(x, _)| *x));
     }
     report.lost = world
         .writes
         .keys()
         .copied()
-        .filter(|x| ledger.fate(*x) == Some(Fate::Acknowledged) && !report.commits.contains(x))
-        .filter(|x| report.accounts_for(*x, world))
+        .filter(|x| {
+            acknowledged(*x) && !report.commits.contains(x) && report.accounts_for(*x, world)
+        })
         .collect();
     if let Some(e) = &report.open {
         let damage = matches!(
@@ -614,15 +616,24 @@ fn judge(report: &mut Report, ledger: &Ledger, world: &World) {
         return;
     }
     let mut problems = Vec::new();
+    let mut acked = BTreeMap::new();
+    for (&w, ws) in &world.writes {
+        if report.commits.contains(&w) && acknowledged(w) {
+            for (pid, slots) in ws {
+                acked.extend(slots.iter().map(|s| ((pid, s), w)));
+            }
+        }
+    }
     for (pid, page) in &report.pages {
         let Some(page) = page else {
-            let reported = report.findings.iter().any(|f| match f {
-                Finding::Page { pid: p, .. } => p == pid,
-                _ => false,
-            }) || report.unread.contains(&Unread::Page(PageError {
-                pid: *pid,
-                damage: Damage::Unreadable,
-            }));
+            let reported = report
+                .findings
+                .iter()
+                .any(|f| matches!(f, Finding::Page { pid: p, .. } if p == pid))
+                || report.unread.contains(&Unread::Page(PageError {
+                    pid: *pid,
+                    damage: Damage::Unreadable,
+                }));
             if !reported {
                 problems.push(format!("{pid:?} refused without a finding"));
             }
@@ -642,21 +653,16 @@ fn judge(report: &mut Report, ledger: &Ledger, world: &World) {
             if x != 0 && !report.commits.contains(&x) && !report.accounts_for(x, world) {
                 problems.push(format!("{pid:?} slot {s} shows {x}, which never committed"));
             }
-            if x != 0 && ledger.fate(x) == Some(Fate::Aborted) {
+            if ledger.fate(x) == Some(Fate::Aborted) {
                 problems.push(format!("{pid:?} slot {s} shows aborted {x}"));
             }
-            let newer_acked = world.writes.iter().find(|(w, ws)| {
-                **w > x
-                    && report.commits.contains(w)
-                    && ledger.fate(**w) == Some(Fate::Acknowledged)
-                    && ws.iter().any(|(p, ss)| p == pid && ss.contains(&s))
-            });
-            if let (Some(_), Some(n)) = (newer_acked, &mut report.withheld) {
-                *n += 1;
-            } else if let Some((w, _)) = newer_acked {
-                problems.push(format!(
-                    "{pid:?} slot {s} shows {x}, losing acknowledged {w}"
-                ));
+            if let Some(w) = acked.get(&(pid, &s)).filter(|&&w| w > x) {
+                match &mut report.withheld {
+                    Some(n) => *n += 1,
+                    None => problems.push(format!(
+                        "{pid:?} slot {s} shows {x}, losing acknowledged {w}"
+                    )),
+                }
             }
         }
     }
