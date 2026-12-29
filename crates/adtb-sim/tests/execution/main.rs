@@ -14,6 +14,7 @@ mod key_renames;
 mod loads;
 mod longkey;
 mod noise;
+mod overlap;
 mod plans;
 mod queue;
 mod scheduler;
