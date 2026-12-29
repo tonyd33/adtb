@@ -345,6 +345,7 @@ impl Status {
             BackupError::Damaged { part } => format!("`{part}` is damaged or differs from the log"),
             BackupError::Occupied(name) => format!("`{name}` is taken"),
             BackupError::Exists(name) => format!("`{name}` exists"),
+            BackupError::OtherHistory(name) => format!("`{name}` is of another history"),
             BackupError::Absent(name) => format!("`{name}` is absent"),
             BackupError::Stopped => "the pass was stopped".to_owned(),
             BackupError::Quarantined => "the database is quarantined".to_owned(),

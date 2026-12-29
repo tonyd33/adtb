@@ -82,6 +82,10 @@ pub(super) fn refused(e: BackupError) -> Error {
         BackupError::Occupied(target) => {
             Error::invalid(format!("the backup target `{target}` holds files"))
         }
+        BackupError::OtherHistory(target) => Error::invalid(format!(
+            "the last backup of the chain at `{target}` was not taken of this file, or was taken \
+             after the copy this file was put back from: back up to a new target"
+        )),
         BackupError::Exists(path) => Error::invalid(format!("the restore path `{path}` exists")),
         BackupError::Absent(source) => Error::invalid(format!("no backup is at `{source}`")),
         BackupError::Damaged { part } => Error::rejected(RejectReason::BackupDamaged { part }),
@@ -581,6 +585,7 @@ impl<R: Runtime> Entered<'_, R> {
                 error,
             }),
             BackupError::Occupied(target) => refused(BackupError::Occupied(named(target))),
+            BackupError::OtherHistory(target) => refused(BackupError::OtherHistory(named(target))),
             e => refused(e),
         }
     }

@@ -138,7 +138,7 @@ impl Case {
             };
             let got = pager.backup_incremental(&mut run, &held_by_nothing);
             if self.source.taken.get(&target) != Some(&link) {
-                let refused = BackupError::Occupied(target.clone());
+                let refused = BackupError::OtherHistory(target.clone());
                 assert_eq!(Err(refused), got.map(drop), "{at}: link {link} of {target}");
                 return self.reached("link refused");
             }

@@ -133,8 +133,8 @@ impl<R: Runtime> Pager<R> {
     /// link holds damaged.
     ///
     /// Fail with [`BackupError::Absent`] when the target holds no backup, and with
-    /// [`BackupError::Occupied`] when this file's log directory does not witness its last link or
-    /// another run added the same link first.
+    /// [`BackupError::OtherHistory`] when this file's log directory does not witness its last link,
+    /// and with [`BackupError::Occupied`] when another run added the same link first.
     pub fn backup_incremental(
         &self,
         run: &mut BackupRun<'_>,
@@ -159,7 +159,7 @@ impl<R: Runtime> Pager<R> {
         let mut own = Fs::new(self.rt().clone());
         let witness = witness::of_backup(&self.log_dir(), last);
         if !own.list(&self.log_dir())?.contains(&witness) {
-            return Err(taken());
+            return Err(BackupError::OtherHistory(target));
         }
         let base = Base {
             since: last.start.lsn,

@@ -657,3 +657,44 @@ fn a_backup_or_restore_removes_and_forces_only_the_directories_it_creates() {
         pager.close();
     });
 }
+
+/// Contract: a backup whose publishing fails is witnessed exactly when it stands at its target, so
+/// a link goes on it then, and is refused as absent when nothing stands.
+#[test]
+fn a_backup_whose_publishing_fails_takes_a_link_exactly_when_it_stands() {
+    for stands in [false, true] {
+        let mut sim = Sim::new(15, Config::default());
+        process::run(&mut sim, |rt| {
+            let pager = Pager::create(rt.clone(), &plain_options(FILE)).unwrap();
+            let renames = || Match::kind(OpKind::Rename).prefixed(TARGET);
+            let failed = || Action::Fail(IoError::Failed);
+            let planner = rt.clone();
+            let after = Action::Run(Box::new(move || {
+                planner.plan(Plan::new().first(Match::kind(OpKind::SyncDir), failed()));
+            }));
+            rt.plan(Plan::new().first(renames(), if stands { after } else { failed() }));
+            let got = backup_with(&pager, TARGET, &mut |_, _| true).map(drop);
+            let what = if stands { "" } else { TARGET };
+            let error = IoError::Failed;
+            let what = what.to_owned();
+            assert_eq!(Err(BackupError::Io { what, error }), got, "{stands}");
+            rt.plan(Plan::new());
+            let witnesses = rt
+                .files()
+                .into_keys()
+                .filter(|p| p.contains("-log/backup-"));
+            assert_eq!(usize::from(stands), witnesses.count(), "{stands}");
+            let mut run = storage::BackupRun {
+                target: TARGET,
+                envelope: crate::test_world::envelope(),
+                visit: &mut |_, _| true,
+                name: &|q| format!("{q:?}"),
+            };
+            let link = pager.backup_incremental(&mut run, &crate::testing::held_by_nothing);
+            let absent = BackupError::Absent(TARGET.to_owned());
+            let want = if stands { Ok(()) } else { Err(absent) };
+            assert_eq!(want, link.map(drop), "{stands}");
+            pager.close();
+        });
+    }
+}

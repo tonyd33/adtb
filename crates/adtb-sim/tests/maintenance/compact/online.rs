@@ -507,7 +507,8 @@ fn after_a_compaction_an_old_chain_refuses_an_incremental_backup_and_a_new_chain
         let refused = run(&db, r#"compact into "sub/none/x.adt""#);
         adtb_testkit::refused_as(refused, &invalid(missing), missing);
         run(&db, "insert entries { id: 2, by: 0 }").unwrap();
-        let holds = "the backup target `old` holds files";
+        let holds = "the last backup of the chain at `old` was not taken of this file, or was taken \
+                     after the copy this file was put back from: back up to a new target";
         adtb_testkit::refused_as(
             run(&db, r#"backup to "old" incremental"#),
             &invalid(holds),

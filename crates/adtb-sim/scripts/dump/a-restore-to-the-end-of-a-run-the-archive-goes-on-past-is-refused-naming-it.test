@@ -46,7 +46,7 @@ run
 
 close
 
-restore bk to a.adt error Invalid { detail: "" }
+restore bk to a.adt error Invalid { detail: "the run of the log archive that holds the log of the backup ends at 1/321024, and a later run goes on: restore to position 1/321024 for the end of that run, or a backup the later run holds" }
 
 probe files a.adt
 ----
@@ -61,3 +61,4 @@ reopen
 query
   count(u for u in users)
 ----
+100

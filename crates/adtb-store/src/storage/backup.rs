@@ -95,6 +95,8 @@ pub struct Manifest {
 pub enum BackupError {
     /// The target of a backup holds files.
     Occupied(String),
+    /// This file's log directory does not witness the last link of the chain at the target.
+    OtherHistory(String),
     /// The path a restore would write exists.
     Exists(String),
     /// The caller's visit asked to stop.
@@ -528,7 +530,11 @@ impl<R: Runtime> Pager<R> {
             let witness = witness::of_backup(&self.log_dir(), &manifest);
             witness::keep(&mut own, &witness)?;
             let published = fs.publish(&aside, to, taken);
-            if published.is_err() {
+            let stands = |fs: &mut Fs<R>| match manifest_of(fs, to) {
+                Ok((_, text)) => text == manifest.text(),
+                Err(e) => !matches!(e, BackupError::Absent(_)),
+            };
+            if published.is_err() && !stands(fs) {
                 own.remove(&witness).ok();
             }
             published.map(|()| manifest)

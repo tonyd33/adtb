@@ -665,7 +665,8 @@ and the one it was restored from, by its end LSN as sixteen hexadecimal
 digits and its manifest's hash, and `RUN-NAME` for the last segment archived,
 by the names of its run and of its copy in the destination (§6). Each is forced
 before what it names takes its name, and goes once a later link of the chain or
-a later segment is published. A file put back from a copy so lacks the witness
+a later segment is published, or when publishing fails and the target does not
+hold it. The last of each chain stays, since any chain may take a link next. A file put back from a copy so lacks the witness
 of whatever was taken after the copy. What removes a log directory takes a file
 whose name holds `-` for a witness.
 

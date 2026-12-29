@@ -973,7 +973,8 @@ backup is refused, and so is one to a chain whose last link was not
 taken of this file's history. The file's log directory names each backup
 taken of the file, and the one the file was restored from, so a link is
 refused of another file and of a file put back from a copy made before
-the chain's last link: a new full backup begins a new chain.
+the chain's last link, with `Invalid` naming the target and that cause: a new
+full backup begins a new chain.
 
 ```sh
 $ adtb backup app.adt backups/app
