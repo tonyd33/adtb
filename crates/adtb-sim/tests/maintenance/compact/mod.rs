@@ -3,13 +3,15 @@
 
 mod online;
 
+use adtb::runtime::{IoError, OpKind};
 use adtb::{
     CallOptions, CompactError, Database, Error, Log, OpenOptions, RejectReason, compact_in,
 };
-use adtb_sim::{Config, Match, Sim, SimRuntime};
+use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 use adtb_simkit::open;
 use adtb_testkit::catalog::EVERY;
 use adtb_testkit::process;
+use adtb_testkit::profile::{assert_reached, count, spread};
 use adtb_testkit::search::{self, Files};
 
 const FILE: &str = "app.adt";
@@ -193,5 +195,57 @@ fn a_compaction_crashed_anywhere_leaves_the_source_and_nothing_or_the_whole_copy
             let catalog = ["constructors", "migrations"];
             assert_compacted_or_absent(&image, at as u64, &catalog, &format!("event {at}"));
         },
+    );
+}
+
+/// Contract: an offline compaction on a device that is full from any op on answers why, leaves
+/// the source, the whole copy or none, and nothing else.
+#[test]
+fn a_compaction_on_a_device_full_from_any_op_on_answers_and_leaves_no_partial_file() {
+    let files = churned();
+    let full = |at: u64| {
+        let mut sim = Sim::with_files(7, Config::default(), files.clone());
+        let (ops, got) = process::run(&mut sim, |rt| {
+            let planner = rt.clone();
+            rt.arm(Match::any());
+            let fill = move || {
+                let kinds = [OpKind::Write, OpKind::Allocate, OpKind::CreateNew];
+                planner.extend(kinds.into_iter().fold(Plan::new(), |plan, kind| {
+                    plan.rule(Match::kind(kind), Action::Fail(IoError::Full))
+                }));
+            };
+            rt.plan(Plan::new().at(at, Action::Run(Box::new(fill))));
+            let got = compact(&rt).map_err(|e| e.to_string());
+            let ops = rt.disarm();
+            rt.plan(Plan::new());
+            (ops, got)
+        });
+        (ops, got, sim.files())
+    };
+    let (ops, got, _) = full(u64::MAX);
+    assert_eq!(Ok(()), got);
+    let ops: Vec<u64> = (0..ops).collect();
+    let mut stopped = 0;
+    for at in spread(&ops, count(4)) {
+        let (_, got, left) = full(at);
+        let own = |p: &String| {
+            [FILE, COPY]
+                .iter()
+                .any(|f| p == f || p.starts_with(&format!("{f}-log/")))
+        };
+        let partial: Vec<&String> = left.keys().filter(|p| !own(p)).collect();
+        assert!(partial.is_empty(), "op {at}: {got:?} left {partial:?}");
+        assert_compacted_or_absent(&left, at, &[], &format!("op {at}"));
+        if let Err(why) = got {
+            let of = |op| format!("fatal: storage failure: fatal I/O error: {op}: Full");
+            let whole = ["write", "allocate"].map(of);
+            assert!(why == whole[0] || why == whole[1], "op {at}: {why}");
+            stopped += 1;
+        }
+    }
+    assert_reached(
+        "a compaction the full device stopped",
+        stopped,
+        count(2) as usize,
     );
 }

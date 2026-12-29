@@ -390,6 +390,7 @@ fn run_tool(tool: &Tool) -> Result<bool, String> {
 }
 
 fn main() -> ExitCode {
+    adtb_sys::panics::quiet_fatal_io();
     let args = Args::parse();
     if let Some(tool) = &args.tool {
         let done = run_tool(tool);

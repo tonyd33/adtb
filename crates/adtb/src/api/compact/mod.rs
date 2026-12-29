@@ -9,6 +9,8 @@ pub(crate) use online::{CAUGHT_WHILE_WAITING, OUTPACED};
 
 use crate::runtime::Runtime;
 use adtb_store::storage::{self, BackupError};
+use adtb_sys::fatal::contain;
+use std::panic::AssertUnwindSafe;
 
 use super::backup::refused;
 use super::entered::Enters;
@@ -58,7 +60,7 @@ pub fn compact_in<R: Runtime>(
     into: &str,
     options: &OpenOptions,
 ) -> Result<(), CompactError> {
-    entry(|_| {
+    stated(|| {
         refuse_taken(&rt, into, options).map_err(CompactError::Run)?;
         let source = Database::open_in(rt.clone(), file, &Log::default(), &existing(options))
             .map_err(CompactError::Open)?;
@@ -77,7 +79,7 @@ pub fn compact(
     options: &OpenOptions,
 ) -> Result<(), CompactError> {
     let (file, into) = (file.as_ref(), into.as_ref());
-    entry(|_| {
+    stated(|| {
         let run = |e: Error| CompactError::Run(e);
         let io = |e: std::io::Error| run(Error::invalid(format!("{}: {e}", into.display())));
         match std::fs::symlink_metadata(into) {
@@ -97,6 +99,13 @@ pub fn compact(
         refuse_taken(&rt, &into, options).map_err(run)?;
         compacted(source, &rt, &into, options)
     })
+}
+
+/// Returns what `body` returns, or the fatal I/O failure that stopped the file it writes.
+///
+/// Precondition: no call reads that file, or the caller stops with it.
+pub(super) fn settled<T>(body: impl FnOnce() -> T) -> Result<T, Error> {
+    contain(AssertUnwindSafe(body)).map_err(|failure| Error::stopped(&failure))
 }
 
 /// Returns the device of the file system holding `path`.
@@ -148,6 +157,12 @@ pub(super) fn refuse_taken<R: Runtime>(
         BackupError::Exists(path) => taken(&path),
         other => refused(other),
     })
+}
+
+/// Returns what `body`, a compaction of a closed file, returns, or the fatal I/O failure that
+/// stopped either database.
+fn stated(body: impl FnOnce() -> Result<(), CompactError>) -> Result<(), CompactError> {
+    entry(|_| settled(body)).unwrap_or_else(|e| Err(CompactError::Run(e)))
 }
 
 /// Copy the open database `source` at one snapshot into the new file `into` of runtime `rt`,

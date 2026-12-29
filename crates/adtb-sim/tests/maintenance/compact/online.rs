@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use adtb_sim::{Config, Match, Sim, SimRuntime};
-use adtb_testkit::profile::{assert_reached, count};
+use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
+use adtb_testkit::profile::{assert_reached, count, spread};
 use adtb_testkit::{process, search};
 
-use adtb::runtime::{Clock, Io, Op, OpKind, Runtime, Threads};
+use adtb::runtime::{Clock, Io, IoError, Op, OpKind, Runtime, Threads};
 use adtb::{CallOptions, Database, Error, Log, OpenOptions, Value};
 use adtb_simkit::open;
 use adtb_store::storage::file_id_at;
@@ -564,6 +564,92 @@ fn a_close_during_a_compaction_leaves_the_old_file_and_nothing_else() {
         db.close().unwrap();
     });
     assert_eq!(Vec::<String>::new(), leftovers(&sim.files()));
+}
+
+/// Compact a database a client writes to, the device refusing the new file each write from op
+/// `at` on. Returns how many ops the compaction made on the new file's names and, when the job
+/// stopped, how it says so.
+fn new_file_fails(at: u64, files: &search::Files) -> (u64, Option<String>) {
+    let mut sim = Sim::with_files(at, Config::default(), files.clone());
+    process::run(&mut sim, |rt| {
+        let db = open::opened(&rt, FILE, &Log::default(), &no_create());
+        let old = file_id_at(&rt, FILE).unwrap();
+        let mut held: BTreeSet<u64> = (SEEDED..SEEDED + 20).collect();
+        let mut insert = |id: u64| {
+            run(&db, &format!("insert entries {{ id: {id}, by: 1 }}"))
+                .unwrap_or_else(|e| panic!("op {at}, entry {id}: {e:?}"));
+            held.insert(id);
+        };
+        let planner = rt.clone();
+        rt.arm(Match::any().prefixed(COPY));
+        rt.plan(Plan::new().at(
+            at,
+            Action::Run(Box::new(move || {
+                let kinds = [
+                    (OpKind::Write, IoError::Full),
+                    (OpKind::Allocate, IoError::Full),
+                    (OpKind::CreateNew, IoError::Full),
+                    (OpKind::Sync, IoError::Failed),
+                ];
+                planner.extend(kinds.into_iter().fold(Plan::new(), |plan, (kind, error)| {
+                    plan.rule(Match::kind(kind).prefixed(COPY), Action::Fail(error))
+                }));
+            })),
+        ));
+        printed(&db, &format!(r#"compact into "{COPY}""#));
+        let mut id = 0;
+        while !printed(&db, "sys::jobs").is_empty() {
+            assert!(id < 100_000, "op {at}: the job goes on");
+            insert(id);
+            id += 1;
+            nap(&rt, Duration::from_millis(5));
+        }
+        let ops = rt.disarm();
+        rt.plan(Plan::new());
+        let text = "from f in sys::verify_findings.Structure select f.where";
+        let found = printed(&db, text);
+        let stopped = file_id_at(&rt, FILE).unwrap() == old;
+        assert_eq!(usize::from(stopped), found.len(), "op {at}: {found:?}");
+        if stopped {
+            let left = leftovers(&rt.files());
+            assert_eq!(Vec::<String>::new(), left, "op {at}: {found:?}");
+            printed(&db, "reindex entries");
+            wait_jobs(&rt, &db);
+        }
+        insert(id);
+        if stopped {
+            printed(&db, &format!(r#"compact into "{COPY}""#));
+        }
+        db.close().unwrap();
+        let db = open::opened(&rt, FILE, &Log::default(), &no_create());
+        assert_eq!(held, entry_ids(&db), "op {at}");
+        db.close().unwrap();
+        (ops, found.into_iter().next())
+    })
+}
+
+/// Contract: a compaction whose new file the device refuses a write of, from any op on, stops
+/// with a finding saying so, its job gone, nothing of the new file left and a later reindex and
+/// compaction accepted, or has switched already; every commit acknowledged is kept.
+#[test]
+fn a_compaction_whose_new_file_fails_from_any_op_on_is_a_finding_and_blocks_no_later_job() {
+    let files = seeded(20);
+    let (ops, stopped) = new_file_fails(u64::MAX, &files);
+    assert_eq!(None, stopped);
+    let ops: Vec<u64> = (0..ops).collect();
+    let mut stops = 0;
+    for at in spread(&ops, count(3)) {
+        if let (_, Some(why)) = new_file_fails(at, &files) {
+            let at_stop = format!(r#""compact into {COPY}: fatal: storage failure: "#);
+            let raised = format!("{at_stop}fatal I/O error: ");
+            // An open answers the failed first force of the log it keeps, naming the file.
+            let answered = format!("{at_stop}`{COPY}");
+            let says = [raised, answered].iter().any(|s| why.starts_with(s));
+            assert!(says, "op {at}: {why}");
+            stops += 1;
+        }
+    }
+    assert_reached("a failure of the new file", stops, count(2) as usize);
 }
 
 /// Returns the phase of the one job `sys::jobs` shows, `None` when it shows none.

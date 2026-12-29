@@ -302,6 +302,11 @@ the failure happens writes nothing more to its file or its log. Such a
 failure stops only that database: another database the program has
 open, and the one a restore builds, stops only at a failure of its own.
 
+A file that a compaction or the restore of a dump builds serves no call
+yet. A failed write or flush of it fails what builds it with a storage
+failure naming it, and the file is removed. An offline compaction
+answers so a failed write or flush of the file it reads too, which stays.
+
 A broken internal invariant ends the process before any of the engine's
 state it held is released. A panic the program raises in its own code
 outside the engine, and one a host function raises (§10.1), is left to

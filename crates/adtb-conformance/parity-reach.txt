@@ -472,6 +472,7 @@ scripts/checker/widening-conversions-are-total-and-narrowing-ones-partial.test: 
 scripts/checker/wildcards-do-not-match-a-sum.test: in process only: no step has a wire form
 scripts/checker/with-copies-only-what-the-old-value-has.test: in process only: no step has a wire form
 scripts/checker/writes-are-checked.test: in process only: no step has a wire form
+scripts/commands/a-compaction-whose-new-file-fails-is-a-finding-and-leaves-nothing.test: up to line 13: after a Fail step
 scripts/commands/every-command-in-a-transaction-invalid.test: up to line 19: after a stop by key step
 scripts/dump/a-constraint-whose-query-faults-over-a-stored-row-is-a-finding-and-refuses-a-restore.test: up to line 14: after a Raw step
 scripts/dump/backup-copying-a-rotted-page-lists-it-and-its-proof-fails.test: up to line 5: after a Fault step

@@ -1,0 +1,130 @@
+# A compaction whose new file the device has no room for, or refuses a write or a force of, ends:
+# its job is gone from `sys::jobs`, a finding says why, nothing of the new file is left, and the
+# database takes writes, a reindex and, with the device mended, a compaction.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "a " ++ print(a * 10 + b) })
+
+fail allocate c.adt* full
+
+command
+  compact into "c.adt"
+----
+{ job: jobs.key(1) }
+
+advance 1m
+
+query
+  count(j for j in sys::jobs)
+----
+0
+
+query
+  from f in sys::verify_findings select f
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.029755Z, where: "compact into c.adt: fatal: storage failure: fatal I/O error: allocate: Full" }
+
+heal
+
+run
+  insert users { name: "after allocate" }
+
+command
+  reindex users
+----
+{ job: jobs.key(2) }
+
+advance 1m
+
+fail write c.adt* full
+
+command
+  compact into "c.adt"
+----
+{ job: jobs.key(3) }
+
+advance 1m
+
+query
+  count(j for j in sys::jobs)
+----
+0
+
+query
+  from f in sys::verify_findings select f
+----
+Structure { id: verify_findings.key(2), run: RunId(3), at: 2026-01-01T00:02:00.028744Z, where: "compact into c.adt: fatal: storage failure: fatal I/O error: write: Full" }
+
+heal
+
+run
+  insert users { name: "after write" }
+
+command
+  reindex users
+----
+{ job: jobs.key(4) }
+
+advance 1m
+
+fail sync c.adt*
+
+command
+  compact into "c.adt"
+----
+{ job: jobs.key(5) }
+
+advance 1m
+
+query
+  count(j for j in sys::jobs)
+----
+0
+
+query
+  from f in sys::verify_findings select f
+----
+Structure { id: verify_findings.key(3), run: RunId(5), at: 2026-01-01T00:04:00.030492Z, where: "compact into c.adt: fatal: storage failure: fatal I/O error: sync: Failed" }
+
+heal
+
+run
+  insert users { name: "after sync" }
+
+command
+  reindex users
+----
+{ job: jobs.key(6) }
+
+advance 1m
+
+close
+
+probe files c.adt
+----
+
+reopen
+
+command
+  compact into "c.adt"
+----
+{ job: jobs.key(7) }
+
+advance 1m
+
+query
+  count(j for j in sys::jobs)
+----
+0
+
+reopen
+
+query
+  count(u for u in users)
+----
+103

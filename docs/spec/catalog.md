@@ -2534,7 +2534,8 @@ writes every live version into a new file:
   compaction built; a crash after it opens the new file. A compaction
   that fails, or that the database's close stops, leaves the old file the
   database, removes what it built and records why as a `Structure`
-  finding of `sys::verify_findings`; so does a compaction that stops
+  finding of `sys::verify_findings`, a device that refuses the new file
+  room or a write included; so does a compaction that stops
   because writes outpaced the copy, because one same transaction stayed
   open, or one same call ran, for a bounded time as it waited to switch, or
   because an entry of

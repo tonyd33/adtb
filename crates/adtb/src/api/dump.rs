@@ -26,6 +26,7 @@ use super::arrows;
 use super::backup::{CATALOG_VERSION, Destination, RestorePoint, refused};
 use super::bundle::{self, EDITION, Registered};
 use super::cause::Failure;
+use super::compact::settled;
 use super::entered::Enters;
 use super::error::{FatalReason, RejectReason};
 use super::server::DecoyRow;
@@ -676,7 +677,7 @@ pub(super) fn build_copy<S: Runtime, R: Runtime>(
     } = copy.parts();
     let mut named = || Ok(aside.to_owned());
     let input = Input::of(&manifest, &whole, &mut rows, kept, &carried);
-    build_entries(rt, input, &mut named, options).map(drop)
+    settled(|| build_entries(rt, input, &mut named, options))?.map(drop)
 }
 
 /// What a restore reads of a copy.
@@ -849,7 +850,7 @@ fn restore_entries<R: Runtime>(
         chosen = Some((aside.clone(), aside_log, made));
         Ok(aside)
     };
-    let built = build_entries(rt, input, &mut choose, options);
+    let built = settled(|| build_entries(rt, input, &mut choose, options)).flatten();
     let Some((aside, aside_log, made)) = chosen else {
         return built;
     };
@@ -989,8 +990,9 @@ fn build_entries<R: Runtime>(
         })
 }
 
-/// Returns the error of a restore whose built file, `aside`, does not open, failing with `e`.
-fn unopened(aside: &str, e: OpenError) -> Error {
+/// Returns the error of a restore or a compaction whose built file, `aside`, does not open, failing
+/// with `e`.
+pub(super) fn unopened(aside: &str, e: OpenError) -> Error {
     match e {
         OpenError::HostFnMissing { name } => Error::Fatal {
             reason: FatalReason::MissingFunction { function: name },

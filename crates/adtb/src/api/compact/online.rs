@@ -23,7 +23,7 @@ use adtb_sys::lock::WriteGuard;
 
 use super::super::backup::refused;
 use super::super::door::{Closing, Entrance};
-use super::super::dump::{Swap, Swaps, build_copy, dumped, generated};
+use super::super::dump::{Swap, Swaps, build_copy, dumped, generated, unopened};
 use super::super::entered::Handle;
 use super::super::statements::Refusal;
 use super::super::stop::Stops;
@@ -255,7 +255,9 @@ impl<R: Runtime> Engine<R> {
     fn run_compaction(&self, mapping: &write::Mapping<'_, R>, work: &Work, started: Started) {
         let schema = self.schema().clone();
         let job = self.job_row_of(&schema, work.table, engine_ctor::JOB_COMPACT, started);
-        let ended = self.compaction(mapping, work, &job);
+        let ended = super::settled(|| self.compaction(mapping, work, &job));
+        self.pager.stop().check();
+        let ended = ended.unwrap_or_else(|e| Err(Ended::before(e)));
         if let Err(e) = &ended {
             job.phase(&format!("stopped: {}", e.detail), 1.0);
         }
@@ -359,7 +361,7 @@ impl<R: Runtime> Engine<R> {
         .map_err(Ended::before)?;
         let q = self
             .open_quiet(&work.into, &options)
-            .map_err(Ended::before)?;
+            .map_err(|e| Ended::before(unopened(&work.into, e)))?;
         let mut passes = 0;
         let caught = self.settle_passes(mapping, &q, job, &mut passes);
         if let Err(e) = caught {
@@ -416,8 +418,9 @@ impl<R: Runtime> Engine<R> {
         let schema = self.schema();
         let failed = |w| self.job_error(mapping, w);
         let (changes, tx) = self.db.take_changes().map_err(failed)?;
-        let facts = if last {
-            let here = self.db.deployed(&tx, &self.deployment);
+        let here = last.then(|| self.db.deployed(&tx, &self.deployment));
+        self.db.abort_returning(tx, Ok(())).map_err(failed)?;
+        let facts = if let Some(here) = here {
             let there = qe.db.begin_read().and_then(|qtx| {
                 let read = qe.db.deployed(&qtx, &qe.deployment).map_err(Into::into);
                 qe.db.abort_returning(qtx, read)
@@ -427,7 +430,6 @@ impl<R: Runtime> Engine<R> {
         } else {
             Vec::new()
         };
-        self.db.abort_returning(tx, Ok(())).map_err(failed)?;
         if changes.lost() {
             return Err(Error::invalid(OUTPACED));
         }
@@ -833,7 +835,7 @@ impl<R: Runtime> Engine<R> {
     #[cfg(target_os = "linux")]
     fn reopen(&self, held: Option<super::super::file::Held>, why: &str) {
         let targets = self.targets.lock(&self.rt).clone();
-        let next = self.reopened(&Log::default()).inspect(|engine| {
+        let next = self.reopened_whole().inspect(|engine| {
             *engine.held.lock(&engine.rt) = held;
             *engine.targets.lock(&engine.rt) = targets;
         });
@@ -844,7 +846,14 @@ impl<R: Runtime> Engine<R> {
     /// lost to every later call, with `why` and the failure.
     #[cfg(not(target_os = "linux"))]
     fn reopen(&self, why: &str) {
-        self.succeed(self.reopened(&Log::default()), why);
+        self.succeed(self.reopened_whole(), why);
+    }
+
+    /// Returns this engine's file opened again, a fatal I/O failure that stops the open one its
+    /// refusal states.
+    fn reopened_whole(&self) -> Result<Engine<R>, OpenError> {
+        super::settled(|| self.reopened(&Log::default()))
+            .unwrap_or_else(|e| Err(OpenError::Io(std::io::Error::other(e.to_string()))))
     }
 
     /// Returns this engine's file opened again with `log`, as its successor would open.

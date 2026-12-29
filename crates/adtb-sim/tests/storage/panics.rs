@@ -343,7 +343,7 @@ fn a_commit_whose_record_a_failed_log_batch_took_is_not_acknowledged() {
 }
 
 #[test]
-fn a_fatal_io_failure_restoring_a_dump_leaves_the_live_database_on_the_runtime_serving() {
+fn a_failed_write_of_the_file_a_dump_restore_builds_fails_it_alone_and_leaves_nothing() {
     let mut sim = Sim::new(5, Config::default());
     let mut seen = None;
     let outcome = sim.run(|rt| {
@@ -379,9 +379,12 @@ fn a_fatal_io_failure_restoring_a_dump_leaves_the_live_database_on_the_runtime_s
     });
     assert_eq!(Outcome::Finished, outcome);
     let users = vec!["users.key(1)".to_owned(), "users.key(2)".to_owned()];
+    let left = sim.files_where(&|path| path.starts_with("copy"));
+    assert_eq!(0, left.len(), "{:?}", left.keys());
+    let failed = r#"Fatal { reason: Storage { detail: "fatal I/O error: write: Failed" } }"#;
     assert_eq!(
         Some((
-            "fatal I/O error: write: Failed".to_owned(),
+            format!("returned Err({failed})"),
             Ok(vec![]),
             Ok(vec![users]),
             Ok(())
