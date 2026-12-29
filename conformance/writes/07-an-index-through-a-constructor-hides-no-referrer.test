@@ -1,0 +1,72 @@
+# A delete reaches every row that names the target, for each delete action, when the one index that
+# leads with the reference also holds a path through a constructor that some of the rows lack.
+schema
+  module test
+  type Status = Draft | Paid { ref: I64 }
+  type U = { id: Key us, k: I64 }
+  relation us : U key id generate sequence
+  type R = { id: Key rs, u: Key us on delete restrict, st: Status }
+  relation rs : R key id generate sequence
+    unique (u, st.Paid.ref)
+  type C { id: Key cs, st: Status }
+    = Held { u: Key us on delete cascade }
+    | Free { n: I64 }
+  relation cs : C key id generate sequence
+    index (u, st.Paid.ref) in Held
+  type D = { id: Key ds, c: Key cs.Held on delete cascade, st: Status }
+  relation ds : D key id generate sequence
+    index (c, st.Paid.ref)
+  type O = { id: Key os, u: Option (Key us) on delete clear, st: Status }
+  relation os : O key id generate sequence
+    index (u, st.Paid.ref)
+  type L { id: Key ls, st: Status }
+    = Active { u: Key us on delete retag Gone {} }
+    | Gone
+  relation ls : L key id generate sequence
+    index (u, st.Paid.ref) in Active
+run
+  insert us from [U { id: us.key(1), k: 1 }, U { id: us.key(2), k: 2 }, U { id: us.key(3), k: 3 }]
+  insert rs { id: rs.key(1), u: us.key(1), st: Draft }
+  insert cs from [Held { id: cs.key(1), st: Draft, u: us.key(2) },
+                  Held { id: cs.key(2), st: Paid { ref: 1 }, u: us.key(2) },
+                  Held { id: cs.key(3), st: Draft, u: us.key(1) },
+                  Free { id: cs.key(4), st: Draft, n: 1 }]
+  insert ds from (from h in cs.Held where key h == cs.key(1) select D { id: ds.key(1), c: key h, st: Draft })
+  insert ds from (from h in cs.Held where key h == cs.key(3) select D { id: ds.key(2), c: key h, st: Draft })
+  insert os from [O { id: os.key(1), u: Some { value: us.key(2) }, st: Draft },
+                  O { id: os.key(2), u: Some { value: us.key(1) }, st: Draft },
+                  O { id: os.key(3), u: Some { value: us.key(3) }, st: Paid { ref: 1 } }]
+  insert ls from [Active { id: ls.key(1), st: Draft, u: us.key(2) }, Active { id: ls.key(2), st: Draft, u: us.key(1) }]
+error Violated
+  delete u in us where u.k == 1
+error Violated
+  delete u in us
+run
+  delete u in us where u.k > 1
+query rowsort
+  from u in us select u.k
+----
+1
+query rowsort
+  from c in cs select value(c.id)
+----
+3
+4
+query rowsort
+  from d in ds select d.c.u.k
+----
+1
+query rowsort
+  from o in os select { o: value(o.id), k: match o.u | Some u -> u.value.k | None -> 0 }
+----
+{ o: 1, k: 0 }
+{ o: 2, k: 1 }
+{ o: 3, k: 0 }
+query rowsort
+  from l in ls select { l: value(l.id), k: match l | Active a -> a.u.k | Gone _ -> 0 }
+----
+{ l: 1, k: 0 }
+{ l: 2, k: 1 }
+# A retag of a target out of the constructors a reference names is refused while a row names it.
+error Violated
+  update c in cs where c.id == cs.key(3) set Free { st: Draft, n: 0 }

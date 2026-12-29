@@ -157,6 +157,16 @@ a deleted or moved target finds its referrers by probing it, and so
 does the target's delete action. Dropping the declared index the
 implied one was omitted for brings the implied index back.
 
+A declared unique or index with a path through a constructor, as
+`unique (owner, status.Paid.ref)`, holds no entry for a row of another
+constructor. Where only such ones lead with the field, no index holds
+every referrer: a statement that deletes or moves a target finds them
+by reading every row of the constructors that hold the field, a number
+of times that does not grow with the targets, save that a cascade reads
+them again for each step of its chain. The statement has then read the
+inserts of such rows that run beside it, whatever target they name
+(§8). Declaring `index (owner)` beside it avoids both.
+
 ```adt fragment
 type Account = { id: Key accounts, owner: Key users }
 relation accounts : Account key id generate sequence

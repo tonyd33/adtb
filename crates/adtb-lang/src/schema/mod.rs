@@ -1228,8 +1228,8 @@ pub struct ReferenceField {
     pub index: ReferenceIndex,
 }
 
-/// The index of a relation variable that leads with a reference field over every constructor
-/// holding it.
+/// The index of a relation variable that leads with a reference field and holds an entry for every
+/// row that has the field, if one does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReferenceIndex {
     Key,
@@ -1237,6 +1237,9 @@ pub enum ReferenceIndex {
     Declared(usize),
     /// The field's implied index.
     Implied,
+    /// No index: each declared one that leads with the field over every constructor holding it has
+    /// a path through a constructor, and the field has no implied index beside it.
+    Unserved,
 }
 
 impl ReferenceField {
@@ -1362,24 +1365,30 @@ impl Schema {
         }
     }
 
-    /// Returns the key, else the first declared key, unique or index of `rel` that has `field`
-    /// as its leading field and covers every constructor of `ctors`, else the implied index.
+    /// Returns the key, else the first declared unique or index of `rel` that has `field` as its
+    /// leading field and an entry for every row of `ctors`, else the implied index, or no index
+    /// when one with a path through a constructor stands in the implied one's place.
     fn leading(&self, rel: RelId, field: &str, ctors: &CtorSet) -> ReferenceIndex {
         let r = self.relation(rel);
         if r.key.first().is_some_and(|k| k == field) {
             return ReferenceIndex::Key;
         }
-        r.indexes
-            .iter()
-            .position(|ix| {
-                let leads = ix.stored_field(0) == Some(field);
-                let covers = ix
-                    .scope
-                    .as_ref()
-                    .is_none_or(|s| ctors.iter().all(|c| s.contains(c)));
-                leads && covers
-            })
-            .map_or(ReferenceIndex::Implied, ReferenceIndex::Declared)
+        let leading = r.indexes.iter().enumerate().filter(|(_, ix)| {
+            let leads = ix.stored_field(0) == Some(field);
+            let covers = ix
+                .scope
+                .as_ref()
+                .is_none_or(|s| ctors.iter().all(|c| s.contains(c)));
+            leads && covers
+        });
+        let mut out = ReferenceIndex::Implied;
+        for (i, ix) in leading {
+            if !(0..ix.fields.len()).any(|k| ix.through_ctor(k)) {
+                return ReferenceIndex::Declared(i);
+            }
+            out = ReferenceIndex::Unserved;
+        }
+        out
     }
 }
 

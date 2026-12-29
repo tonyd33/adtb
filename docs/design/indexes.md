@@ -23,10 +23,13 @@ Invariant: every reference field of a relation variable of a user
 module is the leading field of an index over every constructor holding
 the field: a declared key, unique or index, or the field's implied
 index ([../spec/constraints.md §2.1](../spec/constraints.md#21-keys-uniques-and-references)).
+Where each such index has a path through a constructor (§6.1), none
+serves the reference.
 The reference fields and the index serving each are those
 `Schema::reference_fields` returns ([kernel.md §6](kernel.md#6-the-schema-a-term-refers-to)).
 The write path finds the referrers of a deleted or moved target by
-probing it.
+probing the index that serves the reference, and by a scan of the
+constructors holding the field when none does.
 
 Invariant: an index's root page is fixed when the index is created and
 never changes while the index exists, so the catalog names an index by

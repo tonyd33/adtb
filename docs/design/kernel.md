@@ -662,8 +662,9 @@ A term names declarations by id; a consumer reads them from the
   in their rows, its target and constructor selection, whether it is an
   `Option`, its delete action, and the index that leads with it over
   every holding constructor: the key when it is `r`'s first key field,
-  else the first declared key, unique or index of `r` that does, else
-  its implied index. `Schema::implied_indexes(r)` returns exactly the
+  else the first declared unique or index of `r` that does and has no
+  path through a constructor, else none when one with such a path does,
+  else its implied index. `Schema::implied_indexes(r)` returns exactly the
   fields whose index is the implied one, and `Schema::ids` holds the id
   of the index each names, the key, a unique or index, or the implied
   index, for every relation of a user module. A consumer decides which fields of a row

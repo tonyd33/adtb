@@ -1,0 +1,49 @@
+# Where no index holds every row naming a target, a delete of the target and a concurrent insert of
+# a row naming it do not both commit, and an index declared later that holds them all is probed.
+migrate
+  module app
+  add module app
+  add type Status = Draft | Paid { ref: I64 }
+  add type U = { id: Key us, k: I64 }
+  add relation us : U key id generate sequence
+  add type T = { id: Key ts, u: Key us, st: Status }
+  add relation ts : T key id generate sequence
+
+run
+  insert us { id: us.key(1), k: 1 }
+  insert us { id: us.key(2), k: 2 }
+  insert ts { id: ts.key(1), u: us.key(1), st: Draft }
+
+migrate
+  module app
+  add unique (u, st.Paid.ref) in ts
+
+error Violated { constraint: "app::ts.T.u", report: 1 rows, redacted: 0 }
+  delete u in us where u.k == 1
+
+begin d id D
+
+in d run
+  delete u in us where u.k == 2
+
+begin w
+
+in w run
+  insert ts { id: ts.key(2), u: us.key(2), st: Draft }
+
+commit w
+
+commit d retry Serialization { txn: $D, on: "app::ts.T" }
+
+query
+  from t in ts select t.u.k order by t.u.k
+----
+1
+2
+
+migrate
+  module app
+  drop unique (u, st.Paid.ref) in ts
+
+error Violated { constraint: "app::ts.T.u", report: 1 rows, redacted: 0 }
+  delete u in us where u.k == 1

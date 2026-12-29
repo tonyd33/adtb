@@ -337,6 +337,13 @@ Evaluation of a plan:
   executor's choices are bound only by
   [../spec/semantics.md §1.3](../spec/semantics.md#13-conformance).
 
+No plan finds the referrers of a deleted or moved target: the write
+path probes the index that serves the reference
+([indexes.md §1](indexes.md#1-constructor-set-indexes)). Where none
+does, each of its searches reads every row of the constructors holding
+the field once, whatever the number of targets. A unique or index that
+leads with the field and has no path through a constructor avoids that.
+
 ## 2. Batches
 
 Batches between operators are Arrow record batches, held in the
