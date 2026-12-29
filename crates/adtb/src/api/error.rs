@@ -934,7 +934,9 @@ impl fmt::Display for OpenError {
             OpenError::PastLimits { object } => {
                 write!(f, "{object} expands past this build's limits")
             }
-            OpenError::NotAdmitted { detail } => write!(f, "{detail}\n{}", crate::catalog::SOUND),
+            OpenError::NotAdmitted { detail } => {
+                write!(f, "{detail}\n{}", crate::catalog::UNJUDGED)
+            }
             OpenError::Io(e) => write!(f, "{e}"),
         }
     }

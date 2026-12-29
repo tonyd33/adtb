@@ -400,6 +400,7 @@ struct Opening {
     log: Vec<String>,
     refused: Option<String>,
     stored: bool,
+    reading: bool,
 }
 
 impl Script {
@@ -417,6 +418,7 @@ impl Script {
             log,
             refused,
             stored,
+            reading,
         }) = self.opening(rt, &first)
         else {
             return;
@@ -433,6 +435,7 @@ impl Script {
             } else {
                 self.options.create.clone()
             },
+            reads_unadmitted: reading,
             testing: self.options.testing.clone().with_migration_damage(pages),
             ..self.options.clone()
         };
@@ -509,12 +512,14 @@ impl Script {
                     log,
                     refused: refused.clone(),
                     stored: *stored,
+                    reading: false,
                 })
             }
-            Head::Reopen { refused } => Some(Opening {
+            Head::Reopen { reading, refused } => Some(Opening {
                 log: self.log.clone(),
                 refused: refused.clone(),
                 stored: false,
+                reading: *reading,
             }),
             Head::Schema { fixture, refused } => {
                 let fixture = fixture.as_deref().unwrap_or_default();
@@ -538,6 +543,7 @@ impl Script {
                             log,
                             refused: refused.clone(),
                             stored: false,
+                            reading: false,
                         })
                     }
                     Err((module, ms)) => {

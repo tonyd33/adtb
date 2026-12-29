@@ -1075,9 +1075,19 @@ impl<R: Runtime> Engine<R> {
             found.extend(self.db.check_links(scope)?);
         }
         job.phase("constraints", 0.7);
-        let reads = |_: &Denier, r: &BTreeSet<RelId>| match scope {
-            VerifyScope::Database => true,
-            VerifyScope::Relation(rel) => r.contains(&rel),
+        let unadmitted = self.db.unadmitted();
+        found.extend(unadmitted.iter().map(|(name, why)| {
+            Found::structure(format!(
+                "constraint {name}: not judged, since this build does not admit it: {why}"
+            ))
+        }));
+        let reads = |of: &Denier, r: &BTreeSet<RelId>| {
+            let judged = !unadmitted.iter().any(|(name, _)| name == of.name());
+            judged
+                && match scope {
+                    VerifyScope::Database => true,
+                    VerifyScope::Relation(rel) => r.contains(&rel),
+                }
         };
         let normal = self.catalog.normal()?;
         let schema = self.catalog.checking().committed();

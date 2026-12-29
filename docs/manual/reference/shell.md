@@ -598,7 +598,10 @@ hash is not the log's, or the edition is not one it writes.
 `adtb verify FILE` opens `FILE` as the one process holding it and checks
 it whole, the allocation bitmap and the heaps included, which `verify`
 at a prompt cannot do while writers may run. It prints a row per finding
-and nothing for a sound file. `--schema` works as above.
+and nothing for a sound file. `--schema` works as above. A file holding a
+constraint this build does not admit is checked too: a row names the
+constraint, by which no row is judged. `adtb dump FILE` reads such a file
+as well.
 
 At a prompt the shell exits with 0 even when a text failed, since you
 saw the error.

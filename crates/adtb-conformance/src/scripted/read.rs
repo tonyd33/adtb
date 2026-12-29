@@ -70,8 +70,10 @@ const DIRECTIVES: [(&str, Reader); 57] = [
     ("migrate", migrate),
     ("close", close),
     ("reopen", |rest| {
+        let reading = rest.strip_prefix("reading");
         Some(Head::Reopen {
-            refused: refused(rest)?,
+            reading: reading.is_some(),
+            refused: refused(reading.unwrap_or(rest).trim_start())?,
         })
     }),
     ("schema", schema),

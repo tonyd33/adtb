@@ -57,7 +57,7 @@ struct MigratedTo {
 }
 
 /// What a refusal of a constraint a file holds, and an earlier build admitted, says beside why.
-pub(crate) const SOUND: &str = "the file is sound: a log ending with a migration that drops or restates the constraint opens it";
+pub(crate) const UNJUDGED: &str = "no page is damaged, but rows may break the constraint: a log ending with a migration that drops or restates it opens the file, and `adtb verify` and `adtb dump` read it";
 
 /// Returns the refusal of each constraint and check of `compiled`, whose normal program is
 /// `normal`, without an index-bounded incremental check over `over`; `None` when it has no normal
@@ -380,7 +380,7 @@ impl Catalog {
             return Ok(normal);
         }
         let stored = stored().unwrap_or_default();
-        let sound = (why.iter()).any(|r| stored.iter().any(|s| s.constraint == r.constraint));
+        let held = (why.iter()).any(|r| stored.iter().any(|s| s.constraint == r.constraint));
         let why = why.into_iter().map(
             |Refusal {
                  constraint: c,
@@ -388,7 +388,7 @@ impl Catalog {
              }| format!("constraint {c} is not admitted: {detail}"),
         );
         Err(Error::Refused(
-            why.chain(sound.then(|| SOUND.to_owned())).collect(),
+            why.chain(held.then(|| UNJUDGED.to_owned())).collect(),
         ))
     }
 

@@ -544,12 +544,21 @@ fn quoted(paths: &[PathBuf]) -> Result<String, String> {
     Ok(out?.join(" "))
 }
 
+/// Returns the options of an open that writes no row of the schema, over a constraint this build
+/// does not admit when `reads_unadmitted`.
+fn reading(reads_unadmitted: bool) -> OpenOptions {
+    OpenOptions {
+        reads_unadmitted,
+        ..OpenOptions::default()
+    }
+}
+
 /// Check the database `file` while holding it and print each finding. Returns whether it has
 /// none, or why the check could not run.
 fn verified(file: &Path, paths: &[PathBuf]) -> Result<bool, String> {
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
     let log = log(paths)?;
-    let rows = adtb::verify_file(file, &log, &OpenOptions::default()).map_err(|e| failed(&e))?;
+    let rows = adtb::verify_file(file, &log, &reading(true)).map_err(|e| failed(&e))?;
     let form = rows.form().clone();
     let mut clean = true;
     let mut out = io::stdout();
@@ -592,7 +601,7 @@ fn written(
 ) -> Result<bool, String> {
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
     let log = log(paths)?;
-    let db = adtb::open(file, &log, &OpenOptions::default()).map_err(|e| failed(&e))?;
+    let db = adtb::open(file, &log, &reading(command == "dump")).map_err(|e| failed(&e))?;
     let mut text = format!("{command} to {to}{tail}");
     let params: Vec<_> = key
         .map(|k| ("k", Ty::Base(Base::Text), adtb::Value::text(k)))

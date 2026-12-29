@@ -159,6 +159,7 @@ impl<R: Runtime> WritePath<R> {
                 pool,
                 options: exec::Options::default(),
                 limits: Default::default(),
+                reads_unadmitted: false,
                 structures: catalog.structures(),
             },
             &catalog.declared_indexes(),

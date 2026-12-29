@@ -99,6 +99,13 @@ impl<R: Runtime> Stmt<'_, R> {
     /// Check, after the change set is applied, every constraint it can violate: references,
     /// newtype domains, and the schema's constraints and checks.
     pub(super) fn check(&self, set: &ChangeSet, viol: &mut Violations) -> Result<(), Error> {
+        let schema = &self.db.schema;
+        let engine = |r: RelId| schema.module(schema.relation(r).module).engine;
+        if !self.db.unadmitted.is_empty()
+            && (set.plus().iter().chain(set.minus())).any(|((r, _), _)| !engine(*r))
+        {
+            return Err(Error::Refused(self.db.unadmitted.clone()));
+        }
         self.check_rows(set, viol)?;
         let mut moved: Held<BTreeSet<(RelId, Val)>> = self.rows_in().held();
         for ((r, c), v) in set.minus() {

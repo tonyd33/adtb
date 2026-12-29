@@ -541,6 +541,8 @@ pub(crate) struct Database<R: Runtime> {
     /// Every structure of the file, each with the holder of its pages.
     structures: Structures,
     denials: Vec<check::Denial>,
+    /// Each constraint this build does not admit, with why: with one, every write is refused.
+    unadmitted: Vec<(String, String)>,
     sequences: Lock<Sequences>,
     uuids: AtomicU64,
     budget: Arc<Budget>,
@@ -609,6 +611,8 @@ pub(crate) struct Setup<R: Runtime> {
     pub limits: Limits,
     /// Every structure of the file, the page of the database's generated counters among them.
     pub structures: Structures,
+    /// Whether the database opens over a constraint this build does not admit, writing no row.
+    pub reads_unadmitted: bool,
 }
 
 impl<R: Runtime> Database<R> {
@@ -641,7 +645,11 @@ impl<R: Runtime> Database<R> {
                 (*r, (*var, body))
             })
             .collect();
-        let denials = check::denials(&setup.schema, &setup.normal, &setup.catalog, &mut program)?;
+        let denials = check::denials(&setup.schema, &setup.normal, &setup.catalog, &mut program);
+        let (denials, unadmitted) = match denials {
+            Err(Error::Refused(why)) if setup.reads_unadmitted => (Vec::new(), why),
+            denials => (denials?, Vec::new()),
+        };
         let roots = setup
             .normal
             .roots()
@@ -687,6 +695,7 @@ impl<R: Runtime> Database<R> {
             line: underway::Line::new(),
             structures: setup.structures,
             denials,
+            unadmitted,
             sequences: Lock::ranked(ranks::SEQUENCES, sequences),
             uuids: AtomicU64::new(seed >> 2),
             budget: setup.budget,
@@ -781,6 +790,11 @@ impl<R: Runtime> Database<R> {
 
     pub(crate) fn schema(&self) -> &Committed {
         &self.schema
+    }
+
+    /// Returns each constraint this build does not admit, with why.
+    pub(crate) fn unadmitted(&self) -> &[(String, String)] {
+        &self.unadmitted
     }
 
     pub(crate) fn structures(&self) -> &Structures {

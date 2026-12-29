@@ -33,7 +33,8 @@
 //!   `at V` with no body reopens the file with the first V - 1.
 //! - `migrate stored [refused VALUE]`: as `migrate`, the open applying the body's migrations as a restore
 //!   replays a dump's log, as stored text, never judged as new text.
-//! - `reopen [refused VALUE]`: the file reopened with the same log.
+//! - `reopen [reading] [refused VALUE]`: the file reopened with the same log, with `reading` as
+//!   `adtb verify` and `adtb dump` open it, over a constraint this build does not admit too.
 //! - `close [REFUSAL]`: the database closed, failing with REFUSAL as a `commit`'s, or
 //!   succeeding with none. Each later step up to the next open differs as one with no database
 //!   open; without a `close`, the next open or the script's end closes the database, and a close
@@ -410,6 +411,7 @@ enum Head {
         stored: bool,
     },
     Reopen {
+        reading: bool,
         refused: Option<String>,
     },
     /// `error` is how the close fails, in textual syntax.

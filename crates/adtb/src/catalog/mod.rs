@@ -116,7 +116,7 @@ pub(crate) use ledger::{At, Descriptor, Ledger, Read as LedgerRead, Seal, Sealed
 use limits::{index_program, unaccepted, unchecked};
 pub(crate) use limits::{not_normal, past_limits};
 use memo::Memo;
-pub(crate) use migration::SOUND;
+pub(crate) use migration::UNJUDGED;
 pub(crate) use mismatch::Mismatch;
 pub(crate) use moved::row_convs;
 #[cfg(test)]

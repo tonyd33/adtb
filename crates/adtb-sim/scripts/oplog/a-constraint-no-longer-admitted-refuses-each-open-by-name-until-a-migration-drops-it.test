@@ -20,7 +20,7 @@ migrate stored refused NotAdmitted { detail: "constraint app::grows is not admit
 
 reopen refused NotAdmitted { detail: "constraint app::grows is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::us)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone" }
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::grows is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::us)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone\nthe file is sound: a log ending with a migration that drops or restates the constraint opens it" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "", detail: "constraint app::grows is not admitted: a statement that changes nothing may violate it, as it reads `prior(app::us)`: compare it with rows of `inserted` or `deleted` in place of rows the statement may leave alone\nno page is damaged, but rows may break the constraint: a log ending with a migration that drops or restates it opens the file, and `adtb verify` and `adtb dump` read it" } } }
   module app
   add type B = { id: I64, n: I64 }
   add relation us : B key id

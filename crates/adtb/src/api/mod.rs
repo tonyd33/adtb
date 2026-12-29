@@ -212,6 +212,9 @@ pub struct OpenOptions {
     pub log_archive: Option<PathBuf>,
     /// What open registers once its migrations apply, all or none.
     pub registrations: Vec<Registration>,
+    /// Open a file that holds a constraint this build does not admit, to read it: every write is
+    /// refused naming the constraint, and `verify` judges the others.
+    pub reads_unadmitted: bool,
     /// The bodies of the schema's host functions, bound before migrations run.
     pub host_fns: HostFns,
     pub on_metrics: Option<MetricsCallback>,
@@ -971,6 +974,7 @@ fn setup_of<R: Runtime>(
         options: exec,
         limits: options.limits(),
         structures: catalog.structures(),
+        reads_unadmitted: options.reads_unadmitted,
     }
 }
 

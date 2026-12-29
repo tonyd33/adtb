@@ -609,6 +609,7 @@ scripts/faults/verify/verify-r-keeps-a-damaged-page-a-constraint-of-r-read.test:
 scripts/faults/verify/verify-r-reports-only-the-pages-and-constraints-of-r.test: up to line 4: after a Fault step
 scripts/faults/write-meeting-a-damaged-commit-log-fails.test: up to line 21: after a Fault step
 scripts/oplog/a-field-a-relation-declares-two-defaults-for-is-refused.test: in process only: no step has a wire form
+scripts/oplog/a-file-whose-constraint-is-not-admitted-is-read-and-its-other-broken-rules-found.test: up to line 37: after a Raw step
 scripts/oplog/a-fill-gives-a-key-of-a-selection-its-migration-adds-only-after-the-fill.test: in process only: no step has a wire form
 scripts/oplog/a-fill-is-typed-and-reads-only-its-row.test: in process only: no step has a wire form
 scripts/oplog/a-late-selection-needs-the-type-added-in-the-same-migration.test: in process only: no step has a wire form
