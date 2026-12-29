@@ -58,9 +58,74 @@ query v (n: I64) -> Set I64 = from x in a where x.v != n select x.v
 /// the most batches of each and requests of a batch.
 const TXNS: usize = 20;
 const HALTS: usize = 2;
-const SWITCHES: usize = 2;
+const SWITCHES: usize = 4;
 pub(super) const BATCHES: u64 = 4;
 const BATCH: u64 = 5;
+
+/// What a transaction is drawn to meet, whatever else its draw holds: a case the search has a floor
+/// for that a draw alone seldom meets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Aim {
+    /// Each batch declares a temp relation, reads it and declares it again.
+    Declares,
+    /// Each batch declares a temp relation in a text that fails and reads it in the next, and each
+    /// other text that waits on no row fails.
+    Fails,
+    /// The first text of each batch ends the session.
+    Terminates,
+    /// The first text of each batch takes the role's grants.
+    Revokes,
+    /// Each text is cancelled at once.
+    Cancels,
+    /// Each batch starts with a write beside the transaction, cancelled at once.
+    KeepsOut,
+    /// Nothing stops it, and it rolls back.
+    RollsBack,
+    /// Its last batch sends its Commit twice, each cancelled at once.
+    Commits,
+    /// Each batch waits on a row another transaction then commits.
+    Conflicts,
+    /// Its limit passes while a text of it waits on a row.
+    Expires,
+    /// The texts of each batch are stopped by a limit, as an idle stream, by a deadline and by a
+    /// drop, in turn.
+    Stops,
+    /// The database halts under its first batch, which waits on a row and holds its Commit.
+    Halts,
+}
+
+impl Aim {
+    /// Returns whether it is met by a text that waits on a row.
+    fn waits(self) -> bool {
+        matches!(
+            self,
+            Aim::Conflicts | Aim::Halts | Aim::Expires | Aim::Stops
+        )
+    }
+}
+
+/// How soon a request with an aim is stopped by the clock.
+const SOON: Duration = Duration::from_micros(20);
+
+/// The aims of the first transactions of a seed, those after them drawn freely.
+const AIMS: [Aim; 16] = [
+    Aim::Declares,
+    Aim::Expires,
+    Aim::RollsBack,
+    Aim::Stops,
+    Aim::Commits,
+    Aim::Terminates,
+    Aim::Conflicts,
+    Aim::Revokes,
+    Aim::KeepsOut,
+    Aim::Declares,
+    Aim::Fails,
+    Aim::Cancels,
+    Aim::RollsBack,
+    Aim::Stops,
+    Aim::Conflicts,
+    Aim::Commits,
+];
 
 /// The most turns the engine has before a request is stopped.
 const TURNS: u64 = 250;
@@ -227,6 +292,7 @@ struct Case {
     /// The migrations its switches apply, and how many the database holds.
     files: Files,
     version: usize,
+    aim: Option<Aim>,
 }
 
 /// A migration asked for beside requests: its thread and its answer.
@@ -655,6 +721,9 @@ impl Case {
     /// when it `waits`.
     fn text(&mut self, known: &mut BTreeSet<usize>, waits: Option<i64>) -> Vec<Item> {
         let mut items = Vec::new();
+        if self.aim == Some(Aim::Fails) && waits.is_none() {
+            return vec![Item::Fail];
+        }
         if let Some(row) = waits.filter(|_| self.rng.below(3) != 0) {
             return vec![Item::Bump(row, self.drawn()), Item::ReadAll];
         }
@@ -690,6 +759,11 @@ impl Case {
 
     /// Draw the end of a transaction: a Commit twice in three, half of them numbered.
     fn end(&mut self) -> Request {
+        match self.aim {
+            Some(Aim::RollsBack) => return Request::Rollback,
+            Some(Aim::Commits | Aim::Halts) => return Request::Commit(Some(self.numbered())),
+            _ => {}
+        }
         match self.rng.below(6) {
             0 | 1 => Request::Rollback,
             2 | 3 => Request::Commit(None),
@@ -697,7 +771,52 @@ impl Case {
         }
     }
 
-    fn stop(&mut self, r: &Request, waits: bool) -> Stop {
+    /// Returns whether another transaction holds the row a batch waits on.
+    fn holds(&mut self) -> bool {
+        match self.aim {
+            Some(Aim::RollsBack | Aim::Commits | Aim::Declares | Aim::Fails) => false,
+            Some(aim) if aim.waits() => true,
+            _ => self.rng.below(3) != 0,
+        }
+    }
+
+    /// Returns what stops `r`, the request of its batch after `sent` others, for its transaction to
+    /// meet what it aims at, `None` when the draw decides.
+    fn aimed_stop(&self, r: &Request, waits: bool, sent: usize) -> Option<Stop> {
+        let beside = matches!(r, Request::Alone(..));
+        if matches!(r, Request::Reused(..)) {
+            return None;
+        }
+        match self.aim? {
+            Aim::RollsBack | Aim::Conflicts | Aim::Expires => Some(Stop::Never),
+            Aim::Declares | Aim::Fails if !beside => Some(Stop::Never),
+            Aim::Commits => Some(if r.ends() {
+                Stop::Cancel(0)
+            } else {
+                Stop::Never
+            }),
+            Aim::Halts if r.ends() => Some(Stop::Cancel(0)),
+            Aim::Halts if waits => Some(Stop::Never),
+            Aim::Cancels if !beside && !r.ends() => Some(Stop::Cancel(0)),
+            Aim::KeepsOut if beside => Some(Stop::Cancel(0)),
+            Aim::Terminates if sent == 0 => Some(Stop::Terminate(0)),
+            Aim::Revokes if sent == 0 => Some(Stop::Revoke(0)),
+            Aim::Stops if beside || r.ends() => None,
+            Aim::Stops if waits => Some(Stop::Limit(SOON)),
+            Aim::Stops => Some(match sent % 3 {
+                0 => Stop::Idle(0),
+                1 => Stop::Deadline(SOON),
+                _ => Stop::Drop(0),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Returns what stops `r`, sent after `sent` others of its batch.
+    fn stop(&mut self, r: &Request, waits: bool, sent: usize) -> Stop {
+        if let Some(aimed) = self.aimed_stop(r, waits, sent) {
+            return aimed;
+        }
         let turns = self.rng.below(match r {
             Request::Alone(..) => TURNS / 16,
             _ => TURNS,
@@ -805,10 +924,13 @@ impl Case {
     /// End the database as `halt` says with the requests `sent` still running, half the time once
     /// their owner has stopped those it stops, and close it.
     fn halt(&mut self, by: &Conn, halt: Halt, sent: &mut VecDeque<Sent>, past: &mut Past) {
-        let turns = self.rng.below(2) * self.rng.below(TURNS / 2);
-        self.turns(turns);
+        let aimed = self.aim == Some(Aim::Halts);
+        if !aimed {
+            let turns = self.rng.below(2) * self.rng.below(TURNS / 2);
+            self.turns(turns);
+        }
         let fails_first = self.rng.below(2) == 0;
-        let stops = self.rng.below(4) != 0;
+        let stops = aimed || self.rng.below(4) != 0;
         if halt == Halt::Fatal && fails_first {
             self.fail_the_log();
         }
@@ -836,7 +958,7 @@ impl Case {
     /// just before. The requests of the transaction come first, as the migration waits for its end.
     fn switch(&mut self, by: &Conn, id: TxnId, sent: &mut VecDeque<Sent>) -> Switch {
         let late = self.rng.below(4) != 0;
-        for _ in 0..5 + self.rng.below(4) {
+        for _ in 0..7 + self.rng.below(4) {
             let request = Request::Alone(self.drawn(), self.numbered());
             let turns = self.rng.below(TURNS);
             let stop = match self.rng.below(6) {
@@ -888,7 +1010,11 @@ impl Case {
     /// some past it, and a write beside it. Once the transaction has declared a temp relation, one
     /// text in every third batch reads it alone.
     fn draw(&mut self, known: &mut BTreeSet<usize>, row: i64, end: bool) -> Vec<(Request, bool)> {
-        let waits_at = self.rng.below(BATCH - 2);
+        let waits_at = if self.aim.is_some_and(Aim::waits) {
+            0
+        } else {
+            self.rng.below(BATCH - 2)
+        };
         let mut drawn = Vec::new();
         for n in 0..=self.rng.below(BATCH) {
             let waits = n == waits_at;
@@ -904,7 +1030,25 @@ impl Case {
         if let Some(&t) = known.first().filter(|_| self.rng.below(3) == 0) {
             drawn.push((Request::Text(vec![Item::Read(t)], self.drawn()), false));
         }
-        if self.rng.below(4) != 0 {
+        let t = row as usize - 1;
+        if self.aim == Some(Aim::Fails) {
+            let orphan = Request::Text(vec![Item::Read(t)], self.drawn());
+            drawn.insert(0, (orphan, false));
+            let fails = Request::Text(vec![Item::Declare(t), Item::Fail], self.drawn());
+            drawn.insert(0, (fails, false));
+        }
+        if self.aim == Some(Aim::Declares) {
+            for item in [Item::Declare(t), Item::Read(t), Item::Declare(t)]
+                .into_iter()
+                .rev()
+            {
+                drawn.insert(0, (Request::Text(vec![item], self.drawn()), false));
+            }
+        }
+        if self.aim == Some(Aim::KeepsOut) {
+            drawn.insert(0, (Request::Alone(self.drawn(), self.numbered()), false));
+        }
+        if self.rng.below(2) == 0 {
             let at = self.rng.below(2) * self.rng.below(drawn.len() as u64 + 1);
             let r = Request::Alone(self.drawn(), self.numbered());
             drawn.insert(at as usize, (r, false));
@@ -917,6 +1061,7 @@ impl Case {
             let behind = self.rng.below(3).min(drawn.len() as u64) as usize;
             drawn.insert(drawn.len() - behind, (last.clone(), false));
             match self.rng.below(5) {
+                _ if self.aim == Some(Aim::Commits) => drawn.push((last, false)),
                 0..=2 => drawn.push((last, false)),
                 3 => {
                     let other = self.end();
@@ -939,7 +1084,7 @@ impl Case {
         end: bool,
         halt: Option<Halt>,
     ) -> Past {
-        let mut holder = (self.rng.below(3) != 0).then(|| {
+        let mut holder = self.holds().then(|| {
             let other = Conn::new(self.db(), "owner");
             let txn = other.begin(&self.rt);
             let write = Request::Text(vec![Item::Bump(row, 0)], 0);
@@ -953,12 +1098,12 @@ impl Case {
             .collect();
         let mut sent: VecDeque<Sent> = VecDeque::new();
         for (request, waits) in self.draw(&mut known, row, end) {
-            let stop = self.stop(&request, waits && holder.is_some());
+            let stop = self.stop(&request, waits && holder.is_some(), sent.len());
             let task = by.send(&self.rt, book.id, &request, stop);
             let first = sent.iter().find(|s| s.request == request);
             let commit = matches!(request, Request::Commit(_));
             self.met.joined += usize::from(commit && first.is_some_and(Sent::runs));
-            if self.rng.below(3) == 0 {
+            if self.rng.below(3) == 0 && self.aim.is_none() {
                 let turns = self.rng.below(60);
                 self.turns(turns);
             }
@@ -970,7 +1115,9 @@ impl Case {
             });
         }
         let switches = halt == Some(Halt::Switch);
-        let halts_at = usize::from(!switches && sent.len() > 1 && self.rng.below(4) == 0);
+        let halts_at = usize::from(
+            !switches && self.aim.is_none() && sent.len() > 1 && self.rng.below(4) == 0,
+        );
         let mut switch = None;
         let mut past = Past {
             halting: halt,
@@ -1013,7 +1160,8 @@ impl Case {
                 let task = task.as_ref().and_then(|t| t.as_ref().ok());
                 self.stopped(by, stop, task, &mut past)
             });
-            let bounded = matches!(stop, Stop::Deadline(_) | Stop::Limit(_));
+            let bounded = matches!(stop, Stop::Deadline(_) | Stop::Limit(_))
+                || self.aim == Some(Aim::Expires);
             let at_door = ran && beside && switch.as_ref().is_some_and(Switch::waits);
             if waits
                 && !bounded
@@ -1067,7 +1215,7 @@ impl Case {
     /// or commit it, and then the transaction of `book` conflicts with it.
     fn let_go(&mut self, held: (&Conn, TxnId), row: i64, book: &mut Book) {
         let (by, txn) = held;
-        let commits = self.rng.below(5) != 0;
+        let commits = self.aim == Some(Aim::Conflicts) || self.rng.below(5) != 0;
         let r = if commits {
             Request::Commit(None)
         } else {
@@ -1265,7 +1413,11 @@ impl Case {
     fn transaction(&mut self, what: String, halt: Option<Halt>) -> Option<Book> {
         let before: BTreeMap<i64, i64> = (1..=STOOD).map(|k| (k, -k)).collect();
         let mut by = Conn::new(self.db(), CLERK);
-        let limit = (self.rng.below(4) == 0).then(|| self.rng.below(8000) + 1);
+        let limit = match self.aim {
+            Some(Aim::Expires) => Some(self.rng.below(50_000) + 50_000),
+            Some(_) => None,
+            None => (self.rng.below(4) == 0).then(|| self.rng.below(8000) + 1),
+        };
         if let Some(us) = limit {
             let limit = format!("Some {{ value: {us}us }}");
             results(
@@ -1289,14 +1441,19 @@ impl Case {
             halted: halt.is_some(),
             revoked: false,
         };
-        let ends = self.rng.below(2) == 0 || halt.is_some();
-        let last = if halt == Some(Halt::Switch) {
+        let ends = match self.aim {
+            Some(Aim::RollsBack) => false,
+            Some(Aim::Commits) => true,
+            _ => self.rng.below(2) == 0 || halt.is_some(),
+        };
+        let last = if halt == Some(Halt::Switch) || self.aim == Some(Aim::Halts) {
             1
         } else {
             BATCHES
         };
         let ends_in = ends.then_some(last);
         let halts_in = halt.map(|h| match h {
+            _ if last == 1 => 1,
             Halt::Switch => last,
             Halt::Shutdown | Halt::Fatal => BATCHES - self.rng.below(2) * self.rng.below(BATCHES),
         });
@@ -1437,6 +1594,7 @@ fn transactions(
         met,
         files: Files::new(&format!("pipeline-{seed}")),
         version: 2,
+        aim: None,
     };
     grant(case.db());
     let by = Conn::new(case.db(), CLERK);
@@ -1448,6 +1606,11 @@ fn transactions(
     case.clear();
     for (txn, halt) in halts.iter().enumerate() {
         let what = format!("seed {seed}, transaction {txn}");
+        case.aim = match halt {
+            None => AIMS.get(txn).copied(),
+            Some(Halt::Switch) => None,
+            Some(_) => seed.is_multiple_of(2).then_some(Aim::Halts),
+        };
         if let Some(book) = case.transaction(what, *halt) {
             return (Some(book), case.met);
         }
