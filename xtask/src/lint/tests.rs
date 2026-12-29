@@ -844,6 +844,14 @@ fn a_stamp_mint_or_a_stamped_commit_by_path_value_method_or_rename_is_a_site() {
 }
 
 #[test]
+fn a_read_past_the_statements_store_is_a_site_but_those_known() {
+    assert_eq!(
+        sites_of("raw-reads.tql", "raw_reads", "raw_reads.rs.txt"),
+        lines_of("raw_reads.rs.txt", &[2, 3, 4, 5, 6])
+    );
+}
+
+#[test]
 fn a_raw_id_decode_by_path_qualified_path_value_macro_argument_rename_or_alias_is_a_site() {
     assert_eq!(
         sites_of("from-raw.tql", "from_raw", "fromraw.rs.txt"),

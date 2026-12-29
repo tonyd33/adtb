@@ -1,0 +1,114 @@
+# A refusal is by the violated constraint of least name, so one named after a key or a unique tells
+# transaction A that no other row holds the key it inserted. A writes a note of it. B, which
+# counted no such note, inserts a row of that key. Each alone before the other would have seen what
+# the other did, so the second to commit fails. A refusal that tells nothing of the key fails neither.
+migrate
+  module app
+  add module app
+  add type User = { id: I64, mail: Text, n: I64 }
+  add relation users : User key id unique (mail)
+  add type Note = { id: I64 }
+  add relation notes : Note key id
+  add constraint above = from u in users where u.n > 100 select u.id
+  add constraint zero = from u in users where u.n < 0 select u.id
+
+run
+  insert users { id: 9, mail: "taken", n: 0 }
+
+# The key was free.
+begin a1
+
+begin b1 id B
+
+in a1 error Violated { constraint: "app::zero", report: 1 rows, redacted: 0 }
+  insert users { id: 1, mail: "a", n: -1 }
+
+in b1 query
+  count(n for n in notes where n.id == 1)
+----
+0
+
+in a1 run
+  insert notes { id: 1 }
+
+in b1 run
+  insert users { id: 1, mail: "b", n: 0 }
+
+commit a1
+
+commit b1 retry Serialization { txn: $B, on: "app::notes.Note" }
+
+# The unique value was free.
+begin a2
+
+begin b2 id C
+
+in a2 error Violated { constraint: "app::zero", report: 1 rows, redacted: 0 }
+  insert users { id: 2, mail: "c", n: -1 }
+
+in b2 query
+  count(n for n in notes where n.id == 2)
+----
+0
+
+in a2 run
+  insert notes { id: 2 }
+
+in b2 run
+  insert users { id: 3, mail: "c", n: 0 }
+
+commit a2
+
+commit b2 retry Serialization { txn: $C, on: "app::notes.Note" }
+
+# The key refused is the least of those taken, so the one before it was free.
+begin a3
+
+begin b3 id D
+
+in a3 error KeyViolation { relation: "app::users", key: "users.key(9)" }
+  insert users from [{ id: 5, mail: "d", n: 0 }, { id: 9, mail: "e", n: 0 }]
+
+in b3 query
+  count(n for n in notes where n.id == 3)
+----
+0
+
+in a3 run
+  insert notes { id: 3 }
+
+in b3 run
+  insert users { id: 5, mail: "f", n: 0 }
+
+commit a3
+
+commit b3 retry Serialization { txn: $D, on: "app::notes.Note" }
+
+# A constraint named before the key refuses whether or not the key is taken.
+begin a4
+
+begin b4
+
+in a4 error Violated { constraint: "app::above", report: 1 rows, redacted: 0 }
+  insert users { id: 6, mail: "g", n: 200 }
+
+in b4 query
+  count(n for n in notes where n.id == 4)
+----
+0
+
+in a4 run
+  insert notes { id: 4 }
+
+in b4 run
+  insert users { id: 6, mail: "h", n: 0 }
+
+commit a4
+
+commit b4
+
+query rowsort
+  from u in users select u.id
+----
+6
+9

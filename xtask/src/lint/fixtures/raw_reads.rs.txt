@@ -1,0 +1,10 @@
+fn reads(&self) -> Result<(), Error> {
+    let run = heap.hot_run(pager, tid)?;
+    let probed = reader.probe_unique(xid, &writers, taken_back, own)?;
+    heap.scan_pages(&self.db.pager, &[pid], |v| out.push(v))?;
+    let version = self.heap(id).read(&self.db.pager, tid)?;
+    let entries = stored.index.probe(pager, &key)?;
+    let named = self.probe(index, &prefix, &routes)?;
+    let row = self.store.fetch(id, &named)?;
+    let state = lock.read(&self.rt);
+}

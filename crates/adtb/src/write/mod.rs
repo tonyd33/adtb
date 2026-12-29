@@ -39,6 +39,7 @@ mod stamping;
 mod stats;
 mod stream;
 mod underway;
+mod unique;
 mod vacuums;
 mod verify;
 mod violation;

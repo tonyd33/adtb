@@ -1196,7 +1196,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         drop(keys);
         self.apply(&set, &mut viol)?;
         self.check(set.change(), &mut viol)?;
-        refuse(viol)?;
+        refuse(viol, |named| self.read_free(set.change(), named))?;
         self.changes.borrow_mut().record(&set);
         Ok(set.change().counts())
     }

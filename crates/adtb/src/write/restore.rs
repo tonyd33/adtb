@@ -175,7 +175,7 @@ impl<R: Runtime> Restoring<'_, R> {
                     .and_then(|()| self.check_denials(catalog, &stmt, &mut viol))
             });
         db.abort_returning(tx, checked)?;
-        refuse(viol)
+        refuse(viol, |_| Ok(()))
     }
 
     /// Build index `id` of `rel` from its heaps into its tree. Returns the name of the key or

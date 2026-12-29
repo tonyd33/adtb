@@ -689,6 +689,7 @@ include = [
   "crates/adtb/src/write/input.rs",
   "crates/adtb/src/write/keyed.rs",
   "crates/adtb/src/write/change.rs",
+  "crates/adtb/src/write/unique.rs",
   "crates/adtb/src/delta/admission.rs",
 ]
 
@@ -828,6 +829,27 @@ within = "testing"
 kind = "ratchet"
 why = "A `testing` feature gate lends a crate's internals to other crates' tests, so a change inside the crate breaks tests outside it, and the surface those tests see differs from the one users see; each gate counts, and each item a gated module declares `pub` or re-exports."
 fix = "Test the item where it lives, under `cfg(test)`, or through the crate's public API; a gate stays only for an item another crate's test support must reach. Moving a gated item into a gated module, or re-exporting it from one, does not count: the module's item counts in the gate's place. A gate spelled through another feature that enables `testing`, or written inside a macro, does not count."
+
+[[rule]]
+query = "raw-reads.tql"
+include = ["crates/adtb/src/write/**/*.rs"]
+exclude = [
+  "**/tests.rs",
+  "**/tests/**",
+  "crates/adtb/src/write/compacting.rs",
+  "crates/adtb/src/write/mend.rs",
+  "crates/adtb/src/write/quarantine.rs",
+  "crates/adtb/src/write/reindex.rs",
+  "crates/adtb/src/write/stats.rs",
+  "crates/adtb/src/write/unique.rs",
+  "crates/adtb/src/write/vacuums.rs",
+  "crates/adtb/src/write/verify.rs",
+]
+
+[rule.rows.raw_reads]
+kind = "zero"
+why = "A statement that learns a fact from a read with no SIREAD lock can commit with a transaction that changes the fact, and no serial order then holds."
+fix = "Read through the statement's store, or take a unique's holders from `Stmt::holders`; a helper that makes the read for you does not count."
 
 [[rule]]
 query = "stamp-mints.tql"

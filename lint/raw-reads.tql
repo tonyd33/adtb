@@ -1,0 +1,24 @@
+-- raw_reads: each method call of `probe_unique`, `hot_run` or `scan_pages`, and each of `read` or
+-- `probe` passed a pager, which read a version or an index entry and record no SIREAD lock. Not
+-- seen: a call by path, one in a macro's arguments and one of a function of another name that
+-- wraps one.
+
+import Known (past);
+
+-- `writable` judges anew a version the statement has read, and `refuse_unseen` damage.
+known = [
+  (r"/write/apply\.rs$", "writable"),
+  (r"/write/keyed\.rs$", "refuse_unseen"),
+  (r"/write/keyed\.rs$", "refuse_unseen")
+];
+
+sites = do {
+  c <- descendants_of_kind :call_expression;
+  f <- pure c | #function | keep (is_kind :field_expression);
+  a <- pure c | #arguments;
+  guard $ has (#field | keep (\n -> text n ~ r"^(probe_unique|hot_run|scan_pages)$")) f
+    `or` (has (#field | keep (\n -> text n ~ r"^(read|probe)$")) f `and` (text a ~ r"\bpager\b"));
+  return c;
+};
+
+main = collect sites | arr (past known);

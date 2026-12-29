@@ -5,15 +5,12 @@ use adtb_lang::schema::Generator;
 use adtb_lang::types::RelId;
 
 use crate::exec::{Arena, Footprint, Grant, Held, Val, to_stored};
-use crate::heap::{
-    self, Flags, Heap, Refused, Slots, Successor, Superseded, Unencodable, WriteTarget,
-};
+use crate::heap::{self, Heap, Refused, Successor, Superseded, Unencodable, WriteTarget};
 use crate::key::{Entry, Tid, Value};
-use crate::mvcc::{Logged, Probe, Reader, Write, Xid};
+use crate::mvcc::{Logged, Reader, Write, Xid};
 use crate::plan::{HeapId, IndexId};
 use crate::runtime::Runtime;
 use crate::steps::Step;
-use adtb_store::storage::Pid;
 
 use super::admit::Admitted;
 use super::eval::Stmt;
@@ -106,7 +103,7 @@ impl<R: Runtime> Stmt<'_, R> {
         &self.db.bindings.heaps()[&id].heap
     }
 
-    fn reader_as(&self, me: Xid) -> Reader<Logged<R>> {
+    pub(super) fn reader_as(&self, me: Xid) -> Reader<Logged<R>> {
         self.db
             .session
             .txns
@@ -179,7 +176,7 @@ impl<R: Runtime> Stmt<'_, R> {
     /// `Blocked` when the statement suspends instead. Fail with `Closed` once the engine closes,
     /// with the refusal of a wait for the caller's own transaction, else with what stops the
     /// statement.
-    fn wait(&self, xid: Xid, on: Xid, heap: u32) -> Result<(), Error> {
+    pub(super) fn wait(&self, xid: Xid, on: Xid, heap: u32) -> Result<(), Error> {
         self.db.outside_transaction(on)?;
         if let OnWait::Suspend(rerun) = self.stop.wait {
             return Err(Error::Blocked {
@@ -407,20 +404,6 @@ impl<R: Runtime> Stmt<'_, R> {
         Ok(())
     }
 
-    /// Record that the statement read each version of `found`, by constructor, heap and TID, whose
-    /// being there refuses it.
-    fn read_conflicts(&self, found: &[(u32, HeapId, Tid)]) -> Result<(), Error> {
-        self.db.session.steps.at(Step::VersionRead);
-        for &(_, heap, tid) in found {
-            self.db.session.ser.lock(&self.db.rt).read_tuple(
-                self.tx.serial()?,
-                self.heap(heap).id().get(),
-                tid,
-            )?;
-        }
-        Ok(())
-    }
-
     /// Insert the entries of written version `w` into every index over its constructor,
     /// checking each unique against the latest committed state.
     fn entries(
@@ -430,139 +413,58 @@ impl<R: Runtime> Stmt<'_, R> {
         groups: &mut Groups,
     ) -> Result<(), Error> {
         let r = self.rel(w.rel);
-        let xid = self.tx.writer()?;
-        let reader = self.reader_as(xid);
-        let pager = &self.db.pager;
-        let own = self.heap(r.ctors[w.ctor as usize].heap).id().get();
-        let stored_row = self.stored(r.ctors[w.ctor as usize].heap, w.row)?;
+        let heap = r.ctors[w.ctor as usize].heap;
+        let own = self.heap(heap).id().get();
+        let stored_row = self.stored(heap, w.row)?;
         for (id, ix) in &r.indexes {
             let types = self.store.key_types(*id)?;
             let Some(key) = ix.keys.key(w.ctor, &stored_row, &types)? else {
                 continue;
             };
             let stored = &self.db.bindings.indexes()[id];
-            let ctor_id = *stored
+            let ctor = *stored
                 .ctors
                 .iter()
                 .find(|(_, c)| **c == w.ctor)
                 .expect("an index over a constructor holds its id")
                 .0;
             let encoded = stored.index.schema().encode(&key)?;
-            let mut read = None;
-            let latch = 'probe: loop {
-                let latch = self.db.latches[id].lock(&self.db.rt);
-                let Some(name) = &ix.unique else {
-                    break latch;
-                };
-                let mut conflicts = Vec::new();
-                let mut wait = None;
-                for e in stored.index.probe(pager, &key)? {
-                    // A rebuild's scan may have entered this version already.
-                    if e.ctor == ctor_id && e.tid == w.tid {
-                        continue;
-                    }
-                    let Some(&c) = stored.ctors.get(&e.ctor) else {
-                        drop(latch);
-                        return Err(stored.index.refuse_stray(pager, &e).into());
-                    };
-                    let heap = r.ctors[c as usize].heap;
-                    let run = self.db.bindings.heaps()[&heap].heap.hot_run(pager, e.tid)?;
-                    let named = &*self.db.bindings.heaps()[&heap].heap;
-                    if run.is_empty() && heap::vacant(pager, named, e.tid)?.is_some() {
-                        drop(latch);
-                        heap::refuse_named(
-                            pager,
-                            named,
-                            e.tid,
-                            stored.index.tree().owner(),
-                            || {
-                                let found = stored.index.probe(pager, &key)?;
-                                Ok::<_, Error>(
-                                    found.iter().any(|f| (f.ctor, f.tid) == (e.ctor, e.tid)),
-                                )
-                            },
-                        )?;
-                        continue 'probe;
-                    }
-                    for link in run {
-                        let taken_back = link.flags.contains(Flags::TAKEN_BACK);
-                        let probed =
-                            reader.probe_unique(xid, &link.header.writers, taken_back, own);
-                        let probe = match probed {
-                            Ok(probe) => probe,
-                            Err(e) => {
-                                let at = Pid::of(link.tid);
-                                let slots = Slots::Versions(
-                                    self.db.bindings.heaps()[&heap].heap.id().get(),
-                                );
-                                match Heap::refuse_unreserved(pager, at, slots, latch, e) {
-                                    Refused::Page(e) => return Err(e.into()),
-                                    Refused::Gone => continue 'probe,
-                                }
-                            }
-                        };
-                        match probe {
-                            Probe::Skip => {}
-                            Probe::Conflict => conflicts.push((c, heap, link.tid)),
-                            Probe::Wait(x) => wait = Some(x),
-                            Probe::Fail(f) => return Err(f.into()),
-                        }
-                    }
-                }
-                if let Some(x) = wait {
-                    drop(latch);
-                    self.wait(xid, x, own)?;
-                    continue;
-                }
-                if conflicts.is_empty() {
-                    break latch;
-                }
-                if read.as_ref() != Some(&conflicts) {
-                    drop(latch);
-                    self.read_conflicts(&conflicts)?;
-                    // Probe again under the locks: a write that changed a version before its
-                    // lock found no reader to conflict with.
-                    read = Some(conflicts);
-                    continue;
-                }
-                if ix.desc.id == r.key_index {
-                    let key = self.key_of(w.rel, w.row)?;
-                    violate_key(viol, name, w.rel, key)?;
-                } else {
-                    let mut rows = vec![(self.key_of(w.rel, w.row)?, w.row.clone())];
-                    for (c, heap, tid) in conflicts {
-                        let v = self
-                            .heap(heap)
-                            .read(pager, tid)?
-                            .expect("a conflicting version is there");
-                        let row = self.row(w.rel, c, &v.row)?;
-                        rows.push((self.key_of(w.rel, &row)?, row));
-                    }
-                    let shared = UniqueKey {
-                        rel: w.rel,
-                        index: *id,
-                        key: encoded.clone(),
-                    };
-                    groups.alter(shared, |(n, group)| {
-                        n.clone_from(name);
-                        group.extend(rows);
-                    })?;
-                }
-                break latch;
+            let entry = Entry {
+                key,
+                ctor,
+                tid: w.tid,
             };
-            stored.index.insert(
-                pager,
-                &Entry {
-                    key,
-                    ctor: ctor_id,
-                    tid: w.tid,
-                },
-            )?;
+            let latch = match &ix.unique {
+                None => self.db.latches[id].lock(&self.db.rt),
+                Some(name) => {
+                    let (latch, holders) = self.holders(w.rel, *id, &entry, own)?;
+                    if ix.desc.id == r.key_index && !holders.is_empty() {
+                        violate_key(viol, name, w.rel, self.key_of(w.rel, w.row)?)?;
+                    } else if !holders.is_empty() {
+                        let mut rows = vec![(self.key_of(w.rel, w.row)?, w.row.clone())];
+                        for h in holders.iter() {
+                            let row = self.holding(w.rel, h)?;
+                            rows.push((self.key_of(w.rel, &row)?, row));
+                        }
+                        let shared = UniqueKey {
+                            rel: w.rel,
+                            index: *id,
+                            key: encoded.clone(),
+                        };
+                        groups.alter(shared, |(n, group)| {
+                            n.clone_from(name);
+                            group.extend(rows);
+                        })?;
+                    }
+                    latch
+                }
+            };
+            stored.index.insert(&self.db.pager, &entry)?;
             self.db.session.ser.lock(&self.db.rt).insert_entry(
                 self.tx.serial()?,
                 stored.index.tree().root(),
                 &encoded,
-                ctor_id,
+                ctor,
                 own,
             )?;
             drop(latch);

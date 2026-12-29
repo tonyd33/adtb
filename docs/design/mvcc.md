@@ -732,6 +732,11 @@ Postconditions:
   taken and the key probed again before the conflict is decided, so a
   transaction that goes on after the refusal conflicts with a concurrent
   update, delete or retag of that version (§8.4).
+- A refusal is by the violated constraint of least name
+  ([../spec/constraints.md §7](../spec/constraints.md#7-checking-and-violation-reports)),
+  so it tells that no other row holds a key the statement inserted into a
+  unique of no later name. Before the statement is taken back, a range lock is taken on
+  each such key, over every constructor of the index.
 
 Invariant: a key may hold several entries, at most one of them for a
 live version. No other constructor's heap is locked.
@@ -802,7 +807,7 @@ its writes cover and records a rw-antidependency for each.
 | Lock | Taken by | Conflicts with |
 | --- | --- | --- |
 | Tuple `(heap, tid)` | reading a version, or being refused by one that holds the key or unique value inserted (§7) | an update, delete or retag of that version |
-| Index range `(index, lo, hi, ctors)` | an index scan or probe, over the gaps between the entries it saw | an insert of an entry in `[lo, hi]` whose constructor is in `ctors` |
+| Index range `(index, lo, hi, ctors)` | an index scan or probe, over the gaps between the entries it saw, or a refusal, at each key it tells to be free (§7) | an insert of an entry in `[lo, hi]` whose constructor is in `ctors` |
 | Heap `(heap)` | a sequential scan of a heap, from before it lists the heap's pages | any insert into that heap |
 | Schema version `(v)` | every statement, for the schema version it runs at | the commit of a migration producing a later version |
 
