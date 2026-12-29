@@ -37,8 +37,8 @@ pub(super) type Undo = (HeapId, heap::Undo);
 pub(super) struct UndoLog {
     list: Vec<Undo>,
     arena: Arena,
-    /// The least constraint that refused the statement.
-    pub(super) refused: Option<String>,
+    /// The least constraint that refused the statement, with the key named when it is a key.
+    pub(super) refused: Option<(String, Option<Val>)>,
 }
 
 impl UndoLog {

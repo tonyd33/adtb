@@ -1209,9 +1209,18 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         drop(keys);
         self.apply(&set, &mut viol)?;
         self.check(set.change(), &mut viol)?;
-        refuse(viol, |named| {
-            self.undo.borrow_mut().refused = Some(named.to_owned());
-        })?;
+        let refused = refuse(viol);
+        if let Err(Error::Rejected(by)) = &refused {
+            self.undo.borrow_mut().refused = match by {
+                Rejection::Violated { constraint, .. } => Some((constraint.clone(), None)),
+                Rejection::KeyViolation { relation, key } => {
+                    let name = format!("{}.key", self.rel(*relation).qualified);
+                    Some((name, Some(key.clone())))
+                }
+                _ => None,
+            };
+        }
+        refused?;
         self.inserted(set.change())?;
         self.changes.borrow_mut().record(&set);
         Ok(set.change().counts())

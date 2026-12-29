@@ -1,0 +1,33 @@
+# A is told that key 1 is taken and nothing of key 5. B inserts key 5. Both commit in either order, so neither need fail.
+migrate
+  module app
+  add module app
+  add type User = { id: I64, n: I64 }
+  add relation users : User key id
+  add type Note = { id: I64 }
+  add relation notes : Note key id
+
+run
+  insert users { id: 1, n: 0 }
+
+begin a1
+
+begin b1
+
+in a1 error KeyViolation { relation: "app::users", key: "users.key(1)" }
+  insert users from [{ id: 1, n: 1 }, { id: 5, n: 1 }]
+
+in b1 query
+  count(n for n in notes)
+----
+0
+
+in a1 run
+  insert notes { id: 1 }
+
+in b1 run
+  insert users { id: 5, n: 0 }
+
+commit a1
+
+commit b1

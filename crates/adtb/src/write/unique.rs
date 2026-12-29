@@ -111,6 +111,7 @@ impl<R: Runtime> Stmt<'_, R> {
     /// Record that the statement read that no other row holds a key of a version it is to take
     /// back, in each unique it tells that of: every one when no constraint refused it, else those
     /// whose name comes no later than the least that did, as a row there would have refused first.
+    /// A key that refused tells nothing of the keys greater than it.
     ///
     /// Preconditions: none of its changes is taken back, so an insert of one of the keys waits for
     /// the statement's transaction until then.
@@ -128,8 +129,17 @@ impl<R: Runtime> Stmt<'_, R> {
             let (r, c) = self.rel_of(*heap);
             for key in self.keys(r, c, &version.row) {
                 let (id, ix, key) = key?;
-                let told = |name: &String| log.refused.as_ref().is_none_or(|least| name <= least);
-                if ix.unique.as_ref().is_some_and(told) {
+                let Some(name) = &ix.unique else {
+                    continue;
+                };
+                let told = match &log.refused {
+                    Some((least, Some(taken))) if name == least => {
+                        self.key_of(r.id, &self.row(r.id, c, &version.row)?)? <= *taken
+                    }
+                    Some((least, _)) => name <= least,
+                    None => true,
+                };
+                if told {
                     let ctors = &self.db.bindings.indexes()[&id].ctors;
                     let routes = r.routes(ctors.values().copied());
                     let bounds = ProbeBounds { grant, check };
