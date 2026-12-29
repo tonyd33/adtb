@@ -1,6 +1,6 @@
 use super::{
     AllocateFate, BadGeometry, Draw, Faults, ForceFate, Geometry, Landing, ReadFate, WriteFate,
-    decide_allocate, decide_force, decide_read, decide_unforced, decide_write,
+    decide_allocate, decide_force, decide_moved, decide_read, decide_unforced, decide_write,
 };
 
 const CASES: u64 = if cfg!(miri) { 16 } else { 512 };
@@ -112,6 +112,7 @@ impl Gen {
             no_space: self.below(2) == 1,
             geometry: Geometry::new(sector, sector * (1 + self.below(2)))
                 .expect("a whole number of sectors"),
+            short_p: self.p(),
         }
     }
 
@@ -282,9 +283,28 @@ fn every_read_meets_its_fate_from_draws_in_the_stated_order() {
         );
         assert_eq!(e.asked, script.asked, "seed {seed}: the draws");
         seen.insert(read_kind(fate));
+
+        let mut e = Expect {
+            answers: &answers,
+            asked: Vec::new(),
+        };
+        let firsts: Vec<u64> = (1..)
+            .map(|k| k * faults.geometry.sector())
+            .take_while(|&at| at < n)
+            .collect();
+        let expected = if firsts.is_empty() || !e.strikes(faults.short_p) {
+            n
+        } else {
+            firsts[e.below(firsts.len() as u64) as usize]
+        };
+        let mut script = Script::new(&answers);
+        let moved = decide_moved(&mut script, &faults, n);
+        assert_eq!(expected, moved, "seed {seed}: {faults:?} finds {n}");
+        assert_eq!(e.asked, script.asked, "seed {seed}: the draws of its count");
+        seen.insert(if moved < n { "Short" } else { "Whole" });
     }
     assert_eq!(
-        ["Clean", "Corrupt", "Latent", "Unreadable"].to_vec(),
+        ["Clean", "Corrupt", "Latent", "Short", "Unreadable", "Whole"].to_vec(),
         seen.into_iter().collect::<Vec<_>>(),
         "every fate is reached"
     );

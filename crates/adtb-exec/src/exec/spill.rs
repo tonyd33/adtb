@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use adtb_sys::lock::Lock;
 
-use crate::runtime::{AlignedBuf, Done, FileId, Instant, IoError, Op, Runtime};
+use crate::runtime::{AlignedBuf, FileId, Instant, IoError, Op, Runtime};
 use crate::storage::{Driver, Drives, Failed, Malformed, Reader};
 
 use super::memory::{Arena, Grant};
@@ -184,15 +184,10 @@ impl<R: Runtime> Spill<R> {
         let f = slot
             .as_mut()
             .expect("a spill file is open while its extents are read");
-        let c = f.driver.run(Op::Read {
-            file: f.id,
-            offset: e.at,
-            buf: AlignedBuf::zeroed(padded),
-        });
-        match (c.result, c.buf) {
-            (Ok(Done::Read(n)), Some(buf)) if n >= e.len => Ok(buf[..e.len].to_vec()),
-            (Err(io), _) => Err(Error::Spill(io)),
-            _ => Err(Rot::SpillShort.into()),
+        match f.driver.read(f.id, e.at, padded).map_err(Failed::cause) {
+            Ok((buf, n)) if n >= e.len => Ok(buf[..e.len].to_vec()),
+            Ok(_) => Err(Rot::SpillShort.into()),
+            Err(io) => Err(Error::Spill(io)),
         }
     }
 }

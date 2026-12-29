@@ -18,7 +18,7 @@ use super::host_thread;
 use super::pool::Pool;
 use super::queue::Waiter;
 use super::uring_net::{self, NetRing};
-use crate::runtime::{AlignedBuf, Done, IoError, Op, OpenFor};
+use crate::runtime::{AlignedBuf, Done, IoError, Op, OpenFor, read_goes_on};
 
 /// Why the host refused an io_uring backend.
 #[derive(Debug)]
@@ -96,6 +96,7 @@ enum Work {
         file: Arc<File>,
         offset: u64,
         buf: AlignedBuf,
+        held: usize,
     },
     Write {
         file: Arc<File>,
@@ -173,13 +174,21 @@ impl Work {
                 .flags(super::beneath::access(*how) | libc::O_DIRECT | libc::O_CLOEXEC)
                 .mode(0o666)
                 .build(),
-            Work::Read { file, offset, buf } => opcode::Read::new(
-                types::Fd(file.as_raw_fd()),
-                buf.as_mut_ptr(),
-                buf_len(buf.len()),
-            )
-            .offset(*offset)
-            .build(),
+            Work::Read {
+                file,
+                offset,
+                buf,
+                held,
+            } => {
+                let rest = &mut buf[*held..];
+                opcode::Read::new(
+                    types::Fd(file.as_raw_fd()),
+                    rest.as_mut_ptr(),
+                    buf_len(rest.len()),
+                )
+                .offset(*offset + *held as u64)
+                .build()
+            }
             Work::Write {
                 file,
                 offset,
@@ -238,10 +247,28 @@ impl Work {
                     Err(_) => Step::Complete(Outcome::failed(IoError::Failed)),
                 }
             }
-            Work::Read { buf, .. } => Step::Complete(Outcome {
-                buf: Some(buf),
-                result: Ok(Done::Read(n as usize)),
-            }),
+            Work::Read {
+                file,
+                offset,
+                buf,
+                mut held,
+            } => {
+                let more = read_goes_on(n as usize, buf.len() - held);
+                held += n as usize;
+                if more {
+                    Step::Again(Work::Read {
+                        file,
+                        offset,
+                        buf,
+                        held,
+                    })
+                } else {
+                    Step::Complete(Outcome {
+                        buf: Some(buf),
+                        result: Ok(Done::Read(held)),
+                    })
+                }
+            }
             Work::Write {
                 file,
                 offset,
@@ -400,6 +427,7 @@ impl Uring {
                 file: self.files.file(file),
                 offset,
                 buf,
+                held: 0,
             },
             Op::Write { file, offset, buf } => Work::Write {
                 file: self.files.file(file),
@@ -635,3 +663,7 @@ impl State {
             .user_data(slot as u64)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/reads.rs"]
+mod reads;

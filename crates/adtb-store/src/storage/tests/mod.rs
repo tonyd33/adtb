@@ -1158,7 +1158,7 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
             assert_eq!(Lsn::from_raw(batches * block), log.found().end);
             segments.clear_tail(&mut drv, &log);
             segments.close(&mut drv);
-            let after = drv
+            let (after, _) = drv
                 .read(file, 0, segment as usize)
                 .unwrap_or_else(|f| drv.fatal("read the segment", f.cause()));
             let mut kept = seg;

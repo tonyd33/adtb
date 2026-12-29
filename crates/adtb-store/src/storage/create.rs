@@ -408,7 +408,7 @@ fn read_marker<R: Runtime>(drv: &mut Driver<R>, options: &Options) -> Result<Mar
                 .read(file, 0, options.log_block as usize)
                 .map_err(Failed::cause);
             drv.close(file);
-            Ok(marked(len, &read.map_err(OpenError::Io)?))
+            Ok(marked(len, &read.map_err(OpenError::Io)?.0))
         }
         Err(IoError::NotFound) => Ok(Marked::Unwritten),
         Err(e) => Err(OpenError::Io(e)),
@@ -501,7 +501,7 @@ fn carries<R: Runtime>(
         .read(file, 0, options.log_block as usize)
         .map_err(Failed::cause);
     drv.close(file);
-    let block = block.map_err(OpenError::Io)?;
+    let (block, _) = block.map_err(OpenError::Io)?;
     Ok(matches!(read_block(Lsn::MIN, &block), BlockState::Valid(h, _) if h.file_id == *id))
 }
 

@@ -48,14 +48,14 @@ device fault decisions of
 both backends apply:
 
 ```text
-Faults { seed, torn_p, corrupt_p, misdirect_p, lost_write_p, latent_p, fail_p,
-         lose_unsynced, no_space, geometry }
+Faults { seed, torn_p, corrupt_p, misdirect_p, lost_write_p, latent_p, short_p,
+         fail_p, lose_unsynced, no_space, geometry }
 Faults::none(sector) -> Faults   // no faults; atomic_unit = sector
 Geometry::sectors(sector) -> Geometry   // atomic_unit = sector
 Geometry::new(sector, atomic_unit) -> Result<Geometry, BadGeometry>
 geometry.sector() -> u64; geometry.atomic_unit() -> u64
 trait Draw { chance(p) -> bool; below(n) -> u64; coin() -> bool }
-decide_write, decide_read, decide_allocate, decide_force, decide_unforced
+decide_write, decide_read, decide_moved, decide_allocate, decide_force, decide_unforced
 WriteFate, ReadFate, AllocateFate, ForceFate, Landing
 ```
 

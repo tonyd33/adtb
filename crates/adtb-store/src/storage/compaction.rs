@@ -192,7 +192,7 @@ fn read_copy<R: Runtime>(
         pid: Pid::from_raw(copy),
         damage: Damage::Unreadable,
     };
-    let region = drv.read(data, at, REGION).map_err(unread)?;
+    let (region, _) = drv.read(data, at, REGION).map_err(unread)?;
     let layout = header::other_layout(copy, &region);
     let Some((header, len)) =
         FileHeader::decode(copy, &region).zip(header::note_len(copy, &region))
@@ -202,7 +202,7 @@ fn read_copy<R: Runtime>(
     if len == 0 {
         return Ok((Some((header, None)), layout));
     }
-    let whole = drv
+    let (whole, _) = drv
         .read(data, at, (REGION + len).next_multiple_of(REGION))
         .map_err(unread)?;
     let note = header::note_of(copy, &whole).flatten();

@@ -363,8 +363,12 @@ impl<R: Runtime> Fs<R> {
             .map(|_| ())
     }
 
+    /// Returns `len` bytes of `file` at `at`. A file that ends before them fails the read.
     pub(super) fn read(&mut self, file: &Opened, at: u64, len: usize) -> Io<AlignedBuf> {
-        (self.drv.read(file.id, at, len)).map_err(failed(&file.name))
+        match (self.drv.read(file.id, at, len)).map_err(failed(&file.name))? {
+            (bytes, held) if held == len => Ok(bytes),
+            _ => Err(io_error(&*file.name)(IoError::Failed)),
+        }
     }
 
     /// Write `text` to the open file `file` at `path`, zero to a multiple of [`REGION`], force it and close
@@ -390,7 +394,8 @@ impl<R: Runtime> Fs<R> {
             .unwrap_or(0)
             .max(1)
             .next_multiple_of(REGION);
-        let bytes = self.closing(&file, |fs| fs.read(&file, 0, whole))?;
+        let read = |fs: &mut Self| fs.drv.read(file.id, 0, whole).map_err(failed(path));
+        let (bytes, _) = self.closing(&file, read)?;
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
         Ok(Some(String::from_utf8_lossy(&bytes[..end]).into_owned()))
     }

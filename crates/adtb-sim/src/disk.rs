@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use adtb_sys::runtime::{
     AlignedBuf, AllocateFate, Done, Faults, ForceFate, IoError, Landing, ReadFate, WriteFate,
-    decide_allocate, decide_force, decide_read, decide_unforced, decide_write,
+    decide_allocate, decide_force, decide_moved, decide_read, decide_unforced, decide_write,
 };
 
 use crate::Trace;
@@ -508,7 +508,13 @@ impl Disk {
             }
             ReadFate::Clean => {}
         }
-        let n = (end - offset) as usize;
+        let n = decide_moved(cx.rng, cx.faults, end - offset) as usize;
+        if n as u64 != end - offset {
+            trace!(
+                cx.trace,
+                "fault short read ino {ino} {path:?} @{offset} moves {n}"
+            );
+        }
         inode.visible.read(offset as usize, &mut buf[..n]);
         Ok(n)
     }

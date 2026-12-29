@@ -152,7 +152,7 @@ a fault policy, with the same meaning under either backend:
 
 ```text
 OsRuntime::with_faults(root, backend, Faults {
-  seed, torn_p, corrupt_p, misdirect_p, lost_write_p, latent_p, fail_p,
+  seed, torn_p, corrupt_p, misdirect_p, lost_write_p, latent_p, short_p, fail_p,
   lose_unsynced: true, no_space, geometry: Geometry::sectors(4096),
 }) -> OsRuntime
 rt.set_faults(faults)   // from now on; what earlier faults left stays; the sector and atomic unit stay
@@ -244,7 +244,7 @@ is one of:
 enum Op {
   Open     { path, how }             // -> Opened { file, len }; how: Reading, Writing or Creating
   CreateNew { path }                 // -> Opened { file, len: 0 }; Exists when the name is taken
-  Read     { file, offset, buf }     // -> Read(n); n < buf.len() past the end of the file
+  Read     { file, offset, buf }     // -> Read(n); 0 at the end of the file
   Write    { file, offset, buf }     // -> Written; the whole buffer
   Size     { file }                  // -> Size(len)
   Allocate { file, len }             // -> Allocated; the file is at least len bytes, new bytes zero
@@ -294,6 +294,14 @@ Postconditions every backend must meet:
 - A buffer handed to the backend stays owned by it until its
   completion is polled ([sys.md §2](sys.md#2-unsafe-invariants)); the
   completion returns it.
+- A `Read` moves the first `n` bytes of its buffer: none at or past the
+  end of the file, and otherwise a whole number of 512 byte blocks unless
+  the file ends inside one. A count short of the buffer is so the end of
+  the file only when it is 0 or no whole number of blocks; else the reader
+  goes on from there, as `Driver::read` does, which answers how many bytes
+  the file holds. The real backends go on themselves until the buffer is
+  whole or the file ends, so only an injected fault (§3) leaves a count
+  short before the end.
 - `Sync` forces every write to the file that completed before the
   `Sync` was submitted; `SyncDir` forces every creation and removal in
   the directory that completed before it was submitted. Nothing else
@@ -524,6 +532,7 @@ What each fault leaves behind:
 | Torn write | At a crash, an unforced write larger than the atomic unit is on the device in any subset of its atomic units. |
 | Bit rot | A stored bit flips; every later read sees it. |
 | Latent sector error | Reads of a sector fail with `Failed` until the sector is written again. |
+| Short read | A read of more than a sector moves only some of its first sectors, and completes with their count. |
 | Misdirected write | The write completes, and its data lands at another offset of the same file; the target keeps its old contents. |
 | Lost write | The write completes and never reaches the device, forced or not. |
 | Failed write or force | The op completes with `Failed`; a failed write may have changed any subset of its atomic units, each whole. |
@@ -536,6 +545,7 @@ an op itself. A fault whose chance is zero draws nothing.
 ```text
 decide_write(draw, &faults, offset, len, file_len) -> WriteFate { Full, Fail { landed }, Lost, At(target) }
 decide_read(draw, &faults, offset, n, unreadable) -> ReadFate { Latent { sector }, Unreadable, Corrupt { byte, bit }, Clean }
+decide_moved(draw, &faults, n) -> u64             // the bytes a read that finds n moves
 decide_allocate(draw, &faults, len, file_len) -> AllocateFate { Fail, Full, Run }
 decide_force(draw, &faults) -> ForceFate { Fail, Run }   // Sync and SyncDir
 decide_unforced(draw, &faults, len, completed) -> Landing { Whole, Lost, Torn(units) }   // at a crash
@@ -556,6 +566,9 @@ Postconditions, in the order of the draws:
   the bytes; then, unless one of those sectors is unreadable already,
   corrupt, its byte uniformly among the `n` and its bit uniformly among
   eight.
+- A read of more than a sector that no fault fails then draws short, and
+  when it strikes the sectors it moves uniformly, at least one and fewer
+  than hold the bytes found.
 - An allocate draws fail; then with `no_space` one that grows the file
   is `Full`.
 - A `Sync` or `SyncDir` draws fail.
@@ -679,7 +692,7 @@ The simulated storage is an in-memory disk that injects every fault of
 
 ```text
 Sim::new(seed, Config {
-  faults: Faults { torn_p, corrupt_p, misdirect_p, lost_write_p, latent_p, fail_p,
+  faults: Faults { torn_p, corrupt_p, misdirect_p, lost_write_p, latent_p, short_p, fail_p,
                    lose_unsynced: true, no_space, geometry: Geometry::sectors(512) },
   delay_completions: true, latency, jitter,
 })

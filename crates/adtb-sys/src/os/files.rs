@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use super::faults::{After, Damage, Injector, Lasting, Loss};
 use crate::runtime::Faults;
-use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, OpenFor};
+use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, OpenFor, read_goes_on};
 
 /// The files one process has open, under its database directory.
 #[derive(Debug)]
@@ -52,14 +52,16 @@ fn done<T>(r: io::Result<T>, d: impl FnOnce(T) -> Done) -> Result<Done, IoError>
     r.map(d).map_err(|e| error(&e))
 }
 
-/// Fill `buf` from `offset`, stopping at the end of the file.
-///
-/// A regular file's `pread` returns short only at its end.
-fn fill(file: &File, offset: u64, buf: &mut AlignedBuf) -> io::Result<usize> {
+/// Fill `buf` from `offset`, stopping at the end of the file. Returns the bytes read.
+pub(crate) fn fill(file: &impl FileExt, offset: u64, buf: &mut AlignedBuf) -> io::Result<usize> {
+    let mut held = 0;
     loop {
-        match file.read_at(buf, offset) {
+        let rest = &mut buf[held..];
+        match file.read_at(rest, offset + held as u64) {
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            r => return r,
+            Err(e) => return Err(e),
+            Ok(n) if read_goes_on(n, rest.len()) => held += n,
+            Ok(n) => return Ok(held + n),
         }
     }
 }
@@ -290,7 +292,7 @@ impl Files {
     }
 
     fn read(&self, file: FileId, offset: u64, mut buf: AlignedBuf) -> Outcome {
-        let r = fill(&self.file(file), offset, &mut buf);
+        let r = fill(&*self.file(file), offset, &mut buf);
         Outcome {
             buf: Some(buf),
             result: done(r, Done::Read),

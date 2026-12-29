@@ -6,7 +6,7 @@ use adtb_sys::worker;
 
 use crate::runtime::{
     AlignedBuf, Completion, Done, FatalIo, FileId, Io, IoError, Op, OpenFor, Runtime, ThreadId,
-    Ticket,
+    Ticket, read_goes_on,
 };
 
 /// A failed storage operation.
@@ -259,17 +259,25 @@ impl<R: Runtime> Driver<R> {
         }
     }
 
-    /// Returns `len` bytes at `offset`, zero past the end of the file.
-    pub(crate) fn read(
+    /// Returns `len` bytes at `offset`, zero past the end of the file, and how many of them the
+    /// file holds: fewer than `len` only where it ends.
+    pub fn read(
         &mut self,
         file: FileId,
         offset: u64,
         len: usize,
-    ) -> Result<AlignedBuf, Failed> {
+    ) -> Result<(AlignedBuf, usize), Failed> {
         let buf = AlignedBuf::zeroed(len);
         let c = self.run(Op::Read { file, offset, buf });
-        c.result.map_err(Failed)?;
-        Ok(c.buf.expect("a read returns its buffer"))
+        let (Done::Read(n), Some(mut buf)) = (c.result.map_err(Failed)?, c.buf) else {
+            unreachable!("a read returns its count and its buffer")
+        };
+        if !read_goes_on(n, len) {
+            return Ok((buf, n));
+        }
+        let (rest, more) = self.read(file, offset + n as u64, len - n)?;
+        buf[n..].copy_from_slice(&rest);
+        Ok((buf, n + more))
     }
 
     /// Write every buffer at its offset of `file`, all in flight at once, unless the database is

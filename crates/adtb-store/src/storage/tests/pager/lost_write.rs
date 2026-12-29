@@ -230,7 +230,7 @@ fn log_image<R: Runtime>(rt: R, layout: Layout) -> Option<(FileHeader, LogImage<
         panic!("the data file is gone");
     };
     let copy = |drv: &mut Driver<R>, copy: u64| {
-        let bytes = drv.read(data, copy * PAGE as u64, REGION).ok()?;
+        let (bytes, _) = drv.read(data, copy * PAGE as u64, REGION).ok()?;
         FileHeader::decode(copy, &bytes)
     };
     let (first, second) = (copy(&mut drv, 0), copy(&mut drv, 1));

@@ -7,7 +7,8 @@ use std::path::Path;
 use super::files::{Files, Outcome, error, held, put};
 use crate::runtime::{
     AlignedBuf, AllocateFate, Done, Draw, Faults, FileId, ForceFate, IoError, Landing, Op,
-    ReadFate, WriteFate, decide_allocate, decide_force, decide_read, decide_unforced, decide_write,
+    ReadFate, WriteFate, decide_allocate, decide_force, decide_moved, decide_read, decide_unforced,
+    decide_write,
 };
 
 /// The state of the injected faults, behind one lock taken to admit and to complete each op.
@@ -849,9 +850,10 @@ impl Injector {
             }
             ReadFate::Corrupt { .. } | ReadFate::Clean => {}
         }
+        let moved = decide_moved(&mut self.rng, &faults, n) as usize;
         Outcome {
             buf: Some(buf),
-            result: Ok(Done::Read(n as usize)),
+            result: Ok(Done::Read(moved)),
         }
     }
 

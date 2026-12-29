@@ -11,13 +11,20 @@ pub use crate::buf::AlignedBuf;
 pub use crate::fatal::{FATAL_IO, FatalIo, IoError};
 pub use faults::{
     AllocateFate, BadGeometry, Draw, Faults, ForceFate, Geometry, Landing, ReadFate, WriteFate,
-    decide_allocate, decide_force, decide_read, decide_unforced, decide_write,
+    decide_allocate, decide_force, decide_moved, decide_read, decide_unforced, decide_write,
 };
 pub use ids::{FileId, SocketId, ThreadId};
 pub use socket::{Addr, Creds, Peer, Shut};
 
 #[cfg(test)]
 mod tests;
+
+/// Returns whether a read that moved `n` of the `asked` bytes may find more after them: a direct
+/// read moves none at the end of the file, and part of a block only where the file ends in it.
+pub fn read_goes_on(n: usize, asked: usize) -> bool {
+    const LEAST_BLOCK: usize = 512;
+    n > 0 && n < asked && n.is_multiple_of(LEAST_BLOCK)
+}
 
 /// A point on a process's monotonic clock, in nanoseconds from an origin the runtime picks.
 ///
@@ -179,7 +186,8 @@ pub enum Op {
     CreateNew {
         path: String,
     },
-    /// Read up to `buf.len()` bytes at `offset`; a read past the end of the file is short.
+    /// Read up to `buf.len()` bytes at `offset`. A device may move fewer before the end of the
+    /// file: go on while [`read_goes_on`] says so.
     Read {
         file: FileId,
         offset: u64,

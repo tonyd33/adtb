@@ -395,7 +395,10 @@ impl Segments {
         let Ok((file, len)) = drv.open(path, false) else {
             return false;
         };
-        let unwritten = len == 0 || drv.read(file, 0, self.block).is_ok_and(|head| blank(&head));
+        let unwritten = len == 0
+            || drv
+                .read(file, 0, self.block)
+                .is_ok_and(|(head, _)| blank(&head));
         drv.close(file);
         unwritten
     }
@@ -620,14 +623,16 @@ impl<R: Runtime> FileSource<R> {
 
     /// Returns the bytes from `at` to the end of the chunk of segment `file`, starting at `base`,
     /// that holds `at`, zero past the end of the file, reading the chunk unless it is the one held.
-    /// `None` when its read failed.
+    /// `None` when its read failed or the file has lost bytes since its open.
     fn read(&mut self, file: SegmentFile, base: u64, at: Lsn) -> Option<&[u8]> {
         let chunk = (CHUNK as u64).min(self.segment);
         let start = base + (at.get() - base) / chunk * chunk;
         if self.chunk.as_ref().is_none_or(|(s, _)| *s != start) {
             let len = chunk.min(base + self.segment - start) as usize;
-            let bytes = self.drv.read(file.id, start - base, len).ok();
-            self.chunk = Some((start, bytes));
+            let from = start - base;
+            let read = self.drv.read(file.id, from, len).ok();
+            let whole = read.filter(|&(_, n)| n == len || from + n as u64 >= file.len);
+            self.chunk = Some((start, whole.map(|(bytes, _)| bytes)));
         }
         match &self.chunk {
             Some((_, Some(bytes))) => Some(&bytes[(at.get() - start) as usize..]),

@@ -102,7 +102,8 @@ impl<R: Runtime> Pager<R> {
         let size = self.page_size();
         let mut read = self
             .io(|d| d.read(self.data(), pid.get() * size as u64, size))
-            .ok();
+            .ok()
+            .map(|(buf, _)| buf);
         let seen = match &mut read {
             Some(buf) => see(buf),
             None => see(&mut []),

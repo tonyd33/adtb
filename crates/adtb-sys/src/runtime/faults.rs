@@ -20,6 +20,8 @@ pub struct Faults {
     pub lost_write_p: f64,
     /// Chance that a read makes one sector in its range unreadable until it is rewritten.
     pub latent_p: f64,
+    /// Chance that a read of more than a sector moves only some of its first sectors.
+    pub short_p: f64,
     /// Chance that a write, an allocate or a force fails. A failed allocate changes nothing.
     pub fail_p: f64,
     /// Lose any subset of unforced writes, and any suffix of the unforced creations and removals,
@@ -97,6 +99,7 @@ impl Faults {
             misdirect_p: 0.0,
             lost_write_p: 0.0,
             latent_p: 0.0,
+            short_p: 0.0,
             fail_p: 0.0,
             lose_unsynced: true,
             no_space: false,
@@ -230,6 +233,21 @@ pub fn decide_read(
     let byte = offset + draw.below(n);
     let bit = 1u8 << draw.below(8);
     ReadFate::Corrupt { byte, bit }
+}
+
+/// Returns how many of the `n` bytes a read finds, and no fault damages, the device moves.
+///
+/// Postconditions:
+///
+/// - A read of at most a sector moves whole and draws nothing.
+/// - Otherwise it draws short, and when that strikes, the whole sectors moved, at least one and
+///   fewer than hold the `n` bytes.
+pub fn decide_moved(draw: &mut impl Draw, faults: &Faults, n: u64) -> u64 {
+    let sector = faults.geometry.sector();
+    if n <= sector || !strikes(draw, faults.short_p) {
+        return n;
+    }
+    (1 + draw.below(n.div_ceil(sector) - 1)) * sector
 }
 
 /// What a backend does with an `Allocate`.

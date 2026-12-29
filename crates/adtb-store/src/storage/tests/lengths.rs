@@ -1,5 +1,5 @@
-//! Files shorter or longer than they were written, or gone: what an acknowledged write left is
-//! served, or its loss is reported.
+//! Files shorter or longer than they were written, or gone, and reads that move fewer bytes than
+//! asked: what an acknowledged write left is served, or its loss is reported.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -272,4 +272,28 @@ fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
     ] {
         assert_reached(what, count, share(SEEDS, floor));
     }
+}
+
+/// Space: seeds x an open that verifies, and a restore through the archive, with half of the reads
+/// of more than a sector moving some of its first sectors alone. Each shows what whole reads show.
+#[test]
+fn a_read_that_moves_fewer_bytes_than_asked_changes_nothing_an_open_or_a_restore_shows() {
+    const SEEDS: Range<u64> = 0..24;
+    let short = Faults {
+        short_p: 0.5,
+        ..QUIET
+    };
+    let mut cut = 0;
+    for seed in sweep(SEEDS) {
+        let Made { files, pages, .. } = made(seed);
+        let whole = over(&files, QUIET, |rt| show(rt, NAME, &pages)).0;
+        let (shown, n) = over(&files, short, |rt| show(rt, NAME, &pages));
+        assert_eq!(whole, shown, "seed {seed}: an open");
+        assert!(!shown.expect("a sound file opens").reports, "seed {seed}");
+        let whole = over(&files, QUIET, |rt| restored(&rt, &pages)).0;
+        let (shown, m) = over(&files, short, |rt| restored(&rt, &pages));
+        assert_eq!(whole, shown, "seed {seed}: a restore");
+        cut += n + m;
+    }
+    assert_reached("short reads", cut, share(SEEDS, 1000));
 }
