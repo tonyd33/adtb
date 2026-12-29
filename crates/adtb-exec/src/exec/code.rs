@@ -574,7 +574,10 @@ impl Code {
             }),
             Make::Key { src, at, single } => self.map(on, sel, |get| {
                 let v = get(*src);
-                let c = v.ctor_of()?;
+                let c = match v {
+                    Val::Record(_) => 0,
+                    v => v.ctor_of()?,
+                };
                 let fs = v.fields()?;
                 let mut ks: Vec<Val> = at
                     .iter()
@@ -947,6 +950,11 @@ impl<'a> Compiler<'a> {
                 e.make(ins, Make::Field { src, at })
             }
             Kind::Key(x) => self.key(e, ins, *x, ty)?,
+            Kind::KeyOf(rel, x) if self.schema.relation(*rel).key.len() > 1 => {
+                let (at, single) = key_fields(self.schema, *rel, terms.ty(*x))?;
+                let src = self.expr(e, ins, *x)?;
+                e.make(ins, Make::Key { src, at, single })
+            }
             Kind::KeyOf(_, x) => self.expr(e, ins, *x)?,
             Kind::Tag(x) => {
                 let src = self.expr(e, ins, *x)?;
@@ -1090,6 +1098,16 @@ impl<'a> Compiler<'a> {
         xs: &[Tm],
         ty: &Ty,
     ) -> Result<Opd, Error> {
+        if let (Prim::KeyValue, [x], Ty::Record(fs)) = (p, xs, ty)
+            && let Ty::Key { rel, .. } = self.terms.ty(*x)
+        {
+            let held = super::key_value_ty(self.schema, *rel);
+            let at = (fs.iter())
+                .map(|(n, _)| field(self.schema, &held, n))
+                .collect::<Result<_, _>>()?;
+            let (src, single) = (self.expr(e, ins, *x)?, false);
+            return Ok(e.make(ins, Make::Key { src, at, single }));
+        }
         let args = self.exprs(e, ins, xs)?;
         let tys: Vec<Ty> = xs.iter().map(|x| self.terms.ty(*x).clone()).collect();
         let consts: Vec<Option<Val>> = args

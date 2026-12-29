@@ -752,16 +752,18 @@ fn a_rename_rewriting_a_language_body_is_no_change_of_a_host_function_at_the_pin
     );
 }
 
-/// Each composite key's fields, and each rename of one field `f` to `g` as `fg`, marked `!`
-/// where it reorders the key's fields by name.
+/// Each composite key's fields, and each rename of one field `f` to `g` as `fg`, before, between
+/// and past the others by name.
 const KEY_RENAMES: [(&str, &str); 2] = [
-    ("b d", "ba bc be! da! dc de"),
-    ("b d f", "ba bc be! bg! da! dc de dg! fa! fc! fe fg"),
+    ("b d", "ba bc be da dc de"),
+    ("b d f", "ba bc be bg da dc de dg fa fc fe fg"),
 ];
 
+/// Contract: a key orders by its fields as declared, which no rename changes, so a query that
+/// orders keys is translated across each.
 #[test]
-fn a_composite_key_compared_ordered_is_refused_across_a_rename_that_reorders_its_fields() {
-    let mut reached = (0, 0);
+fn a_composite_key_compared_ordered_is_translated_across_every_rename_of_its_fields() {
+    let mut reached = 0;
     for (fields, renames) in KEY_RENAMES {
         let fields: Vec<&str> = fields.split(' ').collect();
         let decl: Vec<String> = fields.iter().map(|f| format!("{f}: Text")).collect();
@@ -779,28 +781,17 @@ fn a_composite_key_compared_ordered_is_refused_across_a_rename_that_reorders_its
              query nested () -> Set Text = from x in r where key x < r.key(o: {key}, n: \"z\") select x.n\n"
         );
         for rename in renames.split(' ') {
-            let op = format!("rename field P.{} to {}", &rename[..1], &rename[1..2]);
+            let op = format!("rename field P.{} to {}", &rename[..1], &rename[1..]);
             let later = format!("module auth\n{op}\n");
-            let got = translated_each(&[V1, &schema, &later], 2, &body, false);
-            for (q, got) in ["lt", "first", "nested"].iter().zip(got) {
-                let case = format!("`{q}` across `{op}` of {fields:?}");
-                match got {
-                    Ok(_) if !rename.ends_with('!') => reached.0 += 1,
-                    Err(u) if rename.ends_with('!') => {
-                        let why = "it compares `Key p` ordered, and its order differs";
-                        assert_eq!(
-                            (Some(op.clone()), why.into()),
-                            (u.operator, u.reason),
-                            "{case}"
-                        );
-                        reached.1 += 1;
-                    }
-                    other => panic!("{case}: {other:?}"),
+            for got in translated_each(&[V1, &schema, &later], 2, &body, false) {
+                if let Err(why) = got {
+                    panic!("`{op}` of {fields:?}: {why:?}");
                 }
+                reached += 1;
             }
         }
     }
-    assert_eq!((30, 24), reached);
+    assert_eq!(54, reached);
 }
 
 #[test]

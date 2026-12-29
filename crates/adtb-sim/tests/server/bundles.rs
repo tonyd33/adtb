@@ -2661,20 +2661,19 @@ fn a_pinned_print_or_parse_answers_as_at_its_pin_or_is_refused_across_a_rename_e
     assert_eq!((32, 8), textual_across(4..8));
 }
 
-/// Each composite key's fields, and each rename of one field `f` to `g` as `fg`, marked `!`
-/// where it reorders the key's fields by name: to a name before, between and after the others.
+/// Each composite key's fields, and each rename of one field `f` to `g` as `fg`: to a
+/// name before, between and after the others.
 const KEY_RENAMES: [(&str, &str); 2] = [
-    ("b d", "ba bc be! da! dc de"),
-    ("b d f", "ba bc be! bg! da! dc de dg! fa! fc! fe fg"),
+    ("b d", "ba bc be da dc de"),
+    ("b d f", "ba bc be bg da dc de dg fa fc fe fg"),
 ];
 
-/// One rename of `KEY_RENAMES`: the key's fields in name order, the field renamed, its new name
-/// and whether it reorders the key's fields.
+/// One rename of `KEY_RENAMES`: the key's fields in name order, the field renamed and its new
+/// name.
 struct KeyRename {
     fields: Vec<&'static str>,
     from: &'static str,
     to: &'static str,
-    reorders: bool,
 }
 
 fn key_renames((fields, renames): (&'static str, &'static str)) -> Vec<KeyRename> {
@@ -2683,8 +2682,7 @@ fn key_renames((fields, renames): (&'static str, &'static str)) -> Vec<KeyRename
         .map(|r| KeyRename {
             fields: fields.split(' ').collect(),
             from: &r[..1],
-            to: &r[1..2],
-            reorders: r.ends_with('!'),
+            to: &r[1..],
         })
         .collect()
 }
@@ -2760,8 +2758,8 @@ fn committed(called: Result<Called, Error>, case: &str) -> Vec<String> {
 
 /// Returns how many (rename, body) pairs answered as at the pin, asserting each answer: a
 /// transaction inserting into `p{i}` and returning the key, one inserting into every `n{i}` a
-/// row keyed by a key of `p{i}` it builds, the reads of `key_reads`, and, across a rename that keeps
-/// the key's order, a query comparing keys ordered.
+/// row keyed by a key of `p{i}` it builds, the reads of `key_reads`, and, across each rename, a
+/// query comparing keys ordered.
 fn key_order_search(renames: &[KeyRename]) -> usize {
     let n = renames.len();
     let mut schema = String::from("module auth\nadd module auth\n");
@@ -2786,12 +2784,10 @@ fn key_order_search(renames: &[KeyRename]) -> usize {
             key_text(i, k, false)
         ));
         reads.push_str(&key_reads(i, k));
-        if !k.reorders {
-            sorted.push_str(&format!(
-                "query lt{i} () -> Set Text = from p in p{i} where key p < {} select \"below\"\n",
-                key_text(i, k, true)
-            ));
-        }
+        sorted.push_str(&format!(
+            "query lt{i} () -> Set Text = from p in p{i} where key p < {} select \"below\"\n",
+            key_text(i, k, true)
+        ));
     }
     let body =
         format!("{puts}txn link () -> Key n0 =\n  transact\n{nested}    return key n0\n{reads}");
@@ -2822,15 +2818,17 @@ fn key_order_search(renames: &[KeyRename]) -> usize {
         let n0 = format!("n0.key(o: {}, m: \"z\")", key_text(0, &renames[0], false));
         assert_eq!(vec![n0], got, "link");
         reached += n;
-        let mut lt = 0;
         for (i, k) in renames.iter().enumerate() {
             let case = case(i);
             let key = key_text(i, k, false);
             let cat: String = (1..=k.fields.len()).map(|j| j.to_string()).collect();
             let cat = format!("{cat:?}");
-            let given: Vec<Value> = (1..=k.fields.len())
+            let mut given: Vec<Value> = (1..=k.fields.len())
                 .map(|j| Value::text(&j.to_string()))
                 .collect();
+            if i % 2 == 1 {
+                given.reverse();
+            }
             let whole: Vec<String> = (1..)
                 .zip(&k.fields)
                 .map(|(j, f)| format!("{f}: \"{j}\""))
@@ -2848,8 +2846,8 @@ fn key_order_search(renames: &[KeyRename]) -> usize {
                 (
                     6,
                     vec![Value::record(vec![
-                        Value::text("z"),
                         Value::record(given.clone()),
+                        Value::text("z"),
                     ])],
                     &z,
                 ),
@@ -2859,12 +2857,9 @@ fn key_order_search(renames: &[KeyRename]) -> usize {
                 assert_eq!(vec![want.clone()], rows(got), "read {j} across {case}");
                 reached += 1;
             }
-            if !k.reorders {
-                lt += 1;
-                let got = rows(call(&db, "sorted-1.0", lt, &[]));
-                assert_eq!(vec!["\"below\""], got, "lt across {case}");
-                reached += 1;
-            }
+            let got = rows(call(&db, "sorted-1.0", i as u32 + 1, &[]));
+            assert_eq!(vec!["\"below\""], got, "lt across {case}");
+            reached += 1;
         }
     });
     reached
@@ -2876,8 +2871,5 @@ fn a_pinned_composite_key_reads_and_writes_by_field_across_every_rename_of_a_key
         .iter()
         .map(|&shape| key_order_search(&key_renames(shape)))
         .collect();
-    assert_eq!(
-        vec![6 * (2 + KEY_READS) + 4, 12 * (2 + KEY_READS) + 6],
-        reached
-    );
+    assert_eq!(vec![6 * (3 + KEY_READS), 12 * (3 + KEY_READS)], reached);
 }

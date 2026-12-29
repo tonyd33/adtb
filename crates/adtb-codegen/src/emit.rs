@@ -375,13 +375,10 @@ impl<'s> Module<'s> {
         let key = match r.key.as_slice() {
             [k] => self.host_ty(&key_field_ty(schema, rel, k), &format!("{marker}Key"), &[])?,
             _ => {
-                let fs: Fields = key_names(schema, rel)
-                    .into_iter()
-                    .map(|k| {
-                        let ty = key_field_ty(schema, rel, &k);
-                        (k, ty)
-                    })
-                    .collect();
+                let fs = Fields::listed(key_names(schema, rel).into_iter().map(|k| {
+                    let ty = key_field_ty(schema, rel, &k);
+                    (k, ty)
+                }));
                 self.host_ty(&Ty::Record(fs), &format!("{marker}Key"), &[])?
             }
         };

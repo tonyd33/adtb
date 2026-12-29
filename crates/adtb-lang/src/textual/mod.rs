@@ -74,6 +74,10 @@ pub trait Textual: Ord + Sized + std::fmt::Debug {
     fn of_record(fields: Vec<(&str, Self)>) -> Self;
     /// Returns the key whose key value is `value`.
     fn of_key(value: Self) -> Self;
+    /// Returns the key of several fields whose values are `fields`, in the order the key declares.
+    fn of_key_fields(fields: Vec<(&str, Self)>) -> Self {
+        Self::of_key(Self::of_record(fields))
+    }
     /// Returns the set of `elems`, which may repeat and come in any order.
     fn of_set(elems: Vec<Self>) -> Self;
 

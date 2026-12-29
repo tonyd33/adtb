@@ -410,7 +410,10 @@ pub(crate) fn apply(it: &Interpreter, p: Prim, vs: Vec<Value>, ty: &Ty, tys: &[T
         Prim::Convert { checked: true } => checked(convert(&v[0], &v[1..], option_arg(ty)?)),
         Prim::Wrap | Prim::Unwrap => Ok(v[0].clone()),
         Prim::KeyValue => match &v[0] {
-            Key(k) => Ok((**k).clone()),
+            Key(k) => Ok(match &**k {
+                Record(fs) => Value::record(fs.iter().map(|(n, v)| (n.as_str(), v.clone()))),
+                k => k.clone(),
+            }),
             other => internal(format!("`value` of {other:?}")),
         },
         Prim::ParseUuid => parse_uuid(text(&v[0])?)

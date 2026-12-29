@@ -5,7 +5,7 @@ use std::fmt;
 use adtb_lang::check::Program;
 use adtb_lang::schema::{Committed, TypeDefKind};
 use adtb_lang::textual::{Textual, key_field_ty, key_names};
-use adtb_lang::types::{Base, CtorSet, KeyCtors, RelId, RelRef, Ty};
+use adtb_lang::types::{Base, CtorSet, Fields, KeyCtors, RelId, RelRef, Ty};
 use adtb_reference::{Database, Interpreter, Value};
 use unicode_normalization::is_nfc;
 
@@ -316,15 +316,12 @@ impl<'a> Judge<'a> {
         match r.key.as_slice() {
             [f] => self.at(path, k, &key_field_ty(self.schema, rel, f))?,
             _ => {
-                let want: Ty = Ty::Record(
-                    key_names(self.schema, rel)
-                        .into_iter()
-                        .map(|f| {
-                            let ty = key_field_ty(self.schema, rel, &f);
-                            (f, ty)
-                        })
-                        .collect(),
-                );
+                let want = Ty::Record(Fields::listed(key_names(self.schema, rel).into_iter().map(
+                    |f| {
+                        let ty = key_field_ty(self.schema, rel, &f);
+                        (f, ty)
+                    },
+                )));
                 self.at(path, k, &want)?;
             }
         }

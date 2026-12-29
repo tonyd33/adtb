@@ -353,7 +353,7 @@ impl<'a> Interpreter<'a> {
         matches!(ty, Ty::Data { def, .. } if *def == self.schema.prelude().span())
     }
 
-    /// Returns the key of `row`, a row of `rel`.
+    /// Returns the key of `row`, a row of `rel` or a record of its several key fields.
     pub fn key_of(&self, rel: RelId, row: &Value) -> Value {
         let r = self.schema.relation(rel);
         let field = |f: &str| {
@@ -364,7 +364,9 @@ impl<'a> Interpreter<'a> {
         match r.key.as_slice() {
             [f] if self.schema.self_key(rel, f) => field(f),
             [f] => Value::key(field(f)),
-            fs => Value::key(Value::record(fs.iter().map(|f| (f.as_str(), field(f))))),
+            fs => Value::key(Value::Record(
+                fs.iter().map(|f| (f.clone(), field(f))).collect(),
+            )),
         }
     }
 
@@ -756,7 +758,13 @@ impl Run<'_, '_> {
                 None => not_yet("`caller` with no caller given"),
             },
             Kind::Key(x) => self.key(h, *x, &self.ty(h, t), env),
-            Kind::KeyOf(_, x) => Ok(Value::key(self.eval(h, *x, env)?)),
+            Kind::KeyOf(rel, x) => {
+                let v = self.eval(h, *x, env)?;
+                match it.schema.relation(*rel).key.as_slice() {
+                    [_] => Ok(Value::key(v)),
+                    _ => Ok(it.key_of(*rel, &v)),
+                }
+            }
             Kind::Deref { key, .. } => self.deref(h, *key, &self.ty(h, t), env),
             Kind::Tag(x) => {
                 let v = self.eval(h, *x, env)?;

@@ -971,8 +971,9 @@ build one:
   builds the value of base type `b` that `s` holds.
 - `ctor` and `fields` are a constructor value's index and fields, its
   header fields first, each in declaration order; `fields` of a
-  record or a composite key value gives them sorted by name.
-  `of_ctor` and `of_record` take the fields in that order, each with
+  record gives them sorted by name, and of a composite key value in the
+  order the key declares them. `of_ctor`, `of_record` and `of_key_fields`
+  take the fields in that order, each with
   its name; a record with none is the unit value.
 - `key` is the key value of a key and `of_key` the key of a key value,
   whose type is the key value type of

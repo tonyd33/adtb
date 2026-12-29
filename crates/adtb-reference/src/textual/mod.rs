@@ -135,6 +135,12 @@ impl Textual for Value {
         Value::key(value)
     }
 
+    fn of_key_fields(fields: Vec<(&str, Value)>) -> Value {
+        Value::key(Value::Record(
+            (fields.into_iter().map(|(n, v)| (n.to_owned(), v))).collect(),
+        ))
+    }
+
     fn of_set(elems: Vec<Value>) -> Value {
         Value::set(elems)
     }

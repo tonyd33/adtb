@@ -1,60 +1,72 @@
 use crate::kernel::{Build, Prim, Terms, Tm};
 use crate::schema::Schema;
+use crate::textual::key_names;
 use crate::types::*;
 
 use super::super::R;
+use super::super::map::Loss;
 use super::Walk;
 
 impl Walk<'_, '_> {
-    /// Returns the key of `rel` built from `x`, a record laid out as the pin lays out the key.
+    /// Returns the key of `rel` built from `x`, a record of the key's fields at the pin.
     pub(super) fn key_of(&mut self, out: &mut Terms, rel: RelId, x: Tm) -> R<Tm> {
         let to = self.relation(rel)?;
         let mut x = self.tm(out, x, None)?;
-        let order = self.map.key_layout(rel);
-        if let Some(order) = order.map_err(|l| self.p.lost(&l, "builds a key of"))?
-            && let Ty::Record(fs) = out.ty(x).clone()
-            && order
-                .iter()
-                .enumerate()
-                .any(|(i, (p, n))| i != *p || fs[*p].0 != *n)
-        {
-            let fields: Vec<_> = order
-                .into_iter()
-                .map(|(p, n)| (fs[p].0.clone(), n, fs[p].1.clone()))
-                .collect();
+        let renamed = self.renamed(rel);
+        if let Some(renamed) = renamed.map_err(|l| self.p.lost(&l, "builds a key of"))? {
+            let fields = typed(&out.ty(x).clone(), renamed, |(f, n)| (f.clone(), f, n));
             x = relaid(self.map.to, out, x, &fields);
         }
         Ok(self.b(out).key_of(to, x))
     }
 
-    /// Returns the value of key `k` as a record laid out as the pin lays out the key.
+    /// Returns the value of key `k`, a record of the key's fields at the pin.
     pub(super) fn key_value(&mut self, out: &mut Terms, src_ty: &Ty, k: Tm) -> R<Tm> {
         let ty = self.ty(src_ty)?;
         let Ty::Key { rel, .. } = *self.src.ty(k) else {
             panic!("the operand of a key's value is a key");
         };
         let k = self.tm(out, k, None)?;
-        let order = self.map.key_layout(self.map.read_through(rel));
-        let order = order.map_err(|l| self.p.lost(&l, "reads a key of"))?;
+        let renamed = self.renamed(self.map.read_through(rel));
+        let renamed = renamed.map_err(|l| self.p.lost(&l, "reads a key of"))?;
         let v = self.b(out).prim_typed(Prim::KeyValue, vec![k], None);
-        let (Some(order), Ty::Record(fs)) = (order, &ty) else {
+        let Some(renamed) = renamed else {
             return Ok(v);
         };
-        if order
-            .iter()
-            .enumerate()
-            .all(|(i, (p, n))| i == *p && fs[*p].0 == *n)
-        {
-            return Ok(v);
-        }
-        let mut back = order;
-        back.sort();
-        let back: Vec<_> = back
-            .into_iter()
-            .map(|(p, n)| (n, fs[p].0.clone(), fs[p].1.clone()))
-            .collect();
-        Ok(relaid(self.map.to, out, v, &back))
+        let fields = typed(&ty, renamed, |(f, n)| (f.clone(), n, f));
+        Ok(relaid(self.map.to, out, v, &fields))
     }
+
+    /// Returns the name at the pin and the later one of each field of the composite key of `rel`,
+    /// `None` when none was renamed.
+    fn renamed(&self, rel: RelId) -> Result<Option<Vec<(String, String)>>, Loss> {
+        let pinned = key_names(self.map.from, rel);
+        let names = self.map.key_layout(rel)?.unwrap_or_default().into_iter();
+        let names: Vec<_> = names.map(|(p, n)| (pinned[p].clone(), n)).collect();
+        Ok((names.len() > 1 && names.iter().any(|(f, n)| f != n)).then_some(names))
+    }
+}
+
+/// Returns, for each pair of `names`, the two names `turn` gives after the one its field has in
+/// `record`, a record type, with the field's type.
+fn typed(
+    record: &Ty,
+    names: Vec<(String, String)>,
+    turn: impl Fn((String, String)) -> (String, String, String),
+) -> Vec<(String, String, Ty)> {
+    let Ty::Record(fs) = record else {
+        panic!("the value of a key with a renamed field is a record or that field's");
+    };
+    (names.into_iter().map(turn))
+        .map(|(at, from, to)| {
+            let found = fs.iter().find(|(n, _)| *n == at);
+            (
+                from,
+                to,
+                found.expect("the record has the key's fields").1.clone(),
+            )
+        })
+        .collect()
 }
 
 /// Returns a record holding, for each `(from, name, ty)` of `fields`, field `from` of record `x`

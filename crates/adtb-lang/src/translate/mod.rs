@@ -482,18 +482,6 @@ impl<'a> Pinned<'a> {
                     from.ty(*def).name
                 ),
             ),
-            Loss::KeyOrder(rel) => {
-                let r = from.relation(*rel);
-                let key: Vec<u64> = r
-                    .key
-                    .iter()
-                    .filter_map(|f| map::field_id(from, r.elem_def, 0, f))
-                    .collect();
-                refused(
-                    self.blame(key.iter().map(|&f| field(Does::Renames, f))),
-                    format!("it {what} `Key {}` ordered, and its order differs", r.name),
-                )
-            }
             Loss::Later(name) => refused(
                 None,
                 format!("it reaches `{name}`, which the current version lacks"),

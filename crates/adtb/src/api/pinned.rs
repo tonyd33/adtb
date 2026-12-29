@@ -200,7 +200,7 @@ fn key(versions: &Versions<'_>, rel: RelId, v: &Val, forward: bool) -> Option<Va
     let (Val::Record(fs), [_, _, ..]) = (v, tys.as_slice()) else {
         return recode(versions, tys.first()?, v, forward);
     };
-    let at: Vec<usize> = match versions.map.key_order(rel).ok()? {
+    let at: Vec<usize> = match versions.map.key_layout(rel).ok()? {
         Some(order) => order.into_iter().map(|(p, _)| p).collect(),
         None => (0..fs.len()).collect(),
     };

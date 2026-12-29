@@ -146,7 +146,7 @@ pub(super) fn field(schema: &Schema, ty: &Ty, name: &str) -> Result<At, Error> {
     }
 }
 
-/// Returns, for a row of relation `rel` of type `row`, where each key field is, in name order,
+/// Returns, for a row of relation `rel` of type `row`, where each key field is, in the order of the key,
 /// and whether the key is one field's value rather than a record of them.
 pub fn key_fields(schema: &Schema, rel: RelId, row: &Ty) -> Result<(Vec<At>, bool), Error> {
     let names = key_names(schema, rel);

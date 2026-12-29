@@ -484,6 +484,15 @@ impl Fields {
         Fields { fields, written }
     }
 
+    /// Returns `fields` in the order given in place of name order, as a value of a composite key
+    /// holds them. No term has a type of such fields.
+    pub fn listed(fields: impl IntoIterator<Item = (String, Ty)>) -> Fields {
+        Fields {
+            fields: fields.into_iter().collect(),
+            written: Written::default(),
+        }
+    }
+
     /// Returns the fields in the order written, each with its position in name order.
     pub fn written(&self) -> impl Iterator<Item = (usize, &(String, Ty))> {
         (self.written.positions(self.fields.len())).map(|at| (at, &self.fields[at]))

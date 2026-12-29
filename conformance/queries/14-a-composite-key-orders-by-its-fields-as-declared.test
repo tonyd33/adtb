@@ -1,0 +1,59 @@
+# A key of several fields orders by them as the key declares them, whatever their names, wherever a
+# key orders: a sort key, a comparison, a least and a greatest, and inside a reference and an
+# option. Its value is a record all the same, and the field names of a key built may come in any
+# order.
+schema
+  module test
+  type P = { z: I64, a: I64 }
+  relation ps : P key (z, a)
+  type R = { id: Key rs, p: Key ps, o: Option (Key ps) }
+  relation rs : R key id generate sequence
+run
+  insert ps from [P { z: 1, a: 9 }, P { z: 2, a: 1 }, P { z: 1, a: 3 }, P { z: 3, a: 0 }]
+  insert rs from (from p in ps select R { id: rs.key(10 * p.z + p.a), p: key p, o: if p.z == 3 then None else Some { value: key p } })
+query
+  from p in ps select p order by (key p)
+----
+P { z: 1, a: 3 }
+P { z: 1, a: 9 }
+P { z: 2, a: 1 }
+P { z: 3, a: 0 }
+query
+  from r in rs select { p: r.p, id: value(r.id) } order by r.p desc
+----
+{ p: ps.key(z: 3, a: 0), id: 30 }
+{ p: ps.key(z: 2, a: 1), id: 21 }
+{ p: ps.key(z: 1, a: 9), id: 19 }
+{ p: ps.key(z: 1, a: 3), id: 13 }
+query
+  from r in rs select { o: r.o, id: value(r.id) } order by r.o desc
+----
+{ o: Some { value: ps.key(z: 2, a: 1) }, id: 21 }
+{ o: Some { value: ps.key(z: 1, a: 9) }, id: 19 }
+{ o: Some { value: ps.key(z: 1, a: 3) }, id: 13 }
+{ o: None, id: 30 }
+query
+  { lo: min(key p for p in ps), hi: max(key p for p in ps) }
+----
+{ lo: Some { value: ps.key(z: 1, a: 3) }, hi: Some { value: ps.key(z: 3, a: 0) } }
+query rowsort
+  from p in ps, q in ps where key p < key q select { p: p.z * 10 + p.a, q: q.z * 10 + q.a }
+----
+{ p: 13, q: 19 }
+{ p: 13, q: 21 }
+{ p: 13, q: 30 }
+{ p: 19, q: 21 }
+{ p: 19, q: 30 }
+{ p: 21, q: 30 }
+query
+  from p in ps where key p == ps.key(a: 3, z: 1) select value(key p)
+----
+{ z: 1, a: 3 }
+query
+  from r in rs where r.p == ps.key(a: 9, z: 1) select r.p.a
+----
+9
+query
+  value(ps.key(z: 1, a: 9)) == { a: 9, z: 1 }
+----
+True

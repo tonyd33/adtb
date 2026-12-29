@@ -7,7 +7,8 @@ use adtb_lang::textual::Textual;
 use adtb_lang::types::Ty;
 
 use crate::{
-    Found, Shape, Sum, allowed, ctor, key_value_ty, named, none, parse, record, shape, some, text,
+    Found, Shape, Sum, allowed, ctor, key, key_value_ty, named, none, parse, record, shape, some,
+    text,
 };
 
 struct Cell {
@@ -193,7 +194,10 @@ impl Reader<'_, '_> {
                     allowed(i, name, set.as_ref()).map_err(|e| format!("column `{at}`: {e}"))?;
                 Ok(ctor(i, Vec::new()))
             }
-            Shape::Key(rel) => Ok(V::of_key(self.read(at, &key_value_ty(self.schema, rel))?)),
+            Shape::Key(rel) => Ok(match key_value_ty(self.schema, rel) {
+                Ty::Record(fields) => key(self.fields(at, &fields)?),
+                ty => V::of_key(self.read(at, &ty)?),
+            }),
             Shape::Newtype(base) => self.read(at, &base),
             Shape::Record(fields, declared) => Ok(record(self.fields(at, &fields)?, declared)),
             Shape::Sum(sum) => {

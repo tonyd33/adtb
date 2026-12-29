@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use adtb_lang::kernel::{FileFormat, is_pattern};
 use adtb_lang::schema::{self, Committed, TypeDefKind};
 use adtb_lang::textual::{Textual, key_field_ty, key_names};
-use adtb_lang::types::{Base, CtorSet, RelId, Ty};
+use adtb_lang::types::{Base, CtorSet, Fields, RelId, Ty};
 pub use adtb_sys::confined::Unresolved;
 pub use adtb_sys::confined::{After, Undone};
 use adtb_sys::confined::{Root, RootError, Roots};
@@ -582,16 +582,19 @@ fn key_value_ty(schema: &Committed, rel: RelId) -> Ty {
     let r = schema.relation(rel);
     match r.key.as_slice() {
         [f] => key_field_ty(schema, rel, f),
-        _ => Ty::Record(
-            key_names(schema, rel)
-                .into_iter()
-                .map(|f| {
-                    let ty = key_field_ty(schema, rel, &f);
-                    (f, ty)
-                })
-                .collect(),
-        ),
+        _ => Ty::Record(Fields::listed(key_names(schema, rel).into_iter().map(
+            |f| {
+                let ty = key_field_ty(schema, rel, &f);
+                (f, ty)
+            },
+        ))),
     }
+}
+
+/// Returns the key of several fields from their values, in the order the key declares them.
+fn key<V: Textual>(fields: Vec<(String, V)>) -> V {
+    let (names, values): (Vec<String>, Vec<V>) = fields.into_iter().unzip();
+    V::of_key_fields(names.iter().map(String::as_str).zip(values).collect())
 }
 
 /// Returns the value of a record or constructor from its fields in declaration order.

@@ -882,7 +882,7 @@ Orders are:
 | `Bytes`, `SortKey` | unsigned byte, lexicographic; a prefix sorts first |
 | `Instant`, `Date`, `Time`, `DateTime` | chronological |
 | Ordered sum or record | constructor declaration order, then header fields, then the constructor's fields, each left to right |
-| `Key r.S` | the order of the key value |
+| `Key r.S` | the order of the key value; a key of several fields by those fields, in the order the key declares them |
 
 `ZonedDateTime` and `Period` have no order; a zoned value sorts by
 `to_instant(z)`. Anonymous records and anonymous sums have no order;

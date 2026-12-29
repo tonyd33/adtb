@@ -598,11 +598,10 @@ pub(crate) fn restrict(schema: &Schema, ty: &Ty, set: CtorSet) -> Ty {
     }
 }
 
-/// Returns the key fields of `rel` in the order a value of `Key rel` holds them.
+/// Returns the names of the key fields of `rel`, in the order its key declares them, which is the
+/// order a value of its key holds them in.
 pub fn key_names(schema: &Schema, rel: RelId) -> Vec<String> {
-    let mut names = schema.relation(rel).key.clone();
-    names.sort();
-    names
+    schema.relation(rel).key.clone()
 }
 
 /// Returns the type of key field `f` of `rel`, where a key field that is a key of `rel` itself

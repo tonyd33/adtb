@@ -363,8 +363,8 @@ fn every_value_form_prints_in_its_literal_syntax() {
         (
             "Key members",
             Tree::Key(Box::new(Tree::Record(vec![
-                text("red"),
                 Tree::Key(Box::new(int(1))),
+                text("red"),
             ]))),
             r#"members.key(user: users.key(1), team: "red")"#,
         ),

@@ -641,7 +641,7 @@ impl<'s> Reader<'s> {
                 self.expect(")")?;
                 v
             }
-            KeyForm::Fields(fs) => V::of_record(self.field_list(fs, ")")?),
+            KeyForm::Fields(fs) => return Ok(V::of_key_fields(self.field_list(fs, ")")?)),
         };
         Ok(V::of_key(v))
     }

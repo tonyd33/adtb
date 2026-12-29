@@ -147,12 +147,12 @@ pub fn key_value_ty(schema: &Schema, rel: RelRef) -> Ty {
     };
     match schema.relation(rel).key.as_slice() {
         [k] => key_field_ty(schema, rel, k),
-        _ => Ty::Record(
-            key_names(schema, rel)
-                .into_iter()
-                .map(|n| (n.clone(), key_field_ty(schema, rel, &n)))
-                .collect(),
-        ),
+        _ => {
+            let field = |n: String| (n.clone(), key_field_ty(schema, rel, &n));
+            Ty::Record(Fields::listed(
+                key_names(schema, rel).into_iter().map(field),
+            ))
+        }
     }
 }
 
@@ -304,7 +304,12 @@ pub fn key_type(schema: &Schema, keys: &OrderKeys, ty: &Ty) -> KeyType {
     match repr(schema, ty) {
         Ty::Base(b) => KeyType::Scalar(scalar(b)),
         Ty::Unit => KeyType::Record(Vec::new()),
-        Ty::Key { rel, .. } => key_type(schema, keys, &key_value_ty(schema, rel)),
+        Ty::Key { rel, .. } => match key_value_ty(schema, rel) {
+            Ty::Record(fs) => {
+                KeyType::Record(fs.iter().map(|(_, t)| key_type(schema, keys, t)).collect())
+            }
+            t => key_type(schema, keys, &t),
+        },
         Ty::Record(fs) => KeyType::AnonRecord(
             AnonRecordType::new(
                 fs.iter()

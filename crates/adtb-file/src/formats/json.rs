@@ -5,8 +5,8 @@ use adtb_lang::textual::Textual;
 use adtb_lang::types::{Base, Ty};
 
 use crate::{
-    Found, Shape, Sum, allowed, ctor as of_ctor, key_value_ty, named, none, parse, record, shape,
-    some, text,
+    Found, Shape, Sum, allowed, ctor as of_ctor, key, key_value_ty, named, none, parse, record,
+    shape, some, text,
 };
 
 /// The arrays and objects a record nests at most, itself among them: two for each of the 256
@@ -92,7 +92,10 @@ fn read<V: Textual>(schema: &Committed, j: &Json, ty: &Ty) -> Result<V, String> 
             }
             _ => Err(format!("{j:?} is not a constructor name")),
         },
-        Shape::Key(rel) => Ok(V::of_key(read(schema, j, &key_value_ty(schema, rel))?)),
+        Shape::Key(rel) => Ok(match key_value_ty(schema, rel) {
+            Ty::Record(fields) => key(members(schema, j, &fields)?),
+            ty => V::of_key(read(schema, j, &ty)?),
+        }),
         Shape::Newtype(base) => read(schema, j, &base),
         Shape::Record(fields, declared) => Ok(record(members(schema, j, &fields)?, declared)),
         Shape::Sum(sum) => ctor(schema, j, &sum),

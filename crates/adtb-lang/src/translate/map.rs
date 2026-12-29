@@ -45,9 +45,6 @@ pub enum Loss {
     },
     /// The type of the earlier version orders its values otherwise at the later one.
     Order(TypeId),
-    /// The composite key of the relation of the earlier version orders its values otherwise at
-    /// the later one.
-    KeyOrder(RelId),
     /// The relation of this name, which the earlier version takes as added later, has no
     /// counterpart at the later version.
     Later(String),
@@ -390,16 +387,6 @@ impl<'a> Map<'a> {
     }
 
     /// Returns, for each field of the composite key of `rel` in its layout at the later version,
-    /// the position of the field it is in the layout at the earlier version and its name at the
-    /// later one; `None` when both lay the key out alike or `rel` has no counterpart.
-    ///
-    /// Fail when a field of the key at either version has no counterpart at the other.
-    pub fn key_order(&self, rel: RelId) -> Result<Option<Vec<(usize, String)>>, Loss> {
-        let order = self.key_layout(rel)?;
-        Ok(order.filter(|o| o.iter().enumerate().any(|(i, &(p, _))| i != p)))
-    }
-
-    /// Returns, for each field of the composite key of `rel` in its layout at the later version,
     /// the position of the field of the same catalog id in the layout at the earlier version and
     /// its name at the later one; `None` when `rel` has no counterpart.
     ///
@@ -472,9 +459,7 @@ impl<'a> Map<'a> {
                 rel: RelRef::Declared(rel),
                 ..
             } => {
-                if self.key_order(*rel)?.is_some() && ordered {
-                    return Err(Loss::KeyOrder(*rel));
-                }
+                self.key_layout(*rel)?;
                 let r = self.from.relation(*rel);
                 r.key
                     .iter()
