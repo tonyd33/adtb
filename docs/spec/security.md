@@ -1032,7 +1032,10 @@ $ adtb ledger verify app.adt --digest digests/2026-10.txt
 log, whether it finds something or not, and needs permission only to
 read them. It refuses a file that needs recovery, which its last use
 left by ending without a clean close, and exits with status 2 saying so;
-any open of the file to write recovers it.
+any open of the file to write recovers it. It forces nothing to the
+device either, so what it shows may be of commits that a loss of power
+still takes, when no open to write has come since the process that wrote
+them ended.
 
 Tamper evidence detects a change to history before the last exported
 digest; it does not prevent one. What an archive removed counts as

@@ -693,6 +693,16 @@ fn verify_exits_1_on_a_finding_and_2_when_the_file_refuses_open() {
         stdout(&out).iter().any(|r| r.starts_with("Checksum")),
         "{out:?}"
     );
+    std::fs::write(&db, &sound).unwrap();
+    restore_log();
+    let (path, bytes) = segments.iter().max().expect("a log has a segment");
+    let base = path.file_name().unwrap().to_str().unwrap();
+    let end = u64::from_str_radix(base, 16).unwrap() + bytes.len() as u64 + 512;
+    std::fs::write(path, [&bytes[..], &[0; 512]].concat()).unwrap();
+    let out = adtb(&["verify", db.to_str().unwrap()], "");
+    assert_eq!(Some(1), out.status.code(), "{out:?}");
+    let named = format!("the log segment file that ends at LSN {end} is not of the segment size");
+    assert!(stdout(&out).iter().any(|r| r.contains(&named)), "{out:?}");
     restore_log();
     let mut flipped = sound;
     flipped[..2 * 8192].fill(0x5a);

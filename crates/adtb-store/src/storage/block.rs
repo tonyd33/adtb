@@ -297,10 +297,10 @@ impl<S: LogSource> LogImage<S> {
     }
 
     /// Returns a finding for each segment whose file is longer than a segment.
-    pub(super) fn overlong(&self) -> Vec<LogFinding> {
-        let long = |b: &Lsn| self.source.len(b.get()) > self.segment;
-        let ends = self.starts().into_iter().filter(long);
-        ends.map(|b| of_length(self.end_of(b))).collect()
+    pub(super) fn overlong(&self) -> impl Iterator<Item = LogFinding> + '_ {
+        (self.starts().into_iter())
+            .filter(|b| self.source.len(b.get()) > self.segment)
+            .map(|b| of_length(self.end_of(b)))
     }
 
     /// Returns the finding of the first segment file the batch holding block `h` reaches into that

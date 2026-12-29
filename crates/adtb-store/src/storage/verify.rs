@@ -371,9 +371,11 @@ impl<R: Runtime> Pager<R> {
                 reading.visit(batch, after_gap, block, |_, _| {});
             })
         });
-        let overlong = img.overlong();
-        let found = s.iter().flat_map(|s| &s.findings).chain(&overlong);
-        reading.into_log(end, found, live)
+        let mut read = reading.into_log(end, s.iter().flat_map(|s| &s.findings), live);
+        for f in img.overlong() {
+            read.findings.push(Finding::Log(f));
+        }
+        read
     }
 
     /// Returns what the retained log said of every page when the open armed its read-in gate,
