@@ -112,6 +112,15 @@ impl Case {
                     self.queries.clone(),
                 ));
             }
+            for k in 0..rel.compound.len() {
+                let mut w = world.as_ref().clone();
+                w.rels[r].compound.remove(k);
+                out.push(Case::drawn(
+                    Arc::new(w),
+                    self.load.clone(),
+                    self.queries.clone(),
+                ));
+            }
         }
         out
     }
@@ -470,6 +479,7 @@ pub fn case(seed: u64, queries: usize) -> Case {
     let mut rng = Rng::new(seed);
     let mut world = World::draw(&mut rng);
     let load = world.load(&mut rng);
+    world.index_more(&mut Rng::new(!seed));
     let world = Arc::new(world);
     let queries = (0..queries).map(|_| query(&mut rng, &world)).collect();
     Case::drawn(world, load, queries)

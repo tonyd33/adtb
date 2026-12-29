@@ -149,6 +149,8 @@ pub(super) struct Rel {
     pub(super) ctors: Vec<Ctor>,
     pub(super) indexes: Vec<Index>,
     pub(super) uniques: Vec<Index>,
+    /// Indexes of several elements, each as its clause after `index`.
+    pub(super) compound: Vec<String>,
     /// Each default with the literal it gives.
     pub(super) defaults: Vec<(Index, String)>,
     pub(super) checks: Vec<Check>,
@@ -228,6 +230,39 @@ impl World {
             w.rels.push(Rel { read: true, ..rel });
         }
         w
+    }
+
+    /// Declare on each relation up to two more indexes, each of two or three elements: a field, a
+    /// path through a constructor of its value, or an expression of it.
+    pub(super) fn index_more(&mut self, rng: &mut Rng) {
+        for r in &mut self.rels {
+            let mut out: Vec<String> = Vec::new();
+            for _ in 0..2 {
+                let own = rng.below(r.ctors.len() as u64) as usize;
+                let own = &r.ctors[own];
+                let scoped = r.sum && !own.fields.is_empty() && rng.below(2) == 0;
+                let fields = r.header.iter().chain(own.fields.iter().filter(|_| scoped));
+                let mut elements: Vec<String> = fields.flat_map(elements).collect();
+                let mut clause = Vec::new();
+                for _ in 0..2 + rng.below(2) {
+                    if !elements.is_empty() {
+                        let at = rng.below(elements.len() as u64) as usize;
+                        clause.push(elements.swap_remove(at));
+                    }
+                }
+                if clause.len() < 2 {
+                    continue;
+                }
+                let scope = if scoped {
+                    format!(" in {}", own.name)
+                } else {
+                    String::new()
+                };
+                out.push(format!("({}){scope}", clause.join(", ")));
+            }
+            out.dedup();
+            r.compound = out;
+        }
     }
 
     /// Returns the declarations of the world, each with the verb that adds it in a migration.
@@ -586,6 +621,7 @@ impl Rel {
             ctors,
             indexes,
             uniques: Vec::new(),
+            compound: Vec::new(),
             defaults: Vec::new(),
             checks: Vec::new(),
             read: false,
@@ -643,6 +679,9 @@ impl Rel {
         };
         for i in &self.indexes {
             out.push_str(&format!("\n  index {}", scoped(i)));
+        }
+        for i in &self.compound {
+            out.push_str(&format!("\n  index {i}"));
         }
         for u in &self.uniques {
             out.push_str(&format!("\n  unique {}", scoped(u)));
@@ -706,6 +745,19 @@ impl Rel {
             self.name.clone()
         }
     }
+}
+
+/// Returns the elements of an index over field `f`.
+fn elements(f: &Field) -> Vec<String> {
+    let n = &f.name;
+    let more = match f.ty {
+        T::Int => vec![format!("{n} + 1")],
+        T::Text => vec![format!("lower({n})")],
+        T::Shade => vec![format!("{n}.Blue.n"), format!("tag({n})")],
+        T::OptInt => vec![format!("{n}.Some.value")],
+        _ => Vec::new(),
+    };
+    std::iter::once(n.clone()).chain(more).collect()
 }
 
 fn int(rng: &mut Rng) -> String {
