@@ -859,7 +859,7 @@ fn check_feed_in(
         ));
     }
     let ctors = match &of.sel {
-        None => (0..schema.ty(schema.relation(rel).elem_def).ctors().len() as u32).collect(),
+        None => schema.selected(schema.relation(rel).elem_def, &None),
         Some(sel) => schema
             .relation_sel(rel, sel)
             .map_err(|e| Diag::new(of.span, e))?,
@@ -1138,9 +1138,7 @@ impl Checker<'_> {
             return Ok(());
         }
         let t = self.schema.ty(*def);
-        let set = ctors
-            .clone()
-            .unwrap_or_else(|| (0..t.ctors().len() as u32).collect());
+        let set = self.schema.selected(*def, ctors);
         let declared: Vec<(u32, Option<Ty>)> = set
             .iter()
             .map(|&c| (c, t.field_named(c, &root.text).map(|f| f.ty.subst(args))))

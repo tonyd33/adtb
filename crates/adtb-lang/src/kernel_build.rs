@@ -337,6 +337,76 @@ impl<'a> Build<'a> {
         })
     }
 
+    /// Returns the type the children of `kind`, a node checked at `checked`, give it where they are
+    /// other than those it was checked over: `checked` where they give none.
+    pub(crate) fn flowing(schema: &Schema, terms: &Terms, kind: &Kind, checked: &Ty) -> Ty {
+        let ty = |t: &Tm| terms.ty(*t).clone();
+        let held = |t: &Tm| !matches!(terms.kind(*t), Kind::EmptySet | Kind::Unreachable);
+        let joined = |ts: Vec<Tm>| {
+            let mut tys = ts.iter().filter(|t| held(t)).map(ty);
+            let first = tys.next()?;
+            tys.try_fold(first, |a, b| crate::schema::join(schema, &a, &b))
+        };
+        let of = |e: Ty| match checked {
+            Ty::NonEmpty(_) => Ty::NonEmpty(Box::new(e)),
+            _ => Ty::Set(Box::new(e)),
+        };
+        let given = match kind {
+            Kind::Singleton(e) => Some(of(ty(e))),
+            Kind::For(_, _, s) | Kind::Top { source: s, .. } | Kind::Present { source: s, .. } => {
+                elem(terms.ty(*s)).filter(|_| held(s)).cloned().map(of)
+            }
+            Kind::If(_, a, b) | Kind::Union(a, b) => joined(vec![*a, *b]),
+            Kind::Case { arms, .. } => joined(arms.iter().map(|a| a.body).collect()),
+            Kind::Let(_, _, b)
+            | Kind::LetBang(_, _, b)
+            | Kind::Block(_, b)
+            | Kind::Fix(_, b)
+            | Kind::Transact(b, _)
+            | Kind::At { body: b, .. } => Some(ty(b)),
+            Kind::Key(e) => match (terms.ty(*e), checked) {
+                (Ty::Data { ctors, .. }, Ty::Key { rel, .. }) => Some(Ty::Key {
+                    rel: *rel,
+                    ctors: KeyCtors::of_row(ctors.clone()),
+                }),
+                _ => None,
+            },
+            Kind::Record(fs) => {
+                let mut held = fs.iter().map(|(_, e)| terms.ty(*e));
+                let wide = |was: &Ty| match held.next() {
+                    Some(now) if !crate::schema::subtype(schema, now, was) => now.clone(),
+                    _ => was.clone(),
+                };
+                match checked {
+                    Ty::Record(was) => Some(Ty::Record(was.map(wide))),
+                    _ => None,
+                }
+            }
+            _ => Self::computed(schema, terms, kind).ok().flatten(),
+        };
+        given.unwrap_or_else(|| checked.clone())
+    }
+
+    /// Returns `kind` rebuilt at `ty`, that [`Build::flowing`] gives, an empty set or a position
+    /// no evaluation reaches among the children it returns the value of built again at `ty`.
+    pub(crate) fn retyped(&mut self, kind: Kind, ty: &Ty) -> Tm {
+        let returned = match &kind {
+            Kind::If(_, a, b) | Kind::Union(a, b) => vec![*a, *b],
+            Kind::Case { arms, .. } => arms.iter().map(|a| a.body).collect(),
+            Kind::For(_, _, b) => vec![*b],
+            _ => Vec::new(),
+        };
+        let mut children = kind.children();
+        for c in &mut children {
+            if returned.contains(c)
+                && let k @ (Kind::EmptySet | Kind::Unreachable) = self.terms.kind(*c)
+            {
+                *c = self.put(k.clone(), ty.clone());
+            }
+        }
+        self.rebuilt(kind.with_children(&children), ty)
+    }
+
     /// Returns the type of aggregate `op`, its range `nonempty` or not, its body of type `body`.
     fn aggregate(schema: &Schema, op: Agg, nonempty: bool, body: &Ty) -> Ty {
         let partial = |r: &Ty| {
@@ -367,7 +437,7 @@ impl<'a> Build<'a> {
             Ty::Data { def, args, .. } => Ty::Data {
                 def: *def,
                 args: args.clone(),
-                ctors: ctors.and_then(|s| schema.normalize_ctors(*def, s)),
+                ctors,
             },
             t => t.clone(),
         }
@@ -502,10 +572,7 @@ impl<'a> Build<'a> {
     /// Returns the row `key` names, admitting every constructor its type names.
     pub fn deref(&mut self, key: Tm, reference: bool) -> Tm {
         let admits = match self.terms.ty(key) {
-            Ty::Key { ctors, .. } => match ctors {
-                KeyCtors::All | KeyCtors::Late(_) => None,
-                KeyCtors::Only(cs) => Some(cs.clone()),
-            },
+            Ty::Key { ctors, .. } => ctors.listed(),
             _ => None,
         };
         self.deref_within(key, reference, admits)

@@ -91,9 +91,7 @@ impl Written<'_> {
     fn of_type(&self, ty: &Ty) -> Result<Vec<u32>, Error> {
         match ty {
             Ty::Set(t) | Ty::NonEmpty(t) => self.of_type(t),
-            Ty::Data { def, ctors, .. } => Ok(ctors
-                .clone()
-                .unwrap_or_else(|| (0..self.schema.ty(*def).ctors().len() as u32).collect())),
+            Ty::Data { def, ctors, .. } => Ok(self.schema.selected(*def, ctors)),
             _ => Err(Error::InvalidKernel(
                 "a written row has a declared row type",
             )),

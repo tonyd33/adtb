@@ -1014,10 +1014,7 @@ impl Checker<'_> {
         let o = match &o.ty {
             Ty::Key { rel, ctors } => {
                 let rel = self.schema.relation_of(*rel).map_err(|e| diag(f.span, e))?;
-                let ctors = match ctors {
-                    KeyCtors::All | KeyCtors::Late(_) => None,
-                    KeyCtors::Only(cs) => Some(cs.clone()),
-                };
+                let ctors = ctors.listed();
                 self.deref(o.clone(), rel, ctors)
             }
             _ => o,
@@ -1066,9 +1063,10 @@ impl Checker<'_> {
             Ty::Data { def, .. } if *def == self.schema.prelude().option() => {
                 "; a path stops at an `Option`: match it".to_string()
             }
-            Ty::Data {
-                def, ctors: None, ..
-            } if self.schema.ty(*def).ctors().len() > 1 => {
+            Ty::Data { def, ctors, .. }
+                if self.schema.ty(*def).ctors().len() > 1
+                    && self.schema.selected(*def, ctors) == self.schema.selected(*def, &None) =>
+            {
                 "; only header fields are reached on the whole sum: match on the constructor"
                     .to_string()
             }
@@ -1086,7 +1084,7 @@ impl Checker<'_> {
             Ty::Data { def, args, .. } => Ty::Data {
                 def: *def,
                 args: args.clone(),
-                ctors: ctors.and_then(|s| self.schema.normalize_ctors(*def, s)),
+                ctors,
             },
             t => t.clone(),
         };
@@ -1201,7 +1199,7 @@ impl Checker<'_> {
             Some(sel) => self
                 .relation_sel(rel, sel)
                 .map_err(|e| diag(rref.span, e))?,
-            None => (0..def.ctors().len() as u32).collect(),
+            None => self.schema.selected(r.elem_def, &None),
         };
         let with_field: CtorSet = set
             .iter()
@@ -1289,8 +1287,8 @@ impl Checker<'_> {
                 }
             }
         };
-        let ctors = self.schema.normalize_ctors(r.elem_def, with_field);
-        let source = self.rel_out(rel, ctors);
+        let named = rref.sel.is_some() || with_field.len() < def.ctors().len();
+        let source = self.rel_out(rel, named.then_some(with_field));
         let elem = self.elem_ty(&source.ty).expect("a relation is a set");
         let xi = self.fresh(elem.clone());
         let xt = self.var_tm(xi);

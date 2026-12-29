@@ -192,11 +192,7 @@ impl<'a> Map<'a> {
     /// sum.
     pub fn ctor_set(schema: &Schema, ty: &Ty) -> Option<Vec<u32>> {
         match ty {
-            Ty::Data { def, ctors, .. } => Some(
-                ctors
-                    .clone()
-                    .unwrap_or_else(|| (0..schema.ty(*def).ctors().len() as u32).collect()),
-            ),
+            Ty::Data { def, ctors, .. } => Some(schema.selected(*def, ctors)),
             Ty::Tag(t) => Self::ctor_set(schema, t),
             _ => None,
         }
@@ -205,11 +201,10 @@ impl<'a> Map<'a> {
     /// Returns the constructor set `set` of `def` at the later version, less the constructors
     /// it no longer has.
     pub fn set(&self, def: TypeId, set: &Option<CtorSet>, hide_new: bool) -> Option<CtorSet> {
-        let set = match set {
-            Some(s) => s.clone(),
-            None if hide_new => (0..self.from.ty(def).ctors().len() as u32).collect(),
-            None => return None,
-        };
+        if set.is_none() && !hide_new {
+            return None;
+        }
+        let set = self.from.selected(def, set);
         let mut out: Vec<u32> = set.iter().filter_map(|&c| self.ctor(def, c)).collect();
         out.sort_unstable();
         out.dedup();
@@ -234,6 +229,20 @@ impl<'a> Map<'a> {
         self.ty_at(ty, Narrow::All)
     }
 
+    /// Returns `ty` at the later version with each key at least as wide as any key of a field of
+    /// its type at the earlier version is now, for a value found only once it is bound.
+    pub fn ty_grown(&self, ty: &Ty) -> Result<Ty, Loss> {
+        self.ty_at(ty, Narrow::Grown)
+    }
+
+    /// Returns the constructors named set `name` of `rel` holds at the later version.
+    fn set_now(&self, rel: RelId, name: &str) -> CtorSet {
+        let id = self.from.ids().set_id(rel, name);
+        let now = id.and_then(|id| self.to.ids().set_of(id));
+        let set = now.and_then(|(r, n)| self.to.relation(r).sets.iter().find(|s| s.name == n));
+        set.map(|s| s.ctors.clone()).unwrap_or_default()
+    }
+
     fn ty_at(&self, ty: &Ty, pinned: Narrow) -> Result<Ty, Loss> {
         Ok(match ty {
             Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => ty.clone(),
@@ -241,15 +250,14 @@ impl<'a> Map<'a> {
             Ty::Data { def, args, ctors } => {
                 let to = self.def(*def).ok_or(Loss::Type(*def))?;
                 let pinned_set =
-                    pinned == Narrow::All || pinned == Narrow::Rows && self.is_row(*def);
+                    pinned == Narrow::All || pinned != Narrow::None && self.is_row(*def);
                 Ty::Data {
                     def: to,
                     args: args
                         .iter()
                         .map(|a| self.ty_at(a, pinned))
                         .collect::<Result<_, _>>()?,
-                    ctors: (self.set(*def, ctors, pinned_set))
-                        .and_then(|s| self.to.normalize_ctors(to, s)),
+                    ctors: self.set(*def, ctors, pinned_set),
                 }
             }
             Ty::Key {
@@ -279,7 +287,18 @@ impl<'a> Map<'a> {
                 let def = self.from.relation(rel).elem_def;
                 let ctors = match ctors {
                     KeyCtors::All => KeyCtors::All,
-                    KeyCtors::Only(cs) => KeyCtors::of_row(self.set(def, &Some(cs.clone()), false)),
+                    KeyCtors::Only(cs) => {
+                        let mut out = self.set(def, &Some(cs.clone()), false).unwrap_or_default();
+                        if pinned == Narrow::Grown {
+                            let held = self.from.relation(rel).sets.iter();
+                            for s in held.filter(|s| s.ctors.iter().all(|c| cs.contains(c))) {
+                                out.extend(self.set_now(rel, &s.name));
+                            }
+                            out.sort_unstable();
+                            out.dedup();
+                        }
+                        KeyCtors::Only(out)
+                    }
                     KeyCtors::Late(sel) => {
                         let name = &self.from.relation(rel).name;
                         return Err(Loss::Unlinked(format!("{name}.{sel}")));
@@ -581,6 +600,8 @@ enum Narrow {
     None,
     Rows,
     All,
+    /// As `Rows`, and each key at what every named set within its type has gained too.
+    Grown,
 }
 
 fn renamed(part: Part, name: &str, id: Option<u64>) -> Loss {

@@ -680,11 +680,10 @@ impl Checker<'_> {
             )
         };
         let set = self.relation_sel(rel, &sel).map_err(|_| none())?;
-        let normal = |s: Option<CtorSet>| s.and_then(|s| schema.normalize_ctors(r.elem_def, s));
-        let want = normal(Some(set.clone()));
+        let want = set.clone();
         let ctx = std::mem::replace(&mut self.ctx, Context::Schema);
         let found = self.declared_position(rel, Some(set), fields, |ix| {
-            ix.fields.len() == fields.len() && normal(ix.scope.clone()) == want
+            ix.fields.len() == fields.len() && schema.selected(r.elem_def, &ix.scope) == want
         });
         self.ctx = ctx;
         found.ok().flatten().ok_or_else(none)

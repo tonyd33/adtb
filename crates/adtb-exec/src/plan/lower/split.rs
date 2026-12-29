@@ -103,7 +103,7 @@ impl Planner<'_> {
         let Ty::Data { def, args, ctors } = self.ty(other) else {
             return None;
         };
-        let all: CtorSet = (0..self.schema.ty(def).ctors().len() as u32).collect();
+        let all: CtorSet = self.schema.selected(def, &None);
         let bool_ty = self.bool_ty();
         let no = self.falsity();
         let mut arms = Vec::new();

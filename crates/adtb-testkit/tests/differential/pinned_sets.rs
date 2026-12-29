@@ -4,8 +4,12 @@
 //! typed by are drawn, and each constructor added joins others of them; which bundles block is
 //! decided from those alone, and the expected rows are those of the same text ad hoc at the pin.
 //!
-//! Not drawn: a parameter typed by a set or list that holds another set whole. Such a key is held
-//! to the other set too, so an enable may be refused for it though its own type gains nothing.
+//! One more bundle, which in some seeds hides new constructors, passes keys on inside values and
+//! writes them, beside the constructors added; its rows are those the same text writes at the pin.
+//!
+//! Not drawn: a followed key taken out of a record that holds another, and a parameter typed by a
+//! set or list that holds another set whole. Such a key is held to the other too, so an enable may
+//! be refused for it though its own type gains nothing.
 
 use adtb_testkit::refused_as;
 
@@ -26,6 +30,7 @@ const ADDED: [(&str, &[&str]); 4] = [
 ];
 
 struct Sets {
+    seed: u64,
     every: &'static [&'static str],
     fed: Vec<&'static str>,
     oth: Vec<&'static str>,
@@ -67,7 +72,12 @@ impl Sets {
             false => fed,
         };
         let oth = if seed % 3 == 2 { other } else { fed.clone() };
-        Sets { every, fed, oth }
+        Sets {
+            seed,
+            every,
+            fed,
+            oth,
+        }
     }
 
     fn members(&self, field: &str) -> &[&'static str] {
@@ -109,6 +119,11 @@ add set Fed of ids = {fed}
 add set Arg of ids = {arg}
 add type Link = {{ id: I64, fed: Key ids.Fed, oth: Key ids.Oth, listed: Key ids.({fed}), any: Key ids, may: Option (Key ids.Fed) }}
 add relation links : Link key id
+add relation copies : Link key id
+add type Box a = {{ id: I64, item: a }}
+add relation boxes : Box (Key ids.Fed) key id
+add relation crates : Box (Key ids) key id
+add relation boxed : Box (Key ids.Fed) key id
 "
             ),
             add,
@@ -133,6 +148,8 @@ add relation links : Link key id
             .chain([
                 Sets::link(1, &|f| self.members(f)[0]),
                 Sets::link(2, &|f| self.members(f)[self.members(f).len() - 1]),
+                "insert boxes from (from l in links select { id: l.id, item: l.fed })".to_owned(),
+                "insert crates from (from l in links select { id: l.id, item: l.any })".to_owned(),
             ])
             .collect()
     }
@@ -147,6 +164,111 @@ add relation links : Link key id
         vec![
             format!("insert ids.{0} {{ id: 9, n: 90, in_{0}: 9 }}", added.0),
             Sets::link(9, &of),
+            "insert boxes from (from l in links where l.id == 9 select { id: 9, item: l.fed })"
+                .to_owned(),
+            "insert crates from (from l in links where l.id == 9 select { id: 9, item: l.any })"
+                .to_owned(),
+        ]
+    }
+
+    /// Returns queries that pass a key on inside a value, each with the type of its result: the
+    /// first three, and a sixth of the rest a seed.
+    fn passed(&self) -> Vec<(String, String)> {
+        let set = |t: &str| format!("Set ({t})");
+        let mut out = vec![
+            (set("Link"), "from l in links select l".to_owned()),
+            (
+                set("Key ids.Fed"),
+                "from b in boxes select b.item".to_owned(),
+            ),
+            (
+                set("Key ids.Fed"),
+                "from l in links select match l.may | Some { value: k } -> k | None -> l.fed"
+                    .to_owned(),
+            ),
+        ];
+        for f in FIELDS {
+            let t = &match f {
+                "fed" => "Key ids.Fed".to_owned(),
+                "oth" => "Key ids.Oth".to_owned(),
+                "listed" => format!("Key ids.({})", self.fed.join(" | ")),
+                _ => "Key ids".to_owned(),
+            };
+            out.extend([
+                (set(t), format!("from l in links select l.{f}")),
+                (
+                    set(&format!("{{ k: {t} }}")),
+                    format!("from l in links select {{ k: l.{f} }}"),
+                ),
+                (
+                    set(&format!("Option ({t})")),
+                    format!("from l in links select Some {{ value: l.{f} }}"),
+                ),
+                (
+                    set(t),
+                    format!(
+                        "from l in links select match l.id == 1 | true -> l.{f} | false -> l.{f}"
+                    ),
+                ),
+                (
+                    set(&format!("{{ s: Set ({t}) }}")),
+                    format!("from l in links select {{ s: (from m in links select m.{f}) }}"),
+                ),
+                (
+                    set(t),
+                    format!(
+                        "fix up = (from l in links select l.{f}) union (from k in up select k) in (from k in up select k)"
+                    ),
+                ),
+                (
+                    set("I64"),
+                    format!(
+                        "from l in links group l by {{ k: l.{f}, i: l.id }} into g select g.key.i"
+                    ),
+                ),
+                (
+                    set("I64"),
+                    format!(
+                        "from x in (from l in links select {{ i: l.id, k: l.{f} }}) group x by x.i into g select count(y for y in g)"
+                    ),
+                ),
+                (
+                    set(&format!("Option ({t})")),
+                    format!("[max(l.{f} for l in links)]"),
+                ),
+            ]);
+        }
+        let mut at = self.seed..;
+        out.retain(|_| {
+            let i = at.next().expect("endless");
+            i < self.seed + 3 || i.is_multiple_of(6)
+        });
+        out
+    }
+
+    /// Returns writes into `copies` and `boxed` of keys inside a value, and one that upserts a row
+    /// of `ids` by the row it conflicts with.
+    fn written(&self) -> Vec<String> {
+        let row = |fed: &str, may: &str| {
+            format!(
+                "insert copies from (from l in links select {{ id: l.id, fed: {fed}, oth: l.oth, listed: l.listed, any: l.any, may: {may} }})"
+            )
+        };
+        let arms: String = (self.every.iter())
+            .map(|c| format!(" | {c} x -> update x set {c} {{ x with n: x.n }}"))
+            .collect();
+        vec![
+            row("l.fed", "l.may"),
+            row("l.fed", "Some { value: l.fed }"),
+            row("(match l.may | Some { value: k } -> k | None -> l.fed)", "None"),
+            row("(if l.id == 1 then l.fed else l.fed)", "max(m.fed for m in links)"),
+            "insert copies from (from l in links select l)".to_owned(),
+            "insert copies from (from i in ids.Fed, l in links where l.id == 1 select { id: i.id, fed: key i, oth: l.oth, listed: l.listed, any: key i, may: Some { value: key i } })".to_owned(),
+            "insert boxed from (from l in links select { id: l.id, item: l.fed })".to_owned(),
+            "insert boxed from (from b in boxes select { id: b.id, item: b.item })".to_owned(),
+            format!(
+                "insert ids.Google {{ id: 1, n: 0, in_Google: 0 }} unless conflict on key else match old{arms}"
+            ),
         ]
     }
 
@@ -167,6 +289,8 @@ add relation links : Link key id
                 "from l in links select match l.may | Some { value: k } -> k.n | None -> 0"
                     .to_owned(),
             ),
+            follows(&["fed"], "from b in boxes select b.item.n".to_owned()),
+            follows(&["any"], "from b in crates select b.item.n".to_owned()),
             Asked {
                 reads: Reads::Whole,
                 ..follows(&[], "from i in ids where i.n < 90 select i.n".to_owned())
@@ -233,6 +357,81 @@ fn blocks(asked: &Asked, sets: &[&str]) -> Option<&'static str> {
     follows.then_some("follows a reference that admits ids.")
 }
 
+/// The bundle that asks [`Sets::passed`] and runs [`Sets::written`].
+const PASSING: &str = "passes-1.0";
+
+/// Returns the rows of `ids` and those a write put into `copies` and `boxed`, and empties these.
+fn copied(db: &Database<SimRuntime>) -> Vec<String> {
+    let names = ["ids", "copies", "boxed"].map(str::to_owned);
+    let rows = contents(db, &names).unwrap_or_else(|e| panic!("{e}"));
+    write(db, &["copies", "boxed"].map(|r| format!("delete r in {r}")));
+    rows
+}
+
+impl Sets {
+    /// Returns the bundle [`PASSING`], pinned at the version of hash `hash`, which hides new
+    /// constructors in one of two seeds of each kind of `Fed`.
+    fn forms(&self, hash: &str) -> Registration {
+        let queries: String = (0..)
+            .zip(self.passed())
+            .map(|(i, (t, q))| format!("query q{i} () -> {t} =\n  {q}\n"))
+            .collect();
+        let writes: String = (0..)
+            .zip(self.written())
+            .map(|(i, w)| format!("txn w{i} () -> I64 = transact\n  {w}\n  return 0\n"))
+            .collect();
+        let hides = match self.seed % 4 {
+            1 | 2 => " hide new constructors",
+            _ => "",
+        };
+        let text = format!(
+            "bundle {PASSING} pins 1 ({hash}) edition \"2026-10\"{hides}\nimport app\n{queries}{writes}"
+        );
+        Registration::bundle(&text).unwrap_or_else(|e| panic!("no bundle: {e:?}\n{text}"))
+    }
+
+    /// Returns what each of [`Sets::passed`] and then of [`Sets::written`] gives ad hoc on `db`,
+    /// at the pin.
+    fn at_the_pin(&self, db: &Database<SimRuntime>) -> Vec<Vec<String>> {
+        let ask = |(_, q): (String, String)| {
+            ad_hoc(db, &q).unwrap_or_else(|| panic!("`{q}` fails at the pin"))
+        };
+        let run = |w: String| {
+            write(db, &[w]);
+            copied(db)
+        };
+        let mut out: Vec<Vec<String>> = self.passed().into_iter().map(ask).collect();
+        out.extend(self.written().into_iter().map(run));
+        out
+    }
+
+    /// Fail unless [`PASSING`] gives on `db` what `pinned` holds.
+    fn passes(&self, db: &Database<SimRuntime>, pinned: &[Vec<String>]) {
+        let texts: Vec<String> = (self.passed().into_iter().map(|(_, q)| q))
+            .chain(self.written())
+            .collect();
+        assert_eq!(
+            texts.len(),
+            pinned.len(),
+            "each text has its rows at the pin"
+        );
+        let bundle = db.registered(PASSING).expect("it is served");
+        for (i, (text, want)) in (1..).zip(texts.iter().zip(pinned)) {
+            let got = match bundle.call(i, &[], &CallOptions::default()) {
+                Ok(Called::Rows(rows)) => rows_of(rows.value).map_err(|e| e.to_string()),
+                Ok(Called::Committed(_)) => Ok(copied(db)),
+                other => Err(format!("{other:?}")),
+            };
+            assert_eq!(
+                Ok(want),
+                got.as_ref(),
+                "`{text}` over\n{}",
+                self.log().join("\n")
+            );
+        }
+    }
+}
+
 #[test]
 fn an_added_constructor_changes_no_pinned_answer_and_its_enable_is_refused_for_each_bundle_that_may_meet_it()
  {
@@ -245,9 +444,9 @@ fn an_added_constructor_changes_no_pinned_answer_and_its_enable_is_refused_for_e
             let source = adtb_lang::signature::replay([log[0].as_str()]).expect("the log replays");
             migrations::hex(&adtb::version_hash(&source).expect("the log resolves"))
         };
-        // A seed asks the first four and a sixth of the rest.
+        // A seed asks the first six and an eighth of the rest.
         let asked: Vec<Asked> = (sets.asked().into_iter().enumerate())
-            .filter(|(i, _)| *i < 4 || (*i as u64 + seed).is_multiple_of(6))
+            .filter(|(i, _)| *i < 6 || (*i as u64 + seed).is_multiple_of(8))
             .map(|(_, a)| a)
             .collect();
         let name = |i: usize| format!("b{i:02}-1.0");
@@ -258,11 +457,14 @@ fn an_added_constructor_changes_no_pinned_answer_and_its_enable_is_refused_for_e
             ))
             .unwrap_or_else(|e| panic!("seed {seed}: `{}` is no bundle: {e:?}", a.text))
         };
-        let opened = |rt: &SimRuntime, log: &[String], kept: &dyn Fn(&Asked) -> bool| {
+        let opened = |rt: &SimRuntime,
+                      log: &[String],
+                      beside: &[Registration],
+                      kept: &dyn Fn(&Asked) -> bool| {
             let kept = asked.iter().enumerate().filter(|(_, a)| kept(a));
             let options = OpenOptions {
                 create: Some(CreateOptions::default()),
-                registrations: kept.map(bundle).collect(),
+                registrations: kept.map(bundle).chain(beside.iter().cloned()).collect(),
                 ..OpenOptions::default()
             };
             Database::open_in(
@@ -280,7 +482,8 @@ fn an_added_constructor_changes_no_pinned_answer_and_its_enable_is_refused_for_e
             }
         };
         let mut sim = Sim::new(seed, Config::default());
-        let want: Vec<Option<Vec<String>>> = process(&mut sim, |rt| {
+        let forms = sets.forms(&hash);
+        let (want, pinned): (Vec<Option<Vec<String>>>, Vec<_>) = process(&mut sim, |rt| {
             let db = open(rt, &log[..1]);
             write(&db, &sets.rows());
             let want = (asked.iter())
@@ -295,8 +498,9 @@ fn an_added_constructor_changes_no_pinned_answer_and_its_enable_is_refused_for_e
                     })
                 })
                 .collect();
+            let pinned = sets.at_the_pin(&db);
             close(db);
-            want
+            (want, pinned)
         });
         let held = |db: &Database<SimRuntime>, when: &str, kept: &dyn Fn(&Asked) -> bool| {
             for (i, (a, want)) in asked.iter().zip(&want).enumerate() {
@@ -313,9 +517,10 @@ fn an_added_constructor_changes_no_pinned_answer_and_its_enable_is_refused_for_e
             }
         };
         process(&mut sim, |rt| {
-            let db = opened(&rt, &log[..2], &|_| true)
+            let db = opened(&rt, &log[..2], &[forms], &|_| true)
                 .unwrap_or_else(|e| panic!("seed {seed}: {e:?} over\n{}", log.join("\n")));
             held(&db, "once it is added", &|_| true);
+            sets.passes(&db, &pinned);
             close(db);
         });
         let refusal: Vec<String> = (ADDED.iter())
@@ -332,7 +537,7 @@ fn an_added_constructor_changes_no_pinned_answer_and_its_enable_is_refused_for_e
                 )
             })
             .collect();
-        let got = process(&mut sim, |rt| match opened(&rt, &log, &|_| true) {
+        let got = process(&mut sim, |rt| match opened(&rt, &log, &[], &|_| true) {
             Ok(_) => Ok(()),
             Err(OpenError::MigrationRefused { version: 3, reason }) => Err(reason),
             Err(e) => panic!("seed {seed}: the open ends otherwise: {e:?}"),
@@ -358,20 +563,27 @@ fn an_added_constructor_changes_no_pinned_answer_and_its_enable_is_refused_for_e
         alone.push(format!("module app\nenable ids.{}\n", added.0));
         let unblocked = |a: &Asked| blocks(a, added.1).is_none();
         process(&mut sim, |rt| {
-            let db = opened(&rt, &alone, &unblocked)
+            let db = opened(&rt, &alone, &[], &unblocked)
                 .unwrap_or_else(|e| panic!("seed {seed}: the enable is refused: {e:?}"));
             write(&db, &sets.writes(added));
             held(&db, "once one is enabled", &unblocked);
             close(db);
         });
-        every += usize::from(sets.fed.len() == sets.every.len());
-        same += usize::from(sets.fed == sets.oth && sets.fed.len() < sets.every.len());
+        if sets.fed.len() == sets.every.len() {
+            every += asked.len();
+        } else if sets.fed == sets.oth {
+            same += asked.len();
+        }
         blocking += refusal.len();
         free += asked.len() * ADDED.len() - refusal.len();
         [every, same].contains(&0)
     });
-    profile::assert_reached("a set of every constructor", every, 1);
-    profile::assert_reached("two sets of the same constructors but one", same, 1);
+    profile::assert_reached("a text over a set of every constructor", every, 5);
+    profile::assert_reached(
+        "a text over two sets of the same constructors but one",
+        same,
+        5,
+    );
     profile::assert_reached("a constructor a bundle blocks", blocking, 20);
     profile::assert_reached("a constructor a bundle does not block", free, 20);
 }

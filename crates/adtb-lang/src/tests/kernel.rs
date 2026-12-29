@@ -157,14 +157,6 @@ fn binding_refusals() -> Vec<(&'static str, Build)> {
             (read, vec![x], read)
         }),
         (
-            "constructor set [0, 1, 2] names every constructor, so is `None`",
-            |fx, terms| {
-                let all = Some(vec![0, 1, 2]);
-                let r = terms.add(Kind::Rel(fx.ts, all.clone()), set(fx.row(all)));
-                (r, Vec::new(), r)
-            },
-        ),
-        (
             "constructor set [1, 0] is not sorted and distinct",
             |fx, terms| {
                 let s = Some(vec![1, 0]);
@@ -1246,7 +1238,7 @@ fn validate_refuses_each_broken_invariant_at_the_node_that_breaks_it() {
         }
     }
     assert_eq!(Vec::<String>::new(), differ);
-    assert_eq!(94, cases.len());
+    assert_eq!(93, cases.len());
 }
 
 /// Returns each primitive with the number of operands it takes.

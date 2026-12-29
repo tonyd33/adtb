@@ -433,13 +433,16 @@ impl Validator<'_> {
     }
 
     fn same(&self, what: &str, got: &Ty, want: &Ty) -> Checked {
-        expect(got == want, || {
-            format!(
-                "{what} is `{}`, not `{}`",
-                self.schema.show_ty(got),
-                self.schema.show_ty(want)
-            )
-        })
+        expect(
+            got == want || self.sub(got, want) && self.sub(want, got),
+            || {
+                format!(
+                    "{what} is `{}`, not `{}`",
+                    self.schema.show_ty(got),
+                    self.schema.show_ty(want)
+                )
+            },
+        )
     }
 
     fn within(&self, what: &str, got: &Ty, bound: &Ty) -> Checked {
@@ -499,7 +502,7 @@ impl Validator<'_> {
                     )
                 })?;
                 if !d.ctors().is_empty() {
-                    self.selection(ctors, d.ctors().len())?;
+                    (ctors.iter()).try_for_each(|s| self.ctor_set(s, d.ctors().len()))?;
                 }
                 args.iter().try_for_each(|a| self.well_formed(a))
             }

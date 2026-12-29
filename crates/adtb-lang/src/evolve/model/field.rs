@@ -169,13 +169,11 @@ impl Model {
             )
             .expect("the type's module");
         let td = schema.ty(def);
-        let filled: Vec<u32> = ctors
-            .clone()
-            .unwrap_or_else(|| (0..td.ctors().len() as u32).collect());
+        let filled = schema.selected(def, &ctors);
         let row = Ty::Data {
             def,
             args: (0..td.params.len() as u32).map(Ty::Param).collect(),
-            ctors: ctors.and_then(|cs| schema.normalize_ctors(def, cs)),
+            ctors,
         };
         let span = run.span();
         let body = || match fill {
@@ -334,7 +332,7 @@ impl Model {
         let def = self
             .def_in(before, filling.t)
             .expect("a type the model holds");
-        let all: Vec<u32> = (0..before.ty(def).ctors().len() as u32).collect();
+        let all: Vec<u32> = before.selected(def, &None);
         let Filled { fun: row_fn, .. } = self.fill(run, &filling)?;
         Ok(RowMap::Fill {
             def,

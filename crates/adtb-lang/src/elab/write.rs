@@ -531,12 +531,10 @@ impl Checker<'_> {
         let r = self.schema.relation(rel);
         let def = r.elem_def;
         let ctors = match &target.sel {
-            Some(sel) => {
-                let set = self
-                    .relation_sel(rel, sel)
-                    .map_err(|e| diag(target.span, e))?;
-                self.schema.normalize_ctors(def, set)
-            }
+            Some(sel) => Some(
+                self.relation_sel(rel, sel)
+                    .map_err(|e| diag(target.span, e))?,
+            ),
             None => None,
         };
         let n = match &ctors {
@@ -893,17 +891,12 @@ impl Checker<'_> {
                             CtorScope::One(c) => ast::CtorSel::One(c.clone()),
                             CtorScope::Many(cs) => ast::CtorSel::Many(cs.clone()),
                         };
-                        let set = self.relation_sel(p.rel, &sel).map_err(|e| diag(span, e))?;
-                        self.schema.normalize_ctors(def, set)
+                        Some(self.relation_sel(p.rel, &sel).map_err(|e| diag(span, e))?)
                     }
                 };
                 let found = r.indexes.iter().position(|ix| {
                     ix.unique
-                        && ix
-                            .scope
-                            .clone()
-                            .and_then(|s| self.schema.normalize_ctors(def, s))
-                            == want
+                        && self.schema.selected(def, &ix.scope) == self.schema.selected(def, &want)
                         && ix.fields.len() == es.len()
                         && ix.fields.iter().zip(es).all(|(a, b)| same_expr(a, b))
                 });

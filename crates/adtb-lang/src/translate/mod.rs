@@ -306,7 +306,10 @@ impl<'a> Pinned<'a> {
         needs.union(self.read_set(present, &fresh, &projected, false)?);
         needs.union(self.read_set(reads, &Fresh::new(), &Projected::new(), true)?);
         Ok((
-            NormalQuery::validated(self.map.to, out, params, body)?,
+            NormalQuery::validated(self.map.to, out, params, body).map_err(|_| {
+                let why = "a value it passes on has a type its place no longer admits";
+                refused(None, why)
+            })?,
             needs,
         ))
     }
@@ -372,10 +375,10 @@ impl<'a> Pinned<'a> {
     ) -> R<ReadNeeds> {
         let (from, to) = (self.map.from, self.map.to);
         let mut out = ReadNeeds::none();
-        let referenced = reads.references().keys().map(|(r, admits)| {
-            let all = || (0..from.ty(from.relation(*r).elem_def).ctors().len() as u32).collect();
-            (*r, admits.clone().unwrap_or_else(all))
-        });
+        let referenced = reads
+            .references()
+            .keys()
+            .map(|(r, admits)| (*r, from.selected(from.relation(*r).elem_def, admits)));
         let ranged = reads.ranged().iter().map(|(&r, cs)| (r, cs.clone()));
         for (r, cs) in ranged.chain(referenced) {
             let Some(at) = self.map.relation(r) else {

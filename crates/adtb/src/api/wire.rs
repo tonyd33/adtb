@@ -309,11 +309,10 @@ fn entries<'v>(
             Ty::Data { args, .. } => args.clone(),
             _ => Vec::new(),
         };
-        let ctors = schema.normalize_ctors(rel.elem_def, vec![*c]);
         let ty = Ty::Data {
             def: rel.elem_def,
             args,
-            ctors,
+            ctors: Some(vec![*c]),
         };
         let mut row = Vec::new();
         encode(schema, &ty, v, &mut row).map_err(fail)?;

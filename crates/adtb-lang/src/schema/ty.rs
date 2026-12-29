@@ -30,26 +30,21 @@ fn mentions_param(ty: &Ty, i: u32) -> bool {
     }
 }
 
-fn subset(a: &Option<CtorSet>, b: &Option<CtorSet>) -> bool {
+fn subset(schema: &Schema, def: TypeId, a: &Option<CtorSet>, b: &Option<CtorSet>) -> bool {
     match (a, b) {
         (_, None) => true,
-        (None, Some(_)) => false,
+        (None, Some(b)) => b.len() == schema.ty(def).ctors().len(),
         (Some(a), Some(b)) => a.iter().all(|c| b.contains(c)),
     }
 }
 
-fn union(
-    schema: &Schema,
-    def: TypeId,
-    a: &Option<CtorSet>,
-    b: &Option<CtorSet>,
-) -> Option<CtorSet> {
+fn union(a: &Option<CtorSet>, b: &Option<CtorSet>) -> Option<CtorSet> {
     match (a, b) {
         (Some(a), Some(b)) => {
             let mut u: CtorSet = a.iter().chain(b.iter()).copied().collect();
             u.sort_unstable();
             u.dedup();
-            schema.normalize_ctors(def, u)
+            Some(u)
         }
         _ => None,
     }
@@ -75,19 +70,6 @@ impl Ty {
     /// being alike to one of a selection of its every constructor in `schema`.
     pub(crate) fn alike_in(&self, schema: &Schema, other: &Ty) -> bool {
         self.alike_keyed(other, &|&r, (x, y)| Some(same_keys(schema, r, x, y)))
-    }
-}
-
-/// Returns the selection of the keys of rows that `a` or `b` admits.
-fn key_union(a: &KeyCtors, b: &KeyCtors) -> KeyCtors {
-    match (a, b) {
-        (KeyCtors::Only(a), KeyCtors::Only(b)) => {
-            let both: BTreeSet<u32> = a.iter().chain(b).copied().collect();
-            KeyCtors::Only(both.into_iter().collect())
-        }
-        (KeyCtors::All | KeyCtors::Late(_), _) | (_, KeyCtors::All | KeyCtors::Late(_)) => {
-            KeyCtors::All
-        }
     }
 }
 
@@ -150,7 +132,7 @@ pub fn subtype(schema: &Schema, a: &Ty, b: &Ty) -> bool {
             },
         ) => {
             d1 == d2
-                && subset(c1, c2)
+                && subset(schema, *d1, c1, c2)
                 && a1.iter().zip(a2).enumerate().all(|(i, (x, y))| {
                     !occurs_in_field(schema, *d1, i as u32) || subtype(schema, x, y)
                 })
@@ -217,7 +199,7 @@ fn least_above(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
             Some(Ty::Data {
                 def: *d1,
                 args,
-                ctors: union(schema, *d1, c1, c2),
+                ctors: union(c1, c2),
             })
         }
         (
@@ -231,7 +213,7 @@ fn least_above(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
             },
         ) if r1 == r2 => Some(Ty::Key {
             rel: RelRef::Declared(*r1),
-            ctors: key_union(c1, c2),
+            ctors: KeyCtors::of_row(union(&c1.listed(), &c2.listed())),
         }),
         (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => Some(Ty::Fn(
             Box::new(meet(schema, p1, p2)?),
@@ -303,7 +285,7 @@ pub(crate) fn meet(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
             Some(Ty::Data {
                 def: *d1,
                 args,
-                ctors: intersection(schema, *d1, c1, c2)?,
+                ctors: intersection(c1, c2)?,
             })
         }
         (
@@ -315,18 +297,10 @@ pub(crate) fn meet(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
                 rel: RelRef::Declared(r2),
                 ctors: c2,
             },
-        ) if r1 == r2 => {
-            let def = schema.relation(*r1).elem_def;
-            let row = |c: &KeyCtors| match c {
-                KeyCtors::Only(cs) => Some(Some(cs.clone())),
-                KeyCtors::All => Some(None),
-                KeyCtors::Late(_) => None,
-            };
-            Some(Ty::Key {
-                rel: RelRef::Declared(*r1),
-                ctors: KeyCtors::of_row(intersection(schema, def, &row(c1)?, &row(c2)?)?),
-            })
-        }
+        ) if r1 == r2 => Some(Ty::Key {
+            rel: RelRef::Declared(*r1),
+            ctors: KeyCtors::of_row(intersection(&c1.listed(), &c2.listed())?),
+        }),
         (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => Some(Ty::Fn(
             Box::new(join(schema, p1, p2)?),
             Box::new(meet(schema, r1, r2)?),
@@ -355,17 +329,12 @@ pub(crate) fn meet(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
 
 /// Returns the constructors of `def` both `a` and `b` admit, `None` of the outer option when
 /// they share none.
-fn intersection(
-    schema: &Schema,
-    def: TypeId,
-    a: &Option<CtorSet>,
-    b: &Option<CtorSet>,
-) -> Option<Option<CtorSet>> {
+fn intersection(a: &Option<CtorSet>, b: &Option<CtorSet>) -> Option<Option<CtorSet>> {
     match (a, b) {
         (None, c) | (c, None) => Some(c.clone()),
         (Some(a), Some(b)) => {
             let both: CtorSet = a.iter().filter(|c| b.contains(c)).copied().collect();
-            (!both.is_empty()).then(|| schema.normalize_ctors(def, both))
+            (!both.is_empty()).then_some(Some(both))
         }
     }
 }
@@ -592,10 +561,11 @@ pub(crate) fn ctor_names(schema: &Schema, ty: &Ty) -> Option<Vec<(u32, String)>>
 /// `ty` narrowed to the constructors `set` of its sum.
 pub(crate) fn restrict(schema: &Schema, ty: &Ty, set: CtorSet) -> Ty {
     match ty {
+        Ty::Data { def, ctors, .. } if schema.selected(*def, ctors) == set => ty.clone(),
         Ty::Data { def, args, .. } => Ty::Data {
             def: *def,
             args: args.clone(),
-            ctors: schema.normalize_ctors(*def, set),
+            ctors: Some(set),
         },
         Ty::Sum { ctors, .. } => Ty::Sum {
             ctors: ctors.clone(),

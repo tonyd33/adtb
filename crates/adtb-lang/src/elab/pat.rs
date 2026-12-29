@@ -262,10 +262,7 @@ impl Checker<'_> {
                     .schema
                     .relation_of(*rel)
                     .map_err(|e| diag(scrutinee.span, e))?;
-                let ctors = match ctors {
-                    KeyCtors::All | KeyCtors::Late(_) => None,
-                    KeyCtors::Only(cs) => Some(cs.clone()),
-                };
+                let ctors = ctors.listed();
                 (self.deref(s, rel, ctors), true)
             }
             Ty::Set(_) | Ty::NonEmpty(_) | Ty::Group(..) => {

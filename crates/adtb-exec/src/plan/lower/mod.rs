@@ -534,19 +534,11 @@ impl Planner<'_> {
     }
 
     fn ctors_of(&self, r: RelId, s: &Option<CtorSet>) -> CtorSet {
-        match s {
-            Some(s) => s.clone(),
-            None => self.all_ctors(r),
-        }
+        self.schema.selected(self.schema.relation(r).elem_def, s)
     }
 
     fn all_ctors(&self, r: RelId) -> CtorSet {
-        let n = self
-            .schema
-            .ty(self.schema.relation(r).elem_def)
-            .ctors()
-            .len();
-        (0..n as u32).collect()
+        self.ctors_of(r, &None)
     }
 
     /// Returns the relation and constructor set of a source that reads one constructor relation.

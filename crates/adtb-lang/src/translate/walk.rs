@@ -5,10 +5,9 @@ use crate::ids::CatRelId;
 use std::sync::Arc;
 
 use crate::kernel::{
-    Agg, Apart, Build, CaseArm, Conflict, Form, Frees, Kind, Prim, StatedVersion, Terms, Tm, Var,
-    Write,
+    Agg, Apart, Build, CaseArm, Conflict, Frees, Kind, Prim, StatedVersion, Terms, Tm, Var, Write,
 };
-use crate::schema::{Committed, Schema, join, key_field_ty, subtype};
+use crate::schema::{Committed, Schema, key_field_ty, restrict, subtype};
 use crate::types::*;
 
 use super::map::Loss;
@@ -349,10 +348,19 @@ impl<'p, 'a> Walk<'p, 'a> {
     fn bind_elements(&mut self, out: &mut Terms, kind: &Kind) -> R<()> {
         if let Kind::For(v, source, _)
         | Kind::Agg { var: v, source, .. }
+        | Kind::Top { var: v, source, .. }
+        | Kind::Present { var: v, source, .. }
         | Kind::Group { var: v, source, .. } = kind
         {
             let source = self.tm(out, *source, None)?;
             self.bind_at(out, *v, elem(out.ty(source)).clone())?;
+        }
+        if let Kind::Fix(binds, _) = kind {
+            for (v, _) in binds {
+                let grown = self.map.ty_grown(&self.src.var_info(*v).ty);
+                let grown = grown.map_err(|l| self.p.lost(&l, "reaches a value of"))?;
+                self.bind_at(out, *v, grown)?;
+            }
         }
         Ok(())
     }
@@ -662,7 +670,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             return Ok(self.b(out).deref_within(key, reference, admits));
         }
         let ty = self.built_ty(out, t, &kind, &src_ty)?;
-        Ok(self.b(out).rebuilt(kind, &ty))
+        Ok(self.b(out).retyped(kind, &ty))
     }
 
     /// Returns the read of the past `t` with its body kept at the pin, typed at the version of the
@@ -716,12 +724,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 .map_err(|l| self.p.lost(&l, "parses"));
         }
         let mapped = self.ty_of(t, src_ty)?;
-        let to = self.map.to;
-        let given = children_ty(to, out, kind, &mapped).or_else(|| {
-            let computed = Build::computed(to, out, kind).ok().flatten();
-            computed.filter(|ty| !subtype(to, ty, &mapped))
-        });
-        Ok(given.unwrap_or(mapped))
+        Ok(Build::flowing(self.map.to, out, kind, &mapped))
     }
 
     /// Returns the constructors at the later version that dereference `t` of the pin admits, those
@@ -1431,8 +1434,8 @@ impl<'p, 'a> Walk<'p, 'a> {
                 site,
                 &[],
             )?;
-            let ty = self.ty_of(t, &src_ty)?;
-            return Ok(self.b(out).rebuilt(kind, &ty));
+            let ty = self.built_ty(out, t, &kind, &src_ty)?;
+            return Ok(self.b(out).retyped(kind, &ty));
         };
         let s_ty = out.ty(s).clone();
         let mut by_ctor = BTreeMap::new();
@@ -1453,22 +1456,20 @@ impl<'p, 'a> Walk<'p, 'a> {
         }
         let ty = self.ty_of(t, &src_ty)?;
         let set = Map::ctor_set(self.map.to, &s_ty).unwrap_or_default();
-        let mut new_arms = Vec::with_capacity(set.len());
+        let mut arms = Vec::with_capacity(set.len());
         for k in set {
-            let (y, body) = match by_ctor.remove(&k) {
+            let (var, body) = match by_ctor.remove(&k) {
                 Some(arm) => arm,
                 None => {
                     let y = out.var("unreachable", restricted(self.map.to, &s_ty, k));
                     (y, self.b(out).unreachable(ty.clone()))
                 }
             };
-            new_arms.push(CaseArm {
-                ctor: k,
-                var: y,
-                body,
-            });
+            arms.push(CaseArm { ctor: k, var, body });
         }
-        Ok(self.b(out).case(s, new_arms, ty))
+        let kind = Kind::Case { scrutinee: s, arms };
+        let ty = Build::flowing(self.map.to, out, &kind, &ty);
+        Ok(self.b(out).retyped(kind, &ty))
     }
 
     /// Returns the variable `y`, bound by the arm of constructor `k` of a match on a value of
@@ -1529,28 +1530,8 @@ fn elem(ty: &Ty) -> &Ty {
 /// Returns `ty`, a declared sum or its tags, restricted to constructor `k`.
 fn restricted(schema: &Schema, ty: &Ty, k: u32) -> Ty {
     match ty {
-        Ty::Data { def, args, .. } => Ty::Data {
-            def: *def,
-            args: args.clone(),
-            ctors: schema.normalize_ctors(*def, vec![k]),
-        },
+        Ty::Data { .. } => restrict(schema, ty, vec![k]),
         Ty::Tag(t) => Ty::Tag(Box::new(restricted(schema, t, k))),
         t => t.clone(),
-    }
-}
-
-/// Returns the type of `kind`, a node of `out` at `schema` mapped to `mapped`, that its children
-/// give, for a kind whose value is one of its children's or a set of one, when that type exists.
-fn children_ty(schema: &Schema, out: &Terms, kind: &Kind, mapped: &Ty) -> Option<Ty> {
-    match kind.form() {
-        Form::One(e) => Some(match mapped {
-            Ty::NonEmpty(_) => Ty::NonEmpty(Box::new(out.ty(e).clone())),
-            _ => Ty::Set(Box::new(out.ty(e).clone())),
-        }),
-        Form::If(_, a, b) | Form::Union(a, b) => join(schema, out.ty(a), out.ty(b)),
-        Form::Let(_, _, b) => Some(out.ty(b).clone()),
-        Form::For(_, _, b) => (!subtype(schema, out.ty(b), mapped))
-            .then(|| Ty::Set(Box::new(elem(out.ty(b)).clone()))),
-        Form::Empty | Form::Case(..) | Form::LetBang(..) | Form::Block(..) | Form::Whole => None,
     }
 }

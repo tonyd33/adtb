@@ -11,7 +11,7 @@ use adtb_lang::check::{Compiled, Source};
 use adtb_lang::ids::{CatFieldId, CatSetId, held_id};
 use adtb_lang::kernel::{Kind, Terms, Tm};
 use adtb_lang::limit::Spent;
-use adtb_lang::reads::{self, ReadSet};
+use adtb_lang::reads::{self, KeySource, ReadSet};
 use adtb_lang::schema::{Committed as CommittedSchema, Schema};
 use adtb_lang::types::{RelId, Ty};
 
@@ -156,15 +156,20 @@ impl Reads {
                     .collect(),
             };
             for &source in from {
+                let field = match source {
+                    KeySource::Row => continue,
+                    KeySource::Field(f, of) => Some((held_id(ids.field_id(f)), of.map(rel))),
+                    KeySource::Unknown => None,
+                };
                 // A key a field typed by the relation holds fits a selection of its every constructor.
-                let sets = match source {
+                let sets = match field {
                     Some(_) if sets.is_empty() => &[None][..],
                     _ => &sets,
                 };
                 reads.extend(sets.iter().map(|&set| Read::Reference {
                     relation: rel(*r),
                     set,
-                    field: source.map(|f| held_id(ids.field_id(f))),
+                    field,
                 }));
             }
         }

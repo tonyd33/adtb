@@ -845,9 +845,10 @@ impl Schema {
         set.len() == self.ty(self.relation(rel).elem_def).ctors().len()
     }
 
-    /// Returns `None` for a selection naming every constructor, so `T.(every one)` is `T`.
-    pub fn normalize_ctors(&self, def: TypeId, set: CtorSet) -> Option<CtorSet> {
-        (set.len() != self.ty(def).ctors().len()).then_some(set)
+    /// Returns the constructors `sel` selects of `def`, every one for the type as named.
+    pub fn selected(&self, def: TypeId, sel: &Option<CtorSet>) -> CtorSet {
+        let every = || (0..self.ty(def).ctors().len() as u32).collect();
+        sel.clone().unwrap_or_else(every)
     }
 
     /// Returns whether a value of `ty` can hold a value of declared type `def`.
@@ -1361,10 +1362,7 @@ impl Schema {
             Ty::Key { rel: target, ctors }
                 if !(target == RelRef::Declared(rel) && self.self_key(rel, &f.name)) =>
             {
-                let ctors = match ctors {
-                    KeyCtors::All | KeyCtors::Late(_) => None,
-                    KeyCtors::Only(cs) => Some(cs),
-                };
+                let ctors = ctors.listed();
                 Some(ReferenceOf {
                     target,
                     ctors,

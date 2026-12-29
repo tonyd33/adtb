@@ -329,8 +329,7 @@ fn sides(terms: &Terms, q: Tm) -> Vec<Tm> {
 
 /// Returns `s`, the constructors a read of `r` keeps, every one of `r` when it is `None`.
 fn ctors_or_all(schema: &Schema, r: RelId, s: &Option<CtorSet>) -> CtorSet {
-    let n = schema.ty(schema.relation(r).elem_def).ctors().len() as u32;
-    s.clone().unwrap_or_else(|| (0..n).collect())
+    schema.selected(schema.relation(r).elem_def, s)
 }
 
 /// Returns the qualified name of `r`, with the constructor set `ctors` when it is not every

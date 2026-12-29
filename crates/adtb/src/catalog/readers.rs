@@ -46,7 +46,8 @@ pub(crate) enum Read {
     Reference {
         relation: CatRelId,
         set: Option<CatSetId>,
-        field: Option<CatFieldId>,
+        /// With the relation whose rows the field is read of where its type is a parameter's.
+        field: Option<(CatFieldId, Option<CatRelId>)>,
     },
     /// A query reads the field of the rows of its constructor.
     Field(CatFieldId),
@@ -65,13 +66,20 @@ pub(crate) struct PendingDrop {
     pub blocking: Vec<String>,
 }
 
+/// A [`Read::Reference`]: its relation, its set and its field.
+type Reference = (
+    CatRelId,
+    Option<CatSetId>,
+    Option<(CatFieldId, Option<CatRelId>)>,
+);
+
 /// A reader pinned in the schema of its version.
 #[derive(Clone, Debug)]
 pub(super) struct Pinned {
     version: u64,
     hides_new: bool,
     whole: BTreeSet<CatRelId>,
-    references: Vec<(CatRelId, Option<CatSetId>, Option<CatFieldId>)>,
+    references: Vec<Reference>,
     fields: BTreeSet<CatFieldId>,
     writes: BTreeSet<(CatRelId, CatCtorId)>,
     /// The constructors that exist at `version`.
@@ -116,8 +124,13 @@ impl Pinned {
         };
         let follows = self.references.iter().any(|&(to, set, field)| {
             to == rid
-                && match field.and_then(|f| schema.ids().field_of(f)) {
-                    Some(f) => schema.ty(f.def()).field_def(f).ty.mentions(&admits),
+                && match field.and_then(|(f, of)| Some((schema.ids().field_of(f)?, of))) {
+                    Some((f, of)) => {
+                        let of = of.and_then(|of| relation(schema, of));
+                        let args = of.map_or(&[][..], |of| schema.relation(of).elem_args());
+                        let ty = schema.ty(f.def()).field_def(f).ty.subst(args);
+                        ty.mentions(&admits)
+                    }
                     None => set.is_none_or(|s| in_set(schema, r, s, c)),
                 }
         });
@@ -1158,7 +1171,7 @@ fn pinned(source: &Source, schema: &Schema, reader: &Reader) -> Result<Pinned, S
                 field,
             } => {
                 let r = held(relation)?;
-                field.map_or(Ok(()), known)?;
+                field.map_or(Ok(()), |(f, _)| known(f))?;
                 if let Some(s) = set
                     && schema.ids().set_of(s).is_none_or(|(of, _)| of != r)
                 {

@@ -7,7 +7,7 @@ impl Cx<'_> {
         Ty::Data {
             def,
             args: (0..t.params.len() as u32).map(Ty::Param).collect(),
-            ctors: ctors.and_then(|cs| schema.normalize_ctors(def, cs)),
+            ctors,
         }
     }
 }

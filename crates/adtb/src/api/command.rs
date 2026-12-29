@@ -442,10 +442,7 @@ pub(super) fn reindexed(compiled: &Compiled, rel: RelId, index: Option<usize>) -
     let Some(i) = index else {
         return (0..r.indexes.len()).collect();
     };
-    let scope = |s: &Option<CtorSet>| {
-        s.clone()
-            .and_then(|s| schema.normalize_ctors(r.elem_def, s))
-    };
+    let scope = |s: &Option<CtorSet>| schema.selected(r.elem_def, s);
     let named = &r.indexes[i];
     let fields = |j: usize| {
         (0..named.fields.len())

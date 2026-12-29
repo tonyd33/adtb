@@ -133,10 +133,10 @@ Postconditions on every term `adtb-lang` returns:
 - Its constructor sets are listed: every `Rel`, `Transition`,
   `Restrict`, row type and key type carries the sorted, distinct
   constructor indices it ranges over, a named set already replaced by
-  its members. `None` on a row type means every constructor of the sum,
-  and on a `Rel`, `Transition` or key type that the text names the
-  relation itself: a set or list of every constructor is listed, since
-  a later version may add one it does not hold.
+  its members. `None` means that the text names the relation or type
+  itself: a set or list of every constructor is listed, since a later
+  version may add one it does not hold, and the two are subtypes of each
+  other at one version.
 - Every `Case` names each constructor of its scrutinee's constructor
   set exactly once.
 - Every call of a generic function is instantiated: `Call.type_args`
@@ -279,8 +279,9 @@ Postconditions:
   when the `let!` body names the binding.
 - `references` holds each relation a reference is followed into, with
   the constructors it admits, `None` for a reference to the relation
-  itself, and the fields that declare the keys followed, `None` among
-  them for a key no field gave, as a parameter is.
+  itself, and where the keys followed were read from: the fields that
+  declare them, rows ranged over, or `Unknown` where no rule says, as for
+  a parameter. The last is never left out.
 - `rows` holds every declared type the type of a value used whole
   holds, at any depth and through no reference. A value is used whole
   at every occurrence whose value is used but these: the base of a

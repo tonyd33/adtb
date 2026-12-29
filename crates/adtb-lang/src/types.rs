@@ -417,6 +417,14 @@ impl KeyCtors {
         }
     }
 
+    /// Returns the constructors listed, `None` for the relation itself or a late selection.
+    pub fn listed(&self) -> Option<CtorSet> {
+        match self {
+            KeyCtors::All | KeyCtors::Late(_) => None,
+            KeyCtors::Only(cs) => Some(cs.clone()),
+        }
+    }
+
     /// Returns the selection of the keys of rows of a row type selecting `ctors`.
     pub fn of_row(ctors: Option<CtorSet>) -> KeyCtors {
         match ctors {

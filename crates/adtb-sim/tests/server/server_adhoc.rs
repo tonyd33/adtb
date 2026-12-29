@@ -1318,19 +1318,16 @@ fn a_key_parameter_of_a_referenced_relation_shows_only_the_selection_a_field_sta
             key(secrets, None),
             key(docs, None),
             key(docs, Some(vec![0])),
+            key(docs, Some(vec![0, 1])),
+            key(secrets, Some(vec![0])),
         ] {
             let got = typed(&db, "noter", "k", held.clone());
             assert!(!got.contains("may not run this text"), "{held:?}: {got}");
         }
         let fixed = typed(&db, "noter", "k", key(secrets, Some(vec![5])));
         assert!(fixed.contains("may not run this text"), "{fixed}");
-        for shown in [
-            key(secrets, Some(vec![0])),
-            key(docs, Some(vec![1])),
-            key(docs, Some(vec![0, 1])),
-        ] {
-            assert_eq!(fixed, typed(&db, "noter", "k", shown.clone()), "{shown:?}");
-        }
+        let shown = typed(&db, "noter", "k", key(docs, Some(vec![1])));
+        assert_eq!(fixed, shown);
     });
 }
 

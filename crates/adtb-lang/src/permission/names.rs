@@ -139,7 +139,9 @@ impl Nameable {
                 self.relations.contains(&rel)
                     || open(schema.relation(rel).module)
                     || self.referenced.get(&rel).is_some_and(|selections| {
-                        ctors.committed().is_none_or(|c| selections.contains(c))
+                        (ctors.committed()).is_none_or(|c| {
+                            selections.contains(c) || schema.covers(RelRef::Declared(rel), c)
+                        })
                     })
             }
             Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => self.may_type(schema, t),

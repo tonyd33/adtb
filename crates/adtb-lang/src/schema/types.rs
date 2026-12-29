@@ -640,6 +640,6 @@ impl Resolver<'_> {
             .schema
             .type_sel(def, sel)
             .map_err(|e| Diag::new(t.span, e))?;
-        Ok(self.schema.normalize_ctors(def, set))
+        Ok(Some(set))
     }
 }

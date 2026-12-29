@@ -592,7 +592,7 @@ impl<'a> Checker<'a> {
                         let mut both: CtorSet = s.iter().chain(t).copied().collect();
                         both.sort_unstable();
                         both.dedup();
-                        self.schema.normalize_ctors(*def, both)
+                        Some(both)
                     }
                     _ => None,
                 };

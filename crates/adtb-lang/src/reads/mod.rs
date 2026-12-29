@@ -15,6 +15,7 @@ use crate::types::{CtorSet, FnId, RelId, RelRef, Ty, TypeId};
 
 mod origin;
 
+pub use origin::KeySource;
 use origin::{Context, Flow, Flows};
 
 /// A field of the rows of a constructor of a relation.
@@ -30,7 +31,7 @@ pub struct Charge {
 pub struct ReadSet {
     ranged: BTreeMap<RelId, CtorSet>,
     whole: BTreeSet<RelId>,
-    references: BTreeMap<(RelId, Option<CtorSet>), BTreeSet<Option<FieldRef>>>,
+    references: BTreeMap<(RelId, Option<CtorSet>), BTreeSet<KeySource>>,
     rows: BTreeSet<TypeId>,
     fields: BTreeMap<FieldRef, Uses>,
     charged: BTreeMap<Charge, Uses>,
@@ -54,9 +55,9 @@ impl ReadSet {
     }
 
     /// Returns the relations followed by reference, each with the constructors its reference
-    /// admits, `None` for a reference to the relation itself, and the fields that declare the keys
-    /// followed, `None` among them for a key no field gave.
-    pub fn references(&self) -> &BTreeMap<(RelId, Option<CtorSet>), BTreeSet<Option<FieldRef>>> {
+    /// admits, `None` for a reference to the relation itself, and where the keys followed were
+    /// read from, never nowhere.
+    pub fn references(&self) -> &BTreeMap<(RelId, Option<CtorSet>), BTreeSet<KeySource>> {
         &self.references
     }
 
@@ -615,7 +616,7 @@ impl ReadSet {
         match terms.kind(t) {
             Kind::Rel(r, set) | Kind::Transition(_, r, set) => {
                 self.reached.insert(*r);
-                let cs = set.clone().unwrap_or_else(|| ctors(schema, *r).collect());
+                let cs = schema.selected(schema.relation(*r).elem_def, set);
                 if used != Use::Unused {
                     let key = &schema.relation(*r).key;
                     let def = schema.relation(*r).elem_def;
@@ -637,7 +638,10 @@ impl ReadSet {
                     match declared(schema, *rel) {
                         Some(rel) => {
                             self.reached.insert(rel);
-                            let from = arena.flows.flow(bodies, *key).keys().clone();
+                            let mut from = arena.flows.flow(bodies, *key).keys().clone();
+                            if from.is_empty() {
+                                from.insert(KeySource::Unknown);
+                            }
                             (self.references.entry((rel, admits.clone())).or_default())
                                 .extend(from);
                         }

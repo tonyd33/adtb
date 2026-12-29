@@ -13,13 +13,7 @@ impl Cx<'_> {
 /// Collect the relation and constructor set of every `Key` type in `t`.
 pub(super) fn key_types(t: &Ty, out: &mut Vec<(RelRef, Option<CtorSet>)>) {
     if let Ty::Key { rel, ctors } = t {
-        out.push((
-            *rel,
-            match ctors {
-                KeyCtors::All | KeyCtors::Late(_) => None,
-                KeyCtors::Only(cs) => Some(cs.clone()),
-            },
-        ));
+        out.push((*rel, ctors.listed()));
     }
     t.children().into_iter().for_each(|c| key_types(c, out));
 }

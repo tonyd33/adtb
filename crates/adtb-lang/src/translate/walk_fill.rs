@@ -5,7 +5,7 @@ use crate::capability::RootKind;
 use crate::evolve::Failed;
 use crate::kernel::{Build, Terms, Tm, Var};
 use crate::norm::Totality;
-use crate::schema::{DefaultValue, Schema, ctor, subtype};
+use crate::schema::{DefaultValue, Schema, ctor, join, subtype};
 use crate::textual::{key_field_ty, key_names};
 use crate::translate::walk::{CaseArm, Spliced};
 use crate::types::*;
@@ -22,7 +22,7 @@ impl Walk<'_, '_> {
         fields: &[(String, Tm)],
         site: Option<Site>,
     ) -> R<Tm> {
-        let ty = self.ty(src_ty)?;
+        let mut ty = self.ty(src_ty)?;
         if let Ty::Tag(t) = src_ty
             && let Ty::Data { def, .. } = t.as_ref()
         {
@@ -40,7 +40,7 @@ impl Walk<'_, '_> {
             def: to,
             args: to_args,
             ..
-        } = &ty
+        } = &mut ty
         else {
             unreachable!("a declared type maps to a declared type");
         };
@@ -52,13 +52,20 @@ impl Walk<'_, '_> {
                 given.give(image, value);
             }
         }
+        let params: Vec<Ty> = (0..).map(Ty::Param).take(to_args.len()).collect();
+        for (n, declared) in Map::fields(self.map.to, *to, &params, k) {
+            if let (Ty::Param(i), Some(&v)) = (declared, given.fields.get(&n)) {
+                let arg = &mut to_args[i as usize];
+                *arg = join(self.map.to, arg, out.ty(v)).unwrap_or_else(|| arg.clone());
+            }
+        }
         let mut lacks = Vec::new();
         for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {
             if let Some(&value) = given.fields.get(&n) {
                 if !subtype(self.map.to, out.ty(value), &fty) {
                     let schema = self.map.to;
                     let (held, takes) = (schema.show_ty(out.ty(value)), schema.show_ty(&fty));
-                    let why = format!("it writes into `{n}`, a `{takes}`, a value of `{held}`");
+                    let why = format!("it gives `{n}`, a `{takes}`, a value of `{held}`");
                     return Err(refused(None, why));
                 }
                 continue;

@@ -469,10 +469,7 @@ impl Resolving<'_> {
         let def = rd.elem_def;
         let ids = &schema.ids();
         let (sel, ctors) = match &r.sel {
-            None => (
-                GrantSel::Whole,
-                (0..schema.ty(def).ctors().len() as u32).collect(),
-            ),
+            None => (GrantSel::Whole, schema.selected(def, &None)),
             Some(sel) => {
                 let ctors = self
                     .names

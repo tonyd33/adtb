@@ -181,7 +181,7 @@ pub fn reads(schema: &Schema, reads: &ReadSet) -> ReadNeeds {
         }
     }
     for (r, admits) in reads.references().keys() {
-        for c in admitted(schema, *r, admits.as_deref()) {
+        for c in schema.selected(schema.relation(*r).elem_def, admits) {
             out.range(schema, *r, c);
         }
     }
@@ -194,14 +194,6 @@ pub fn reads(schema: &Schema, reads: &ReadSet) -> ReadNeeds {
         out.read_field(schema, r, c, f);
     }
     out
-}
-
-/// Returns the constructors of `rel` that `admits` names, every one when `None`.
-fn admitted(schema: &Schema, rel: RelId, admits: Option<&[u32]>) -> Vec<u32> {
-    admits.map_or_else(
-        || (0..schema.ty(schema.relation(rel).elem_def).ctors().len() as u32).collect(),
-        <[u32]>::to_vec,
-    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

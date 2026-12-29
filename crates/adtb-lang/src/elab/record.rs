@@ -314,8 +314,9 @@ impl Checker<'_> {
         let ty = Ty::Data {
             def,
             args: args_out,
-            ctors: self.schema.normalize_ctors(def, vec![c]),
+            ctors: None,
         };
+        let ty = restrict(self.schema, &ty, vec![c]);
         let tm = self.b().ctor(c, given, ty);
         Ok(self.out(tm))
     }

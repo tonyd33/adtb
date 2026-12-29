@@ -52,12 +52,20 @@ pub(super) struct Flow {
     origins: BTreeSet<Origin>,
     unknown: bool,
     loose: bool,
-    keys: BTreeSet<Source>,
+    keys: BTreeSet<KeySource>,
 }
 
-/// Where a key a value holds was read from: the field that declares it, or `None` for one no
-/// field gave, as a parameter's.
-pub(super) type Source = Option<FieldRef>;
+/// Where a key a value holds was read from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KeySource {
+    /// The field that declares it, of the rows of the relation given where the field's type is a
+    /// parameter's.
+    Field(FieldRef, Option<RelId>),
+    /// A row the text ranges over or follows.
+    Row,
+    /// No rule says where, as for a parameter.
+    Unknown,
+}
 
 impl Flow {
     fn built() -> Flow {
@@ -76,7 +84,7 @@ impl Flow {
 
     /// Returns this flow with a key no field gave.
     fn given(mut self) -> Flow {
-        self.keys.insert(None);
+        self.keys.insert(KeySource::Unknown);
         self
     }
 
@@ -111,7 +119,7 @@ impl Flow {
     }
 
     /// Returns the sources of the keys the value holds outside the stored rows it holds.
-    pub(super) fn keys(&self) -> &BTreeSet<Source> {
+    pub(super) fn keys(&self) -> &BTreeSet<KeySource> {
         &self.keys
     }
 
@@ -443,11 +451,17 @@ impl<'t> Flows<'t> {
     fn field(&mut self, bodies: &mut Bodies, x: Tm, name: &str) -> Flow {
         let mut f = self.flow(bodies, x).loosened();
         let schema = bodies.schema;
-        let declaring: BTreeSet<Source> = (stored_field(schema, self.terms, x, name).1)
-            .into_iter()
-            .filter(|&d| schema.ty(d.def()).field_def(d).ty.mentions(&is_key))
-            .map(Some)
-            .collect();
+        let mut declaring = BTreeSet::new();
+        for d in stored_field(schema, self.terms, x, name).1 {
+            let ty = &schema.ty(d.def()).field_def(d).ty;
+            if ty.mentions(&is_key) {
+                declaring.insert(KeySource::Field(d, None));
+            } else if has_param(ty) {
+                let rels = f.origins.iter().map(|o| o.rel);
+                let of = rels.filter(|r| schema.relation(*r).elem_def == d.def());
+                declaring.extend(of.map(|r| KeySource::Field(d, Some(r))));
+            }
+        }
         if !declaring.is_empty() {
             f.keys = declaring;
         }
@@ -489,11 +503,11 @@ impl<'t> Flows<'t> {
             | Kind::KeyOf(..)
             | Kind::Fresh(..)
             | Kind::Placeholder { .. } => Flow::built().given(),
-            Kind::Key(..)
-            | Kind::Tag(..)
-            | Kind::IsEmpty(..)
-            | Kind::Exists(..)
-            | Kind::Lam(..) => Flow::built(),
+            Kind::Key(..) => Flow {
+                keys: BTreeSet::from([KeySource::Row]),
+                ..Flow::built()
+            },
+            Kind::Tag(..) | Kind::IsEmpty(..) | Kind::Exists(..) | Kind::Lam(..) => Flow::built(),
             Kind::EmptySet | Kind::Reject(..) | Kind::Unreachable | Kind::Skip | Kind::Fail(..) => {
                 Flow::default()
             }
