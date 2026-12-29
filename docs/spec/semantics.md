@@ -1053,9 +1053,9 @@ transaction with a serialization failure (§8.4). `NotOpen`,
 
 `insert r (for x in e₀ do e) rejects into j` is given on the records
 of its one generator's source `e₀`, a source relation or an external
-source. `P` is the set of those records, each `p` with its position
-`n_p` in the source's stated order, from 1, its source name `s_p` and
-its text `t_p` ([interop.md §4.5](interop.md#45-rejects)). `conv(p)` is
+source. `P` is the set of those records, each `p` with its source name
+`s_p`, its position `n_p`, from 1, among the records of `s_p` and its
+text `t_p` ([interop.md §4.5](interop.md#45-rejects)). `conv(p)` is
 the set of rows `e[x := p]` computes, or `✗m` when `p` does not
 convert to the row type the source names, or its computation reaches
 `reject m`, `m` the error. `ℓ` is `fresh` (§2.5): one value per

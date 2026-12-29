@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
-use adtb_lang::kernel::FileFormat;
+use adtb_lang::kernel::{FileFormat, is_pattern};
 use adtb_lang::schema::{self, Committed, TypeDefKind};
 use adtb_lang::textual::{Textual, key_field_ty, key_names};
 use adtb_lang::types::{Base, CtorSet, RelId, Ty};
@@ -177,7 +177,7 @@ impl Disk {
     ///   roots and a symbolic link a pattern matches. With no roots, every path does.
     /// - A directory a pattern matches is no file of the read.
     pub fn read_confined(&self, path: &str) -> Result<Vec<(String, Vec<u8>)>, Refused> {
-        let literal = !path.split('/').any(is_pattern);
+        let literal = !is_pattern(path);
         let mut found = if literal {
             vec![path.to_string()]
         } else {
@@ -307,10 +307,6 @@ impl Files for InMemory {
             .map(|(name, bytes)| (name.clone(), bytes.clone()))
             .collect())
     }
-}
-
-fn is_pattern(component: &str) -> bool {
-    component.contains(['*', '?'])
 }
 
 /// The names in a directory, `None` when it does not list.

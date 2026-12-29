@@ -461,7 +461,7 @@ version.
 type IdentityRow = { id: Key identities, user: Key users, kind: Tag Identity,
                      email: Option Text, hash: Option Bytes,
                      gid: Option Text, sub: Option Text }
-temp relation identity_rejects : RejectedRow key (load, line)
+temp relation identity_rejects : RejectedRow key (load, source, line)
 
 insert identities from (
   from r in read_csv("identities.csv", IdentityRow)
@@ -522,7 +522,7 @@ type IdentityStage = { line: I64, user: I64, kind: Text,
                        email: Option Text, hash: Option Bytes,
                        gid: Option Text, sub: Option Text }
 temp relation identity_stage : IdentityStage key line
-temp relation identity_rejects : RejectedRow key (load, line)
+temp relation identity_rejects : RejectedRow key (load, source, line)
 
 insert identity_stage from (
   from t in read_csv("identities.csv", IdentityStage) select t)
@@ -599,19 +599,29 @@ record's conversion is tried on its own, as
 
 ```adt
 type RejectedRow = { load: I64, line: I64, source: Text, raw: Text, reason: Text }
-relation identity_rejects : RejectedRow key (load, line)
+relation identity_rejects : RejectedRow key (load, source, line)
 ```
 
 The key holds no key of the relation itself, so one type serves every
 rejects relation. `load` is an id the engine generates for each
 inserting statement, so a rerun of a load never collides with an
 earlier one; every reject of one statement has the same `load`. `source` is the file path, or the unqualified name of the
-relation the rows were read from. `line` is the row's number, from 1, in the
-order the source is read: records of a CSV or NDJSON file, rows of a
-Parquet or Arrow IPC file, or the order of a source relation's key. `raw` is the record as the file held it, in the file's
+relation the rows were read from. `line` is the row's number, from 1, in `source`:
+among the records of that CSV or NDJSON file, the rows of that Parquet
+or Arrow IPC file, or the rows of the source relation in the order of
+its key. `raw` is the record as the file held it, in the file's
 own text where it has one and in the textual syntax otherwise.
 `reason` is the conversion error, naming the column, or the `reject`
 message.
+
+Files that a pattern names (§3.1) each have a record of number 1, so
+only `source` keeps their rejects apart. A load whose path is a text
+literal holding a pattern is refused as ill-typed when the key of its
+rejects relation lacks `source`; the refusal names the relation and the
+key it needs. A relation with the key `(load, line)` takes the rejects of any
+other load. A load of several files that names them by a computed path,
+or that a bundle registered before this rule holds, is as before: two
+rejects of one number fail it with `KeyViolation`.
 
 The rejects are inserted in the same change set as the load. Every
 other row is loaded. A constraint violation is not a reject: it aborts

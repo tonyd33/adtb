@@ -221,6 +221,11 @@ pub enum FileFormat {
     Arrow,
 }
 
+/// Returns whether `path`, or a component of one, is a pattern of the files it names.
+pub fn is_pattern(path: &str) -> bool {
+    path.contains(['*', '?'])
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Agg {
     Count,

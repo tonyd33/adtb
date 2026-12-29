@@ -260,7 +260,7 @@ check positive_amount on payments (amount > 0)
 
 type PaymentRow = { id: Key payments, customer: Key customers, amount: I64, kind: Text, card_last4: Option Text, iban: Option Text }
 
-relation load_rejects : RejectedRow key (load, line)
+relation load_rejects : RejectedRow key (load, source, line)
 ```
 
 ### 3. Load the tables that are referred to first

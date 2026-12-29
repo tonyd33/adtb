@@ -23,7 +23,7 @@ relation books : Book key isbn
 
 type BookRow = { isbn: Text, title: Text, author: Key authors, format: Tag Book, size: I64 }
 
-relation load_rejects : RejectedRow key (load, line)
+relation load_rejects : RejectedRow key (load, source, line)
 ```
 
 `BookRow` is the shape of one line of the books file. It is a type
@@ -121,8 +121,9 @@ counting the first record after the header as 1.
 `rejects into r` sends each record that fails to convert to the
 relation `r` and loads every other row. `r` has the prelude type
 `RejectedRow`, with fields `load`, `line`, `source`, `raw` and
-`reason`, keyed by `(load, line)`; `load` is a new id for each loading
-statement, so a rerun never collides with an earlier one.
+`reason`, keyed by `(load, source, line)`; `load` is a new id for each
+loading statement, so a rerun never collides with an earlier one, and
+`source` keeps the lines of several files apart.
 
 ```console
 $ adtb library.db

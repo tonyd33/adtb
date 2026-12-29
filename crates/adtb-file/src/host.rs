@@ -5,7 +5,9 @@ use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{Disk, Files, candidates, is_pattern};
+use adtb_lang::kernel::is_pattern;
+
+use crate::{Disk, Files, candidates};
 
 impl Files for Disk {
     fn read(&self, path: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -22,7 +24,7 @@ impl Files for Disk {
 
 /// Returns each file `path` names under `root`, by the name `path` gives it, in name order.
 fn expand(root: &Path, path: &str) -> Result<Vec<(String, PathBuf)>, String> {
-    if !path.split('/').any(is_pattern) {
+    if !is_pattern(path) {
         return Ok(vec![(path.to_string(), root.join(path))]);
     }
     let names = candidates::<String>(path, &mut |dir| {

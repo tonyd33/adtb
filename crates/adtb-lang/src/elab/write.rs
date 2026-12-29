@@ -4,7 +4,8 @@ use crate::ast::{
     WriteArm, WriteKind,
 };
 use crate::capability::{self, Reach};
-use crate::kernel::{Conflict, Prim};
+use crate::kernel::{Conflict, Const, Prim, is_pattern};
+use crate::limit;
 use crate::schema::OnDelete;
 
 /// Where a constructor value becomes a row of `rel`: omitted fields are filled from the relation, and from `old` for an update.
@@ -815,12 +816,16 @@ impl Checker<'_> {
             Kind::Insert(_, rows) | Kind::Upsert { rows, .. } => *rows,
             _ => unreachable!("rejects wraps an insert"),
         };
-        let over_source = match self.terms.kind(rows) {
-            Kind::For(_, src, _) => matches!(
-                self.terms.kind(*src),
-                Kind::Rel(..) | Kind::Prim(Prim::ReadFile { .. }, _)
-            ),
-            _ => false,
+        let (over_source, several) = match self.terms.kind(rows) {
+            Kind::For(_, src, _) => match self.terms.kind(*src) {
+                Kind::Rel(..) => (true, false),
+                Kind::Prim(Prim::ReadFile { .. }, args) => {
+                    let path = self.terms.kind(args[0]);
+                    (true, matches!(path, Kind::Const(Const::Text(p)) if is_pattern(p)))
+                }
+                _ => (false, false),
+            },
+            _ => (false, false),
         };
         if !one_generator || !over_source {
             return Err(diag(
@@ -845,6 +850,16 @@ impl Checker<'_> {
                     "`rejects into` names a relation of `RejectedRow`; `{}` holds {}",
                     j.name.text,
                     self.show(&self.schema.relation(into).elem)
+                ),
+            ));
+        }
+        // A stored text keeps the meaning it was admitted with.
+        if several && limit::charging() && !self.schema.relation(into).key.iter().any(|f| f == "source") {
+            return Err(diag(
+                j.span(),
+                format!(
+                    "`rejects into` a relation keyed without `source` takes no load of files a pattern names, since each file numbers its records from 1; declare `{}` with `key (load, source, line)`",
+                    j.name.text
                 ),
             ));
         }

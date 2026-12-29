@@ -393,7 +393,7 @@ source with `rejects into` is a type error:
 
 ```adt
 type GoogleRow = { id: Key identities, user: Key users, gid: Text }
-relation google_rejects : RejectedRow key (load, line)
+relation google_rejects : RejectedRow key (load, source, line)
 
 insert identities.Google from (
   from r in read_csv("google.csv", GoogleRow)
