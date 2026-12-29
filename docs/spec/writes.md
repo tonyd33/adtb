@@ -419,7 +419,7 @@ aborts the whole statement, its rejected rows included. Without
 `Rejected { reason: BadInput {..} }`. Its `source` and `line` name the
 failing record when the statement's source has the shape `rejects
 into` requires, a single generator over one source relation or
-external source. Otherwise, as for a `reject` reached by an insert
+external source, whether or not a `let` binds the insert. Otherwise, as for a `reject` reached by an insert
 from any other query, `source` is `""` and `line` is `0`. A file
 record that does not convert names its file and row in either case
 ([interop.md §3.1](interop.md#31-reading-files-as-relations)).

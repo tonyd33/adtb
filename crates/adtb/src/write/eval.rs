@@ -790,6 +790,19 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         Ok(v.into_set()?)
     }
 
+    /// Returns the value of `t`, which a `let` binds. When rows an insert is of reach `reject`,
+    /// computes them again by record, to name the one that does.
+    fn let_value(&self, t: Tm, env: &Env) -> Result<Held<Val>, Error> {
+        match self.eval(Arena::Statement, t, env) {
+            Err(Error::Exec(exec::Error::Rejected { source, .. }))
+                if source.is_empty() && matches!(self.terms.ty(t), Ty::Set(_)) =>
+            {
+                Ok(self.records(t, env, None)?.into_value()?)
+            }
+            v => v,
+        }
+    }
+
     /// Evaluate block term `t`, adding the effects of its writes to `out`. Returns its result.
     fn block(&self, t: Tm, env: &Env, out: &mut Effects) -> Result<Held<Val>, Error> {
         let (mut t, mut env) = (t, env.clone());
@@ -809,7 +822,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     k
                 }
                 Form::Let(x, e, k) => {
-                    let v = self.eval(Arena::Statement, e, &env)?;
+                    let v = self.let_value(e, &env)?;
                     env = bind(&env, x, (*v).clone());
                     bound.push(v);
                     k
@@ -881,7 +894,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 self.write(*w, &bind(env, *x, (*v).clone()), out)
             }
             Kind::Let(x, e, w) => {
-                let v = self.eval(Arena::Statement, e, env)?;
+                let v = self.let_value(e, env)?;
                 self.write(w, &bind(env, x, (*v).clone()), out)
             }
             Kind::Unreachable => Err(Broken::Unreachable.into()),

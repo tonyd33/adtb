@@ -1,0 +1,55 @@
+# A record an insert's query rejects is named by its file and its number, or its relation and its place, whether a `let` binds the insert or not.
+schema
+  module test
+  type Small = { id: I64, name: Text }
+  relation outs : Small key id
+  relation copies : Small key id
+  relation raws : Small key id
+run
+  insert raws from [Small { id: 1, name: "a" }, Small { id: 2, name: "b" }, Small { id: 3, name: "bad" }]
+error BadInput { source: "data/scan/bound.csv", line: 2, detail: "no" }
+  insert outs from (
+      from r in read_csv("data/scan/bound.csv", Small)
+      select Small { id: r.id, name: if r.name == "bad" then reject "no" else r.name })
+error BadInput { source: "data/scan/bound.csv", line: 2, detail: "no" }
+  transact
+    let x = insert outs from (
+      from r in read_csv("data/scan/bound.csv", Small)
+      select Small { id: r.id, name: if r.name == "bad" then reject "no" else r.name })
+    return 1
+error BadInput { source: "data/scan/bound.csv", line: 2, detail: "no" }
+  transact
+    let x = insert outs from (
+      from r in read_csv("data/scan/bound.csv", Small)
+      select Small { id: r.id, name: if r.name == "bad" then reject "no" else r.name })
+    insert copies from x
+error BadInput { source: "data/scan/bound.csv", line: 2, detail: "no" }
+  transact
+    let x = insert outs from (
+      from r in read_csv("data/scan/bound.csv", Small)
+      select Small { id: r.id, name: if r.name == "bad" then reject "no" else r.name })
+      unless conflict on key else update old set new
+    return 1
+error BadInput { source: "raws", line: 3, detail: "no" }
+  insert outs from (
+      from r in raws
+      select Small { id: r.id, name: if r.name == "bad" then reject "no" else r.name })
+error BadInput { source: "raws", line: 3, detail: "no" }
+  transact
+    let x = insert outs from (
+      from r in raws
+      select Small { id: r.id, name: if r.name == "bad" then reject "no" else r.name })
+    return 1
+error BadInput { source: "raws", line: 3, detail: "no" }
+  transact
+    let x = insert outs from (
+      from r in raws
+      select Small { id: r.id, name: if r.name == "bad" then reject "no" else r.name })
+    insert copies from x
+error BadInput { source: "raws", line: 3, detail: "no" }
+  transact
+    let x = insert outs from (
+      from r in raws
+      select Small { id: r.id, name: if r.name == "bad" then reject "no" else r.name })
+      unless conflict on key else update old set new
+    return 1

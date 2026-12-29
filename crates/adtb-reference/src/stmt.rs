@@ -315,7 +315,7 @@ impl Run<'_, '_> {
                     k
                 }
                 Form::Let(x, e, k) => {
-                    let v = self.forming(h, e, || self.eval(h, e, &env))?;
+                    let v = self.let_value(h, e, &env)?;
                     env = env.bind(x, v);
                     k
                 }
@@ -329,6 +329,15 @@ impl Run<'_, '_> {
                     return self.eval(h, t, &env);
                 }
             };
+        }
+    }
+
+    /// Returns the value of `t`, which a `let` binds, a set computed by record as an insert's rows
+    /// are.
+    fn let_value(&self, h: &Here, t: Tm, env: &Env) -> R<Value> {
+        match self.terms(h.arena).ty(t) {
+            Ty::Set(_) => self.formed(h, t, env).map(Value::Set),
+            _ => self.eval(h, t, env),
         }
     }
 
@@ -352,7 +361,7 @@ impl Run<'_, '_> {
                     w
                 }
                 Form::Let(x, e, w) => {
-                    let v = self.eval(h, e, &env)?;
+                    let v = self.let_value(h, e, &env)?;
                     env = env.bind(x, v);
                     w
                 }
