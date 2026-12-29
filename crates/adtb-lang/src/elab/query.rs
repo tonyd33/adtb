@@ -321,7 +321,9 @@ impl Checker<'_> {
             self.scope.pop();
             self.scope.push();
             let zeta = self.terms.var(&g.into.text, zeta_ty.clone());
-            let shared = self.volatile.called(self.schema, &self.terms, value.tm);
+            let shared = self
+                .volatile
+                .called(self.schema, &self.terms, value.tm, Pass::Check);
             let (read_ty, bound) = if shared {
                 let pair = [("row", row_tm, &rec_ty), ("value", of_row, &value.ty)];
                 let pair_ty =

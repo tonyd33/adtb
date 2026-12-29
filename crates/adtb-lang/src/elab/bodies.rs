@@ -353,7 +353,7 @@ impl<'s> Bodies<'s, '_> {
     /// Note whether `t`, of the body of `root`, calls a volatile function.
     fn calls(&mut self, root: Root, t: Option<Tm>) {
         let volatile = &mut self.program.volatile;
-        if t.is_some_and(|t| volatile.called(self.schema, &self.terms, t)) {
+        if t.is_some_and(|t| volatile.called(self.schema, &self.terms, t, Pass::Check)) {
             volatile.insert(root);
         }
     }

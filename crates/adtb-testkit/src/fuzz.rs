@@ -90,6 +90,9 @@ fn same [a] (x: a) -> a = x
 fn both [a] (x: Set a, y: Set a) -> Set a = x union y
 ";
 
+/// The volatile function [`Growth::Composed`] calls, which [`Front::growing`] adds.
+const TICK: &str = "fn tick (n: I64) -> I64 = host \"tick\" version \"1.0\"\n";
+
 /// The constructors of the relation [`Growth::Wide`] reads.
 const WIDE_CTORS: usize = 32;
 
@@ -123,7 +126,11 @@ impl Default for Front {
 
 impl Front {
     pub fn new() -> Front {
-        let file = parse_schema(&front_schema(), Options::default())
+        Front::over(&front_schema())
+    }
+
+    fn over(schema: &str) -> Front {
+        let file = parse_schema(schema, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("the fuzz schema does not parse: {ds:?}"));
         let schema = build(&[(FileId::FIRST, file)])
@@ -145,6 +152,14 @@ impl Front {
         Front {
             plan: Some(plan),
             ..Front::new()
+        }
+    }
+
+    /// Returns a front end that takes every text of [`Growth`], as [`Front::planning`] does.
+    pub fn growing(plan: Plan) -> Front {
+        Front {
+            plan: Some(plan),
+            ..Front::over(&(front_schema() + TICK))
         }
     }
 
@@ -1006,6 +1021,10 @@ pub enum Growth {
     Copies,
     /// A `let` of a function chosen by a condition, each applied to what the next gives.
     Functions,
+    /// Two `let`s of functions, each made of both of the two before, applied over a relation.
+    Composed,
+    /// The same, applied only where no row reaches.
+    Unapplied,
     /// A `let` of a block that returns every one.
     Lets,
     /// A `let` of a row a block inserts, whose keys it returns.
@@ -1016,7 +1035,7 @@ pub enum Growth {
 
 impl Growth {
     /// Each growth whose work outgrows its text, with the most links a text of it has.
-    pub const REFUSED: [(Growth, usize); 11] = [
+    pub const REFUSED: [(Growth, usize); 12] = [
         (Growth::Reads, 12),
         (Growth::Wide, 6),
         (Growth::Ring, 72),
@@ -1028,10 +1047,16 @@ impl Growth {
         (Growth::Constructors, 640),
         (Growth::Copies, 640),
         (Growth::Functions, 24),
+        (Growth::Composed, 24),
     ];
 
     /// Each growth whose work grows as its text does, which an allowance admits at any length.
-    pub const ACCEPTED: [Growth; 3] = [Growth::Lets, Growth::Inserts, Growth::Tagged];
+    pub const ACCEPTED: [Growth; 4] = [
+        Growth::Lets,
+        Growth::Inserts,
+        Growth::Tagged,
+        Growth::Unapplied,
+    ];
 
     /// Each growth whose run grows as its text does, with the links of a text to run beside one of
     /// twice as many.
@@ -1119,6 +1144,24 @@ impl Growth {
                 let calls = each(&|i| format!("f{i}(")).concat();
                 let ends = ")".repeat(links);
                 format!("transact\n{}  return {calls}1{ends}\n", each(&one).concat())
+            }
+            Growth::Composed | Growth::Unapplied => {
+                let two = |i| {
+                    let next = i + 1;
+                    format!(
+                        "  let f{next} = fn (v: I64) -> f{i}(g{i}(v))\n  let g{next} = fn (v: I64) -> g{i}(f{i}(v))\n"
+                    )
+                };
+                let applied = format!("f{links}(x.id) + g{links}(x.id)");
+                let select = if self == Growth::Composed {
+                    applied
+                } else {
+                    format!("if false then {applied} else x.next")
+                };
+                format!(
+                    "transact\n  let f0 = fn (v: I64) -> v + 1\n  let g0 = fn (v: I64) -> v + 2\n{}  let t = tick(1)\n  return (from x in steps select {select}) union [t]\n",
+                    each(&two).concat()
+                )
             }
             Growth::Tagged => {
                 let one = |i| format!("{{ id: {i}, a: A {{ x: Yes, y: [Zed] }} }}");

@@ -415,7 +415,7 @@ const APART: [&str; 6] = [
 #[test]
 fn a_form_that_joins_values_of_no_common_type_is_no_defect_of_the_checker() {
     let compiled = compiled(&migration());
-    let stride = if profile::every_case() { 1 } else { 3 };
+    let stride = if profile::every_case() { 1 } else { 7 };
     let mut texts = Vec::new();
     for holder in &HOLDERS {
         for (i, j) in (0..36).map(|n| (n / 6, n % 6)).filter(|(i, j)| i != j) {

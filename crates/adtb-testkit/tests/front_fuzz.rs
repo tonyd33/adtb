@@ -249,7 +249,7 @@ fn every_drawn_fixpoint_over_inferred_sums_ends_within_its_allowance() {
 fn every_growing_text_is_compiled_or_refused_within_the_bounds_of_its_allowance() {
     let _base = (!profile::every_case()).then(|| BASE_SPEND.hold(1 << 15));
     let _token = (!profile::every_case()).then(|| SPEND_PER_TOKEN.hold(16));
-    let front = Front::planning(plans);
+    let front = Front::growing(plans);
     let mut failures = Vec::new();
     for growth in Growth::ACCEPTED {
         let links = if profile::every_case() { 5000 } else { 1000 };

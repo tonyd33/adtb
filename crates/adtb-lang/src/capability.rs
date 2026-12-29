@@ -6,6 +6,7 @@ use std::fmt;
 use crate::ast::FnBody;
 use crate::kernel::Bounds;
 use crate::kernel::{Agg, Kind, Prim, Terms, Tm, TmSet, Var};
+use crate::limit::{Pass, charge};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -327,6 +328,16 @@ pub(crate) fn scan(
     terms: &Terms,
     roots: &[Tm],
 ) -> (BTreeSet<Reach>, BTreeSet<Root>) {
+    let (reaches, calls, _) = scanned(schema, terms, roots);
+    (reaches, calls)
+}
+
+/// Returns what [`scan`] does and how many terms it visited.
+fn scanned(
+    schema: &Schema,
+    terms: &Terms,
+    roots: &[Tm],
+) -> (BTreeSet<Reach>, BTreeSet<Root>, usize) {
     let (mut reaches, mut calls) = (BTreeSet::new(), BTreeSet::new());
     let mut seen = TmSet::default();
     let mut todo = roots.to_vec();
@@ -410,7 +421,7 @@ pub(crate) fn scan(
         reaches.extend(reach);
         todo.extend(terms.children(t));
     }
-    (reaches, calls)
+    (reaches, calls, seen.len())
 }
 
 /// The functions and aggregates that call a nondeterministic host function, through what they call
@@ -441,8 +452,15 @@ impl Volatile {
         self.0.is_empty()
     }
 
-    /// Returns whether `t` of `terms` calls one of them, dead terms included.
-    pub(crate) fn called(&self, schema: &Schema, terms: &Terms, t: Tm) -> bool {
-        !self.is_empty() && !scan(schema, terms, &[t]).1.is_disjoint(&self.0)
+    /// Returns whether `t` of `terms` calls one of them, dead terms included, charging `pass` for the
+    /// terms looked at. The next charge of the text meets a refusal.
+    pub(crate) fn called(&self, schema: &Schema, terms: &Terms, t: Tm, pass: Pass) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let (_, calls, visited) = scanned(schema, terms, &[t]);
+        // Looking at a term takes under an eighth of what a unit allows.
+        charge(pass, visited.div_ceil(8)).ok();
+        !calls.is_disjoint(&self.0)
     }
 }

@@ -279,11 +279,47 @@ const FNS: usize = 1;
 #[derive(Clone, Debug)]
 enum Val {
     Tm(Tm),
-    Lam { var: Var, body: Tm, cx: Cx },
-    If(Tm, Rc<Val>, Rc<Val>),
-    Case(Tm, Rc<Vec<CaseArm<Val>>>),
-    Let(Var, Tm, Rc<Val>),
-    Fix(Vec<(Var, Tm)>, Rc<Val>),
+    /// A function and whether it calls a volatile one.
+    Lam {
+        var: Var,
+        body: Tm,
+        cx: Cx,
+        calls: bool,
+    },
+    If(Tm, Rc<Held>, Rc<Held>),
+    /// A choice by constructor and whether a function it chooses calls a volatile one.
+    Case(Tm, Rc<Vec<CaseArm<Val>>>, bool),
+    Let(Var, Tm, Rc<Held>),
+    Fix(Vec<(Var, Tm)>, Rc<Held>),
+}
+
+/// A function value within others, and what [`Val::calls`] gives of it.
+#[derive(Debug)]
+struct Held {
+    val: Val,
+    calls: bool,
+}
+
+impl Val {
+    fn held(self) -> Rc<Held> {
+        let calls = self.calls();
+        Rc::new(Held { val: self, calls })
+    }
+
+    fn chosen_by(scrutinee: Tm, arms: Vec<CaseArm<Val>>) -> Val {
+        let calls = arms.iter().any(|a| a.body.calls());
+        Val::Case(scrutinee, Rc::new(arms), calls)
+    }
+
+    /// Returns whether this is a function that calls a volatile one, of what it is made of holding.
+    fn calls(&self) -> bool {
+        match self {
+            Val::Tm(_) => false,
+            Val::Lam { calls, .. } | Val::Case(_, _, calls) => *calls,
+            Val::If(_, a, b) => a.calls || b.calls,
+            Val::Let(_, _, v) | Val::Fix(_, v) => v.calls,
+        }
+    }
 }
 
 /// Where a source term is normalised: its arena, the values of its variables, and the function it
@@ -382,6 +418,8 @@ struct Normaliser<'a> {
     free: HashMap<(usize, Var), Var>,
     frees: [Frees; 2],
     memo: HashMap<MemoKey, Tm>,
+    /// The body of the root being normalised.
+    body: Option<(usize, Tm)>,
     /// Whether each term asked of each arena calls a volatile function.
     volatile: HashMap<(usize, Tm), bool>,
     /// The binders of function values that [`Normaliser::then`] is continuing under.
@@ -413,6 +451,7 @@ impl<'a> Normaliser<'a> {
             free: HashMap::new(),
             frees: [Frees::default(), Frees::default()],
             memo: HashMap::new(),
+            body: None,
             volatile: HashMap::new(),
             entered: BTreeSet::new(),
             budget: Budget::default(),
@@ -532,6 +571,7 @@ impl<'a> Normaliser<'a> {
 
     fn root(&mut self, root: Root, t: Tm) -> Result<Tm, Error> {
         self.enter(root);
+        self.body = Some((MAIN, t));
         let v = at(root, self.norm(t, &Cx::new(MAIN, Vec::new())))?;
         at(root, self.first_order(v))
     }
@@ -566,6 +606,7 @@ impl<'a> Normaliser<'a> {
         }
         let params: Vec<Var> = vars.iter().map(|v| self.free_var(arena, *v)).collect();
         self.enter(root);
+        self.body = Some((arena, body));
         let v = at(root, self.norm(body, &Cx::new(arena, Vec::new())))?;
         Ok(Some((params, at(root, self.first_order(v))?)))
     }
@@ -701,6 +742,7 @@ impl<'a> Normaliser<'a> {
                 var: *v,
                 body: *b,
                 cx: cx.clone(),
+                calls: self.calls_volatile(t, cx)?,
             }),
             Kind::App(f, a) => self.app_step(*f, *a, ty, cx),
             Kind::Call {
@@ -856,7 +898,7 @@ impl<'a> Normaliser<'a> {
         Ok(match w {
             Wrap::If(c, a, ty) => match (a, body) {
                 (Val::Tm(a), Val::Tm(b)) => Val::Tm(self.b().if_(c, a, b, ty)),
-                (a, b) => Val::If(c, Rc::new(a), Rc::new(b)),
+                (a, b) => Val::If(c, a.held(), b.held()),
             },
             Wrap::Memo(k) => {
                 if let Val::Tm(o) = &body
@@ -881,7 +923,7 @@ impl<'a> Normaliser<'a> {
     fn kept_let(&mut self, x: Var, bound: Tm, body: Val, ty: Ty) -> Val {
         match body {
             Val::Tm(r) => Val::Tm(self.b().let_(x, bound, r, ty)),
-            v => Val::Let(x, bound, Rc::new(v)),
+            v => Val::Let(x, bound, v.held()),
         }
     }
 
@@ -1029,7 +1071,7 @@ impl<'a> Normaliser<'a> {
                 .collect();
             return Ok(Val::Tm(self.b().kept_case(s, arms, ty)));
         }
-        Ok(Val::Case(s, Rc::new(out)))
+        Ok(Val::chosen_by(s, out))
     }
 
     fn app_step(&mut self, f: Tm, a: Tm, ty: Ty, cx: &Cx) -> Result<Val, Cause> {
@@ -1167,7 +1209,7 @@ impl<'a> Normaliser<'a> {
         }
         match self.norm(body, &inner)? {
             Val::Tm(b) => Ok(Val::Tm(self.b().fix(out, b, ty))),
-            v => Ok(Val::Fix(out, Rc::new(v))),
+            v => Ok(Val::Fix(out, v.held())),
         }
     }
 
@@ -1278,15 +1320,15 @@ impl<'a> Normaliser<'a> {
             Val::Tm(t) => self.copyable(*t),
             Val::Lam { .. } => true,
             Val::If(c, a, b) => {
-                self.copyable(*c) && self.spine_copyable(a) && self.spine_copyable(b)
+                self.copyable(*c) && self.spine_copyable(&a.val) && self.spine_copyable(&b.val)
             }
-            Val::Case(s, arms) => {
+            Val::Case(s, arms, _) => {
                 self.copyable(*s)
                     && arms
                         .iter()
                         .all(|CaseArm { body: v, .. }| self.spine_copyable(v))
             }
-            Val::Let(_, b, v) => self.copyable(*b) && self.spine_copyable(v),
+            Val::Let(_, b, v) => self.copyable(*b) && self.spine_copyable(&v.val),
             Val::Fix(..) => false,
         }
     }
@@ -1311,14 +1353,14 @@ impl<'a> Normaliser<'a> {
     fn chosen(&self, f: &Val) -> Option<Val> {
         let entered = |x: &Var| self.entered.contains(x);
         match f {
-            Val::Case(_, arms) => arms
+            Val::Case(_, arms, _) => arms
                 .iter()
                 .find(|a| entered(&a.var))
                 .map(|a| a.body.clone()),
-            Val::Let(x, _, v) => entered(x).then(|| (**v).clone()),
+            Val::Let(x, _, v) => entered(x).then(|| v.val.clone()),
             Val::Fix(binds, v) => {
                 let (x, _) = binds.first()?;
-                entered(x).then(|| (**v).clone())
+                entered(x).then(|| v.val.clone())
             }
             Val::Tm(_) | Val::Lam { .. } | Val::If(..) => None,
         }
@@ -1333,7 +1375,12 @@ impl<'a> Normaliser<'a> {
             Val::Tm(_) => Err(Cause::Stuck(
                 "an application of a function that normalisation cannot resolve",
             )),
-            Val::Lam { var, body, cx } => match k {
+            Val::Lam {
+                var,
+                body,
+                cx,
+                calls,
+            } => match k {
                 Then::Apply(arg, ty) => self.bind(var, arg, body, &cx, ty),
                 Then::Bind {
                     var: v,
@@ -1341,20 +1388,25 @@ impl<'a> Normaliser<'a> {
                     cx: outer,
                     ..
                 } => {
-                    let lam = Val::Lam { var, body, cx };
+                    let lam = Val::Lam {
+                        var,
+                        body,
+                        cx,
+                        calls,
+                    };
                     self.norm(b, &outer.with(v, lam))
                 }
             },
             Val::If(c, a, b) => {
                 let ty = k.ty().clone();
-                let a = self.then((*a).clone(), k.clone())?;
-                let b = self.then((*b).clone(), k)?;
+                let a = self.then(a.val.clone(), k.clone())?;
+                let b = self.then(b.val.clone(), k)?;
                 match (a, b) {
                     (Val::Tm(a), Val::Tm(b)) => Ok(Val::Tm(self.b().if_(c, a, b, ty))),
-                    (a, b) => Ok(Val::If(c, Rc::new(a), Rc::new(b))),
+                    (a, b) => Ok(Val::If(c, a.held(), b.held())),
                 }
             }
-            Val::Case(s, arms) => {
+            Val::Case(s, arms, _) => {
                 let ty = k.ty().clone();
                 let mut out = Vec::with_capacity(arms.len());
                 for CaseArm {
@@ -1393,62 +1445,54 @@ impl<'a> Normaliser<'a> {
                     let t = self.b().kept_case(s, arms, ty);
                     return Ok(Val::Tm(self.bound_afresh(t)));
                 }
-                Ok(Val::Case(s, Rc::new(out)))
+                Ok(Val::chosen_by(s, out))
             }
             Val::Let(x, b, v) => {
                 let ty = k.ty().clone();
-                match self.then_under(std::iter::once(x), &v, k)? {
+                match self.then_under(std::iter::once(x), &v.val, k)? {
                     Val::Tm(r) => {
                         let t = self.b().let_(x, b, r, ty);
                         Ok(Val::Tm(self.bound_afresh(t)))
                     }
-                    v => Ok(Val::Let(x, b, Rc::new(v))),
+                    v => Ok(Val::Let(x, b, v.held())),
                 }
             }
             Val::Fix(binds, v) => {
                 let ty = k.ty().clone();
-                match self.then_under(binds.iter().map(|(x, _)| *x), &v, k)? {
+                match self.then_under(binds.iter().map(|(x, _)| *x), &v.val, k)? {
                     Val::Tm(r) => {
                         let t = self.b().fix(binds, r, ty);
                         Ok(Val::Tm(self.bound_afresh(t)))
                     }
-                    v => Ok(Val::Fix(binds, Rc::new(v))),
+                    v => Ok(Val::Fix(binds, v.held())),
                 }
             }
         }
     }
 
+    /// Returns whether term `t` of `arena` calls a volatile function, itself or through one it calls.
+    fn term_calls(&mut self, arena: usize, t: Tm) -> bool {
+        let (volatile, src) = (self.program.volatile(), self.src[arena]);
+        *(self.volatile.entry((arena, t)))
+            .or_insert_with(|| volatile.called(self.schema, src, t, Pass::Normalise))
+    }
+
     /// Returns whether `t` may call a volatile function, itself or through a function a variable of
     /// it is bound to.
     fn calls_volatile(&mut self, t: Tm, cx: &Cx) -> Result<bool, Cause> {
-        let volatile = self.program.volatile();
-        if volatile.is_empty() {
+        if self.program.volatile().is_empty()
+            || !self
+                .body
+                .is_some_and(|(arena, t)| self.term_calls(arena, t))
+        {
             return Ok(false);
         }
-        let src = self.src[cx.arena];
-        let calls = *(self.volatile.entry((cx.arena, t)))
-            .or_insert_with(|| volatile.called(self.schema, src, t));
-        if calls {
+        if self.term_calls(cx.arena, t) {
             return Ok(true);
         }
-        let mut todo: Vec<Val> = Vec::new();
-        for v in self.free_vars(cx.arena, t)?.iter() {
-            todo.extend(cx.get(*v).cloned());
-        }
-        while let Some(f) = todo.pop() {
-            match f {
-                Val::Tm(_) => {}
-                Val::Lam { body, cx, .. } => {
-                    if self.calls_volatile(body, &cx)? {
-                        return Ok(true);
-                    }
-                }
-                Val::If(_, a, b) => todo.extend([(*a).clone(), (*b).clone()]),
-                Val::Case(_, arms) => todo.extend(arms.iter().map(|a| a.body.clone())),
-                Val::Let(_, _, f) | Val::Fix(_, f) => todo.push((*f).clone()),
-            }
-        }
-        Ok(false)
+        let free = self.free_vars(cx.arena, t)?;
+        visited(free.len())?;
+        Ok(free.iter().any(|v| cx.get(*v).is_some_and(Val::calls)))
     }
 
     /// Returns whether `for y in _ do b` is a subset of its source.
