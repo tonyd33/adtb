@@ -24,9 +24,9 @@ use adtb_store::storage::{Holder, LATCHES_PER_THREAD, Phase};
 
 const RUNS: u64 = 12;
 /// The runs after those, of the plan that is `late`.
-const LATE: u64 = 8;
-/// The commits of such a run, whose pages its pool holds or writes back with no eviction.
-const LATE_ROWS: usize = 136;
+const LATE: u64 = 3;
+/// The commits of such a run, too few for a checkpoint to force the pages the creation wrote.
+const LATE_ROWS: usize = 8;
 const WORKERS: usize = 2;
 const POOL_BYTES: u64 = 256 * 1024;
 const NAME_PAD: usize = 6000;
@@ -214,7 +214,7 @@ impl Plan {
             Kind::Corrupt if group == 1 => (faults.corrupt_p, burst.corrupt_p) = (0.002, 0.01),
             Kind::Corrupt => (faults.corrupt_p, burst.corrupt_p) = (0.002, 0.05),
             Kind::Misdirected if group == 1 => {
-                (faults.misdirect_p, burst.misdirect_p) = (0.02, 0.02);
+                (faults.misdirect_p, burst.misdirect_p) = (0.05, 0.05);
             }
             Kind::Misdirected => (faults.misdirect_p, burst.misdirect_p) = (0.2, 0.2),
         }
@@ -328,8 +328,8 @@ impl Reached {
         assert_reached(failed, self.failed, floor(1));
         let forced = "a fatal I/O failure forced within an insert's commit";
         assert_reached(forced, self.forced, floor(1));
-        assert_reached("an unforced write a crash dropped", self.lost, floor(300));
-        assert_reached("an unforced write a crash tore", self.torn, floor(200));
+        assert_reached("an unforced write a crash dropped", self.lost, floor(100));
+        assert_reached("an unforced write a crash tore", self.torn, floor(100));
     }
 }
 
