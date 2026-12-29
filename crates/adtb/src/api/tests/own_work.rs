@@ -115,7 +115,7 @@ fn assert_held_off(reached: &BTreeMap<&'static str, usize>, roles: &[Role]) {
 
 #[test]
 fn a_sound_backup_proves_while_each_thread_of_its_test_database_has_work_due() {
-    let reached = searched(&owing_work(), 290..430, &|rt| {
+    let reached = searched(&owing_work(), 230..370, &|rt| {
         let got = prove_in(rt, &archive(), &Log::new([APP]), &no_create());
         assert_eq!(Ok(Proof::Proven), got);
     });

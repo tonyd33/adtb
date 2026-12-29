@@ -26,7 +26,7 @@ use super::pitr::{self, Point};
 use super::policy::{self, Holder, Phase};
 use super::quarantine::Quarantine;
 use super::record::Record;
-use super::{Lsn, PageError, Pid, Position};
+use super::{Lsn, PageError, Pid, Position, witness};
 
 /// The layout of a backup directory this engine reads and writes.
 pub(super) const FORMAT: u32 = 1;
@@ -498,13 +498,32 @@ impl<R: Runtime> Pager<R> {
         let taken = || BackupError::Occupied(target.clone());
         occupied(&mut fs, &target, taken)?;
         make_parent(&mut fs, &target, taken)?;
-        let aside = fs.aside_dir(&target)?;
-        let done = self
-            .build_aside(&mut fs, run, holders, &aside, None)
-            .and_then(|manifest| {
-                fs.publish(&aside, &target, taken)?;
-                Ok(manifest)
-            });
+        self.publish_backup(&mut fs, run, holders, &target, None, taken)
+    }
+
+    /// Build a backup beside `to`, as a link building on `base` when given, and publish it once
+    /// the log directory witnesses it.
+    pub(super) fn publish_backup(
+        &self,
+        fs: &mut Fs<R>,
+        run: &mut BackupRun<'_>,
+        holders: Holders,
+        to: &str,
+        base: Option<&Base>,
+        taken: impl FnOnce() -> BackupError,
+    ) -> Io<Manifest> {
+        let aside = fs.aside_dir(to)?;
+        let mut own = Fs::new(self.rt().clone());
+        let done = self.build_aside(fs, run, holders, &aside, base);
+        let done = done.and_then(|manifest| {
+            let witness = witness::of_backup(&self.log_dir(), &manifest);
+            witness::keep(&mut own, &witness)?;
+            let published = fs.publish(&aside, to, taken);
+            if published.is_err() {
+                own.remove(&witness).ok();
+            }
+            published.map(|()| manifest)
+        });
         if done.is_err() {
             fs.discard(&aside).ok();
         }
@@ -962,6 +981,7 @@ pub fn restore_to<R: Runtime>(
             &mut fs, rt, &links, &file, &log_aside, &manifest, archive, to,
         )
         .and_then(|end| {
+            witness::keep(&mut fs, &witness::of_backup(&log_aside, &manifest))?;
             publish_restored(&mut fs, &file_aside, path, &log_aside, log_dir)?;
             Ok(end)
         });

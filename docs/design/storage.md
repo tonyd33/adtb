@@ -659,6 +659,19 @@ with direct I/O in whole blocks of the device's logical block size.
 Each group commit (§10) is one batch of whole blocks, padded after its
 last record.
 
+The directory also holds witnesses, empty files naming what was taken of
+the history the log records: `backup-END-HASH` for each backup of the file,
+and the one it was restored from, by its end LSN as sixteen hexadecimal
+digits and its manifest's hash, and `RUN-NAME` for the last segment archived,
+by the names of its run and of its copy in the destination (§6). Each is forced
+before what it names takes its name, and goes once a later link of the chain or
+a later segment is published. A file put back from a copy so lacks the witness
+of whatever was taken after the copy. What removes a log directory takes a file
+whose name holds `-` for a witness.
+
+Invariant: a link is added only to a chain whose last manifest the
+directory witnesses. An LSN and an epoch do not tell two histories apart.
+
 A create of a file builds it inside a reserved directory beside it, the
 file's name with `.creating`. The create makes the directory, then writes
 and forces a marker in it holding a fresh create id, which is also the
@@ -1764,7 +1777,7 @@ file is closed. The switch then:
 2. renames the new file's log directory to `LOG` and syncs both directories,
 3. renames `into` over the database file and syncs both directories, the switch's
    commit point,
-4. removes `LOG.retired` when it holds only log segments.
+4. removes `LOG.retired` when it holds only log segments and witnesses.
 
 A failure before step 3 leaves the database file as it was: the engine
 opens it again, which settles the note. A failure after it leaves the

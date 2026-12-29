@@ -331,11 +331,11 @@ fn remove_partial<R: Runtime>(fs: &mut Fs<R>, target: &str, aside: &str, id: &[u
     }
 }
 
-/// Remove log directory `log` when it holds only segments.
+/// Remove log directory `log` when it holds only segments and witnesses.
 fn discard_log<R: Runtime>(fs: &mut Fs<R>, log: &str) -> Io<()> {
     let entries = fs.list(log)?;
-    let name = |e: &String| e.rsplit('/').next().unwrap_or(e).to_owned();
-    if entries.iter().any(|e| parse_segment(&name(e)).is_none()) {
+    let own = |e: &&String| parse_segment(e).is_some() || e[log.len()..].contains('-');
+    if !entries.iter().all(|e| own(&e)) {
         return Ok(());
     }
     if entries.is_empty() && !is_dir(fs, log)? {

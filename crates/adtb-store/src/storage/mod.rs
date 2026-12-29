@@ -35,6 +35,7 @@ mod recovery;
 mod refusal;
 mod stamp;
 mod verify;
+mod witness;
 
 #[cfg(test)]
 mod tests;

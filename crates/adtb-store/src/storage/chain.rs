@@ -12,7 +12,7 @@ use super::backup::{
     manifest_hash, manifest_of,
 };
 use super::pager::Pager;
-use super::{Lsn, Pid};
+use super::{Lsn, Pid, witness};
 
 const INCREMENTS: &str = "increments";
 
@@ -133,7 +133,7 @@ impl<R: Runtime> Pager<R> {
     /// link holds damaged.
     ///
     /// Fail with [`BackupError::Absent`] when the target holds no backup, and with
-    /// [`BackupError::Occupied`] when its last link's end is not on this file's history or
+    /// [`BackupError::Occupied`] when this file's log directory does not witness its last link or
     /// another run added the same link first.
     pub fn backup_incremental(
         &self,
@@ -156,7 +156,9 @@ impl<R: Runtime> Pager<R> {
         let (links, text) = links(&mut fs, &target)?;
         let last = &links[links.len() - 1].manifest;
         let taken = || BackupError::Occupied(target.clone());
-        if last.header.file_id != self.read_header(|h| h.file_id) || !self.on_history(last.end) {
+        let mut own = Fs::new(self.rt().clone());
+        let witness = witness::of_backup(&self.log_dir(), last);
+        if !own.list(&self.log_dir())?.contains(&witness) {
             return Err(taken());
         }
         let base = Base {
@@ -167,16 +169,8 @@ impl<R: Runtime> Pager<R> {
         let dir = inside(&target, INCREMENTS);
         fs.make_dirs(&dir, taken)?;
         let to = inside(&dir, &links.len().to_string());
-        let aside = fs.aside_dir(&to)?;
-        let done = self
-            .build_aside(&mut fs, run, holders, &aside, Some(&base))
-            .and_then(|manifest| {
-                fs.publish(&aside, &to, taken)?;
-                Ok(manifest)
-            });
-        if done.is_err() {
-            fs.discard(&aside).ok();
-        }
-        done
+        let manifest = self.publish_backup(&mut fs, run, holders, &to, Some(&base), taken)?;
+        own.remove(&witness).ok();
+        Ok(manifest)
     }
 }

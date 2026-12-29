@@ -151,7 +151,9 @@ copy the chain holds of it is the page as it stands, and replay from the
 last link's redo LSN brings every page to its end. The links live under
 `increments/N` of the backup directory, from 1, each a backup directory
 of its own whose manifest's `parent` is the hash of the previous link's
-manifest. Backups copy pages and log as stored, encrypted or not.
+manifest. A link is added only by a file whose log directory witnesses the
+previous one ([storage.md §5.3](storage.md#53-blocks-and-segments)).
+Backups copy pages and log as stored, encrypted or not.
 
 A backup or restore builds under a private name beside its destination
 and publishes by `Rename` last, so a final name holds the whole result or

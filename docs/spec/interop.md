@@ -969,8 +969,11 @@ zero, nor a link an unfinished backup is writing, naming the entry,
 `increments/NAME`. A restore from an archive missing a segment while
 it holds a later one is refused with `BackupDamaged` naming the missing
 segment, whatever its point. An incremental backup to a target that holds no
-backup is refused, and so is one to a backup of another file or whose
-last link's end is not on the file's history.
+backup is refused, and so is one to a chain whose last link was not
+taken of this file's history. The file's log directory names each backup
+taken of the file, and the one the file was restored from, so a link is
+refused of another file and of a file put back from a copy made before
+the chain's last link: a new full backup begins a new chain.
 
 ```sh
 $ adtb backup app.adt backups/app

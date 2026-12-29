@@ -67,7 +67,9 @@ pub fn segments(files: &BTreeMap<String, Vec<u8>>, log_dir: &str) -> Vec<u64> {
     let names = files
         .keys()
         .filter_map(|p| p.strip_prefix(&format!("{log_dir}/")));
-    names.map(|n| u64::from_str_radix(n, 16).unwrap()).collect()
+    names
+        .filter_map(|n| u64::from_str_radix(n, 16).ok())
+        .collect()
 }
 
 /// Returns a simulation whose device holds the archive's root `dest`.

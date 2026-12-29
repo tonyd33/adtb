@@ -200,11 +200,13 @@ fn refusal(path: &str, len: Option<usize>) -> BackupError {
 }
 
 /// Space: seeds x each file of a database, its log, a backup and an archive x drawn lengths shorter
-/// and longer than it was written, and its absence.
+/// and longer than it was written, and its absence. A witness of the log directory says what it does
+/// by its name alone, so an open shows the same without it.
 #[test]
 fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
     const SEEDS: Range<u64> = 0..2;
     let (mut refused, mut found, mut unseen, mut copies, mut data) = (0, 0, 0, 0, 0);
+    let mut witnesses = 0;
     let mut failed = Vec::new();
     for seed in sweep(SEEDS) {
         let Made {
@@ -215,7 +217,11 @@ fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
         let mut rng = Rng::new(seed);
         let log_dir = options(NAME).log_dir();
         let whole: Vec<Option<u64>> = wrote.iter().copied().map(Some).collect();
-        let last = files.keys().rfind(|p| p.starts_with(&log_dir)).cloned();
+        let is_segment = |p: &str| {
+            p.strip_prefix(&log_dir)
+                .is_some_and(|name| name.len() == 17)
+        };
+        let last = files.keys().rfind(|p| is_segment(p)).cloned();
         let (sound, _) = over(&files, QUIET, |rt| restored(&rt, &pages));
         let sound = sound.expect("a sound backup restores");
         for (path, bytes) in &files {
@@ -245,6 +251,12 @@ fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
                     data += 1;
                     continue;
                 }
+                if !is_segment(path) {
+                    let same = matches!(&shown, Ok(s) if !s.reports && s.wrote == whole);
+                    assert!(same, "{what}: a witness: {shown:?}");
+                    witnesses += 1;
+                    continue;
+                }
                 let Some(finding) = expected(&files, path, len) else {
                     unseen += usize::from(bytes.iter().any(|&b| b != 0));
                     let silent = Some(path) == last.as_ref();
@@ -269,6 +281,7 @@ fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
         ("segments lost whole at a batch's start", unseen, 3),
         ("copies refused", copies, 100),
         ("lengths of the data file", data, 19),
+        ("lengths of a witness", witnesses, 19),
     ] {
         assert_reached(what, count, share(SEEDS, floor));
     }
