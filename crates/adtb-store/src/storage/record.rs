@@ -268,8 +268,8 @@ struct ByteRun {
     len: usize,
 }
 
-/// The bytes compared with zeros at once.
-const STRIDE: usize = 64;
+/// The bytes compared with zeros at once, the most first.
+const STRIDES: [usize; 2] = [1024, 64];
 
 /// Returns the first longest run of zero bytes of `page`, of length 0 at 0 for a page with none.
 fn longest_zero_run(page: &[u8]) -> ByteRun {
@@ -287,8 +287,10 @@ fn longest_zero_run(page: &[u8]) -> ByteRun {
             start -= 1;
         }
         let mut end = held + 1;
-        while end + STRIDE <= page.len() && blank(&page[end..end + STRIDE]) {
-            end += STRIDE;
+        for stride in STRIDES {
+            while end + stride <= page.len() && blank(&page[end..end + stride]) {
+                end += stride;
+            }
         }
         while end < page.len() && page[end] == 0 {
             end += 1;

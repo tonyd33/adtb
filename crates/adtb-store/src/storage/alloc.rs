@@ -50,16 +50,18 @@ pub(crate) fn diff(old: &[u8], new: &[u8]) -> Vec<Edit> {
     edits
 }
 
-/// The bytes compared at once.
-const STRIDE: usize = 64;
+/// The bytes compared at once, the most first.
+const STRIDES: [usize; 2] = [1024, 64];
 
 /// Returns the first index from `i` where `old` and `new` differ, or `new.len()`.
 fn first_difference(old: &[u8], new: &[u8], mut i: usize) -> usize {
     let word = |b: &[u8], at: usize| {
         u64::from_ne_bytes(b[at..at + 8].try_into().expect("the range is 8 bytes long"))
     };
-    while i + STRIDE <= new.len() && old[i..i + STRIDE] == new[i..i + STRIDE] {
-        i += STRIDE;
+    for stride in STRIDES {
+        while i + stride <= new.len() && old[i..i + stride] == new[i..i + stride] {
+            i += stride;
+        }
     }
     while i + 8 <= new.len() && word(old, i) == word(new, i) {
         i += 8;
