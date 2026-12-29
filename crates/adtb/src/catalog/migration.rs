@@ -59,16 +59,15 @@ struct MigratedTo {
 /// What a refusal of a constraint a file holds, and an earlier build admitted, says beside why.
 pub(crate) const SOUND: &str = "the file is sound: a log ending with a migration that drops or restates the constraint opens it";
 
-/// Returns the qualified name of each constraint and check of `compiled`, whose normal program is
-/// `normal`, without an index-bounded incremental check over `over`; `None` when it has none or
-/// judging one fails.
+/// Returns the refusal of each constraint and check of `compiled`, whose normal program is
+/// `normal`, without an index-bounded incremental check over `over`; `None` when it has no normal
+/// program or judging one fails.
 fn unadmitted<E>(
     compiled: &Compiled,
     normal: Result<NormalProgram, E>,
     over: &plan::Catalog,
-) -> Option<BTreeSet<String>> {
-    let why = delta::refusals(compiled.committed(), &normal.ok()?, over).ok()?;
-    Some(why.into_iter().map(|r| r.constraint).collect())
+) -> Option<Vec<Refusal>> {
+    delta::refusals(compiled.committed(), &normal.ok()?, over).ok()
 }
 
 impl Catalog {
@@ -315,8 +314,8 @@ impl Catalog {
     /// Refuse the schema of `compiled`, whose index element texts are `texts`, when
     /// a constraint of it has no index-bounded incremental check over the heaps
     /// [`Catalog::heap_ids`] assigns a migration rewriting the relations `rewritten` names, and
-    /// its indexes; each reason. Leave out a constraint that the schema after the migrations
-    /// `later`, which the open goes on to apply to `source`, drops or admits. Returns the normal
+    /// its indexes; each reason. Where the migrations `later`, which the open goes on to apply to
+    /// `source`, all apply, refuse only for the constraints of the schema they leave. Returns the normal
     /// program of `compiled`. `account` pays for what that costs more than the same of the schema
     /// the catalog holds.
     fn admits(
@@ -375,14 +374,12 @@ impl Catalog {
             };
             account.repeat(held, || self.unadmitted_after(source, later))
         });
-        let ends = ends.flatten();
-        let stands = |r: &Refusal| ends.as_ref().is_none_or(|e| e.contains(&r.constraint));
-        let why: Vec<Refusal> = why.into_iter().filter(stands).collect();
+        let why = ends.flatten().unwrap_or(why);
         if why.is_empty() {
             return Ok(normal);
         }
         let stored = stored().unwrap_or_default();
-        let sound = why.iter().any(|r| stored.contains(&r.constraint));
+        let sound = (why.iter()).any(|r| stored.iter().any(|s| s.constraint == r.constraint));
         let why = why.into_iter().map(
             |Refusal {
                  constraint: c,
@@ -396,7 +393,7 @@ impl Catalog {
 
     /// Returns what [`unadmitted`] does of the schema the migrations `later` leave of `source`;
     /// `None` when one does not apply or charging them runs out.
-    fn unadmitted_after(&self, source: &Source, later: &[String]) -> Option<BTreeSet<String>> {
+    fn unadmitted_after(&self, source: &Source, later: &[String]) -> Option<Vec<Refusal>> {
         let to = later.iter().try_fold(source.clone(), |to, text| {
             replay_one(&to, to.version() + 1, text).ok()
         })?;

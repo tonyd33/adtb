@@ -309,6 +309,8 @@ a constraint only when the constraint is not admitted after the last of
 them either ([embedding.md §2.1](embedding.md#21-open)): one that a
 later migration drops, restates or gives its missing index refuses none
 before it. So one log makes a new file and brings an old one up to date.
+Where the last of them leaves a constraint not admitted, open stops at
+the first that adds or meets one, naming those that would be left.
 `apply migrations` judges each migration alone, so that every version it
 leaves is one the running database serves.
 

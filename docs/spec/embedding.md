@@ -227,7 +227,12 @@ migrations that drop or restate each such constraint applies them and
 succeeds, as it does for a new file created from that log
 ([evolution.md §3.2](evolution.md#32-checks-at-apply)). One whose log
 goes on without doing so fails with `MigrationRefused`, whose reason
-names the constraint and says that the file is sound. A tool that opens
+names the constraint and says that the file is sound. An open that adds
+such a constraint and drops it in a later migration, and whose
+migration between them or the one that drops it is refused for the rows
+it meets, leaves the file at the last migration that committed, so with
+the constraint: that file opens only by a log that goes on to drop or
+restate it. A tool that opens
 the file with its own log alone, `adtb serve` and `adtb migrate` among
 them, fails with `NotAdmitted`.
 
