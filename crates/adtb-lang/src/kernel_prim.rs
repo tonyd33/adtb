@@ -1,5 +1,5 @@
 use super::{Const, Kind, Prim, Terms, Tm};
-use crate::schema::{Schema, TypeDefKind, ctor, join, key_value_ty, subtype};
+use crate::schema::{Schema, TypeDefKind, ctor, join, key_value_ty, subtype, wide};
 use crate::types::{Base, Bound, Ty, TypeId};
 
 /// The bounds of the type parameters the types of a body may name, by position; `Unknown` where
@@ -173,7 +173,7 @@ impl Signature<'_> {
             Prim::Eq | Prim::Ne | Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge => {
                 let [a, b] = self.arity()?;
                 let decimals = is_decimal(a) && is_decimal(b);
-                let joined = join(self.schema, a, b);
+                let joined = wide(self.schema, a, b);
                 self.admits(decimals || joined.is_some(), &[a, b])?;
                 if let Some(j) = &joined {
                     expect(!j.mentions_fn(), || format!("`{p:?}` compares functions"))?;

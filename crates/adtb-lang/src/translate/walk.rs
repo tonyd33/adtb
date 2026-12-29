@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::kernel::{
     Agg, Apart, Build, CaseArm, Conflict, Frees, Kind, Prim, StatedVersion, Terms, Tm, Var, Write,
 };
-use crate::schema::{Committed, Schema, key_field_ty, restrict, subtype};
+use crate::schema::{Committed, Schema, fits, key_field_ty, restrict};
 use crate::types::*;
 
 use super::map::Loss;
@@ -336,7 +336,7 @@ impl<'p, 'a> Walk<'p, 'a> {
     /// lacks, and a key of one the set of its type gained.
     fn bind_at(&mut self, out: &mut Terms, v: Var, ty: Ty) -> R<()> {
         let x = self.var(out, v)?;
-        if !subtype(self.map.to, &ty, &out.var_info(x).ty) {
+        if !fits(self.map.to, &ty, &out.var_info(x).ty) {
             let name = out.var_info(x).name.clone();
             let x = out.var(&name, ty);
             self.vars.insert(v, x);

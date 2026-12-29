@@ -7,7 +7,7 @@ use super::{Agg, Apart, Build, Const, Frees, Kind, Prim, Terms, Tm, TmSet, Var};
 use crate::ast::FnBody;
 use crate::kernel::CaseArm;
 use crate::schema::{
-    CtorField, Schema, ctor_fields, ctor_names, elem, key_value_ty, restrict, subtype,
+    CtorField, Schema, ctor_fields, ctor_names, elem, fits, key_value_ty, restrict,
 };
 use crate::types::{Base, CtorSet, FnId, KeyCtors, RelId, RelRef, Ty, TypeId};
 
@@ -441,7 +441,7 @@ impl Validator<'_> {
     }
 
     fn sub(&self, a: &Ty, b: &Ty) -> bool {
-        subtype(self.schema, a, b)
+        fits(self.schema, a, b)
     }
 
     fn same(&self, what: &str, got: &Ty, want: &Ty) -> Checked {

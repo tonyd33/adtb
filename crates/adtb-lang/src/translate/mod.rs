@@ -296,6 +296,7 @@ impl<'a> Pinned<'a> {
         self.map
             .whole(q.terms().ty(q.body()), false, false)
             .map_err(|l| self.lost(&l, "returns"))?;
+        let writes = q.terms().kind(q.body()).as_transact().is_some();
         let body = w.tm(&mut out, q.body(), None)?;
         w.written_once()?;
         let Spliced {
@@ -307,8 +308,8 @@ impl<'a> Pinned<'a> {
         needs.union(self.read_set(reads, &Fresh::new(), &Projected::new(), true)?);
         Ok((
             NormalQuery::validated(self.map.to, out, params, body).map_err(|e| match e.cause {
-                norm::Cause::Invalid(why) if why.0.misfit() => {
-                    let why = "a value it passes on has a type its place no longer admits";
+                norm::Cause::Invalid(why) if writes && why.0.misfit() => {
+                    let why = "a value it writes has a type its place no longer admits";
                     Refused::from(refused(None, why))
                 }
                 _ => Refused::from(e),

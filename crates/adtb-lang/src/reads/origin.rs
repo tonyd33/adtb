@@ -447,24 +447,29 @@ impl<'t> Flows<'t> {
         }
     }
 
-    /// Returns what field `name` of `x` holds: the keys the field declares, else those `x` holds.
+    /// Returns what field `name` of `x` holds: the keys the field declares, and those `x` holds where
+    /// a parameter types the field or it declares none.
     fn field(&mut self, bodies: &mut Bodies, x: Tm, name: &str) -> Flow {
         let mut f = self.flow(bodies, x).loosened();
         let schema = bodies.schema;
-        let mut declaring = BTreeSet::new();
+        let (mut declaring, mut built) = (BTreeSet::new(), false);
         for d in stored_field(schema, self.terms, x, name).1 {
             let ty = &schema.ty(d.def()).field_def(d).ty;
             if ty.mentions(&is_key) {
                 declaring.insert(KeySource::Field(d, None));
-            } else if has_param(ty) {
+            }
+            if has_param(ty) {
+                built = true;
                 let rels = f.origins.iter().map(|o| o.rel);
                 let of = rels.filter(|r| schema.relation(*r).elem_def == d.def());
                 declaring.extend(of.map(|r| KeySource::Field(d, Some(r))));
             }
         }
-        if !declaring.is_empty() {
-            f.keys = declaring;
+        // A field typed by a parameter holds what a value built at hand gave it.
+        if !declaring.is_empty() && !built {
+            f.keys.clear();
         }
+        f.keys.extend(declaring);
         f
     }
 

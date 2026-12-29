@@ -240,6 +240,29 @@ fn least_above(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
     }
 }
 
+/// Returns whether each value of `a` is one of `b`, as [`subtype`] says or by the parts of `a`.
+pub(crate) fn fits(schema: &Schema, a: &Ty, b: &Ty) -> bool {
+    wide(schema, a, b).is_some_and(|w| subtype(schema, &w, b))
+}
+
+/// Returns the least type that holds each value of `a` and of `b`: their [`join`], else, for two of
+/// one form, that of both with each part the least type that holds the two parts, whatever the form.
+/// The language gives none for records and anonymous sums whose fields differ. Types that hold a
+/// function have only their join, since a parameter narrows.
+pub(crate) fn wide(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
+    let (x, y) = (a.children(), b.children());
+    join(schema, a, b).or_else(|| {
+        let same = x.len() == y.len() && !a.mentions_fn();
+        let parts = same.then(|| x.iter().zip(&y).map(|(x, y)| wide(schema, x, y)));
+        let parts: Vec<Ty> = parts?.collect::<Option<_>>()?;
+        let of = |t: &Ty| {
+            let mut parts = parts.iter().cloned();
+            t.map(|part| parts.next().unwrap_or_else(|| part.clone()))
+        };
+        join(schema, &of(a), &of(b))
+    })
+}
+
 /// Returns the greatest lower bound of `a` and `b`, where one exists. Returns `None` when
 /// either holds a key of a selection not yet resolved.
 pub(crate) fn meet(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {

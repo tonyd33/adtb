@@ -1,6 +1,6 @@
 //! Decide whether input so far is a complete text.
 
-use adtb_lang::ast::AdhocItem;
+use adtb_lang::ast::{AdhocItem, Command};
 use adtb_lang::lex::{Tok, lex};
 use adtb_lang::parse::{Options, parse_adhoc};
 
@@ -34,6 +34,13 @@ pub(crate) fn shape(text: &str) -> Shape {
         _ if !parsed.diags.is_empty() && parsed.diags.iter().all(at_end) => Shape::Unfinished,
         _ => Shape::Whole,
     }
+}
+
+/// Returns whether `text` only retires bundles.
+pub(crate) fn retires(text: &str) -> bool {
+    let retire = |i: &AdhocItem| matches!(i, AdhocItem::Command(Command::RetireBundle(_), _));
+    (parse_adhoc(text, Options::default()).value)
+        .is_some_and(|items| !items.is_empty() && items.iter().all(retire))
 }
 
 #[cfg(test)]

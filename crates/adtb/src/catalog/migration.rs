@@ -57,7 +57,7 @@ struct MigratedTo {
 }
 
 /// What a refusal of a constraint a file holds, and an earlier build admitted, says beside why.
-pub(crate) const UNJUDGED: &str = "no page is damaged, but rows may break the constraint: a log ending with a migration that drops or restates it opens the file, and `adtb verify` and `adtb dump` read it";
+pub(crate) const UNJUDGED: &str = "no page is damaged, but rows may break the constraint: once `retire bundle` has retired each live bundle, a log ending with a migration that drops or restates it opens the file, and `adtb verify` and `adtb dump` read it";
 
 /// Returns the refusal of each constraint and check of `compiled`, whose normal program is
 /// `normal`, without an index-bounded incremental check over `over`; `None` when it has no normal

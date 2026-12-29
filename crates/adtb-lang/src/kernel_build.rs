@@ -157,7 +157,7 @@ impl<'a> Build<'a> {
         );
         for (&was, &now) in old.iter().zip(children) {
             let (got, want) = (self.terms.ty(now), self.terms.ty(was));
-            if was != now && !crate::schema::subtype(self.schema, got, want) {
+            if was != now && !crate::schema::fits(self.schema, got, want) {
                 let reason = format!(
                     "the replacement {now:?} of {was:?} is `{}`, not a subtype of `{}`",
                     self.schema.show_ty(got),
@@ -345,7 +345,7 @@ impl<'a> Build<'a> {
         let joined = |ts: Vec<Tm>| {
             let mut tys = ts.iter().filter(|t| held(t)).map(ty);
             let first = tys.next()?;
-            tys.try_fold(first, |a, b| crate::schema::join(schema, &a, &b))
+            tys.try_fold(first, |a, b| crate::schema::wide(schema, &a, &b))
         };
         let of = |e: Ty| match checked {
             Ty::NonEmpty(_) => Ty::NonEmpty(Box::new(e)),
@@ -372,15 +372,8 @@ impl<'a> Build<'a> {
                 _ => None,
             },
             Kind::Record(fs) => {
-                let mut held = fs.iter().map(|(_, e)| terms.ty(*e));
-                let wide = |was: &Ty| match held.next() {
-                    Some(now) if !crate::schema::subtype(schema, now, was) => now.clone(),
-                    _ => was.clone(),
-                };
-                match checked {
-                    Ty::Record(was) => Some(Ty::Record(was.map(wide))),
-                    _ => None,
-                }
+                let mut held = fs.iter().map(|(_, e)| ty(e));
+                Some(checked.map(|was| held.next().unwrap_or_else(|| was.clone())))
             }
             _ => Self::computed(schema, terms, kind).ok().flatten(),
         };
@@ -571,19 +564,13 @@ impl<'a> Build<'a> {
 
     /// Returns the row `key` names, admitting every constructor its type names.
     pub fn deref(&mut self, key: Tm, reference: bool) -> Tm {
-        let admits = match self.terms.ty(key) {
-            Ty::Key { ctors, .. } => ctors.listed(),
-            _ => None,
-        };
-        self.deref_within(key, reference, admits)
+        self.deref_within(key, reference, None)
     }
 
-    /// Returns the row `key` names, admitting the constructors of `admits`, typed at the row type
-    /// of the key's relation at `admits`.
-    ///
-    /// Preconditions:
-    /// - `admits` is within the constructor set of the type of `key`.
+    /// Returns the row `key` names, admitting the constructors of `admits` that the type of `key`
+    /// names, typed at the row type of the key's relation at those.
     pub fn deref_within(&mut self, key: Tm, reference: bool, admits: Option<CtorSet>) -> Tm {
+        let admits = self.within_key(key, admits);
         self.typed(Kind::Deref {
             key,
             reference,

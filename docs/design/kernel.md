@@ -136,7 +136,9 @@ Postconditions on every term `adtb-lang` returns:
   its members. `None` means that the text names the relation or type
   itself: a set or list of every constructor is listed, since a later
   version may add one it does not hold, and the two are subtypes of each
-  other at one version.
+  other at one version. Here "a subtype" goes by the parts of records,
+  anonymous sums and tags too, which the language leaves unrelated: a
+  translated term may hold two records whose keys differ.
 - Every `Case` names each constructor of its scrutinee's constructor
   set exactly once.
 - Every call of a generic function is instantiated: `Call.type_args`

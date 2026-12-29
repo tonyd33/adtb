@@ -223,9 +223,10 @@ earlier build admitted and this one does not
 ([constraints.md §5](constraints.md#5-admission)). `detail` names each
 such constraint and why it is not admitted. No page is damaged by it and
 the file is left as it was, but its rows may break the constraint, which
-the earlier build may not have enforced. An open whose log goes on, after the file's own, with
-migrations that drop or restate each such constraint applies them and
-succeeds, as it does for a new file created from that log
+the earlier build may not have enforced. Once no live bundle holds such
+a constraint, an open whose log goes on, after the file's own, with
+migrations that drop or restate each applies them and succeeds, as it
+does for a new file created from that log
 ([evolution.md §3.2](evolution.md#32-checks-at-apply)). One whose log
 goes on without doing so fails with `MigrationRefused`, whose reason
 names the constraint and says the same of the file. An open that adds
@@ -237,8 +238,10 @@ restate it. A tool that opens
 the file with its own log alone, `adtb serve` and `adtb migrate` among
 them, fails with `NotAdmitted`.
 
-An open with `reads_unadmitted`, as `adtb verify` and `adtb dump` make,
-opens such a file to read it. Every statement that writes a row is
+An open with `reads_unadmitted`, as `adtb verify`, `adtb dump` and an
+`adtb FILE -c` whose text only retires bundles make, opens such a file to
+read it and to retire its live bundles, which would hold a dropped
+constraint pending. Every statement that writes a row is
 refused with `SchemaRefused`, naming the constraint and why it is not
 admitted. `verify` judges no row by that constraint, reports it by name
 as a finding, and reports what breaks every other rule. A dump of the

@@ -49,6 +49,8 @@ enum Reads {
 struct Asked {
     /// The declarations before it.
     given: String,
+    /// The text that asks the same with no declaration, where there is one.
+    pin: &'static str,
     params: &'static str,
     result: &'static str,
     text: String,
@@ -172,7 +174,7 @@ add relation boxed : Box (Key ids.Fed) key id
     }
 
     /// Returns queries that pass a key on inside a value, each with the type of its result: the
-    /// first three, and a sixth of the rest a seed.
+    /// first ones, and a sixth of the rest a seed.
     fn passed(&self) -> Vec<(String, String)> {
         let set = |t: &str| format!("Set ({t})");
         let mut out = vec![
@@ -187,6 +189,18 @@ add relation boxed : Box (Key ids.Fed) key id
                     .to_owned(),
             ),
         ];
+        if self.fed == self.oth {
+            let two = "(from l in links select { i: l.id, k: l.fed }) union (from l in links select { i: l.id, k: l.oth })";
+            out.insert(0, (set("{ i: I64, k: Key ids.Fed }"), two.to_owned()));
+            out.insert(
+                0,
+                (
+                    set("I64"),
+                    format!("fix up = {two} in (from x in up select x.i)"),
+                ),
+            );
+        }
+        let first = out.len() as u64;
         for f in FIELDS {
             let t = &match f {
                 "fed" => "Key ids.Fed".to_owned(),
@@ -241,7 +255,7 @@ add relation boxed : Box (Key ids.Fed) key id
         let mut at = self.seed..;
         out.retain(|_| {
             let i = at.next().expect("endless");
-            i < self.seed + 3 || i.is_multiple_of(6)
+            i < self.seed + first || i.is_multiple_of(6)
         });
         out
     }
@@ -275,6 +289,7 @@ add relation boxed : Box (Key ids.Fed) key id
     fn asked(&self) -> Vec<Asked> {
         let follows = |fields: &[&'static str], text: String| Asked {
             given: String::new(),
+            pin: "",
             params: "",
             result: "Set I64",
             text,
@@ -289,7 +304,17 @@ add relation boxed : Box (Key ids.Fed) key id
                 "from l in links select match l.may | Some { value: k } -> k.n | None -> 0"
                     .to_owned(),
             ),
-            follows(&["fed"], "from b in boxes select b.item.n".to_owned()),
+            Asked {
+                given:
+                    "fn mk (l: Link) -> Box (Key ids.Oth) = Box { id: l.id + 50, item: l.oth }\n"
+                        .to_owned(),
+                pin: "from k in ((from l in links select l.fed) union (from l in links select l.oth)) select k.n",
+                ..follows(
+                    &["fed", "oth"],
+                    "from b in (boxes union (from l in links select mk(l))) select b.item.n"
+                        .to_owned(),
+                )
+            },
             follows(&["any"], "from b in crates select b.item.n".to_owned()),
             Asked {
                 reads: Reads::Whole,
@@ -297,6 +322,7 @@ add relation boxed : Box (Key ids.Fed) key id
             },
             Asked {
                 given: "fn n_of (k: Key ids.Oth) -> I64 = k.n\n".to_owned(),
+                pin: "from l in links select l.oth.n",
                 ..follows(&["oth"], "from l in links select n_of(l.oth)".to_owned())
             },
             Asked {
@@ -489,12 +515,9 @@ fn an_added_constructor_changes_no_pinned_answer_and_its_enable_is_refused_for_e
             let want = (asked.iter())
                 .map(|a| {
                     let text = &a.text;
-                    let q = match a.given.is_empty() {
-                        true => text.clone(),
-                        false => "from l in links select l.oth.n".to_owned(),
-                    };
+                    let q = if a.pin.is_empty() { text } else { a.pin };
                     a.params.is_empty().then(|| {
-                        ad_hoc(&db, &q).unwrap_or_else(|| panic!("seed {seed}: `{text}` fails"))
+                        ad_hoc(&db, q).unwrap_or_else(|| panic!("seed {seed}: `{text}` fails"))
                     })
                 })
                 .collect();

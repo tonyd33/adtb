@@ -701,6 +701,12 @@ impl<R: Runtime> Database<R> {
             .ok_or_else(|| Error::internal(Broken::NoRows))
     }
 
+    /// Returns each constraint this build does not admit, with why: none unless
+    /// [`OpenOptions::reads_unadmitted`] opened the file.
+    pub fn unadmitted(&self) -> Result<Vec<(String, String)>, Error> {
+        Ok(self.engine.call()?.db.unadmitted().to_vec())
+    }
+
     /// Run `finalize upgrade`, which changes nothing in a build of one file format: open refuses
     /// a file of any other.
     pub fn finalize_upgrade(&self) -> Result<(), Error> {

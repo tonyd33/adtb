@@ -470,7 +470,7 @@ fn shell(args: &Args) -> Result<bool, String> {
     let log = log(&args.log.paths)?;
     let options = OpenOptions {
         create: args.create.then(CreateOptions::default),
-        ..OpenOptions::default()
+        ..reading(args.text.as_deref().is_some_and(text::retires))
     };
     let db = adtb::open(file, &log, &options).map_err(|e| format!("{}: {e}", file.display()))?;
     let mut session = Session::new(Local::new(&db), io::stdout(), io::stderr());
@@ -612,6 +612,14 @@ fn written(
     }
     db.query_text(&text, &params, &CallOptions::default())
         .map_err(|e| failed(&e))?;
+    for (constraint, why) in db.unadmitted().map_err(|e| failed(&e))? {
+        writeln!(
+            io::stderr(),
+            "{}: constraint {constraint} is not admitted: {why}; a restore refuses this {command} until a migration drops the constraint, or restates it once the rows are mended",
+            file.display()
+        )
+        .map_err(|e| failed(&e))?;
+    }
     db.close().map_err(|e| failed(&e))?;
     Ok(true)
 }
