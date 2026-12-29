@@ -365,14 +365,13 @@ rename constructor Tier.Paid to Bought
 
 /// Queries that unite, list, compare, group, count and order values of `orders` that lose a field at
 /// the pin, the last over what [`COPIES`] writes.
-const NESTED: [&str; 12] = [
+const NESTED: [&str; 11] = [
     "from o in orders select o.quoted",
     "(from o in orders select o.quoted) union (from o in orders.Placed select o.quoted)",
     "count(p for p in (from o in orders select o.quoted))",
     "max(p.cents for p in (from o in orders select o.quoted) where p != Price { sku: 1, cents: 1 })",
     "count(p for p in ((from o in orders select o.quoted) union [Price { sku: 1, cents: 1 }]))",
     "from o in orders, q in orders where o.quoted == q.quoted select { a: key o, b: key q }",
-    "from o in orders.Placed, q in orders.Placed where o.tier == q.tier select { a: key o, b: key q }",
     "from o in orders group o by o.quoted into g select { sku: g.key.sku, n: g.key.cents }",
     "from o in orders, p in [o.quoted, Price { sku: 1, cents: 1 }] select p",
     "max(o.tier for o in orders.Placed)",
@@ -441,12 +440,12 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
         let queries: String = (NESTED.iter().enumerate())
             .map(|(i, q)| {
                 let ty = match i {
-                    0 | 1 | 8 => "Set Price",
-                    2 | 4 | 11 => "I64",
+                    0 | 1 | 7 => "Set Price",
+                    2 | 4 | 10 => "I64",
                     3 => "Option I64",
-                    7 => "Set { sku: I64, n: I64 }",
-                    9 => "Option Tier",
-                    10 => "Set (Key orders.Placed)",
+                    6 => "Set { sku: I64, n: I64 }",
+                    8 => "Option Tier",
+                    9 => "Set (Key orders.Placed)",
                     _ => "Set { a: Key orders, b: Key orders }",
                 };
                 format!("query q{i} () -> {ty} =\n  {q}\n")

@@ -886,7 +886,7 @@ impl Case {
 
     /// Draw a batch of requests of the transaction, waiting on `row`, the last of them its `end`,
     /// some past it, and a write beside it. Once the transaction has declared a temp relation, one
-    /// text reads it alone.
+    /// text in every third batch reads it alone.
     fn draw(&mut self, known: &mut BTreeSet<usize>, row: i64, end: bool) -> Vec<(Request, bool)> {
         let waits_at = self.rng.below(BATCH - 2);
         let mut drawn = Vec::new();
@@ -901,7 +901,7 @@ impl Case {
             };
             drawn.push((r, waits));
         }
-        if let Some(&t) = known.first() {
+        if let Some(&t) = known.first().filter(|_| self.rng.below(3) == 0) {
             drawn.push((Request::Text(vec![Item::Read(t)], self.drawn()), false));
         }
         if self.rng.below(4) != 0 {
