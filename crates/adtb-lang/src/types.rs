@@ -976,18 +976,26 @@ impl Ty {
 
     /// Returns the types the type holds directly, in the order it writes them.
     pub fn children(&self) -> Vec<&Ty> {
+        let mut out = Vec::new();
+        self.any_child(|t| {
+            out.push(t);
+            false
+        });
+        out
+    }
+
+    /// Returns whether `f` holds of a type the type holds directly, asked in the order it writes
+    /// them up to the first it holds of.
+    fn any_child<'a>(&'a self, mut f: impl FnMut(&'a Ty) -> bool) -> bool {
         match self {
             Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change | Ty::Open(_) => {
-                Vec::new()
+                false
             }
-            Ty::Data { args, .. } => args.iter().collect(),
-            Ty::Set(x) | Ty::NonEmpty(x) | Ty::Tag(x) => vec![&**x],
-            Ty::Group(a, b) | Ty::Fn(a, b) => vec![&**a, &**b],
-            Ty::Record(fields) => fields.iter().map(|(_, f)| f).collect(),
-            Ty::Sum { ctors, .. } => ctors
-                .iter()
-                .flat_map(|(_, fs)| fs.iter().map(|(_, f)| f))
-                .collect(),
+            Ty::Data { args, .. } => args.iter().any(f),
+            Ty::Set(x) | Ty::NonEmpty(x) | Ty::Tag(x) => f(x),
+            Ty::Group(a, b) | Ty::Fn(a, b) => f(a) || f(b),
+            Ty::Record(fields) => fields.iter().any(|(_, t)| f(t)),
+            Ty::Sum { ctors, .. } => ctors.iter().any(|(_, fs)| fs.iter().any(|(_, t)| f(t))),
         }
     }
 
@@ -1205,7 +1213,7 @@ impl Ty {
 
     /// Returns whether `part` holds of this type or of a type it holds.
     pub fn mentions(&self, part: &impl Fn(&Ty) -> bool) -> bool {
-        part(self) || self.children().into_iter().any(|t| t.mentions(part))
+        part(self) || self.any_child(|t| t.mentions(part))
     }
 }
 
