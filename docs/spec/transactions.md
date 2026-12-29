@@ -16,8 +16,10 @@ Every transaction is serializable. The committed transactions of a
 database have the effect of some serial order of them: every
 transaction's reads, writes, constraint checks and result are those it
 would have if it ran alone, in that order, against the state the
-transactions before it left. There is no other isolation level and no
-option that selects one.
+transactions before it left. A refusal for a missing grant alone is
+judged apart from that order
+([security.md §3.5](security.md#35-when-grants-are-checked)). There is no
+other isolation level and no option that selects one.
 
 The serial order extends real time on the primary: when `T`'s commit
 was acknowledged before `T'` began, `T` precedes `T'`, so `T'` reads a
@@ -36,7 +38,9 @@ before it commits are promised to be consistent only if it commits
 
 Serializability covers everything a transaction reads, including the
 reads a constraint check makes ([constraints.md §8](constraints.md#8-concurrent-transactions))
-and the reads of delete actions and reference checks. In particular:
+and the reads of delete actions and reference checks, but not the read
+of the role's grants that a refusal for a missing grant is judged by
+([security.md §3.5](security.md#35-when-grants-are-checked)). In particular:
 
 - concurrent transactions cannot jointly violate a constraint each
   satisfies alone;
