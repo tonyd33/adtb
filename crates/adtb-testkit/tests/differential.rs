@@ -25,7 +25,7 @@ use adtb_testkit::corpus::Corpus;
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::fuzz::{self, Kind};
 use adtb_testkit::{Rng, profile};
-use pinned::{LETS, Pinned, law_bundles};
+use pinned::{LETS, Pinned, REPLACED, law_bundles};
 
 #[path = "differential/calls.rs"]
 mod calls;
@@ -1438,6 +1438,20 @@ fn pinned_law(seed: u64, w: &Walk, k: usize) -> Option<String> {
             .filter(|l| l.query.is_some())
             .map(|l| (l.name.clone(), called(&db, &l.name)))
             .collect();
+        // A check or a unique may refuse a value, and the rows then keep their fill.
+        let unseen = pinned::unseen(&log[..=k], &log[..k + 2])?;
+        let filled = contents(&db, &names)?;
+        for w in &unseen {
+            db.query_text(w, &[], &CallOptions::default()).ok();
+        }
+        if contents(&db, &names)? != filled {
+            if let Some(found) = rewritten(&db, &rewrites, &names) {
+                close(db);
+                return Err(format!("after {unseen:?}, {found}"));
+            }
+            let replaced = rewrites.iter().filter(|l| l.text.contains("delete d in"));
+            REPLACED.fetch_add(replaced.count(), Ordering::Relaxed);
+        }
         close(db);
         Ok(got)
     });
@@ -1720,6 +1734,11 @@ fn schema_operators_keep_their_laws() {
         "a pinned transaction that reads the row its `let` binds",
         LETS.load(Ordering::Relaxed),
         20,
+    );
+    profile::assert_reached(
+        "a pinned transaction that deletes rows and inserts them again whose unseen fields hold no fill",
+        REPLACED.load(Ordering::Relaxed),
+        profile::deep(3) as usize,
     );
     profile::assert_reached(
         "the form uniting, listing or comparing whole rows translated least",

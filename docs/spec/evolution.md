@@ -1525,10 +1525,13 @@ A write translated from version `v` states only the fields of `v`. A
 field it lacks, added or moved after `v`, takes its value in this
 order:
 
-1. when the write updates or retags an existing row whose constructor
-   is the constructor of the new value, the field's value in that row;
-2. otherwise, and for every insert, the relation's current default for
-   the field in that constructor
+1. when the write updates, retags or replaces an existing row whose
+   constructor is the constructor of the new value, the field's value
+   in that row. An inserted row replaces the row of its key that its
+   statement deletes, by a delete, by a delete action or in the branch
+   of an upsert ([writes.md §1.4](writes.md#14-combining-writes));
+2. otherwise the relation's current default for the field in that
+   constructor
    ([derived.md §4](derived.md#4-defaults));
 3. otherwise, the fill of the operator that added or moved the field.
 
@@ -1540,6 +1543,7 @@ add default identities.EmailPass.verified = true
 -- a bundle pinned at 32 inserts EmailPass { ... }: verified is true
 -- it retags a Google row to EmailPass { ... }: verified is true
 -- it updates an EmailPass row: verified keeps the row's value
+-- it deletes an EmailPass row and inserts one at its key: the same
 ```
 
 Rulings: surface/version-serving/translate, surface/version-serving/untranslatable/translate-at-apply, engine/pinned-version, surface/lease-policy/translate-stale, spec/evolution/translatable/semantic-via-triggers, spec/evolution/translated-fields/same-ctor

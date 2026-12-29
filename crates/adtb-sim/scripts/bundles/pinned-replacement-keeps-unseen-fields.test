@@ -1,0 +1,114 @@
+# A row that replaces another of its constructor at its key keeps what that one holds in the fields the pin lacks, whatever deletes it: a delete of its own statement, a cascade or an upsert's branch. The default, or else the fill, is of a row whose key none held, or one of another constructor.
+schema
+  module app
+  type P = { id: I64, n: I64 }
+  relation ps : P key id
+  type C = { id: I64, p: Key ps on delete cascade, n: I64 }
+  relation cs : C key id index (p) unique (n)
+  type S { id: Key ss } = A { n: I64 } | B { n: I64 }
+  relation ss : S key id generate sequence
+  type W = { b: Text, a: I64, n: I64 }
+  relation ws : W key (b, a)
+
+log
+  module app
+  add field C.seen: Text fill "fill"
+  add field S.A.seen: Text fill "fill"
+  add field S.B.seen: Text fill "fill"
+  add field W.seen: Text fill "fill"
+  add default ss.B.seen = "default"
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import app
+  txn upd () -> I64 = transact
+    update c in cs where c.id == 1 set C { c with n: 10 }
+    return 1
+  txn swap () -> I64 = transact
+    delete c in cs where c.id == 2
+    insert cs from (from c in cs where c.id == 2 or c.id == 1 select { id: c.id * (if c.id == 1 then 20 else 1), p: c.p, n: 20 + c.id })
+    return 2
+  txn casc () -> I64 = transact
+    delete p in ps where p.id == 3
+    insert cs { id: 3, p: ps.key(1), n: 30 }
+    return 3
+  txn noop () -> I64 = transact
+    delete c in cs where c.id == 4
+    insert cs from (from c in cs where c.id == 4 select c)
+    return 4
+  txn bound () -> I64 = transact
+    delete c in cs where c.id == 5
+    let w = insert cs { id: 5, p: ps.key(1), n: 50 }
+    return w.n
+  txn ups () -> I64 = transact
+    insert cs { id: 60, p: ps.key(1), n: 6 } unless conflict on (n) else (delete old, insert cs { id: old.id, p: old.p, n: 61 })
+    delete c in cs where c.id == 7
+    insert cs { id: 7, p: ps.key(1), n: 70 } unless conflict on (n) else skip
+    return 6
+  txn sums () -> I64 = transact
+    delete s in ss
+    insert ss from (from s in ss select match s | A a -> (if a.n == 1 then A { id: a.id, n: 10 } else B { id: a.id, n: 20 }) | B b -> B { id: b.id, n: 30 })
+    insert ss.A { n: 40 }
+    return 7
+  txn wide () -> I64 = transact
+    delete w in ws where w.a == 1
+    insert ws { a: 1, b: "x", n: 10 }
+    insert ws { a: 1, b: "z", n: 30 }
+    return 8
+reopen
+
+run
+  insert ps from [P { id: 1, n: 1 }, P { id: 3, n: 3 }]
+  insert cs from [C { id: 1, p: ps.key(1), n: 1, seen: "kept 1" }, C { id: 2, p: ps.key(1), n: 2, seen: "kept 2" }, C { id: 3, p: ps.key(3), n: 3, seen: "kept 3" }, C { id: 4, p: ps.key(1), n: 4, seen: "kept 4" }, C { id: 5, p: ps.key(1), n: 5, seen: "kept 5" }, C { id: 6, p: ps.key(1), n: 6, seen: "kept 6" }, C { id: 7, p: ps.key(1), n: 7, seen: "kept 7" }]
+  insert ss from [A { id: ss.key(1), n: 1, seen: "kept 1" }, A { id: ss.key(2), n: 2, seen: "kept 2" }, B { id: ss.key(3), n: 3, seen: "kept 3" }]
+  insert ws from [W { a: 1, b: "x", n: 1, seen: "kept x" }, W { a: 1, b: "y", n: 2, seen: "kept y" }]
+
+call web-1.0 1 committed
+----
+1
+call web-1.0 2 committed
+----
+2
+call web-1.0 3 committed
+----
+3
+call web-1.0 4 committed
+----
+4
+call web-1.0 5 committed
+----
+50
+call web-1.0 6 committed
+----
+6
+call web-1.0 7 committed
+----
+7
+call web-1.0 8 committed
+----
+8
+
+query rowsort
+  from c in cs select { id: c.id, n: c.n, seen: c.seen }
+----
+{ id: 1, n: 10, seen: "kept 1" }
+{ id: 2, n: 22, seen: "kept 2" }
+{ id: 20, n: 21, seen: "fill" }
+{ id: 3, n: 30, seen: "kept 3" }
+{ id: 4, n: 4, seen: "kept 4" }
+{ id: 5, n: 50, seen: "kept 5" }
+{ id: 6, n: 61, seen: "kept 6" }
+{ id: 7, n: 70, seen: "kept 7" }
+
+query rowsort
+  from s in ss select match s | A a -> { id: value(a.id), c: "A", n: a.n, seen: a.seen } | B b -> { id: value(b.id), c: "B", n: b.n, seen: b.seen }
+----
+{ id: 1, c: "A", n: 10, seen: "kept 1" }
+{ id: 2, c: "B", n: 20, seen: "default" }
+{ id: 3, c: "B", n: 30, seen: "kept 3" }
+{ id: 4, c: "A", n: 40, seen: "fill" }
+
+query rowsort
+  from w in ws select { b: w.b, n: w.n, seen: w.seen }
+----
+{ b: "x", n: 10, seen: "kept x" }
+{ b: "z", n: 30, seen: "fill" }

@@ -821,7 +821,10 @@ impl Checker<'_> {
                 Kind::Rel(..) => (true, false),
                 Kind::Prim(Prim::ReadFile { .. }, args) => {
                     let path = self.terms.kind(args[0]);
-                    (true, matches!(path, Kind::Const(Const::Text(p)) if is_pattern(p)))
+                    (
+                        true,
+                        matches!(path, Kind::Const(Const::Text(p)) if is_pattern(p)),
+                    )
                 }
                 _ => (false, false),
             },
@@ -854,7 +857,10 @@ impl Checker<'_> {
             ));
         }
         // A stored text keeps the meaning it was admitted with.
-        if several && limit::charging() && !self.schema.relation(into).key.iter().any(|f| f == "source") {
+        if several
+            && limit::charging()
+            && !self.schema.relation(into).key.iter().any(|f| f == "source")
+        {
             return Err(diag(
                 j.span(),
                 format!(

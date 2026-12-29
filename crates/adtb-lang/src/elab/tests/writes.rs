@@ -141,7 +141,11 @@ fn only_a_new_text_is_refused_a_load_of_several_files_with_rejects_keyed_without
         let _spend = limit::Spend::of_tokens(limit::tokens(&text));
         let new = adhoc_over(&extra, &text).map(drop);
         let want = "`rejects into` a relation keyed without `source` takes no load of files a pattern names, since each file numbers its records from 1; declare `google_rejects` with `key (load, source, line)`";
-        let want = if refused { Err(vec![want.to_owned()]) } else { Ok(()) };
+        let want = if refused {
+            Err(vec![want.to_owned()])
+        } else {
+            Ok(())
+        };
         assert_eq!(want, new, "{text}");
     }
 }

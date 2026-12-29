@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::kernel::{
     Agg, Apart, Build, CaseArm, Conflict, Form, Frees, Kind, Prim, StatedVersion, Terms, Tm, Var,
+    Write,
 };
 use crate::schema::{Committed, Schema, key_field_ty, subtype};
 use crate::types::*;
@@ -66,6 +67,8 @@ pub(super) struct Walk<'p, 'a> {
     /// The `let`- or `fix`-bound variables an insert stores as a row, with the relation of the
     /// insert their value is built for.
     stored: HashMap<Var, RelId>,
+    /// Whether a write of the arena deletes rows, so that a row an insert is of may replace one.
+    deletes: bool,
     /// The variables bound to a row a conflict probe returned, whose constructor is any the probe
     /// can reach, and what those rows bind.
     probed: HashSet<Var>,
@@ -129,6 +132,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             frees: Frees::default(),
             rows: HashMap::new(),
             stored: HashMap::new(),
+            deletes: false,
             probed: HashSet::new(),
             spliced: ReadNeeds::none(),
             fresh: Fresh::new(),
@@ -154,12 +158,14 @@ impl<'p, 'a> Walk<'p, 'a> {
     }
 
     /// Note each `let`- or `fix`-bound variable whose value an insert or upsert of the arena
-    /// stores as a row.
+    /// stores as a row, and whether a write of it deletes rows.
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
     pub(super) fn mark(&mut self) -> R<()> {
+        self.deletes =
+            (self.src.iter()).any(|n| matches!(n.kind.write(), Some(Write::Delete { .. })));
         let bound: HashSet<Var> = self
             .src
             .iter()
@@ -1338,6 +1344,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 }
                 given.give(image, value);
             }
+            let mut lacks = Vec::new();
             for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {
                 if given.gives(&n) {
                     continue;
@@ -1349,12 +1356,13 @@ impl<'p, 'a> Walk<'p, 'a> {
                     ty: &fty,
                 };
                 let value = self.missing(out, site, &lacked, &mut given)?;
-                given.give(n, value);
+                given.give(n.clone(), value);
+                lacks.push(n);
             }
             arms.push(CaseArm {
                 ctor: k,
                 var: y,
-                body: self.value(out, given, k, to_ty.clone()),
+                body: self.value(out, site, given, &lacks, k, to_ty.clone()),
             });
         }
         Ok(self.b(out).case(x, arms, to_ty))

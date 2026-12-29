@@ -1,11 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 
 use crate::capability::RootKind;
 use crate::evolve::Failed;
 use crate::kernel::{Build, Terms, Tm, Var};
 use crate::norm::Totality;
-use crate::schema::{DefaultValue, Schema};
+use crate::schema::{DefaultValue, Schema, ctor};
+use crate::textual::{key_field_ty, key_names};
 use crate::translate::walk::{CaseArm, Spliced};
 use crate::types::*;
 
@@ -51,6 +52,7 @@ impl Walk<'_, '_> {
                 given.give(image, value);
             }
         }
+        let mut lacks = Vec::new();
         for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {
             if given.gives(&n) {
                 continue;
@@ -62,17 +64,104 @@ impl Walk<'_, '_> {
                 ty: &fty,
             };
             let value = self.missing(out, site, &lacked, &mut given)?;
-            given.give(n, value);
+            given.give(n.clone(), value);
+            lacks.push(n);
         }
-        Ok(self.value(out, given, k, ty))
+        Ok(self.value(out, site, given, &lacks, k, ty))
     }
 
     /// Returns the value of constructor `k` with the fields `given`, at type `ty`, inside the
-    /// bindings of its fields.
-    pub(super) fn value(&self, out: &mut Terms, given: Fields, k: u32, ty: Ty) -> Tm {
+    /// bindings of its fields. Where it is a row an insert at `site` stores, each field of `lacks`
+    /// is instead that of the row of `k` the snapshot holds at its key, if any: the one it
+    /// replaces, or one the insert fails on.
+    pub(super) fn value(
+        &self,
+        out: &mut Terms,
+        site: Option<Site>,
+        mut given: Fields,
+        lacks: &[String],
+        k: u32,
+        ty: Ty,
+    ) -> Tm {
+        let held = self.held_row(out, site, &mut given, lacks, k, &ty);
+        let held = held.map(|held| {
+            let arms = [ctor::OK, ctor::ERR].map(|c| {
+                let arm_ty = super::restricted(self.map.to, out.ty(held), c);
+                (c, out.var("held", arm_ty))
+            });
+            (held, arms)
+        });
         let mut b = self.b(out);
-        let value = b.ctor(k, given.fields.into_iter().collect(), ty.clone());
+        let mut value = b.ctor(k, given.fields.clone().into_iter().collect(), ty.clone());
+        if let Some((held, arms)) = held {
+            let y = b.var(arms[0].1);
+            let row = b.field(y, "value");
+            for n in lacks {
+                given.give(n.clone(), b.field(row, n.clone()));
+            }
+            let kept = b.ctor(k, given.fields.into_iter().collect(), ty.clone());
+            let arms = arms.into_iter().zip([kept, value]);
+            let arms = arms.map(|((ctor, var), body)| CaseArm { ctor, var, body });
+            value = b.case(held, arms.collect(), ty.clone());
+        }
         (given.bound.into_iter().rev()).fold(value, |body, (x, e)| b.let_(x, e, body, ty.clone()))
+    }
+
+    /// Returns the read, faulting where there is none, of the row of constructor `k` the snapshot
+    /// holds at the key `given` gives a value of `ty` an insert at `site` stores, the key's fields
+    /// bound. Returns `None` for a value that lacks no field or replaces no row of `k`.
+    fn held_row(
+        &self,
+        out: &mut Terms,
+        site: Option<Site>,
+        given: &mut Fields,
+        lacks: &[String],
+        k: u32,
+        ty: &Ty,
+    ) -> Option<Tm> {
+        let schema = self.map.to;
+        let rel = site.filter(|s| self.deletes && s.old.is_none())?.rel;
+        let row = matches!(ty, Ty::Data { def, .. } if *def == schema.relation(rel).elem_def);
+        let names = key_names(schema, rel);
+        if lacks.is_empty() || !row {
+            return None;
+        }
+        // A key drawn for the row is held by none.
+        let mut todo: Vec<Tm> = names.iter().map(|n| given.fields[n]).collect();
+        let mut seen = HashSet::new();
+        while let Some(t) = todo.pop() {
+            if out.kind(t).as_fresh().is_some() {
+                return None;
+            }
+            if seen.insert(t) {
+                let bound = given
+                    .bound
+                    .iter()
+                    .filter(|b| out.kind(t).as_var() == Some(b.0));
+                todo.extend(bound.map(|b| b.1).chain(out.kind(t).children()));
+            }
+        }
+        given.bind(out, schema, |n| names.iter().any(|m| m == n));
+        let of = |n: &String| (n.clone(), given.fields[n]);
+        let mut b = self.b(out);
+        let key = match names.as_slice() {
+            [n] if schema.self_key(rel, n) => given.fields[n],
+            [n] => b.key_of(rel, given.fields[n]),
+            _ => {
+                let fields = names.iter().map(of).collect();
+                let tys = (names.iter()).map(|n| (n.clone(), key_field_ty(schema, rel, n)));
+                let value = b.record(fields, Ty::Record(tys.collect()));
+                b.key_of(rel, value)
+            }
+        };
+        let other =
+            matches!(out.ty(key), Ty::Key { ctors: KeyCtors::Only(cs), .. } if !cs.contains(&k));
+        if other {
+            return None;
+        }
+        let mut b = self.b(out);
+        let held = b.deref_within(key, false, Some(vec![k]));
+        Some(b.try_(held))
     }
 
     /// Returns the later position of constructor `ctor` of `def`, a constructor a term builds.
@@ -206,7 +295,7 @@ impl Walk<'_, '_> {
         let [row] = fun.query.params() else {
             return Err(refused(Some(op.clone()), "a fill is a function of one row"));
         };
-        given.bind(out, self.map.to);
+        given.bind(out, self.map.to, |_| true);
         w.rows.insert(
             *row,
             Rc::new(Given {
@@ -260,13 +349,13 @@ impl Fields {
         self.fields.contains_key(name)
     }
 
-    /// Bind each field not yet bound to a variable and give the field that variable.
+    /// Bind each field `named` names and not yet bound to a variable and give the field that variable.
     ///
     /// Postconditions: a fill reading a field reads the value the row holds, a fresh value
     /// drawn once.
-    fn bind(&mut self, out: &mut Terms, schema: &Schema) {
+    fn bind(&mut self, out: &mut Terms, schema: &Schema, named: impl Fn(&str) -> bool) {
         for (n, value) in &mut self.fields {
-            if !self.names.insert(n.clone()) {
+            if !named(n) || !self.names.insert(n.clone()) {
                 continue;
             }
             let x = out.var(n, out.ty(*value).clone());

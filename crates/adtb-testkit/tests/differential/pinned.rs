@@ -7,12 +7,82 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use adtb_lang::translate::Map;
-use adtb_lang::types::Ty;
+use adtb_lang::types::{Base, Ty};
 
 use super::*;
 
 /// The transactions translated that read the row their `let` binds.
 pub(super) static LETS: AtomicUsize = AtomicUsize::new(0);
+
+/// The transactions translated that delete rows and insert them again, run once [`unseen`] gave a
+/// field their pin lacks another value than its fill.
+pub(super) static REPLACED: AtomicUsize = AtomicUsize::new(0);
+
+/// Returns the updates that give each field the version after `from` adds to a constructor of a
+/// relation of module `app` of `to`, of a type that says how, another value than it holds.
+pub(super) fn unseen(from: &[String], to: &[String]) -> Result<Vec<String>, String> {
+    let schema = |log: &[String]| {
+        let source = adtb_lang::signature::replay(log.iter().map(String::as_str));
+        let source = source.map_err(|e| format!("the log does not replay: {e:?}"))?;
+        (source.schema()).map_err(|e| format!("the version does not build: {e:?}"))
+    };
+    let (from, to) = (schema(from)?, schema(to)?);
+    let map = Map::new(&from, &to);
+    let mut out = Vec::new();
+    for r in from
+        .relations
+        .iter()
+        .filter(|r| from.module(r.module).name == "app")
+    {
+        let Some(def) = map.def(r.elem_def) else {
+            continue;
+        };
+        let at = from
+            .relations
+            .iter()
+            .position(|s| std::ptr::eq(s, r))
+            .expect("its own");
+        let Some(rel) = map.relation(adtb_lang::types::RelId(at as u32)) else {
+            continue;
+        };
+        let t = to.ty(def);
+        for (k, c) in (0..).zip(t.ctors()) {
+            let Some(was) = map.ctor_back(r.elem_def, k) else {
+                continue;
+            };
+            let old = from.ty(r.elem_def);
+            let kept: Vec<String> = (old.header().iter())
+                .chain(&old.ctors()[was as usize].fields)
+                .filter_map(|f| map.field(r.elem_def, Some(was), &f.name))
+                .collect();
+            let given: Vec<String> = (t.header().iter().chain(&c.fields))
+                .filter(|f| !kept.contains(&f.name))
+                .filter_map(|f| {
+                    let n = &f.name;
+                    Some(match &f.ty {
+                        Ty::Base(Base::I64) => format!("{n}: x.{n} + 7"),
+                        Ty::Base(Base::Text) => format!("{n}: x.{n} ++ \"~\""),
+                        _ => return None,
+                    })
+                })
+                .collect();
+            if given.is_empty() {
+                continue;
+            }
+            let name = &to.relation(rel).name;
+            let of = match t.ctors() {
+                [_] => name.clone(),
+                _ => format!("{name}.{}", c.name),
+            };
+            out.push(format!(
+                "update x in {of} set {} {{ x with {} }}",
+                c.name,
+                given.join(", ")
+            ));
+        }
+    }
+    Ok(out)
+}
 
 thread_local! {
     /// The forms of [`whole_forms`] translated across a migration that adds a field, by name, over the test running on this thread.
@@ -113,7 +183,8 @@ pub(super) struct Pinned {
 /// Returns the bundles of the pinned-query law at the version `log` leaves that translate to the
 /// version `to` leaves: one for each query of `case` that checks there, and one for each
 /// constructor relation of module `app` whose transaction writes each of its rows again, by
-/// upsert, as a value stating its every field; and one for each of [`whole_forms`].
+/// upsert and by a delete and an insert, as a value stating its every field; and one for each of
+/// [`whole_forms`].
 /// Fail when one has no translation though every operator of the migration, `across`, lets it
 /// through.
 pub(super) fn law_bundles(
@@ -203,6 +274,8 @@ pub(super) fn law_bundles(
             if profile::deep(1) == 1 {
                 continue;
             }
+        } else if item.contains("delete d in") && !across.contains(&Operator::AddField) {
+            continue;
         }
         let name = format!("put{j}-1.0");
         let text = format!("{}{item}", header(&name));
@@ -251,7 +324,7 @@ fn normal(
 
 /// Returns, for each constructor relation of module `app` in `schema`, blocks that leave its rows
 /// as they are and return 0: an upsert of each row as a value stating its every field, the rows
-/// given twice by a `union`, and, when
+/// given twice by a `union`, every row deleted and inserted again, and, when
 /// `load` inserts a row of it, that row deleted and inserted again by a `let`, as [`reinserted`].
 fn rewrites(schema: &adtb_lang::schema::Schema, load: &[String]) -> Vec<String> {
     let mut out = Vec::new();
@@ -279,6 +352,12 @@ fn rewrites(schema: &adtb_lang::schema::Schema, load: &[String]) -> Vec<String> 
             };
             out.push(format!(
                 "insert {rel} from ((from x in {rel} select {{ {0} }}) union (from x in {rel} select {{ {0} }})) unless conflict on key else update old set new
+    return 0",
+                fields.join(", ")
+            ));
+            out.push(format!(
+                "delete d in {rel}
+    insert {rel} from (from x in {rel} select {{ {} }})
     return 0",
                 fields.join(", ")
             ));

@@ -73,6 +73,10 @@
   or compares is named there. `values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it` of
   `crates/adtb-testkit/tests/differential/pinned.rs` and the pinned law beside it search for one
   that is not.
+- A row a pinned insert is of may replace one its statement deletes, by a cascade included, and then
+  keeps its fields the pin lacks. `Walk::value` of `crates/adtb-lang/src/translate/walk_fill.rs` so
+  reads the row the snapshot holds at the key, in a transaction that deletes anything; where that row
+  is not deleted the insert fails.
 - Where the spend runs out inside a function that returns no `Result`, return an answer no later
   step trusts and let the next charge refuse the text: the item or body then fails with that
   refusal whatever else it found.
