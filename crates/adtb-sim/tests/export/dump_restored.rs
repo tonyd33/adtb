@@ -92,7 +92,15 @@ fn assert_same(rt: &SimRuntime, log: &[String], queries: &[String], label: &str)
 }
 
 /// The conformance scripts the round trip restores by default; the profile `deep` restores all.
-const SCRIPTS: usize = 3;
+const SCRIPTS: [&str; 3] = [
+    // A constructor with no row beside one with a row.
+    "conformance/example",
+    // A record.
+    "model/02-named-fields",
+    // Rows of three constructors, references, uniques, a composite key, both constructors of an
+    // Option and a sum within a sum.
+    "queries/05-union-of-arms",
+];
 
 #[test]
 fn a_restored_dump_answers_every_relation_and_query_as_its_source() {
@@ -100,7 +108,7 @@ fn a_restored_dump_answers_every_relation_and_query_as_its_source() {
     let corpus = Corpus::of(&dir);
     let scripts: Vec<_> = match every_case() {
         true => corpus.scripts(),
-        false => (0..SCRIPTS).map(|i| corpus.script(i, SCRIPTS)).collect(),
+        false => SCRIPTS.map(|name| corpus.named(name)).into(),
     };
     let mut answered = 0;
     for (seed, script) in (0u64..).zip(&scripts) {

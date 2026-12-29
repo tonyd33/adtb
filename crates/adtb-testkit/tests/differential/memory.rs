@@ -288,8 +288,9 @@ fn queries_under_a_grid_of_grants_answer_alike_or_are_refused_for_their_grant() 
     for seed in seeds_of(GRID_CASES) {
         let (small, big) = case_doubled(seed, QUERIES);
         let (small, big) = (grid(seed, &small), grid(seed, &big));
-        let files = all.files();
-        let s = all.script(Rng::new(seed).below(files as u64) as usize, files);
+        // A seed names a corpus script of this tree's files alone, not the one it named in an
+        // older report.
+        let s = all.script(Rng::new(seed).below(all.files() as u64) as usize);
         let corpus = grid(seed, &s.case(seed, QUERIES));
         let failed = [
             ("drawn", disagreement(&small, &mut reached)),

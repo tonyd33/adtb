@@ -61,10 +61,21 @@ impl Corpus {
         self.0.iter().filter_map(Script::read).collect()
     }
 
-    /// Returns the first script a case can be made of from the file `at` of every `of` equal
-    /// parts of the corpus, the last file followed by the first.
-    pub fn script(&self, at: usize, of: usize) -> Script {
-        let (tail, head) = self.0.split_at(at * self.0.len() / of);
+    /// Returns the script of file `name`, its path without its extension.
+    ///
+    /// # Panics
+    ///
+    /// The corpus holds no such file, or no case can be made of it.
+    pub fn named(&self, name: &str) -> Script {
+        let file = self.0.iter().find(|(n, _)| n == name);
+        file.and_then(Script::read)
+            .unwrap_or_else(|| panic!("a case can be made of conformance file {name}"))
+    }
+
+    /// Returns the first script a case can be made of from the file at `at` on, the last file
+    /// followed by the first.
+    pub fn script(&self, at: usize) -> Script {
+        let (tail, head) = self.0.split_at(at);
         let mut from = head.iter().chain(tail);
         from.find_map(Script::read)
             .expect("a case can be made of a conformance file")
