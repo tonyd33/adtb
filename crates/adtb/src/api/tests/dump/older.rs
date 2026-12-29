@@ -20,8 +20,8 @@ add relation marks : Mark key id generate sequence
 ";
 
 /// Contract: a dump of catalog version 8, whose positions name no history, restores each with
-/// history 0 and leaves alone the text of a string. Its ledger holds the chain to a digest that
-/// build exported, whose rows a verify says it cannot hash. A position of a history the file does not list is refused as forgotten.
+/// history 0 and leaves alone the text of a string. Its ledger verifies against a digest
+/// that build exported. A position of a history the file does not list is refused as forgotten.
 ///
 /// The seals and the digest are those the older build wrote. The other entries are of
 /// a dump of this build without what version 9 added.
@@ -95,13 +95,7 @@ fn a_dump_of_the_catalog_version_before_histories_restores_with_history_0() {
             .map(|b| u8::from_str_radix(std::str::from_utf8(b).unwrap(), 16).unwrap())
             .collect();
         let found = db.verify_ledger(&digest, &[]).unwrap().findings;
-        let other = |b: u64| {
-            format!(
-                "block {b}: its rows are encoded at catalog version 8, and this release encodes \
-                 version 9"
-            )
-        };
-        assert_eq!((0..4).map(other).collect::<Vec<_>>(), found);
+        assert_eq!(Vec::<String>::new(), found);
         let after = |epoch, lsn, history| {
             let position = Position {
                 epoch,

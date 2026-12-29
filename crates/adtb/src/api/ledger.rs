@@ -182,7 +182,7 @@ pub(super) fn unsealable(
     ledger: &LedgerRead,
     after: Option<At>,
 ) -> Result<(), write::Error> {
-    let (rows, audit) = (by_seq(stored), audit_encoding(schema));
+    let (rows, audit) = (by_seq(stored), audit_encoding(schema, CATALOG_VERSION));
     let mut open: Vec<&Descriptor> = (ledger.descriptors.iter())
         .filter(|d| after.is_none_or(|a| d.position > a))
         .collect();
@@ -193,9 +193,9 @@ pub(super) fn unsealable(
     Ok(())
 }
 
-/// Returns the encoding of the rows of `catalog::audit` of `schema`.
-pub(super) fn audit_encoding(schema: &CommittedSchema) -> RowEncoding<'_> {
-    RowEncoding::of(schema, AUDIT.relation())
+/// Returns the encoding of the rows of `catalog::audit` of `schema` at catalog version `version`.
+pub(super) fn audit_encoding(schema: &CommittedSchema, version: u64) -> RowEncoding<'_> {
+    RowEncoding::of(schema, AUDIT.relation(), version)
 }
 
 /// Returns the BLAKE3-256 of the wire encoding of each of `rows`, rows of `catalog::audit` by
@@ -723,7 +723,7 @@ impl<R: Runtime> Sealer<R> {
             None => self.db.relation_rows(tx, audit, None)?,
         };
         let rows = by_seq(&stored);
-        let encoding = audit_encoding(&self.schema);
+        let encoding = audit_encoding(&self.schema, CATALOG_VERSION);
         let mut entries = Vec::with_capacity(open.len());
         for d in &open {
             let rows = named_hash(&encoding, &rows, d)?;
@@ -764,7 +764,7 @@ mod tests {
     use crate::exec::Val;
     use crate::write;
 
-    use super::{audit_encoding, merkle_root, named_hash};
+    use super::{CATALOG_VERSION, audit_encoding, merkle_root, named_hash};
 
     /// An entry naming a row with no wire encoding cannot be sealed: the failure is damage naming
     /// the entry's commit and the row.
@@ -778,7 +778,7 @@ mod tests {
             seqs: vec![5],
         };
         let Err(write::Error::Corrupt(write::Rot::Catalog(Rot::CatalogRow { row, detail }))) =
-            named_hash(&audit_encoding(&schema), &rows, &d)
+            named_hash(&audit_encoding(&schema, CATALOG_VERSION), &rows, &d)
         else {
             panic!("an entry with a row of no wire encoding is damage");
         };

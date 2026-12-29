@@ -14,6 +14,7 @@ use crate::exec::{F32, F64, Val, zoned_offset};
 use crate::write::ChangeRows;
 use crate::write::ChangedRows;
 
+use super::dump::NO_HISTORY;
 use super::error::Error;
 use super::error_value::unwired;
 
@@ -339,14 +340,23 @@ pub(in crate::api) struct RowEncoding<'s> {
 }
 
 impl<'s> RowEncoding<'s> {
-    /// Returns the encoding of the rows of relation `r` of `schema`.
-    pub(in crate::api) fn of(schema: &'s Schema, r: RelId) -> RowEncoding<'s> {
+    /// Returns the encoding of the rows of relation `r` of `schema` at catalog version `version`,
+    /// at [`NO_HISTORY`] with no history in a constructor's field of type `Position`.
+    pub(in crate::api) fn of(schema: &'s Schema, r: RelId, version: u64) -> RowEncoding<'s> {
         let elem = &schema.relation(r).elem;
-        RowEncoding {
-            schema,
-            elem,
-            wire: result_type(schema, elem),
+        let mut wire = result_type(schema, elem);
+        if version == NO_HISTORY
+            && let Some(Type::Sum { ctors, .. }) = &mut wire
+        {
+            for f in ctors.iter_mut().flat_map(|c| &mut c.fields) {
+                if let Type::Record { name, fields } = &mut f.ty
+                    && name == "prelude::Position"
+                {
+                    fields.truncate(2);
+                }
+            }
         }
+        RowEncoding { schema, elem, wire }
     }
 
     /// Returns the wire encoding of the row `v`.
@@ -529,7 +539,9 @@ fn data(schema: &Schema, def: TypeId, env: &[Ty], w: &Type, v: &Val) -> Option<V
                 .collect();
             match w {
                 Type::Record { fields: wfs, .. } => {
-                    Value::Record(by_name(schema, &declared, env, wfs, xs)?)
+                    let position = def == schema.prelude().position();
+                    let n = if position { wfs.len() } else { xs.len() };
+                    Value::Record(by_name(schema, declared.get(..n)?, env, wfs, xs.get(..n)?)?)
                 }
                 Type::Sum { ctors: wcs, .. } => {
                     let tag = wire_tag(schema, def, at)?;

@@ -18,7 +18,7 @@ use crate::write;
 
 use super::backup::CATALOG_VERSION;
 use super::cause::{corrupt, unarmed};
-use super::dump::sections;
+use super::dump::{NO_HISTORY, sections};
 use super::entered::Enters;
 use super::failed_open::failed_create;
 use super::ledger::{
@@ -180,7 +180,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the wire encoding of `row`, a row of `catalog::audit`.
     pub(crate) fn audit_encoding(&self, row: &Val) -> Vec<u8> {
-        let encoding = audit_encoding(self.tested().schema());
+        let encoding = audit_encoding(self.tested().schema(), CATALOG_VERSION);
         encoding.row(row).expect("the row encodes")
     }
 }
@@ -211,7 +211,7 @@ fn read_archive(schema: &CommittedSchema, text: &str) -> Option<(Vec<Val>, Ledge
 /// The ledger and rows of a file and its archives, joined.
 struct Joined<'v> {
     rows: BTreeMap<i64, &'v Val>,
-    encoding: RowEncoding<'v>,
+    schema: &'v CommittedSchema,
     descriptors: Vec<Descriptor>,
     seals: Vec<Seal>,
 }
@@ -272,7 +272,7 @@ fn joined<'v>(
     }
     Joined {
         rows,
-        encoding: audit_encoding(schema),
+        schema,
         descriptors: descriptors.into_values().collect(),
         seals: seals.into_values().collect(),
     }
@@ -487,16 +487,17 @@ fn walk(j: &Joined<'_>, start: Option<Digest>, excused: &Excused, out: &mut Vec<
                 s.entries.len(),
                 entries.len()
             ));
-        } else if s.version != CATALOG_VERSION {
+        } else if !(NO_HISTORY..=CATALOG_VERSION).contains(&s.version) {
             out.push(format!(
                 "block {b}: its rows are encoded at catalog version {}, and this release \
-                 encodes version {CATALOG_VERSION}",
+                 encodes versions {NO_HISTORY} to {CATALOG_VERSION}",
                 s.version
             ));
         } else {
+            let encoding = audit_encoding(j.schema, s.version);
             let mut uncovered = Vec::new();
             for (d, stored) in entries.iter().zip(&s.entries) {
-                uncovered.extend(entry(j, b, d, stored, excused, out));
+                uncovered.extend(entry(j, &encoding, b, d, stored, excused, out));
             }
             if let Some(first) = uncovered.iter().min() {
                 out.push(format!(
@@ -558,6 +559,7 @@ fn listed(seqs: impl IntoIterator<Item = i64>) -> String {
 /// `Truncate` row past the digest's block accounts for.
 fn entry(
     j: &Joined<'_>,
+    encoding: &RowEncoding<'_>,
     b: u64,
     d: &Descriptor,
     stored: &SealedEntry,
@@ -607,7 +609,7 @@ fn entry(
         }
         return None;
     }
-    match rows_hash(&j.encoding, rows.iter().copied()) {
+    match rows_hash(encoding, rows.iter().copied()) {
         Err(_) => out.push(format!(
             "block {b}: a row the commit at {p} wrote has no wire encoding"
         )),

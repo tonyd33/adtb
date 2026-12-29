@@ -43,7 +43,7 @@ use super::{
 mod tests;
 
 /// The catalog version whose positions name no history, the oldest a restore reads.
-const NO_HISTORY: u64 = 8;
+pub(super) const NO_HISTORY: u64 = 8;
 
 const LOG: &str = "log";
 const IDS: &str = "ids";
