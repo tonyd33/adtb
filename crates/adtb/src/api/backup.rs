@@ -86,6 +86,10 @@ pub(super) fn refused(e: BackupError) -> Error {
             "the last backup of the chain at `{target}` was not taken of this file, or was taken \
              after the copy this file was put back from: back up to a new target"
         )),
+        BackupError::Forgotten(target) => Error::invalid(format!(
+            "this file no longer lists the history the last backup of the chain at `{target}` ends \
+             in: back up to a new target"
+        )),
         BackupError::Exists(path) => Error::invalid(format!("the restore path `{path}` exists")),
         BackupError::Absent(source) => Error::invalid(format!("no backup is at `{source}`")),
         BackupError::Damaged { part } => Error::rejected(RejectReason::BackupDamaged { part }),
@@ -111,6 +115,10 @@ pub(super) fn refused(e: BackupError) -> Error {
              {}/{}: a restore without the archive yields that point",
             end.epoch,
             end.lsn.get()
+        )),
+        BackupError::Forked { runs: [one, two] } => Error::invalid(format!(
+            "the runs `{one}` and `{two}` of the log archive hold the log of the backup and go on in \
+             different histories: restore to a position before they part, or without the archive"
         )),
         BackupError::Superseded { end } => Error::invalid(format!(
             "the run of the log archive that holds the log of the backup ends at {0}/{1}, and a \
@@ -585,6 +593,7 @@ impl<R: Runtime> Entered<'_, R> {
             }),
             BackupError::Occupied(target) => refused(BackupError::Occupied(named(target))),
             BackupError::OtherHistory(target) => refused(BackupError::OtherHistory(named(target))),
+            BackupError::Forgotten(target) => refused(BackupError::Forgotten(named(target))),
             e => refused(e),
         }
     }

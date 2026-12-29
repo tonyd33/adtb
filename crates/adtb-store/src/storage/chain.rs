@@ -12,7 +12,7 @@ use super::backup::{
     manifest_hash, manifest_of,
 };
 use super::pager::Pager;
-use super::{Lsn, Pid, witness};
+use super::{Lsn, Pid};
 
 const INCREMENTS: &str = "increments";
 
@@ -133,8 +133,8 @@ impl<R: Runtime> Pager<R> {
     /// link holds damaged.
     ///
     /// Fail with [`BackupError::Absent`] when the target holds no backup, and with
-    /// [`BackupError::OtherHistory`] when this file's log directory does not witness its last link,
-    /// and with [`BackupError::Occupied`] when another run added the same link first.
+    /// [`BackupError::OtherHistory`] when its last link is of another file or its end is not on
+    /// this file's history, with [`BackupError::Forgotten`] when this file no longer tells, and with [`BackupError::Occupied`] when another run added the same link first.
     pub fn backup_incremental(
         &self,
         run: &mut BackupRun<'_>,
@@ -156,10 +156,13 @@ impl<R: Runtime> Pager<R> {
         let (links, text) = links(&mut fs, &target)?;
         let last = &links[links.len() - 1].manifest;
         let taken = || BackupError::Occupied(target.clone());
-        let mut own = Fs::new(self.rt().clone());
-        let witness = witness::of_backup(&self.log_dir(), last);
-        if !own.list(&self.log_dir())?.contains(&witness) {
+        if last.header.file_id != self.file_id() {
             return Err(BackupError::OtherHistory(target));
+        }
+        match self.life_reached(last.header.opened.life, last.end.lsn) {
+            Some(true) => {}
+            Some(false) => return Err(BackupError::OtherHistory(target)),
+            None => return Err(BackupError::Forgotten(target)),
         }
         let base = Base {
             since: last.start.lsn,
@@ -169,8 +172,6 @@ impl<R: Runtime> Pager<R> {
         let dir = inside(&target, INCREMENTS);
         fs.make_dirs(&dir, taken)?;
         let to = inside(&dir, &links.len().to_string());
-        let manifest = self.publish_backup(&mut fs, run, holders, &to, Some(&base), taken)?;
-        own.remove(&witness).ok();
-        Ok(manifest)
+        self.publish_backup(&mut fs, run, holders, &to, Some(&base), taken)
     }
 }

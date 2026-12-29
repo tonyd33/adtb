@@ -9,7 +9,7 @@ use crate::storage::evidence::FileCopy;
 use crate::storage::log::Log;
 use crate::storage::pager::{appending_for_test, wrote_for_test};
 use crate::storage::quarantine::Quarantine;
-use crate::storage::{Lsn, Pid};
+use crate::storage::{Life, Lsn, Pid, record};
 
 const P: Pid = Pid::from_raw(9);
 const STALE: Damage = Damage::Stale {
@@ -22,7 +22,13 @@ const SETTLED: Damage = Damage::Settled {
 };
 
 fn log() -> Log {
-    Log::new(512, 1, [0; 16])
+    let opened = record::Begun {
+        life: Life::from_le_bytes([1; 8]),
+        prev: Life::NONE,
+        ended: Lsn::MIN,
+        epoch: 1,
+    };
+    Log::new(512, opened, [0; 16])
 }
 
 /// Returns evidence past recovery, recording and logging.

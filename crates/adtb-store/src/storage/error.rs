@@ -205,6 +205,14 @@ impl fmt::Display for LogFinding {
                 f,
                 "the log segment file that ends at LSN {at} is not of the segment size"
             ),
+            LogProblem::OtherLife { ours, found } => write!(
+                f,
+                "the log is of another history than the file at LSN {at}: the file's ends in {}, \
+                 the log goes on in {}. To use a copy, remove the file and its log directory, then \
+                 put both back; to use the standing file, put its own log back",
+                ours.get(),
+                found.get()
+            ),
             LogProblem::Unlogged { pid, page } => write!(
                 f,
                 "page {} holds LSN {}, which no record the log retains past LSN {at} wrote",
@@ -268,7 +276,11 @@ impl fmt::Display for OpenError {
                 write!(f, "the file is of the newer format {format}")
             }
             OpenError::FormatTooOld(format) => {
-                write!(f, "the file is of the older format {format}")
+                write!(
+                    f,
+                    "the file is of the older format {format}: dump it with the build that \
+                     wrote it, and restore the dump with this one"
+                )
             }
             OpenError::Log(finding) => write!(f, "{finding}"),
             OpenError::LogUnread(unread) => write!(f, "{unread}"),

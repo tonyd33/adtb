@@ -479,7 +479,7 @@ scripts/dump/damaged-commit-log-fails-the-dump-that-meets-it.test: up to line 7:
 scripts/dump/damaged-heap-page-fails-dump-of-file-quarantined-whole.test: up to line 7: after a Mark step
 scripts/dump/deployment-row-that-does-not-decode-fails-the-dump-as-storage.test: up to line 10: after a Raw step
 scripts/dump/engine-recycles-only-the-segments-its-archive-holds.test: up to line 42: after a Fail step
-scripts/dump/failed-read-of-a-backup-is-a-storage-failure-and-changes-nothing.test: up to line 32: after a Fail step
+scripts/dump/failed-read-of-a-backup-is-a-storage-failure-and-changes-nothing.test: up to line 31: after a Fail step
 scripts/dump/failing-archive-shows-in-sys-archive-and-verify-until-a-pass-catches-up.test: up to line 10: after a Fail step
 scripts/dump/lost-catalog-write-refuses-dump-of-file-quarantined-whole.test: up to line 9: after a Fault step
 scripts/dump/lost-status-write-refuses-dump-of-file-quarantined-whole.test: up to line 10: after a Fault step
@@ -596,7 +596,7 @@ scripts/faults/quarantine/walk-stopped-by-damage-marks-its-heap.test: up to line
 scripts/faults/quarantine/write-to-a-sum-reads-its-key-over-every-constructor.test: up to line 5: after a Fault step
 scripts/faults/roots/damaged-roots-heap-marks-the-database-at-open-and-nothing-once-running.test: up to line 13: after a Fault step
 scripts/faults/roots/roots-row-that-does-not-decode-fails-every-open-as-corrupt.test: in process only: no step has a wire form
-scripts/faults/torn-page-write-recovered-from-the-log.test: up to line 10: after a Fault step
+scripts/faults/torn-page-write-recovered-from-the-log.test: up to line 11: after a Fault step
 scripts/faults/unique-probe-meeting-a-damaged-commit-log-fails.test: up to line 21: after a Fault step
 scripts/faults/verify/constraint-meeting-an-orphan-entry-is-a-structure-finding.test: up to line 19: after a Edit step
 scripts/faults/verify/directory-page-that-lost-the-write-freeing-a-page-is-refused-on-its-first-read.test: up to line 19: after a Fault step

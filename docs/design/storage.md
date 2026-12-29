@@ -66,9 +66,11 @@ update writes the copy not holding the highest valid sequence number,
 with that number plus one, and forces it; opening reads both and uses
 the copy that verifies and has the higher sequence number. A torn
 header write therefore leaves the other copy intact. An open whose log
-ends at a clean close, where no header write was under way, keeps a copy
-that fails verification as a `Checksum` finding of its page, and `verify`
-reads both copies. Data pages start at page 2.
+ends at a clean close and holds a checkpoint later than the one the copy it
+uses names has lost the newest copy, which the close wrote whole: it keeps
+the other as a `Checksum` finding of its page. A failing copy older than the
+one used may be the tear of an open that crashed, and is not reported.
+`verify` reads both copies. Data pages start at page 2.
 
 The header holds a magic number, the file id, the lowest and
 highest file formats present, the finalization state of a
@@ -77,16 +79,18 @@ the location of the last checkpoint record (§6), the root of the
 catalog, the encryption parameters when the file is encrypted (§4),
 the page of the damage list (§6) with the stale log blocks recovery
 found and the list does not hold yet (§7), the page size (§1.1),
-whether page writes are atomic on the device (§5.2), and the current
-primary epoch ([replication.md §6](replication.md#6-epochs-and-fencing)).
+whether page writes are atomic on the device (§5.2), the last life of the
+file's log with the primary epoch it is written in (§5.4,
+[replication.md §6](replication.md#6-epochs-and-fencing)), and an LSN the
+log was forced to (§5.4).
 
 The file format numbers the layout of the whole file and its log; the
 format field of a page (§2.1) numbers only the layout of its kind's
 contents. A build writes one file format
 and opens only a file whose lowest and highest formats are both that
 format: one with a newer format is refused as too new, naming it, and
-any other as too old, naming the lower. Creating a file records the
-build's format as both.
+any other as too old, naming the lower and saying to dump it with the build
+that wrote it. Creating a file records the build's format as both.
 
 A header copy occupies the first 4096 bytes of its page; copy 1
 starts at the page size, so a reader that finds copy 0 failing
@@ -115,7 +119,7 @@ offset  size  field
 64      8     LSN of the last checkpoint record
 72      8     page id of the catalog root, 0 before the catalog exists
 80      8     page id of the quarantine marks (§8), 0 before the page exists
-88      8     current primary epoch
+88      8     epoch of the file's last life
 96      4     encryption scheme, 0 for a plaintext file
 100           encryption parameters, to 1024; zero in a plaintext file
 1024    8     page id of the damage list (§6), 0 before the page exists
@@ -123,9 +127,14 @@ offset  size  field
 1040    16m   (u64 LSN of the block, u64 kind 1)
 2032    4     length of the compaction note (§10.5) past byte 4096, 0 when the header names none
 2036    4     crc32c over the note, seeded with the copy number; 0 with no note
-2040    8     LSN where the file's log starts in its epoch: 0, or the end of the log the restore that made the file kept; 0 in a header written before the field existed
-2048    4     ended epochs of the file's history, n; at most 127, a restore past that forgets the oldest
-2052    16n   (u64 epoch, u64 log end where it ended), oldest first
+2040    8     zero
+2048    8     number of the file's last life (§5.4)
+2056    8     number of the life before it that logged a batch, 0 for none
+2064    8     LSN where that one ended
+2072    8     LSN where the last life starts
+2080    8     an LSN the log was forced to
+2088    8     page id of the newest page of the list of lives, 0 before the page exists
+2096    8     the greatest end of a backup taken of the file or that made it, 0 for none
 4088    8     allocation bitmap groups started (§1.1) as of the last checkpoint
 ```
 
@@ -341,7 +350,8 @@ Postconditions:
   allocation is not undone when the transaction that made it aborts.
 - `allocated` returns, in order, every page the allocation bitmap marks
   allocated, leaving out the pager's own: pages 0 and 1, the bitmap
-  pages, the quarantine marks' page (§8), the damage list's pages and the
+  pages, the quarantine marks' page (§8), the damage list's pages, those of
+  the list of lives (§5.4) and the
   page LSN map's pages, one a checkpoint or a recycle of the log allocates
   meanwhile included. It fails when an allocation bitmap page or a map
   page is damaged.
@@ -556,7 +566,7 @@ encrypted log block
   8     u64  batch sequence number   in clear
   16    u32  number of blocks        in clear
   20    u32  block index             in clear
-  24    u64  epoch                   in clear
+  24    u64  number of the life      in clear
   32    u32  data key version        in clear
   36    ...  ciphertext of bytes used and records
   end-40     24-byte nonce
@@ -592,6 +602,7 @@ describes a change to one page, or a transaction or system event:
 | checkpoint | redo LSN and dirty page table (§6) |
 | damage | page id and its damage, other than a page the device cannot read (§8) |
 | freed | page id of a page a batch frees |
+| opened | the number of a life, that of the one before it, where that one ended, and the epoch (§5.4); the first record of a life |
 | closed | nothing: the process closed the file owing it no mend pass ([verify.md §3](verify.md#3-the-mend-pass)) |
 
 A damage or freed record is no page record: it changes no page,
@@ -659,20 +670,6 @@ with direct I/O in whole blocks of the device's logical block size.
 Each group commit (§10) is one batch of whole blocks, padded after its
 last record.
 
-The directory also holds witnesses, empty files naming what was taken of
-the history the log records: `backup-END-HASH` for each backup of the file,
-and the one it was restored from, by its end LSN as sixteen hexadecimal
-digits and its manifest's hash, and `RUN-NAME` for the last segment archived,
-by the names of its run and of its copy in the destination (§6). Each is forced
-before what it names takes its name, and goes once a later link of the chain or
-a later segment is published, or when publishing fails and the target does not
-hold it. The last of each chain stays, since any chain may take a link next. A file put back from a copy so lacks the witness
-of whatever was taken after the copy. What removes a log directory takes a file
-whose name holds `-` for a witness.
-
-Invariant: a link is added only to a chain whose last manifest the
-directory witnesses. An LSN and an epoch do not tell two histories apart.
-
 A create of a file builds it inside a reserved directory beside it, the
 file's name with `.creating`. The create makes the directory, then writes
 and forces a marker in it holding a fresh create id, which is also the
@@ -712,7 +709,7 @@ log block
   8   u64  batch sequence number
   16  u32  number of blocks in the batch
   20  u32  index of this block within the batch, from 0
-  24  u64  epoch of the primary that wrote it (replication.md §6)
+  24  u64  number of the life that wrote it (§5.4)
   32  u32  crc32c over the whole block with this field zeroed
   36  u16  bytes used
   38  u16  reserved
@@ -737,6 +734,61 @@ inside a segment changes no file size, and the force at commit is
 `fsync` of the directory.
 
 Rulings: engine/redo-mvcc, layout/torn/fpw, buffer/io-path/log-align/slot-pad, buffer/force/fdatasync
+
+### 5.4 Lives
+
+A life is the log one open appends. Each open that writes draws a random
+number below 2^63 for its life, and every block of the life carries it. The
+first record of a life, `opened`, names the life before it that logged a
+batch and where that one ended: the end of the log the open found or, after a
+restore whose cut dropped records of a batch, the LSN after that of the last
+record kept.
+
+Invariants:
+
+- A life has one writer, so a number and an LSN name one byte of log.
+- Both header copies name a life before a block of it is written, and before
+  a page the open replayed is. No commit is acknowledged before a header
+  names a checkpoint of its life.
+- An epoch changes only where a life begins.
+
+The steps of an open, each forced before the next, and what a crash leaves; N
+is the life that ended at e, M the one the open begins:
+
+| Step | A crash inside it | A crash after it |
+| --- | --- | --- |
+| The log kept is forced, and the tail past e zeroed | N to e | N to e |
+| One header copy names M, starting at e, forced to e | N to e | N to e, M having logged nothing |
+| The other copy names M | the same | the same |
+| Replayed pages are written | the same, replayed again | the same |
+| The first batches of M: `opened`, the list's change, the checkpoint | N to e, with a discarded batch of M; or M | M |
+| A header names that checkpoint | M | M |
+
+An open that begins a life after one that logged nothing names, as the life
+before its own, the one that one names.
+
+The file lists its lives on pages of kind lives, the newest named by the
+header, each naming the one before it: 32 bytes a life, its number, epoch,
+start and end. The open that begins a life adds it, and the end of the one
+before it, in the batches between its `opened` record and its checkpoint, so
+a header never names a checkpoint whose log or file lacks them. The list
+takes at most 64 pages: past them the oldest page is written over and its
+lives are forgotten. An open that cannot write the list goes on, and the next
+one adds the life it lacks from the header or the log. A page of it a read
+refuses is left out with every older one, which forgets their lives, and a new
+page takes its place when it was the newest; the page after it goes on naming
+it, so its damage stays a finding that marks nothing (§8). The list judges no log. It
+answers whether the log of a life held an LSN: held, not held, or not known
+once lives are forgotten and the number is not listed.
+
+Who asks it:
+
+- An open, of each life the retained log holds (§7).
+- An incremental backup, of the life and end of the chain's last link, once
+  the file ids agree. One not held is refused as of another history, one not
+  known as forgotten.
+- The archive, of the last block of the run it would go on with (§6).
+- A read at a commit position.
 
 ## 6. Write-ahead and checkpoints
 
@@ -865,14 +917,13 @@ recycles. Replication and change consumers bound it too once they exist
 With a log archive set, the archiver publishes each complete segment, one
 whose every block is durable, in a run of the file's id and epoch, a
 directory `ID/EPOCH` for the first and `ID/EPOCH.N` for the Nth after it, in
-order and after the epoch's file naming the epoch whose log this one
-continues, or none. An epoch's first segment is the one holding the LSN where
+order. An epoch's first segment is the one holding the LSN where
 the file's own log starts: 0 for a new file, including one loaded from a
 dump, and the backup's end for a file restored from a backup, whose log
 continues the backup's epoch. It archives only segments from there. A pass
 goes on with the run of the pass before, or else the last, when the run is
-empty, or the log directory witnesses its last segment (§5.3) and the log keeps
-the segment after it. Otherwise it begins the next run at the oldest segment
+empty, or the last block of its last segment is of a life of this file that held
+it (§5.4) and the log keeps the segment after it. Otherwise it begins the next run at the oldest segment
 the log keeps. Its `archived_through()` is the end of the run it goes on with.
 It is set only after the directory holding the last segment is forced; it is
 the run's start while the run holds none, and `None` until its first pass since
@@ -1085,9 +1136,12 @@ logged at those LSNs excuses it.
 
 The end of the log is found by batch. A batch is accepted when all of
 its blocks are present, each verifies, and they agree: the file's id,
-the same sequence number, block count and epoch, indexes 0 to count minus 1,
+the same sequence number, block count and life, indexes 0 to count minus 1,
 and LSNs that continue one another and the previous batch. Its
-sequence number must be one more than the previous batch's. Replay
+sequence number must be one more than the previous batch's, and it must be of
+the previous batch's life or begin with the `opened` record of a life that
+names that one as the one before it. No batch follows the last life the file
+header names in another. Replay
 stops at the first batch that is not accepted. That batch and every
 block after it are discarded: none of their commits was acknowledged
 (§5.3). Before the first new write, the log tail after the last
@@ -1095,11 +1149,25 @@ accepted batch is zeroed and forced, so blocks of a discarded batch can
 never be read as a continuation later. A later segment holding none
 of the accepted log is removed.
 
+The log must then lead to the life the header names (§5.4). Recovery refuses
+the open:
+
+- as `OtherLife`, naming the last life of the file and the one found, when the
+  log ends in a life that is not the header's last. The one exception is a
+  last life that logged nothing: the log then ends in the life before it, where
+  the last starts and to where the header says it was forced;
+- as `OtherLife` too when the retained log holds a life the list does not,
+  while the list has forgotten none.
+
+It removes nothing then. The refusal says to put a copy back by removing the
+file and its log directory first, or the standing file's own log back.
+
 Past the last accepted batch, with sequence number `n`:
 
 | Block | Meaning |
 | --- | --- |
 | Zero | Never written |
+| Valid, of a life neither accepted, nor named by an accepted `opened` record or by the header | The log of another history: recovery stops |
 | Valid, sequence `n + 1` | Part of the discarded batch |
 | Valid, sequence `n` or lower | A stale block: reported as log damage |
 | Neither zero nor valid where it lies, holding from one of its sectors a block of this file's log valid only for a position at or past the end | The device wrote the batch elsewhere, losing it; recovery stops at a gap at the end |
@@ -1135,7 +1203,7 @@ from the open on. An open that only reads forces nothing, writes nothing
 and acknowledges no commit, so what it shows may be lost with the power
 when the process before it ended without a close.
 
-Before it zeroes the tail, recovery adds the stale blocks it found to
+Before it zeroes the tail, which it does before it replays, recovery adds the stale blocks it found to
 those the file header holds, the 62 lowest, sets the header's overflow
 bit when there were more, and forces the header. The first checkpoint
 that folds the damage list folds them into it, an overflow as the list's
@@ -1148,8 +1216,9 @@ before that batch is durable leaves the page and the retained log as
 they were, so the next open finds them again.
 
 Recovery ends with a checkpoint: it writes and forces every page it
-replayed, then logs a checkpoint with an empty dirty page table and
-points the file header at it. The open takes it once it has read the
+replayed, then logs a checkpoint and points the file header at it. The
+checkpoint's dirty page table holds only pages the open changed itself, such as
+that of the list of lives. The open takes it once it has read the
 marks and the damage list.
 
 Recovery reads both log and pages with direct I/O, so it reads what
@@ -1428,6 +1497,7 @@ anything leaves the transaction open. A page maps as follows:
   incomplete;
 - a page the allocation bitmap calls free, read before and after the walk,
   marks nothing. A page whose bitmap page is refused counts as allocated;
+- a page of the list of lives (§5.4) marks nothing;
 - a page of a tree a swap replaced, retired until its free, marks nothing.
   A retire or unretire changes what holds the page: a record whose page is
   retired or unretired before its marks are set is no longer current and
@@ -1768,9 +1838,10 @@ database is between them:
 A compaction so looks as often as it takes, one look at least after each
 pass, and lets calls go between two looks.
 
-The new file's header then names, as its ended epochs, the database
-file's history followed by its current epoch ended at its durable end,
-so a commit position of the old file lies on the new file's history.
+The new file then lists the lives of the database file before its own (§5.4),
+the last ended at its durable end, so a commit position of the old file lies on
+the new file's history. Its id is new, so no chain of the old file takes a link
+of it.
 Its header is forced naming `Replaced` with the name `LOG.retired`,
 `LOG` the database's log directory, and it is closed; then the database
 file is closed. The switch then:
@@ -1779,7 +1850,7 @@ file is closed. The switch then:
 2. renames the new file's log directory to `LOG` and syncs both directories,
 3. renames `into` over the database file and syncs both directories, the switch's
    commit point,
-4. removes `LOG.retired` when it holds only log segments and witnesses.
+4. removes `LOG.retired` when it holds only log segments.
 
 A failure before step 3 leaves the database file as it was: the engine
 opens it again, which settles the note. A failure after it leaves the

@@ -549,6 +549,7 @@ fn holdings<R: Runtime>(db: &Database<R>, version: u8) -> Holdings {
         (Object::Sequences, Held::Counters),
         (Object::Marks, Held::MarksPage),
         (Object::DamageList, Held::DamageList),
+        (Object::Lives, Held::Lives),
     ] {
         place(
             vec![t.root(o).expect("an engine page")],
@@ -1326,6 +1327,7 @@ pub(super) fn class(kind: u16, owner: u32, ids: &Ids) -> Option<Kind> {
         PageKind::CommitLog => Kind::CommitLog,
         PageKind::LsnMap => Kind::LsnMap,
         PageKind::DamageList => Kind::DamageList,
+        PageKind::Lives => Kind::Lives,
         PageKind::AllocationBitmap => Kind::Bitmap,
         PageKind::Quarantine => Kind::Marks,
     })
@@ -1344,11 +1346,12 @@ pub(super) enum Kind {
     CommitLog,
     LsnMap,
     DamageList,
+    Lives,
     Bitmap,
     Marks,
 }
 
-pub(super) const KINDS: [Kind; 11] = adtb_testkit::every![Kind;
+pub(super) const KINDS: [Kind; 12] = adtb_testkit::every![Kind;
     Kind::Heap,
     Kind::Directory,
     Kind::Index,
@@ -1358,6 +1361,7 @@ pub(super) const KINDS: [Kind; 11] = adtb_testkit::every![Kind;
     Kind::CommitLog,
     Kind::LsnMap,
     Kind::DamageList,
+    Kind::Lives,
     Kind::Bitmap,
     Kind::Marks,
 ];
@@ -1376,6 +1380,7 @@ impl Kind {
             Kind::CommitLog => Some(Held::CommitLog),
             Kind::LsnMap => Some(Held::LsnMap),
             Kind::DamageList => Some(Held::DamageList),
+            Kind::Lives => Some(Held::Lives),
             Kind::Bitmap => Some(Held::Bitmap),
             Kind::Marks => Some(Held::MarksPage),
         }
@@ -1389,6 +1394,7 @@ impl Kind {
             Kind::CommitLog => held == Held::CommitLog,
             Kind::LsnMap => held == Held::LsnMap,
             Kind::DamageList => held == Held::DamageList,
+            Kind::Lives => held == Held::Lives,
             Kind::Bitmap => held == Held::Bitmap,
             Kind::Marks => held == Held::MarksPage,
         }

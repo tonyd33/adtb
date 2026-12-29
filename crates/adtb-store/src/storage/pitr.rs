@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::runtime::Runtime;
 
-use super::archive::{epoch_dir, published, runs};
+use super::archive::{epoch_dir, life_before, published, runs};
 use super::backup::{
     BackupError, Fs, IO_CHUNK, Io, LOG, Manifest, ids_of, inside, open_segments, read_failed,
 };
@@ -13,7 +13,7 @@ use super::block::{LogImage, LogProblem, LogSource, Mode, Slot, batch_at, scan};
 use super::digest::hex;
 use super::log::{FileSource, parse_segment, segment_name};
 use super::record::Record;
-use super::{Lsn, Position};
+use super::{Life, Lsn, Position};
 
 /// The state a restore yields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +33,9 @@ pub enum Point {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reached {
     pub end: Position,
+    /// The life the restored log ends in, and where the cut ended it.
+    pub(super) life: Life,
+    pub(super) ended: Lsn,
     /// The wall instant of the last commit past the backup's end, else that the backup's copy
     /// ended, in nanoseconds since the Unix epoch.
     pub at: u64,
@@ -41,6 +44,8 @@ pub struct Reached {
 /// The log a restore writes: where it ends, and the blocks of the batch it cuts short.
 struct Cut {
     end: Lsn,
+    life: Life,
+    ended: Lsn,
     at: u64,
     batch: Option<(Lsn, Vec<u8>)>,
 }
@@ -62,6 +67,8 @@ fn damaged() -> BackupError {
 ///   fails naming the damaged file or missing segment, else as unreachable, and as uncovered when
 ///   no run covers the backup.
 /// - The latest state fails as superseded when a later run holds a segment.
+/// - When two runs hold the backup's last byte and go on in different histories below `to`, the
+///   restore fails as forked.
 pub(super) fn replay<R: Runtime>(
     fs: &mut Fs<R>,
     archive: Option<&str>,
@@ -79,11 +86,12 @@ pub(super) fn replay<R: Runtime>(
         archive: dest.to_owned(),
         end: m.end,
     };
+    refuse_forked(fs, &runs, m, to)?;
     for holds in [true, false] {
         let mut later = false;
         for dir in runs.iter().rev() {
             let mut serve = || {
-                let (held, _) = published(fs, dir)?;
+                let held = published(fs, dir)?;
                 let copied = if held.range(last..).next().is_some() == holds {
                     extend_from(fs, dir, &held, m, log_dir)?
                 } else {
@@ -114,6 +122,41 @@ pub(super) fn replay<R: Runtime>(
         }
     }
     Err(failed)
+}
+
+/// Fail with [`BackupError::Forked`] when two of `runs` hold the last block of the log of the backup
+/// and other bytes of a segment from there on, unless `to` names a position before that segment.
+fn refuse_forked<R: Runtime>(fs: &mut Fs<R>, runs: &[String], m: &Manifest, to: Point) -> Io<()> {
+    let (segment, block) = (m.header.segment_size, m.header.log_block as usize);
+    let byte = m.end.lsn.get() - 1;
+    let last = byte - byte % segment;
+    let mut past: BTreeMap<u64, (String, &String)> = BTreeMap::new();
+    for dir in runs {
+        let mut held = match published(fs, dir) {
+            Ok(mut held) => held.split_off(&last),
+            Err(BackupError::Damaged { .. }) => continue,
+            Err(e) => return Err(e),
+        };
+        if let Point::Position(p) = to {
+            held.retain(|&base, _| base <= p.lsn.get());
+        }
+        let Some(hash) = held.get(&last) else {
+            continue;
+        };
+        let path = format!("{dir}/{}-{hash}", segment_name(last));
+        let own = Some((m.header.opened.life, m.end.lsn));
+        if life_before(fs, &path, last, m.end.lsn.get(), block)? != own {
+            continue;
+        }
+        for (base, hash) in held {
+            let (first, other) = past.entry(base).or_insert_with(|| (hash.clone(), dir));
+            if *first != hash {
+                let runs = [other.clone(), dir.clone()];
+                return Err(BackupError::Forked { runs });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Copy the segments `held` of the run at `dir` to the restored log `log_dir`, from the one holding
@@ -218,6 +261,8 @@ fn cut<R: Runtime>(
     if !extended && to == Point::Latest {
         return Ok(Reached {
             end: m.end,
+            life: m.header.opened.life,
+            ended: m.end.lsn,
             at: ended_at(m),
         });
     }
@@ -251,6 +296,8 @@ fn cut<R: Runtime>(
             epoch,
             lsn: cut.end,
         },
+        life: cut.life,
+        ended: cut.ended,
         at: cut.at,
     })
 }
@@ -309,8 +356,11 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
     let at = last.map_or_else(|| ended_at(m), |(.., at)| at);
     match to {
         Point::Latest => {
+            let (_, life) = scanned.last.ok_or_else(damaged)?;
             return Ok(Cut {
                 end: scanned.end,
+                life,
+                ended: scanned.end,
                 at,
                 batch: None,
             });
@@ -323,15 +373,22 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
         Point::Position(_) | Point::Time(_) | Point::Before(_) => {}
     }
     let Some((lsn, start, _)) = last else {
-        let batch = None;
-        return Ok(Cut { end, at, batch });
+        return Ok(Cut {
+            end,
+            life: m.header.opened.life,
+            ended: end,
+            at,
+            batch: None,
+        });
     };
     let batch = batch_at(img, start).ok_or_else(damaged)?;
-    let blocks = batch
+    let (blocks, ended) = batch
         .cut_after(lsn, block, &img.file_id())
         .ok_or_else(damaged)?;
     Ok(Cut {
         end: start.plus(blocks.len() as u64),
+        life: batch.life(),
+        ended,
         at,
         batch: Some((start, blocks)),
     })

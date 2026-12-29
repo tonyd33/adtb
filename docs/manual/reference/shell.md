@@ -261,8 +261,8 @@ anything: a target that holds files and a path that exists are refused.
 
 A database is its file and its log directory, `FILE-log`, together. To put a
 copy back, remove both, then write both. Never write a copy over the standing
-files or put back one of the two: the result may mix two histories without a
-finding.
+files or put back one of the two: the open then refuses the file as of another
+history, or serves only one of the two copies.
 
 A run builds beside its destination under a name ending `.partial-` and a random
 tail, and takes the final name last. A crash can leave such a file or directory.
@@ -558,7 +558,7 @@ file format, which cannot be undone, and prints the row of `sys::format`.
 
 ```console
 $ adtb upgrade shelter.db --finalize
-Format { id: format.key(1), file: "shelter.db", page_size: 8192, format: 11, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
+Format { id: format.key(1), file: "shelter.db", page_size: 8192, format: 12, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
 ```
 
 `adtb migrate FILE MIGRATION...` runs the command `apply migrations`

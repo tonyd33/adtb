@@ -8,7 +8,7 @@ use super::super::block::{
 };
 use super::super::record::Record;
 use super::BLOCK;
-use crate::storage::Lsn;
+use crate::storage::{Life, Lsn};
 
 const SEGMENT: u64 = 4 * BLOCK as u64;
 
@@ -87,7 +87,14 @@ fn write(start: Lsn, seq: u64, records: Vec<Record>) -> Written {
     for r in &records {
         r.encode(&mut data);
     }
-    let framed = frame(start, seq, 1, &[0; 16], &data, BLOCK);
+    let framed = frame(
+        start,
+        seq,
+        Life::from_le_bytes([1; 8]),
+        &[0; 16],
+        &data,
+        BLOCK,
+    );
     Written {
         start,
         seq,

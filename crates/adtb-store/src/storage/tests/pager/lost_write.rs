@@ -236,7 +236,8 @@ fn log_image<R: Runtime>(rt: R, layout: Layout) -> Option<(FileHeader, LogImage<
     let (first, second) = (copy(&mut drv, 0), copy(&mut drv, 1));
     let (_, header) = header::choose(first, second)?;
     let block = layout.log_block as usize;
-    let mut segments = Segments::new(o.log_dir(), block, o.segment_size, header.file_id, PAGE);
+    let (dir, size) = (o.log_dir(), o.segment_size);
+    let mut segments = Segments::new(dir, block, size, header.file_id, PAGE);
     let img = segments.load(&mut drv);
     Some((header, img))
 }
@@ -359,16 +360,13 @@ fn an_unforced_log_batch_written_elsewhere_refuses_the_reopen_at_its_gap() {
         let over = (landed.start < cut && landed.end > starts[6])
             .then(|| starts.iter().rev().find(|&&s| s <= landed.start).copied())
             .flatten();
-        let gap = LogFinding {
-            lsn: over.unwrap_or(cut),
-            problem: LogProblem::Gap,
-        };
-        let outcome = sim.run(|rt| {
-            assert_eq!(
-                Some(OpenError::Log(gap)),
-                Pager::open(rt, &options(PLAIN)).err(),
-                "seed {seed}: landed at {landed:?}"
-            );
+        let at = format!("seed {seed}: landed at {landed:?}");
+        let outcome = sim.run(|rt| match Pager::open(rt, &options(PLAIN)).err() {
+            Some(OpenError::Log(LogFinding { lsn, problem })) => {
+                assert_eq!(over.unwrap_or(cut), lsn, "{at}");
+                assert_eq!(LogProblem::Gap, problem, "{at}");
+            }
+            other => panic!("{at}: {other:?}"),
         });
         assert_eq!(Outcome::Finished, outcome, "seed {seed}");
     }
@@ -377,10 +375,10 @@ fn an_unforced_log_batch_written_elsewhere_refuses_the_reopen_at_its_gap() {
 
 /// Threads over log segments of 32 blocks, crashed by a failed write of the batch after one whose
 /// write to one side of a segment boundary the device lost: each seed draws the boundary and
-/// loses each side in turn, and seeds are drawn until three cases lose an acknowledged commit
-/// from the other side. Each case is checked as a crash round is.
+/// loses each side in turn, and seeds are drawn until the open refuses three cases. Each case is
+/// checked as a crash round is, and one that opens has lost no acknowledged commit.
 #[test]
-fn threads_lose_a_commit_only_to_a_lost_write_of_the_rest_of_its_batch() {
+fn a_batch_lost_on_one_side_of_a_segment_boundary_is_refused_or_loses_nothing() {
     silence_fatal_panics();
     let layout = Layout {
         segment: 32 * 512,
@@ -452,15 +450,101 @@ fn threads_lose_a_commit_only_to_a_lost_write_of_the_rest_of_its_batch() {
                 .filter(|v| !report.allows(v))
                 .collect();
             assert_eq!(Vec::<Violation>::new(), violations, "{case}: {report:?}");
-            let other_side = |x: &u64| (world.logged[x].get() >= boundary) == lose_first;
-            reached += usize::from(report.end.is_some() && report.lost.iter().any(other_side));
+            if report.end.is_none() {
+                reached += 1;
+            } else {
+                assert!(report.lost.is_empty(), "{case}: {report:?}");
+            }
         }
         reached < 3
     };
     adtb_testkit::profile::draw_until(sweep(1200..1204), 1204..1300, &mut run);
     assert_reached(
-        "commits lost to a lost write of the rest of their batch",
+        "opens refused for a batch lost on one side of a boundary",
         reached,
         3,
     );
+}
+
+/// The log's tail is lost with the header copy that says it was forced, so the open takes the log
+/// that is left.
+#[test]
+fn a_page_whose_only_records_are_in_the_lost_log_tail_is_an_unlogged_write() {
+    let mut sim = Sim::new(4, Config::default());
+    setup(&mut sim, &Client::new(), PLAIN);
+    let (cut, pid) = with_pager(&mut sim, |p| {
+        p.flush_log();
+        let cut = p.durable();
+        while p.appended().get() < cut.get() + 16 * PAGE as u64 {
+            p.reserve_xids(1);
+        }
+        let pid = p.allocate(1, PageKind::HeapSlotted, 7).unwrap();
+        p.update(&[pid], |v| v[0][HEADER_LEN] ^= 1).unwrap();
+        p.flush_log();
+        p.flush_pages(usize::MAX);
+        (cut, pid)
+    });
+    let mut files = sim.files();
+    let dir = format!("{}/", options(PLAIN).log_dir());
+    let segment = options(PLAIN).segment_size;
+    for (path, bytes) in files.iter_mut().filter(|(path, _)| path.starts_with(&dir)) {
+        let base = u64::from_str_radix(&path[dir.len()..], 16).unwrap();
+        let from = cut.get().saturating_sub(base).min(segment) as usize;
+        bytes[from..].fill(0);
+    }
+    let seq = |n| {
+        let page = DATA.page(&files, Pid::from_raw(n));
+        u64::from_le_bytes(page[16..24].try_into().unwrap())
+    };
+    let newest = Pid::from_raw(u64::from(seq(1) > seq(0)));
+    DATA.page_mut(&mut files, newest)[70] ^= 0x10;
+    let pages = (DATA.bytes(&files).len() / PAGE) as u64;
+    let past: Vec<(Pid, Lsn)> = (Pid::FIRST_DATA.get()..pages)
+        .map(|n| {
+            (
+                Pid::from_raw(n),
+                crate::storage::lsn(DATA.page(&files, Pid::from_raw(n))),
+            )
+        })
+        .filter(|&(_, lsn)| lsn >= cut)
+        .collect();
+    assert!(past.iter().any(|&(p, _)| p == pid), "{past:?}");
+    let mut sim = Sim::with_files(1, Config::default(), files.clone());
+    let (end, findings) = recovered_with(&mut sim, |p| p.verify().findings);
+    assert_eq!(cut, end);
+    let mut expected: Vec<Finding> = past
+        .iter()
+        .flat_map(|&(p, l)| past_end(p, cut, l))
+        .collect();
+    expected.sort();
+    assert_eq!(expected, findings);
+    let stale = |&(pid, found): &(Pid, Lsn)| {
+        let damage = Damage::Stale {
+            expected: cut,
+            found,
+        };
+        (pid, found, Err(PageError { pid, damage }))
+    };
+    let refused: Vec<_> = past.iter().map(stale).collect();
+    let highest = past.iter().map(|&(_, l)| l).max().unwrap();
+    for append_past in [false, true] {
+        let mut sim = Sim::with_files(1, Config::default(), files.clone());
+        let (_, read) = recovered_with(&mut sim, |p| {
+            let mut appends = 0;
+            while append_past && p.appended() <= highest {
+                p.reserve_xids(1);
+                appends += 1;
+                assert!(appends < 100_000, "the log passes LSN {highest:?}");
+            }
+            let next = p.appended();
+            let read = |&(pid, found): &(Pid, Lsn)| (pid, found, p.read(pid).map(|_| ()));
+            let read: Vec<_> = past.iter().map(read).collect();
+            assert!(
+                past.iter().all(|&(_, l)| (l < next) == append_past),
+                "{next:?}"
+            );
+            read
+        });
+        assert_eq!(refused, read, "appended past every page: {append_past}");
+    }
 }

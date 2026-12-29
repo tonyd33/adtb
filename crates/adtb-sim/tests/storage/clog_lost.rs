@@ -498,6 +498,7 @@ fn each_lost_write_refused(
         let by_kind = match storage::kind(&bytes(&after, page)) {
             k if k == PageKind::AllocationBitmap as u16 => "bitmap",
             k if k == PageKind::Quarantine as u16 => "marks",
+            k if k == PageKind::Lives as u16 => "lives",
             _ => "other",
         };
         let (kind, mark) = *kinds.get(&page).unwrap_or(&(by_kind, "the database"));
@@ -550,7 +551,8 @@ fn each_lost_write_refused(
             let found = findings(api::sorted(db.verify(None).unwrap()));
             let want = ("StalePage".to_owned(), stale.clone());
             assert!(found.contains(&want), "{kind} page {page:?}: {found:?}");
-            let want = if settled { vec![] } else { vec![mark] };
+            let unmarked = settled || kind == "lives";
+            let want = if unmarked { vec![] } else { vec![mark] };
             assert_eq!(want, marked_names(&db), "{kind} page {page:?}");
             db.close().unwrap();
         });
@@ -569,6 +571,7 @@ fn a_lost_write_of_each_page_an_insert_changes_is_refused_on_read_and_reported_b
         ("counters", 1),
         ("heap", 2),
         ("index", 1),
+        ("lives", 1),
         ("other", 7),
         ("root", 1),
         ("roots", 2),

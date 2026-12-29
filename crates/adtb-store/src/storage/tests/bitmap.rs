@@ -113,14 +113,14 @@ fn lost_damage(files: &Files) -> Damage {
 }
 
 /// Assert an allocation and a free refuse the lost second group with `damage` and the file keeps
-/// its pages but the damage list.
+/// its pages but the damage list and the list of lives.
 fn assert_second_group_refused(files: Files, named: Pid, damage: Damage, what: &str) {
     let before = files[FILE].clone();
     let mut sim = Sim::with_files(1, Config::default(), files);
-    let mut list = Pid::from_raw(0);
+    let mut own = [Pid::from_raw(0); 2];
     finished(&mut sim, |rt| {
         let pager = pager_of(rt);
-        list = pager.damage_list_page();
+        own = [pager.damage_list_page(), pager.lives_page()];
         let lost = PageError {
             pid: Pid::from_raw(SMALL_SPAN),
             damage,
@@ -154,7 +154,7 @@ fn assert_second_group_refused(files: Files, named: Pid, damage: Damage, what: &
     {
         let page = Pid::from_raw(i as u64);
         assert!(
-            page < Pid::FIRST_DATA || page == list || x == y,
+            page < Pid::FIRST_DATA || own.contains(&page) || x == y,
             "{what}: page {i} changed"
         );
     }

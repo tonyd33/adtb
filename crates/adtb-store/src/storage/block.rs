@@ -7,8 +7,8 @@ use super::crc::crc32c_skipping;
 #[cfg(test)]
 use super::log::CHUNK;
 use super::page::{array_at, blank};
-use super::record::{self, Held, Malformed, Record};
-use super::{Lsn, Pid};
+use super::record::{self, Begun, Held, Malformed, Record};
+use super::{Life, Lsn, Pid};
 
 pub(super) const BLOCK_HEADER: usize = 56;
 
@@ -21,7 +21,7 @@ pub(super) struct BlockHeader {
     seq: u64,
     pub count: u32,
     pub index: u32,
-    epoch: u64,
+    pub life: Life,
     used: u16,
     /// The id of the file this log belongs to.
     pub file_id: [u8; 16],
@@ -44,7 +44,7 @@ pub(super) fn data_lsn(start: Lsn, k: usize, block: usize) -> Lsn {
 pub(super) fn frame(
     start: Lsn,
     seq: u64,
-    epoch: u64,
+    life: Life,
     file_id: &[u8; 16],
     data: &[u8],
     block: usize,
@@ -59,7 +59,7 @@ pub(super) fn frame(
         b[8..16].copy_from_slice(&seq.to_le_bytes());
         b[16..20].copy_from_slice(&count.to_le_bytes());
         b[20..24].copy_from_slice(&(i as u32).to_le_bytes());
-        b[24..32].copy_from_slice(&epoch.to_le_bytes());
+        b[24..32].copy_from_slice(&life.get().to_le_bytes());
         b[36..38].copy_from_slice(&(chunk.len() as u16).to_le_bytes());
         b[FILE_ID..BLOCK_HEADER].copy_from_slice(file_id);
         b[BLOCK_HEADER..BLOCK_HEADER + chunk.len()].copy_from_slice(chunk);
@@ -94,7 +94,7 @@ pub(super) fn read_block(at: Lsn, b: &[u8]) -> BlockState<'_> {
         seq: u64_at(8),
         count: u32_at(16),
         index: u32_at(20),
-        epoch: u64_at(24),
+        life: Life::from_le_bytes(array_at(b, 24)),
         used: u16::from_le_bytes(array_at(b, 36)),
         file_id: array_at(b, FILE_ID),
     };
@@ -109,6 +109,18 @@ pub(super) fn read_block(at: Lsn, b: &[u8]) -> BlockState<'_> {
         header,
         &b[BLOCK_HEADER..BLOCK_HEADER + usize::from(header.used)],
     )
+}
+
+/// Returns the life that wrote the block `b` and where the block ends, when it verifies and ends at
+/// `end`.
+pub(super) fn ends_life(b: &[u8], end: u64) -> Option<(Life, Lsn)> {
+    match read_block(Lsn::MIN, b) {
+        BlockState::Valid(h, _) | BlockState::Misplaced(h) => {
+            let ends = h.lsn.plus(b.len() as u64);
+            (ends.get() == end).then_some((h.life, ends))
+        }
+        BlockState::Zero | BlockState::Invalid => None,
+    }
 }
 
 /// Where a log image reads its blocks from.
@@ -196,6 +208,8 @@ pub(crate) struct LogImage<S> {
     file_id: [u8; 16],
     /// The page size of the file, which every page image the log holds fills.
     page_size: usize,
+    /// The beginning of the last life the file header names, `None` for a log read with no file.
+    named: Option<Begun>,
     source: S,
 }
 
@@ -235,7 +249,16 @@ impl<S: LogSource> LogImage<S> {
             bases: source.bases(),
             file_id,
             page_size,
+            named: None,
             source,
+        }
+    }
+
+    /// Returns this log as that of a file whose header names the last life `named` begins.
+    pub(crate) fn of_file(self, named: Begun) -> Self {
+        LogImage {
+            named: Some(named),
+            ..self
         }
     }
 
@@ -312,6 +335,15 @@ impl<S: LogSource> LogImage<S> {
         (0..u64::from(h.count))
             .find_map(|i| self.ended_before(first.plus(i * block)))
             .map(of_length)
+    }
+
+    /// Returns what [`LogImage::reaches_past`] does of a discarded batch holding block `h` past the
+    /// end `pos` of the log, `in_segment` telling whether in the segment of it. A crash as recovery
+    /// removes the segments of a discarded batch leaves some, but no block of it in that segment.
+    fn discarded_past(&self, h: &BlockHeader, pos: Lsn, in_segment: bool) -> Option<LogFinding> {
+        (in_segment || self.ended_before(pos).is_some())
+            .then(|| self.reaches_past(h))
+            .flatten()
     }
 
     /// Returns the first LSN of the first block at or after `from`, in the segments present.
@@ -416,7 +448,9 @@ impl<S: LogSource> LogImage<S> {
 pub(crate) struct Batch {
     start: Lsn,
     seq: u64,
-    epoch: u64,
+    life: Life,
+    /// The record that begins `life`, when it is the batch's first.
+    opened: Option<Begun>,
     /// The checksum of each of its blocks.
     sums: Vec<u32>,
     /// Whole records once `accept` builds the batch, and never changed after.
@@ -434,6 +468,10 @@ impl Batch {
 
     pub(crate) fn end(&self, block: usize) -> Lsn {
         self.start.plus((self.sums.len() * block) as u64)
+    }
+
+    pub(super) fn life(&self) -> Life {
+        self.life
     }
 
     /// Returns each record of the batch with its LSN, decoding each as it is reached.
@@ -471,16 +509,24 @@ impl Batch {
     }
 
     /// Returns the blocks of this batch holding only its records up to the one at `last`, framed
-    /// for the file `file_id` as the log wrote them. `None` when no record starts at `last`.
-    pub(crate) fn cut_after(&self, last: Lsn, block: usize, file_id: &[u8; 16]) -> Option<Vec<u8>> {
+    /// for the file `file_id` as the log wrote them, and where they end the batch's life: the end
+    /// of the blocks or, when that drops a record, the LSN after `last`. `None` when no record starts
+    /// at `last`.
+    pub(crate) fn cut_after(
+        &self,
+        last: Lsn,
+        block: usize,
+        file_id: &[u8; 16],
+    ) -> Option<(Vec<u8>, Lsn)> {
         let mut k = 0;
         while k < self.data.len() {
             let (_, n) = record::decode::<()>(&self.data[k..], self.page_size).ok()?;
             if data_lsn(self.start, k, block) == last {
                 let data = &self.data[..k + n];
-                return Some(frame(
-                    self.start, self.seq, self.epoch, file_id, data, block,
-                ));
+                let blocks = frame(self.start, self.seq, self.life, file_id, data, block);
+                let end = self.start.plus(blocks.len() as u64);
+                let dropped = k + n < self.data.len();
+                return Some((blocks, if dropped { last.next() } else { end }));
             }
             k += n;
         }
@@ -508,6 +554,11 @@ pub enum LogProblem {
     /// A segment file that holds bytes, or that a batch of the log reaches into, and is not as long
     /// as the file header says. The finding's LSN is that of the file's end.
     Length,
+    /// A block of life `found`, which is not of the file's history: its log ends in life `ours`.
+    OtherLife {
+        ours: Life,
+        found: Life,
+    },
     /// Page `pid` carried LSN `page`, on the page or as a record's previous LSN, which no retained
     /// record wrote, past the finding's LSN: the last record the log holds for the page before it
     /// or, with none, the end of the log recovery kept. The log lost the record that wrote it.
@@ -541,7 +592,10 @@ pub(super) struct Scan {
     pub batches: usize,
     /// The LSN after the last batch accepted before the first gap.
     pub end: Lsn,
-    pub last_seq: Option<u64>,
+    /// The sequence number and the life of the last of them.
+    pub last: Option<(u64, Life)>,
+    /// The LSN and first record of each batch before the first gap that begins a life.
+    pub opened: Vec<(Lsn, Begun)>,
     pub findings: Vec<LogFinding>,
     /// The first finding that stops recovery.
     pub fatal: Option<LogFinding>,
@@ -558,12 +612,36 @@ impl Scan {
             first: None,
             batches: 0,
             end: from,
-            last_seq: None,
+            last: None,
+            opened: Vec::new(),
             findings: Vec::new(),
             fatal: None,
             resumed: 0,
             unread_stop: None,
             used: None,
+        }
+    }
+
+    /// Returns whether `life` is one the scan accepted a batch of or one before it.
+    fn holds(&self, life: Life) -> bool {
+        self.last.is_some_and(|(_, last)| last == life)
+            || (self.opened.iter()).any(|(_, o)| o.life == life || o.prev == life)
+    }
+
+    /// Returns whether recovery of `img` past the batches accepted takes `life` for one of another
+    /// history.
+    fn is_foreign_life<S>(&self, img: &LogImage<S>, mode: Mode, life: Life) -> bool {
+        let named = img.named.is_some_and(|n| [n.life, n.prev].contains(&life));
+        mode == Mode::Recovery && !named && !self.holds(life)
+    }
+
+    /// Add the finding of a block at `at` of the life `found`, of another history, unless one of
+    /// that life is there.
+    fn found_life(&mut self, at: Lsn, found: Life) {
+        let ours = self.last.map_or(Life::NONE, |(_, life)| life);
+        let problem = LogProblem::OtherLife { ours, found };
+        if !self.findings.iter().any(|f| f.problem == problem) {
+            self.findings.push(LogFinding { lsn: at, problem });
         }
     }
 
@@ -585,12 +663,14 @@ enum Refusal {
     NotAccepted(Lsn),
 }
 
-/// Returns the batch whose first block is at `pos`, one more than `prev` in sequence, if it is
-/// whole and verifies; with `sums`, only if each of its blocks also has the checksum there.
+/// Returns the batch whose first block is at `pos`, if it is whole and verifies; with `sums`, only
+/// if each of its blocks also has the checksum there. After `prev`, the sequence number and life of
+/// the batch before, only if it is one more in sequence and of that life, or begins the life after
+/// it, which the last the file header names has not.
 fn accept<S: LogSource>(
     img: &mut LogImage<S>,
     pos: Lsn,
-    prev: Option<u64>,
+    prev: Option<(u64, Life)>,
     sums: Option<&[u32]>,
 ) -> Result<Batch, Refusal> {
     let block = img.block as u64;
@@ -610,7 +690,7 @@ fn accept<S: LogSource>(
         _ => return Err(Refusal::NotAccepted(pos)),
     };
     let (h0, d0) = first;
-    if h0.file_id != img.file_id || h0.index != 0 || prev.is_some_and(|p| h0.seq != p + 1) {
+    if h0.file_id != img.file_id || h0.index != 0 || prev.is_some_and(|(p, _)| h0.seq != p + 1) {
         return Err(Refusal::NotAccepted(pos));
     }
     let full = payload(img.block);
@@ -628,7 +708,7 @@ fn accept<S: LogSource>(
         };
         let agrees = h.seq == h0.seq
             && h.count == h0.count
-            && h.epoch == h0.epoch
+            && h.life == h0.life
             && h.file_id == h0.file_id
             && h.index == i
             && same(&bytes);
@@ -641,10 +721,22 @@ fn accept<S: LogSource>(
     if last_used == 0 {
         return Err(Refusal::NotAccepted(pos));
     }
+    let opened = match record::decode::<()>(&data, img.page_size) {
+        Ok((Record::Opened(o), _)) if o.life == h0.life => Some(o),
+        _ => None,
+    };
+    let follows = |(_, life): (u64, Life)| {
+        let last = img.named.is_some_and(|n| n.life == life);
+        h0.life == life || (!last && opened.is_some_and(|o| o.prev == life))
+    };
+    if !prev.is_none_or(follows) {
+        return Err(Refusal::NotAccepted(pos));
+    }
     Ok(Batch {
         start: pos,
         seq: h0.seq,
-        epoch: h0.epoch,
+        life: h0.life,
+        opened,
         sums: read,
         decodes: decodes(&data, img.page_size),
         data,
@@ -786,7 +878,7 @@ impl<S: LogSource> Accepted<S> {
                 },
             })?;
             pos = batch.end(self.img.block);
-            prev = Some(batch.seq);
+            prev = Some((batch.seq, batch.life));
             sums = &sums[batch.sums.len()..];
             visit(&batch);
         }
@@ -815,7 +907,9 @@ pub(super) fn scan<S: LogSource>(
             match accept(img, pos, prev, None) {
                 Ok(b) => {
                     pos = b.end(img.block);
-                    prev = Some(b.seq);
+                    prev = Some((b.seq, b.life));
+                    out.opened
+                        .extend(b.opened.filter(|_| !gapped).map(|o| (b.start, o)));
                     if !b.decodes {
                         out.findings.push(LogFinding {
                             lsn: b.start,
@@ -841,7 +935,7 @@ pub(super) fn scan<S: LogSource>(
         }
         if !gapped {
             out.end = pos;
-            out.last_seq = prev;
+            out.last = prev;
         }
         if matches!(mode, Mode::Before(end) if pos >= end) {
             break;
@@ -894,17 +988,16 @@ pub(super) fn scan<S: LogSource>(
                             problem: LogProblem::Foreign,
                         });
                     }
-                    BlockState::Valid(h, _) => match prev {
+                    BlockState::Valid(h, _) if out.is_foreign_life(img, mode, h.life) => {
+                        out.found_life(at, h.life);
+                    }
+                    BlockState::Valid(h, _) => match prev.map(|(p, _)| p) {
                         Some(p) if h.seq <= p => out.findings.push(LogFinding {
                             lsn: at,
                             problem: LogProblem::Stale,
                         }),
                         Some(p) if h.seq == p + 1 => {
-                            // A crash as recovery removes the segments of a discarded batch leaves
-                            // some, but no block of it in the segment holding the end.
-                            if in_segment || img.ended_before(pos).is_some() {
-                                out.findings.extend(img.reaches_past(&h));
-                            }
+                            out.findings.extend(img.discarded_past(&h, pos, in_segment));
                         }
                         _ => {
                             if !out
@@ -947,7 +1040,8 @@ pub(super) fn scan<S: LogSource>(
 }
 
 /// Returns the finding of `findings` that stops recovery: a file cut short before what follows
-/// from it, then the lowest, and at one LSN a foreign block before the gap it opens.
+/// from it, then the lowest, and at one LSN a foreign block before the gap it opens. Another life
+/// comes last: past a gap, a life the log held is not told from one it did not.
 fn fatal(findings: &[LogFinding]) -> Option<LogFinding> {
     let stops = |f: &&LogFinding| {
         matches!(
@@ -957,11 +1051,13 @@ fn fatal(findings: &[LogFinding]) -> Option<LogFinding> {
                 | LogProblem::Unreadable
                 | LogProblem::Malformed
                 | LogProblem::Foreign
+                | LogProblem::OtherLife { .. }
         )
     };
     (findings.iter().filter(stops).copied()).min_by_key(|f| {
         (
             f.problem != LogProblem::Length,
+            matches!(f.problem, LogProblem::OtherLife { .. }),
             f.lsn,
             f.problem != LogProblem::Foreign,
         )

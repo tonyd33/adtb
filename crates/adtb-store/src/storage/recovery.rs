@@ -4,19 +4,21 @@ use std::collections::btree_map::Entry;
 use crate::runtime::{IoError, Runtime};
 
 use super::arming::Arming;
-use super::block::{Accepted, LogFinding, LogImage, LogProblem, LogSource, Mode, batch_at, scan};
+use super::block::{
+    Accepted, LogFinding, LogImage, LogProblem, LogSource, Mode, Scan, batch_at, scan,
+};
 use super::compaction::{self, Header};
 use super::create::check_options;
 use super::driver::{Driver, Failed};
 use super::error::{Damage, LogUnread, OpenError};
 use super::evidence::Met;
-use super::header;
+use super::header::{self, FileHeader};
 use super::order::Opening;
 use super::page;
 use super::pager::{Options, Pager};
 use super::policy::Holder;
-use super::record::{MapRoot, Record};
-use super::{Lsn, Pid};
+use super::record::{Begun, MapRoot, Record};
+use super::{Life, Lsn, Pid};
 
 /// What recovery found and did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +39,8 @@ pub struct Recovery {
     /// Pages replay could not bring up to date.
     pub damaged: Vec<(Pid, Damage)>,
     closed: bool,
+    /// The last checkpoint record of the log.
+    checkpoint: Lsn,
 }
 
 impl Recovery {
@@ -84,11 +88,12 @@ fn checkpoint_at<S: LogSource>(
     })
 }
 
-/// Returns the refusal of a log that cannot give the checkpoint at `ck`: a gap, or the block the
-/// device failed to read, where the log read from its oldest batch stops below `ck`, unless a
-/// segment file lost what it held or [`LogImage::unread_at`] finds a foreign block; else what it
-/// finds at `ck`.
-fn checkpoint_lost<S: LogSource>(img: &mut LogImage<S>, ck: Lsn) -> OpenError {
+/// Returns the refusal of a log that cannot give the checkpoint `h` names: a gap, or the block the
+/// device failed to read, where the log read from its oldest batch stops below it, or what
+/// [`logged_life`] refuses of a log with no gap, unless a segment file lost what it held or
+/// [`LogImage::unread_at`] finds a foreign block; else what it finds at the checkpoint.
+fn checkpoint_lost<S: LogSource>(img: &mut LogImage<S>, h: &FileHeader) -> OpenError {
+    let ck = h.checkpoint;
     let unread = img.unread_at(ck);
     let scanned = img
         .first_batch()
@@ -97,22 +102,53 @@ fn checkpoint_lost<S: LogSource>(img: &mut LogImage<S>, ck: Lsn) -> OpenError {
     if let Some(cut) = findings.find(|f| f.problem == LogProblem::Length) {
         return OpenError::Log(*cut);
     }
-    match scanned {
-        Some(s) if s.end < ck && unread.problem != LogProblem::Foreign => match s.unread_stop() {
-            Some(at) => damaged_at(at, LogProblem::Unreadable),
-            None => damaged_at(s.end, LogProblem::Gap),
-        },
+    let Some(s) = scanned.filter(|_| unread.problem != LogProblem::Foreign) else {
+        return OpenError::Log(unread);
+    };
+    match s.unread_stop() {
+        Some(at) if s.end < ck => damaged_at(at, LogProblem::Unreadable),
+        None if s.resumed == 0 => OpenError::Log(logged_life(h, &s).err().unwrap_or(unread)),
+        None if s.end < ck => damaged_at(s.end, LogProblem::Gap),
         _ => OpenError::Log(unread),
     }
+}
+
+/// Returns whether the log `s` read holds a batch of the last life `h` names.
+///
+/// Fail with
+/// [`LogProblem::OtherLife`] when it does not lead to that life, unless that life logged nothing:
+/// then the log ends where it began, in the life before it.
+fn logged_life(h: &FileHeader, s: &Scan) -> Result<bool, LogFinding> {
+    let ended = |problem| {
+        Err(LogFinding {
+            lsn: s.end,
+            problem,
+        })
+    };
+    let last = s.last.map_or(Life::NONE, |(_, life)| life);
+    if last == h.opened.life {
+        return Ok(true);
+    }
+    if last == h.opened.prev && s.end == h.start && s.end == h.forced {
+        return Ok(false);
+    }
+    ended(LogProblem::OtherLife {
+        ours: h.opened.life,
+        found: last,
+    })
 }
 
 /// What a replay of the log did.
 pub(crate) struct Recovered {
     recovery: Recovery,
+    /// Each life the log read begins, with where it starts, then the one this open began.
+    begun: Vec<(Lsn, Begun)>,
     /// The pages the file then holds.
     pages: u64,
     /// Whether the read-in gate is armed.
     armed: Arming,
+    /// Each life the retained log holds, with the LSN of its first batch read.
+    retained: BTreeMap<Life, Lsn>,
 }
 
 impl<R: Runtime> Pager<R> {
@@ -167,22 +203,28 @@ impl<R: Runtime> Pager<R> {
                 return Err(OpenError::Page(e));
             }
         };
-        let settled = header::opened_format(&header).and_then(|()| match noted {
-            Some(_) if reads_only => Err(OpenError::Unrecovered),
-            Some(c) => compaction::settle(&rt, options, &c),
-            None => Ok(()),
-        });
+        let settled =
+            header::opened_format(header.lowest_format, header.highest_format).and_then(|()| {
+                match noted {
+                    Some(_) if reads_only => Err(OpenError::Unrecovered),
+                    Some(c) => compaction::settle(&rt, options, &c),
+                    None => Ok(()),
+                }
+            });
         if let Err(e) = settled {
             drv.close(data);
             return Err(e);
         }
         header.atomic_page_writes = options.atomic_page_writes;
+        let checkpoint = header.checkpoint;
         let pager = Pager::assemble(rt, options, header, copy, data, reads_only);
         let mut opening = Opening::begin(&pager);
         match pager.recover_and_mark(&opening) {
             Ok(recovery) => {
-                // A crash may tear the copy being written, which no close leaves.
-                if !both && recovery.closed() && !reads_only {
+                // A crash may tear the copy being written. The one a close wrote is whole, so when
+                // the other names an older checkpoint, that one was damaged since.
+                let newest_lost = checkpoint < recovery.checkpoint;
+                if !both && recovery.closed() && newest_lost && !reads_only {
                     pager.header().3.get_or_init(|| 1 - copy);
                 }
                 opening.recovered(recovery);
@@ -199,8 +241,10 @@ impl<R: Runtime> Pager<R> {
     fn recover_and_mark(&self, opening: &Opening) -> Result<Recovery, OpenError> {
         let Recovered {
             recovery,
+            begun,
             pages,
             armed,
+            retained,
         } = self.recover()?;
         if let Arming::Failed(why) = &armed {
             self.keep_unarmed(why.clone());
@@ -217,8 +261,15 @@ impl<R: Runtime> Pager<R> {
             self.load_marks(marks)?;
         }
         self.load_damage_list(opening)?;
+        self.load_lives(&begun);
+        if let Some(finding) = self.other_life(retained) {
+            return Err(OpenError::Log(finding));
+        }
         self.start_recording();
         if !self.reads_only() {
+            if !self.withholds() {
+                self.write_lives().ok();
+            }
             self.checkpoint();
         }
         if let Err(e) = self.check_map() {
@@ -240,18 +291,22 @@ impl<R: Runtime> Pager<R> {
     /// - The log is forced before a page is replayed.
     /// - The stale blocks past the log's end are in the file header before the log's tail is
     ///   cleared.
+    /// - Unless the open only reads, both header copies name its life before a page is written and
+    ///   before its first record is.
     pub(crate) fn recover(&self) -> Result<Recovered, OpenError> {
+        let header = self.read_header(FileHeader::clone);
         let mut img = {
             let mut segments = self.segments().lock(self.rt());
             self.io(|d| segments.try_load(d))
                 .map_err(|(path, error)| OpenError::LogUnread(LogUnread::File { path, error }))?
+                .of_file(header.opened)
         };
-        let ck = self.checkpoint_lsn();
+        let ck = header.checkpoint;
         let Some(ck_batch) = img.batch_start(ck) else {
-            return Err(checkpoint_lost(&mut img, ck));
+            return Err(checkpoint_lost(&mut img, &header));
         };
-        let (redo, map) =
-            checkpoint_at(&mut img, ck_batch, ck).ok_or_else(|| checkpoint_lost(&mut img, ck))?;
+        let (redo, map) = checkpoint_at(&mut img, ck_batch, ck)
+            .ok_or_else(|| checkpoint_lost(&mut img, &header))?;
         self.recover_map_root(&Replaying(()), map);
         let from = img
             .batch_start(redo)
@@ -263,6 +318,11 @@ impl<R: Runtime> Pager<R> {
         if s.first != Some(from) || end <= ck {
             return Err(damaged_at(from, LogProblem::Gap));
         }
+        let logged = logged_life(&header, s).map_err(OpenError::Log)?;
+        let mut begun = s.opened.clone();
+        if begun.is_empty() && logged || self.reads_only() && !logged {
+            begun.push((header.start, header.opened));
+        }
         if self.reads_only() && !self.recovered(&mut log, redo)? {
             return Err(OpenError::Unrecovered);
         }
@@ -273,6 +333,15 @@ impl<R: Runtime> Pager<R> {
         };
         self.log().resume(forced);
         self.evidence().recovered_to(&Replaying(()), end);
+        self.keep_log_findings(&log.found().findings);
+        if !self.reads_only() {
+            {
+                let mut segments = self.segments().lock(self.rt());
+                self.io(|d| segments.clear_tail(d, &log));
+            }
+            let opened = self.begin_life(&header, logged, end);
+            begun.push((end, opened));
+        }
         let mut replay = Replay {
             replaying: Replaying(()),
             redo,
@@ -283,7 +352,7 @@ impl<R: Runtime> Pager<R> {
         };
         let (mut map, mut since) = (map, ck);
         let mut unproven = None;
-        let mut closed = false;
+        let (mut closed, mut checkpoint) = (false, ck);
         let mut broken = None;
         log.each_batch(|batch| {
             if broken.is_some() {
@@ -304,6 +373,9 @@ impl<R: Runtime> Pager<R> {
                     }
                 }
                 closed = record == Record::Closed;
+                if matches!(record, Record::Checkpoint { .. }) {
+                    checkpoint = lsn;
+                }
                 self.replay(&mut replay, lsn, record);
             }
         })
@@ -324,34 +396,48 @@ impl<R: Runtime> Pager<R> {
         for (pid, damage) in std::mem::take(&mut replay.unverified) {
             self.damage(pid, damage);
         }
-        self.keep_log_findings(&log.found().findings);
         if !self.reads_only() {
-            self.write_replayed(&log);
+            self.flush_pages(usize::MAX);
         }
         assert!(
             self.dirty_table().snapshot().is_empty(),
             "recovery left a dirty page"
         );
+        let pages = self.count_file_groups(&replay.replaying);
+        let (armed, retained) = self.arm();
         Ok(Recovered {
-            pages: self.count_file_groups(&replay.replaying),
-            armed: self.arm(),
+            begun,
+            pages,
+            armed,
+            retained,
             recovery: Recovery {
                 end,
                 applied: replay.applied,
                 log: log.into_findings(),
                 damaged: self.damaged().into_iter().collect(),
                 closed,
+                checkpoint,
             },
         })
     }
 
-    /// Clear the file's log past the end of `log` and write every page replayed.
-    fn write_replayed<S: LogSource>(&self, log: &Accepted<S>) {
-        {
-            let mut segments = self.segments().lock(self.rt());
-            self.io(|d| segments.clear_tail(d, log));
-        }
-        self.flush_pages(usize::MAX);
+    /// Begin a life at `end`, the log's, after the last that `header` says logged a batch, `logged`
+    /// telling whether that is the last it names. Force both header copies naming it. Returns its
+    /// beginning, whose record is appended.
+    fn begin_life(&self, header: &FileHeader, logged: bool, end: Lsn) -> Begun {
+        let last = header.opened;
+        let prev = if logged { last.life } else { last.prev };
+        let opened = Begun {
+            life: Life::drawn(self.rt().next_u64(), prev, end),
+            prev,
+            ended: if logged { end } else { last.ended },
+            epoch: last.epoch,
+        };
+        self.header().begin(self.rt(), opened, end);
+        self.log().begin(opened);
+        self.write_header(None);
+        self.write_header(None);
+        opened
     }
 
     /// Returns whether recovery has nothing to write: `log` holds no record of a page at or past

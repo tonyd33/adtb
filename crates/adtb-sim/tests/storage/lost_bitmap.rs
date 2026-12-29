@@ -134,6 +134,7 @@ enum Writes {
 struct Kept {
     marks: Pid,
     list: Pid,
+    lives: Pid,
     users: u32,
     counters: Pid,
     writes: Writes,
@@ -171,7 +172,7 @@ impl Kept {
         assert!(b.len() >= a.len(), "{what}: the file shrank");
         for (i, (x, y)) in a.chunks(PAGE).zip(b.chunks(PAGE)).enumerate() {
             let page = Pid::from_raw(i as u64);
-            if page < Pid::FIRST_DATA || page == self.marks || page == self.list {
+            if page < Pid::FIRST_DATA || [self.marks, self.list, self.lives].contains(&page) {
                 continue;
             }
             if self.may_change(page, x) {
@@ -260,6 +261,7 @@ fn damaged_writing(
         kept = Some(Kept {
             marks: t.root(Object::Marks).unwrap(),
             list: t.root(Object::DamageList).unwrap(),
+            lives: t.root(Object::Lives).unwrap(),
             users: t
                 .heap("app::users", "User")
                 .map_or(0, |h| t.owner(h).unwrap()),

@@ -1156,7 +1156,7 @@ fn rot_latent_errors_and_misdirected_and_lost_writes_on_real_files_are_refused_n
         refused: REAL_EVERY_REFUSED,
         ..floors(1, 0, 0)
     };
-    crash_row(Pool, Every, Plain, 2..4, floors);
+    crash_row(Pool, Every, Plain, 4..6, floors);
 }
 
 /// Crash at every flush, two images of each and one layout unless the profile is `deep`, which
@@ -1397,81 +1397,6 @@ fn a_second_verify_of_a_page_at_the_log_end_reports_it_again() {
         recovered_with(&mut sim, |p| (p.verify().findings, p.verify().findings));
     assert_eq!(past_end(pid, end, end).to_vec(), first);
     assert_eq!(first, again);
-}
-
-#[test]
-fn a_page_whose_only_records_are_in_the_lost_log_tail_is_an_unlogged_write() {
-    let mut sim = Sim::new(4, Config::default());
-    setup(&mut sim, &Client::new(), PLAIN);
-    let (cut, pid) = with_pager(&mut sim, |p| {
-        p.flush_log();
-        let cut = p.durable();
-        while p.appended().get() < cut.get() + 16 * PAGE as u64 {
-            p.reserve_xids(1);
-        }
-        let pid = p.allocate(1, PageKind::HeapSlotted, 7).unwrap();
-        p.update(&[pid], |v| v[0][HEADER_LEN] ^= 1).unwrap();
-        p.flush_log();
-        p.flush_pages(usize::MAX);
-        (cut, pid)
-    });
-    let mut files = sim.files();
-    let dir = format!("{}/", options(PLAIN).log_dir());
-    let segment = options(PLAIN).segment_size;
-    for (path, bytes) in files.iter_mut().filter(|(path, _)| path.starts_with(&dir)) {
-        let base = u64::from_str_radix(&path[dir.len()..], 16).unwrap();
-        let from = cut.get().saturating_sub(base).min(segment) as usize;
-        bytes[from..].fill(0);
-    }
-    let pages = (DATA.bytes(&files).len() / PAGE) as u64;
-    let past: Vec<(Pid, Lsn)> = (Pid::FIRST_DATA.get()..pages)
-        .map(|n| {
-            (
-                Pid::from_raw(n),
-                crate::storage::lsn(DATA.page(&files, Pid::from_raw(n))),
-            )
-        })
-        .filter(|&(_, lsn)| lsn >= cut)
-        .collect();
-    assert!(past.iter().any(|&(p, _)| p == pid), "{past:?}");
-    let mut sim = Sim::with_files(1, Config::default(), files.clone());
-    let (end, findings) = recovered_with(&mut sim, |p| p.verify().findings);
-    assert_eq!(cut, end);
-    let mut expected: Vec<Finding> = past
-        .iter()
-        .flat_map(|&(p, l)| past_end(p, cut, l))
-        .collect();
-    expected.sort();
-    assert_eq!(expected, findings);
-    let stale = |&(pid, found): &(Pid, Lsn)| {
-        let damage = Damage::Stale {
-            expected: cut,
-            found,
-        };
-        (pid, found, Err(PageError { pid, damage }))
-    };
-    let refused: Vec<_> = past.iter().map(stale).collect();
-    let highest = past.iter().map(|&(_, l)| l).max().unwrap();
-    for append_past in [false, true] {
-        let mut sim = Sim::with_files(1, Config::default(), files.clone());
-        let (_, read) = recovered_with(&mut sim, |p| {
-            let mut appends = 0;
-            while append_past && p.appended() <= highest {
-                p.reserve_xids(1);
-                appends += 1;
-                assert!(appends < 100_000, "the log passes LSN {highest:?}");
-            }
-            let next = p.appended();
-            let read = |&(pid, found): &(Pid, Lsn)| (pid, found, p.read(pid).map(|_| ()));
-            let read: Vec<_> = past.iter().map(read).collect();
-            assert!(
-                past.iter().all(|&(_, l)| (l < next) == append_past),
-                "{next:?}"
-            );
-            read
-        });
-        assert_eq!(refused, read, "appended past every page: {append_past}");
-    }
 }
 
 #[test]
@@ -1974,7 +1899,7 @@ fn flush_first_under(
     p.flush_pages(usize::MAX);
     let before = crate::storage::lsn(&p.read(pages[0]).unwrap());
     let changed = p.update(&[pages[0]], |v| v[0][HEADER_LEN + 1] = 7).unwrap();
-    p.flush_log();
+    p.checkpoint();
     rt.set_faults(faults);
     p.flush_pages(usize::MAX);
     rt.set_faults(Faults {

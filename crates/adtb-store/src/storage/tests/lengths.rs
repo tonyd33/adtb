@@ -200,13 +200,11 @@ fn refusal(path: &str, len: Option<usize>) -> BackupError {
 }
 
 /// Space: seeds x each file of a database, its log, a backup and an archive x drawn lengths shorter
-/// and longer than it was written, and its absence. A witness of the log directory says what it does
-/// by its name alone, so an open shows the same without it.
+/// and longer than it was written, and its absence.
 #[test]
 fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
     const SEEDS: Range<u64> = 0..2;
     let (mut refused, mut found, mut unseen, mut copies, mut data) = (0, 0, 0, 0, 0);
-    let mut witnesses = 0;
     let mut failed = Vec::new();
     for seed in sweep(SEEDS) {
         let Made {
@@ -251,12 +249,6 @@ fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
                     data += 1;
                     continue;
                 }
-                if !is_segment(path) {
-                    let same = matches!(&shown, Ok(s) if !s.reports && s.wrote == whole);
-                    assert!(same, "{what}: a witness: {shown:?}");
-                    witnesses += 1;
-                    continue;
-                }
                 let Some(finding) = expected(&files, path, len) else {
                     unseen += usize::from(bytes.iter().any(|&b| b != 0));
                     let silent = Some(path) == last.as_ref();
@@ -281,7 +273,6 @@ fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
         ("segments lost whole at a batch's start", unseen, 3),
         ("copies refused", copies, 100),
         ("lengths of the data file", data, 19),
-        ("lengths of a witness", witnesses, 19),
     ] {
         assert_reached(what, count, share(SEEDS, floor));
     }

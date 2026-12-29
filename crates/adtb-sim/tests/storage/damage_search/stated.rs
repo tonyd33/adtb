@@ -28,6 +28,7 @@ pub(super) fn holding(holder: Holder) -> Holding {
         Holder::Bitmap => (Held::Bitmap, None),
         Holder::MarksPage => (Held::MarksPage, None),
         Holder::DamageList => (Held::DamageList, None),
+        Holder::Lives => (Held::Lives, None),
         Holder::LsnMap => (Held::LsnMap, None),
         Holder::Retired => (Held::Retired, None),
         Holder::Free => (Held::Free, None),

@@ -455,7 +455,7 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns every page the allocation bitmap marks allocated, in order, leaving out the pages
     /// the pager owns itself: the file header copies, the bitmap's pages, the quarantine marks'
-    /// page, the damage list's pages and the page LSN map's pages.
+    /// page, the damage list's pages, those of the list of lives and the page LSN map's pages.
     ///
     /// Fail if an allocation bitmap page or a map page is refused.
     pub fn allocated(&self) -> Result<Vec<Pid>, PageError> {
@@ -478,7 +478,10 @@ impl<R: Runtime> Pager<R> {
         // A map page is linked in the batch that allocates it and never freed, so the map read now
         // names each one a bitmap page read before shows.
         let map = self.map_pages()?;
-        out.retain(|p| !lists.contains(p) && !lists_after.contains(p) && !map.contains(p));
+        out.retain(|p| {
+            let listed = lists.contains(p) || lists_after.contains(p) || self.lists_lives(*p);
+            !listed && !map.contains(p)
+        });
         Ok(out)
     }
 }

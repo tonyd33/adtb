@@ -81,10 +81,11 @@ fn kinds(fault: Fault) -> Vec<Kind> {
 }
 
 /// The kinds whose every write changes only the first atomic unit of its page.
-const UNTORN: [Kind; 5] = [
+const UNTORN: [Kind; 6] = [
     Kind::Directory,
     Kind::VisibilityMap,
     Kind::DamageList,
+    Kind::Lives,
     Kind::Bitmap,
     Kind::Marks,
 ];
@@ -154,6 +155,10 @@ const NEVER_BLANK: &[(Kind, &str)] = &[
          thousand ids while a sequence assigns some thousands",
     ),
     (Kind::DamageList, "the pager's create writes the list page"),
+    (
+        Kind::Lives,
+        "the pager's create writes the first page of the list of lives",
+    ),
     (
         Kind::Bitmap,
         "the create writes the bitmap page of the one group a sequence's file spans",
@@ -230,7 +235,7 @@ fn unasked(fault: Fault, row: Row) -> Option<&'static str> {
         (
             Fault::LostEarlier,
             _,
-            Held::Bitmap | Held::MarksPage | Held::DamageList | Held::LsnMap,
+            Held::Bitmap | Held::MarksPage | Held::DamageList | Held::Lives | Held::LsnMap,
             _,
         ) => {
             Some("a lost write of an earlier incarnation hits only a kind the engine's code frees")
@@ -257,7 +262,11 @@ fn unasked(fault: Fault, row: Row) -> Option<&'static str> {
         (
             Fault::UnreadableOnce,
             Class::Unread,
-            Held::CatalogRoot | Held::CatalogRows | Held::MarksPage | Held::DamageList,
+            Held::CatalogRoot
+            | Held::CatalogRows
+            | Held::MarksPage
+            | Held::DamageList
+            | Held::Lives,
             Running,
         ) => Some(
             "the faulted run reads this page only while it opens, and the read that failed once \
@@ -290,12 +299,15 @@ fn unasked(fault: Fault, row: Row) -> Option<&'static str> {
             "an open that cannot read this page fails or opens the database without its catalog, \
              and the consumers read no mapping of it",
         ),
-        (Fault::UnreadableLasting, Class::Unread, Held::Bitmap | Held::DamageList, Running) => {
-            Some(
-                "every open reads this page, so the consumers' open meets it unreadable and maps \
+        (
+            Fault::UnreadableLasting,
+            Class::Unread,
+            Held::Bitmap | Held::DamageList | Held::Lives,
+            Running,
+        ) => Some(
+            "every open reads this page, so the consumers' open meets it unreadable and maps \
                  it while opening",
-            )
-        }
+        ),
         _ => None,
     }
 }
@@ -1084,22 +1096,22 @@ const PINNED: &[Pinned] = {
     use Held::{Bitmap, CatalogRoot, CommitLog, CommitTimes, Counters, LsnMap, MarksPage, Relation};
     use Phase::{Opening, Running};
     &[
-        (LostCurrent, Kind::Heap, 5, 930, &[(Damaged, Relation, Opening)]),
-        (LostCurrent, Kind::Index, 5, 899, &[(Damaged, Relation, Opening)]),
-        (LostCurrent, Kind::Engine, 5, 875, &[(Damaged, CatalogRoot, Opening)]),
-        (LostCurrent, Kind::Engine, 5, 893, &[(Damaged, Counters, Opening)]),
-        (LostCurrent, Kind::Engine, 5, 877, &[(Damaged, CommitTimes, Opening)]),
-        (LostCurrent, Kind::CommitLog, 1001, 929, &[(Damaged, CommitLog, Opening)]),
-        (LostCurrent, Kind::CommitLog, 5, 945, &[(Settled, CommitLog, Opening)]),
-        (LostCurrent, Kind::LsnMap, 5, 951, &[(Damaged, LsnMap, Opening), (Unarmed, LsnMap, Opening)]),
-        (LostCurrent, Kind::Bitmap, 5, 931, &[(Damaged, Bitmap, Opening)]),
-        (LostCurrent, Kind::Marks, 5, 937, &[(Damaged, MarksPage, Opening)]),
-        (LostCurrent, Kind::Heap, 1001, 930, &[(Damaged, Relation, Running)]),
-        (Recycled, Kind::Heap, 1001, 913, &[(Damaged, Relation, Running)]),
-        (Recycled, Kind::CommitLog, 2, 879, &[(Damaged, CommitLog, Running)]),
-        (Flipped, Kind::Heap, 1001, 905, &[(Damaged, Relation, Opening)]),
-        (Flipped, Kind::CommitLog, 5, 879, &[(Damaged, CommitLog, Opening)]),
-        (UnreadableLasting, Kind::LsnMap, 5, 951, &[(Unread, LsnMap, Opening)]),
+        (LostCurrent, Kind::Heap, 5, 931, &[(Damaged, Relation, Opening)]),
+        (LostCurrent, Kind::Index, 5, 900, &[(Damaged, Relation, Opening)]),
+        (LostCurrent, Kind::Engine, 5, 876, &[(Damaged, CatalogRoot, Opening)]),
+        (LostCurrent, Kind::Engine, 5, 894, &[(Damaged, Counters, Opening)]),
+        (LostCurrent, Kind::Engine, 5, 878, &[(Damaged, CommitTimes, Opening)]),
+        (LostCurrent, Kind::CommitLog, 1001, 931, &[(Damaged, CommitLog, Opening)]),
+        (LostCurrent, Kind::CommitLog, 5, 946, &[(Settled, CommitLog, Opening)]),
+        (LostCurrent, Kind::LsnMap, 5, 953, &[(Damaged, LsnMap, Opening), (Unarmed, LsnMap, Opening)]),
+        (LostCurrent, Kind::Bitmap, 5, 932, &[(Damaged, Bitmap, Opening)]),
+        (LostCurrent, Kind::Marks, 5, 938, &[(Damaged, MarksPage, Opening)]),
+        (LostCurrent, Kind::Heap, 1001, 932, &[(Damaged, Relation, Running)]),
+        (Recycled, Kind::Heap, 1001, 907, &[(Damaged, Relation, Running)]),
+        (Recycled, Kind::CommitLog, 2, 880, &[(Damaged, CommitLog, Running)]),
+        (Flipped, Kind::Heap, 1001, 906, &[(Damaged, Relation, Opening)]),
+        (Flipped, Kind::CommitLog, 5, 880, &[(Damaged, CommitLog, Opening)]),
+        (UnreadableLasting, Kind::LsnMap, 5, 953, &[(Unread, LsnMap, Opening)]),
     ]
 };
 
@@ -1113,7 +1125,15 @@ const PINNED: &[Pinned] = {
 fn dumped(kind: Kind, row: Row) -> bool {
     match (row.0, kind) {
         (Class::Settled | Class::Unarmed, _)
-        | (_, Kind::Index | Kind::LsnMap | Kind::Bitmap | Kind::Marks | Kind::DamageList) => false,
+        | (
+            _,
+            Kind::Index
+            | Kind::LsnMap
+            | Kind::Bitmap
+            | Kind::Marks
+            | Kind::DamageList
+            | Kind::Lives,
+        ) => false,
         (_, Kind::Engine) => row.1 != Held::CommitTimes,
         (_, Kind::Heap | Kind::Directory | Kind::VisibilityMap | Kind::Large | Kind::CommitLog) => {
             true
@@ -1614,7 +1634,7 @@ const PINNED_PAIRS: &[PinnedPair] = &[
         2,
         (877, Kind::Engine),
         Point {
-            at: 922,
+            at: 923,
             injection: Injection::Unreadable { lasting: true },
         },
         Kind::DamageList,
@@ -1622,9 +1642,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         2,
-        (875, Kind::Engine),
+        (876, Kind::Engine),
         Point {
-            at: 922,
+            at: 923,
             injection: Injection::Unreadable { lasting: true },
         },
         Kind::DamageList,
@@ -1632,9 +1652,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         3,
-        (1020, Kind::CommitLog),
+        (993, Kind::CommitLog),
         Point {
-            at: 1012,
+            at: 1011,
             injection: Injection::Torn,
         },
         Kind::Engine,
@@ -1642,9 +1662,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         42,
-        (857, Kind::Engine),
+        (858, Kind::Engine),
         Point {
-            at: 923,
+            at: 925,
             injection: Injection::Unreadable { lasting: false },
         },
         Kind::Directory,

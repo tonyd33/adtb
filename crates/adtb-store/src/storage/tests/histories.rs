@@ -40,8 +40,8 @@ struct Source {
     name: String,
     epoch: u64,
     history: History,
-    /// The link of each chain, by target, last taken of this file or its copy.
-    taken: BTreeMap<String, usize>,
+    /// The link of each chain, by target, last taken on the history of this file, with its end.
+    taken: BTreeMap<String, (usize, Position)>,
 }
 
 /// The last link of a chain of backups.
@@ -59,8 +59,8 @@ struct Case {
     pages: Vec<Pid>,
     source: Source,
     copies: Vec<(Source, Files)>,
-    /// Every history a file left, with its epoch.
-    left: Vec<(u64, History)>,
+    /// Every file left.
+    left: Vec<Source>,
     backups: Vec<Backup>,
     restores: usize,
     tally: BTreeMap<&'static str, usize>,
@@ -124,8 +124,9 @@ impl Case {
         }
     }
 
-    /// Back the source up in full, or into a chain any source began. A link is refused unless
-    /// this file, or the one it was copied from before the copy, took the chain's last.
+    /// Back the source up in full, or into a chain any source began. A link is refused unless the
+    /// chain's last was taken on this file's history: of it, of the one it was copied from before
+    /// the copy, or of the one it was restored from below the restore's end.
     fn back_up(&mut self, pager: &Pager<SimRuntime>, at: &str) {
         let grown = self.rng.below(2 * self.backups.len() as u64 + 1) as usize;
         if let Some(i) = Some(grown).filter(|&i| i < self.backups.len()) {
@@ -137,7 +138,7 @@ impl Case {
                 name: &|q| format!("{q:?}"),
             };
             let got = pager.backup_incremental(&mut run, &held_by_nothing);
-            if self.source.taken.get(&target) != Some(&link) {
+            if self.source.taken.get(&target).map(|t| t.0) != Some(link) {
                 let refused = BackupError::OtherHistory(target.clone());
                 assert_eq!(Err(refused), got.map(drop), "{at}: link {link} of {target}");
                 return self.reached("link refused");
@@ -152,7 +153,7 @@ impl Case {
     }
 
     fn took(&mut self, i: usize, target: String, link: usize, end: Position) {
-        self.source.taken.insert(target.clone(), link);
+        self.source.taken.insert(target.clone(), (link, end));
         let history = self.source.history.clone();
         let taken = Backup {
             target,
@@ -193,6 +194,23 @@ impl Case {
         Ok((name, reached.end.lsn.get(), held))
     }
 
+    /// Returns whether two runs that hold the end of `b` go on differently, asserting `latest`, a
+    /// restore of it through the archive, is refused for that exactly then.
+    fn refused_as_forked(
+        &mut self,
+        rt: &SimRuntime,
+        b: &Backup,
+        latest: &Result<(String, u64, Vec<u64>), BackupError>,
+        at: &str,
+    ) -> bool {
+        let refused = matches!(latest, Err(BackupError::Forked { .. }));
+        assert_eq!(forked(&rt.files(), b), refused, "{at}: {latest:?}");
+        if refused {
+            self.reached("runs of two histories hold the backup");
+        }
+        refused
+    }
+
     /// Restore a drawn backup, its archive given or not: it yields the end of the backup without
     /// one, and with one a state some history of the backup committed at or past there, or a
     /// refusal. One naming the end of a run later ones go on past restores to there. Now and
@@ -202,6 +220,9 @@ impl Case {
         let (b, archive) = (self.backups[i].clone(), self.rng.below(3) > 0);
         let at = format!("{at}: {} link {} archive {archive}", b.target, b.link);
         let latest = self.restored(rt, &b, archive, Point::Latest, &at);
+        if archive && self.refused_as_forked(rt, &b, &latest, &at) {
+            return;
+        }
         let (ends, last) = (ends_of(&rt.files(), &b), last_byte(&b));
         let (name, end, held) = match latest {
             Ok(restored) => {
@@ -229,9 +250,10 @@ impl Case {
                 return self.reached("backup no run covers");
             }
         };
-        let now = (self.source.epoch, self.source.history.clone());
-        let of_backup = |(epoch, h): &&(u64, History)| {
-            *epoch == b.end.epoch && h.starts_with(&b.history) && state(h, end) == held
+        let now = self.source.clone();
+        let of_backup = |s: &&Source| {
+            let h = &s.history;
+            s.epoch == b.end.epoch && h.starts_with(&b.history) && state(h, end) == held
         };
         let from = self.left.iter().chain([&now]).find(of_backup);
         assert!(
@@ -240,7 +262,10 @@ impl Case {
             b.end
         );
         let from = from.unwrap_or_else(|| panic!("{at}: to {end} holds {held:?}, of no history"));
-        let mut history = from.1.clone();
+        let mut history = from.history.clone();
+        let mut taken = from.taken.clone();
+        taken.retain(|_, (_, at)| at.epoch < b.end.epoch || at.lsn.get() <= end);
+        taken.insert(b.target.clone(), (b.link, b.end));
         if !archive {
             assert_eq!(b.end.lsn.get(), end, "{at}");
         }
@@ -254,7 +279,7 @@ impl Case {
                 name,
                 epoch,
                 history,
-                taken: BTreeMap::from([(b.target, b.link)]),
+                taken,
             };
             self.reached("went on with a restored file");
         }
@@ -275,6 +300,9 @@ impl Case {
         }
         let at = format!("{at}: {} link {}", b.target, b.link);
         let latest = self.restored(rt, &b, true, Point::Latest, &at);
+        if self.refused_as_forked(rt, &b, &latest, &at) {
+            return;
+        }
         let Err(BackupError::Superseded { end }) = latest else {
             panic!("{at}: {latest:?}, of runs {ends:?}");
         };
@@ -291,10 +319,9 @@ impl Case {
     /// before it.
     fn restore_through(&mut self, rt: &SimRuntime, through: u64, at: &str) {
         let epoch = self.source.epoch;
-        let ours = self
-            .backups
-            .iter()
-            .filter(|b| self.source.taken.get(&b.target) == Some(&b.link) && b.end.epoch == epoch);
+        let ours = self.backups.iter().filter(|b| {
+            self.source.taken.get(&b.target).map(|t| t.0) == Some(b.link) && b.end.epoch == epoch
+        });
         let Some(b) = ours.max_by_key(|b| b.end.lsn).cloned() else {
             return;
         };
@@ -304,9 +331,11 @@ impl Case {
             return;
         }
         let history = self.source.history.clone();
-        let (_, end, held) = self
-            .restored(rt, &b, true, Point::Latest, at)
-            .unwrap_or_else(|e| panic!("{at}: {}: {e:?}", b.target));
+        let latest = self.restored(rt, &b, true, Point::Latest, at);
+        if self.refused_as_forked(rt, &b, &latest, at) {
+            return;
+        }
+        let (_, end, held) = latest.unwrap_or_else(|e| panic!("{at}: {}: {e:?}", b.target));
         assert_eq!(state(&history, end), held, "{at}: {} to {end}", b.target);
         let below: Vec<u64> = history
             .iter()
@@ -405,16 +434,8 @@ fn last_byte(b: &Backup) -> u64 {
     byte - byte % SEGMENT
 }
 
-/// Returns the runs of the archive that start before the end of `b`, reach the segment of its last
-/// byte and hold no other byte there than `b`, the last first, each by its number and its end.
-fn ends_of(files: &Files, b: &Backup) -> Vec<(u64, u64)> {
-    let link = match b.link {
-        0 => String::new(),
-        n => format!("/increments/{n}"),
-    };
-    let last = last_byte(b);
-    let own = &files[&format!("{}{link}/log/{last:016x}", b.target)];
-    let len = (b.end.lsn.get() - last) as usize;
+/// Returns the segments of each run of the archive in the epoch of the end of `b`, by its number.
+fn runs_of<'f>(files: &'f Files, b: &Backup) -> BTreeMap<u64, BTreeMap<u64, &'f Vec<u8>>> {
     let mut runs: BTreeMap<u64, BTreeMap<u64, &Vec<u8>>> = BTreeMap::new();
     for (path, bytes) in files.iter().filter(|(p, _)| p.starts_with(DEST)) {
         let (dir, name) = path.rsplit_once('/').unwrap();
@@ -428,6 +449,37 @@ fn ends_of(files: &Files, b: &Backup) -> Vec<(u64, u64)> {
             runs.entry(number).or_default().insert(base, bytes);
         }
     }
+    runs
+}
+
+/// Returns whether two runs of the archive go on past the end of `b` and hold other bytes of a
+/// segment from there on that both hold.
+fn forked(files: &Files, b: &Backup) -> bool {
+    let (last, runs) = (last_byte(b), runs_of(files, b));
+    let past = |n: &u64| runs[n].keys().any(|&base| base + SEGMENT > b.end.lsn.get());
+    let on: Vec<u64> = (ends_of(files, b).iter().map(|e| e.0))
+        .filter(past)
+        .collect();
+    on.iter().enumerate().any(|(i, one)| {
+        on[..i].iter().any(|two| {
+            let held = runs[one].range(last..);
+            held.filter_map(|(base, bytes)| Some((bytes, runs[two].get(base)?)))
+                .any(|(x, y)| x != y)
+        })
+    })
+}
+
+/// Returns the runs of the archive that start before the end of `b`, reach the segment of its last
+/// byte and hold no other byte there than `b`, the last first, each by its number and its end.
+fn ends_of(files: &Files, b: &Backup) -> Vec<(u64, u64)> {
+    let link = match b.link {
+        0 => String::new(),
+        n => format!("/increments/{n}"),
+    };
+    let last = last_byte(b);
+    let own = &files[&format!("{}{link}/log/{last:016x}", b.target)];
+    let len = (b.end.lsn.get() - last) as usize;
+    let runs = runs_of(files, b);
     let covers = |segments: &BTreeMap<u64, &Vec<u8>>| {
         let (first, end) = (
             segments.keys().next()?,
@@ -558,7 +610,7 @@ fn run(seed: u64) -> BTreeMap<&'static str, usize> {
             files = files_of(&files, &source.name, false);
             files.extend(own);
             let left = std::mem::replace(&mut case.source, source);
-            case.left.push((left.epoch, left.history));
+            case.left.push(left);
             case.value += 1000;
             case.reached("file put back");
         }
@@ -592,8 +644,9 @@ fn every_backup_link_and_archive_restores_a_state_its_file_committed() {
         ("went on with a restored file", 4),
         ("later run", 4),
         ("a later run goes on", 4),
-        ("a later run only reaches the backup", 4),
-        ("the run that holds the backup lost its segment", 4),
+        ("a later run only reaches the backup", 2),
+        ("the run that holds the backup lost its segment", 2),
+        ("runs of two histories hold the backup", 4),
     ]
     .map(|(what, floor)| (what, share(SEEDS, floor)));
     sweep_until(SEEDS, &mut |seed| {

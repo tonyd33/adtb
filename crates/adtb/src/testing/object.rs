@@ -43,6 +43,7 @@ pub enum Object {
     Sequences,
     Marks,
     DamageList,
+    Lives,
 }
 
 impl<'a, R: Runtime> Testing<'a, R> {
@@ -137,6 +138,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
             Object::Sequences => Ok(Holder::Counters),
             Object::Marks => Ok(Holder::MarksPage),
             Object::DamageList => Ok(Holder::DamageList),
+            Object::Lives => Ok(Holder::Lives),
         }
     }
 
@@ -206,6 +208,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
             Object::Sequences => self.db.tested_db().sequences_root(),
             Object::Marks => pager.quarantine_page(),
             Object::DamageList => pager.damage_list_page(),
+            Object::Lives => pager.lives_page(),
         })
     }
 

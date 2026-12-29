@@ -17,16 +17,15 @@ use crate::ranks;
 use crate::runtime::{Done, IoError, Op, Runtime};
 
 use super::backup::{BackupError, Fs, IO_CHUNK, Io, Opened, PARTIAL, inside, io_error};
+use super::block::ends_life;
 use super::create::parent;
 use super::digest::hex;
 use super::driver::Failed;
 use super::error::io_text;
-use super::header::REGION;
 use super::log::{parse_segment, segment_name};
 use super::pager::Pager;
-use super::{Lsn, Position, witness};
+use super::{Life, Lsn, Position};
 
-const EPOCH: &str = "epoch";
 const EVERY: Duration = Duration::from_secs(1);
 
 /// What the archive holds, as the last pass found it.
@@ -42,9 +41,6 @@ pub struct Status {
     pub gap: Option<Position>,
 }
 
-/// Where a run stands: the bases of its first segment and of the next, and the witness of its last.
-type Reached = (u64, u64, Option<String>);
-
 #[derive(Debug)]
 /// The archive of a pager's log.
 pub struct Archiver<R: Runtime> {
@@ -53,11 +49,10 @@ pub struct Archiver<R: Runtime> {
     dest: String,
     /// The directory of the first run of this file's id and epoch.
     dir: String,
-    /// The base of the segment holding the header's `log_start`.
+    /// The base of the segment holding the start of the epoch's log.
     first: u64,
     segment: u64,
-    /// The epoch file's bytes.
-    epoch: Vec<u8>,
+    block: usize,
     /// Held across a whole pass, with the directory of the run the last pass went on with.
     pass: Lock<Option<String>>,
     status: Lock<Status>,
@@ -78,33 +73,18 @@ impl<R: Runtime> Archiver<R> {
 
     /// Returns an archiver of `pager`'s log into `dest`.
     pub fn new(pager: Pager<R>, dest: &str) -> Archiver<R> {
-        let (file_id, epoch, segment, start, branch) = pager.read_header(|h| {
-            let branch = h.history.last().copied().filter(|_| h.log_start.get() > 0);
-            (
-                h.file_id,
-                h.epoch,
-                h.segment_size,
-                h.log_start.get(),
-                branch,
-            )
-        });
-        let mut text = match branch {
-            Some((epoch, end)) => format!("adtb archive epoch\nparent {epoch} {}\n", end.get()),
-            None => "adtb archive epoch\nparent none\n".to_owned(),
-        }
-        .into_bytes();
-        text.resize(text.len().next_multiple_of(REGION), 0);
-        Archiver {
-            segment,
-            epoch: text,
+        let start = pager.epoch_start().get();
+        pager.read_header(|h| Archiver {
+            segment: h.segment_size,
+            block: h.log_block as usize,
             dest: dest.to_owned(),
-            dir: epoch_dir(dest, &file_id, epoch),
-            first: start - start % segment,
+            dir: epoch_dir(dest, &h.file_id, h.opened.epoch),
+            first: start - start % h.segment_size,
             pass: Lock::ranked(ranks::ARCHIVE_PASS, None),
             status: Lock::new(Status::default()),
             daemon: Daemon::new(pager.rt().clone(), Role::Archive),
-            pager,
-        }
+            pager: pager.clone(),
+        })
     }
 
     /// Returns the directory the archive is written into.
@@ -148,12 +128,11 @@ impl<R: Runtime> Archiver<R> {
     }
 
     /// Publish every complete segment of the log not yet at the destination, in order, going on
-    /// with the run of the pass before or the last, when this file published the last segment of
-    /// it and keeps the next, or else beginning one at the oldest segment kept.
+    /// with the run of the pass before or the last, when its last segment is of this file's history
+    /// and the log keeps the next, or else beginning one at the oldest segment kept.
     ///
     /// Postconditions:
-    /// - The epoch file is published before any segment of a run, and a segment only after the one
-    ///   before it, unless it is the run's first, and after the log directory witnesses it.
+    /// - A segment is published only after the one before it, unless it is the run's first.
     /// - A published name is never replaced.
     /// - `through` moves only past a segment whose name a forced directory holds.
     fn pass(&self, log_dir: &str) -> Io<()> {
@@ -168,7 +147,7 @@ impl<R: Runtime> Archiver<R> {
         };
         let same = runs.iter().filter(|dir| going.as_ref() == Some(*dir));
         for dir in same.chain(runs.last()).chain([&new]) {
-            let Some((first, mut next, mut own)) = self.reached(&mut fs, log_dir, dir)? else {
+            let Some((first, mut next)) = self.reached(&mut fs, log_dir, dir)? else {
                 continue;
             };
             *going = Some(dir.clone());
@@ -176,17 +155,12 @@ impl<R: Runtime> Archiver<R> {
             through(next);
             while next + self.segment <= self.pager.durable().get() {
                 let name = segment_name(next);
-                let new = self.put(&mut fs, log_dir, dir, &name, |fs, file| {
-                    copy_segment(fs, &inside(log_dir, &name), self.segment, file)
-                })?;
-                if let Some(old) = own.replace(new) {
-                    fs.remove(&old)?;
-                }
+                self.put(&mut fs, dir, &name, &inside(log_dir, &name))?;
                 next += self.segment;
                 through(next);
             }
-            let log = fs.list(log_dir)?;
-            let whole = first <= self.first || log.iter().any(|p| witness::ends_past(p, first));
+            let backed_up = self.pager.read_header(|h| h.backed_up);
+            let whole = first <= self.first || backed_up.get() > first;
             let first = self.pager.position(Lsn::from_raw(first));
             self.status.lock(rt).gap = (!whole).then_some(first);
             break;
@@ -206,59 +180,36 @@ impl<R: Runtime> Archiver<R> {
         }
     }
 
-    /// Make the run at `dir` when absent, with its epoch file, and remove private leftovers.
-    /// Returns the bases of its first segment and of the next, both the oldest kept while it is
-    /// empty, with the witness of its last, or `None` when the log at `log_dir` does not go on
-    /// from it.
-    fn reached(&self, fs: &mut Fs<R>, log_dir: &str, dir: &str) -> Io<Option<Reached>> {
+    /// Make the run at `dir` when absent and remove private leftovers. Returns the bases of its
+    /// first segment and of the next, both the oldest kept while it is empty, or `None` when the
+    /// log at `log_dir` does not go on from it.
+    fn reached(&self, fs: &mut Fs<R>, log_dir: &str, dir: &str) -> Io<Option<(u64, u64)>> {
         self.make_dir(fs, dir)?;
         for path in fs.list(dir)?.iter().filter(|p| p.contains(PARTIAL)) {
             fs.remove(path)?;
         }
         fs.sync_dir(dir)?;
-        let (published, epoch) = published(fs, dir)?;
-        let hash = hex(blake3::hash(&self.epoch).as_bytes());
-        match epoch {
-            None => {
-                let own = self.put(fs, log_dir, dir, EPOCH, |fs, file| {
-                    fs.write(file, 0, &self.epoch)?;
-                    Ok(blake3::hash(&self.epoch))
-                })?;
-                fs.remove(&own)?;
-            }
-            Some(held) if held != hash => {
-                let part = format!("{EPOCH}-{held}");
-                return Err(BackupError::Damaged { part });
-            }
-            Some(_) => {}
-        }
+        let published = published(fs, dir)?;
         let log = fs.list(log_dir)?;
         let kept = log.iter().filter_map(|p| parse_segment(p)).min();
         let oldest = kept.unwrap_or(0).max(self.first);
         let Some((last, hash)) = published.last_key_value() else {
-            return Ok(Some((oldest, oldest, None)));
+            return Ok(Some((oldest, oldest)));
         };
         let next = last + self.segment;
-        let own = witness::of_segment(log_dir, dir, &format!("{}-{hash}", segment_name(*last)));
         let first = *published.keys().next().unwrap_or(last);
-        let goes_on = oldest <= next && log.contains(&own);
-        Ok(goes_on.then_some((first, next, Some(own))))
+        let path = inside(dir, &format!("{}-{hash}", segment_name(*last)));
+        let life = life_before(fs, &path, *last, next, self.block)?;
+        let ours = life.is_some_and(|(life, end)| self.pager.life_reached(life, end) == Some(true));
+        Ok((oldest <= next && ours).then_some((first, next)))
     }
 
-    /// Write `stem` aside in `dir` with `fill`, which returns the hash of what it wrote, and force
-    /// it. Once the log directory `log_dir` witnesses it, rename it to `stem-HASH` and force the
-    /// directory. Returns the witness.
-    fn put(
-        &self,
-        fs: &mut Fs<R>,
-        log_dir: &str,
-        dir: &str,
-        stem: &str,
-        fill: impl FnOnce(&mut Fs<R>, &Opened) -> Io<blake3::Hash>,
-    ) -> Io<String> {
+    /// Copy the segment at `path` aside in `dir` and force it, then rename it to `stem-HASH` and
+    /// force the directory.
+    fn put(&self, fs: &mut Fs<R>, dir: &str, stem: &str, path: &str) -> Io<()> {
         let (aside, file) = fs.aside_file(&inside(dir, stem))?;
         let hash = fs.closing(&file, |fs| {
-            let hash = fill(fs, &file)?;
+            let hash = copy_segment(fs, path, self.segment, &file)?;
             fs.sync(&file)?;
             Ok(hash)
         });
@@ -266,37 +217,48 @@ impl<R: Runtime> Archiver<R> {
             fs.remove(&aside).ok();
         }
         let name = format!("{stem}-{}", hex(hash?.as_bytes()));
-        let own = witness::of_segment(log_dir, dir, &name);
-        witness::keep(fs, &own)?;
         fs.publish(&aside, &inside(dir, &name), || {
             BackupError::Occupied(stem.to_owned())
-        })?;
-        Ok(own)
+        })
     }
 }
 
-/// Returns the published segments of the run at `dir` by base with their hashes, and its epoch
-/// file's hash. Two names of one base fail as damaged.
-pub(super) fn published<R: Runtime>(
+/// Returns the life of the block of `block` bytes that ends at `end` in the archived segment at
+/// `path`, which starts at `base`, and that end, `None` when that block does not verify.
+pub(super) fn life_before<R: Runtime>(
     fs: &mut Fs<R>,
-    dir: &str,
-) -> Io<(BTreeMap<u64, String>, Option<String>)> {
-    let (mut segments, mut epoch) = (BTreeMap::new(), None);
+    path: &str,
+    base: u64,
+    end: u64,
+    block: usize,
+) -> Io<Option<(Life, Lsn)>> {
+    let (file, len) = fs.open(path, false)?;
+    fs.closing(&file, |fs| {
+        if end - base > len {
+            return Ok(None);
+        }
+        let bytes = fs.read(&file, end - base - block as u64, block)?;
+        Ok(ends_life(&bytes, end))
+    })
+}
+
+/// Returns the published segments of the run at `dir` by base with their hashes. Two names of one
+/// base fail as damaged.
+pub(super) fn published<R: Runtime>(fs: &mut Fs<R>, dir: &str) -> Io<BTreeMap<u64, String>> {
+    let mut segments = BTreeMap::new();
     for path in fs.list(dir)? {
         let name = path.rsplit_once('/').map_or(path.as_str(), |(_, n)| n);
         let Some((stem, hash)) = name.split_once('-').filter(|_| !name.contains(PARTIAL)) else {
             continue;
         };
-        if stem == EPOCH {
-            epoch = Some(hash.to_owned());
-        } else if let Some(base) = parse_segment(stem)
+        if let Some(base) = parse_segment(stem)
             && segments.insert(base, hash.to_owned()).is_some()
         {
             let part = inside(dir, stem);
             return Err(BackupError::Damaged { part });
         }
     }
-    Ok((segments, epoch))
+    Ok(segments)
 }
 
 /// Copy the segment at `path` whole to `to`. Returns its hash. Fail as damaged when it is not
@@ -345,7 +307,9 @@ impl Status {
             BackupError::Damaged { part } => format!("`{part}` is damaged or differs from the log"),
             BackupError::Occupied(name) => format!("`{name}` is taken"),
             BackupError::Exists(name) => format!("`{name}` exists"),
-            BackupError::OtherHistory(name) => format!("`{name}` is of another history"),
+            BackupError::OtherHistory(name) | BackupError::Forgotten(name) => {
+                format!("`{name}` is of another history")
+            }
             BackupError::Absent(name) => format!("`{name}` is absent"),
             BackupError::Stopped => "the pass was stopped".to_owned(),
             BackupError::Quarantined => "the database is quarantined".to_owned(),
@@ -356,6 +320,7 @@ impl Status {
             BackupError::KeyMismatch { .. } => "the key does not match".to_owned(),
             BackupError::Unreachable { .. }
             | BackupError::Uncovered { .. }
+            | BackupError::Forked { .. }
             | BackupError::Superseded { .. } => "the point is not in the archive".to_owned(),
         })
     }

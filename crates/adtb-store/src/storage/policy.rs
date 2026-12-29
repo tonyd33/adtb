@@ -25,6 +25,8 @@ pub enum Holder {
     Bitmap,
     MarksPage,
     DamageList,
+    /// A page of the list of the file's lives.
+    Lives,
     LsnMap,
     Log,
     /// A page of a tree a swap replaced that no sweep has freed.
@@ -161,7 +163,7 @@ pub fn mark(fault: Fault, holder: Holder, phase: Phase) -> Mark {
             Phase::Opening => Mark::NOTHING,
             Phase::Running => Mark::DATABASE,
         },
-        Holder::Log | Holder::Retired | Holder::Free => Mark::NOTHING,
+        Holder::Lives | Holder::Log | Holder::Retired | Holder::Free => Mark::NOTHING,
     }
 }
 

@@ -14,8 +14,8 @@ use super::error::{Damage, OpenError};
 use super::header::{FileHeader, choose};
 use super::page;
 use super::pager::{Options, PageError, Pager};
-use super::record::{Edit, Malformed, MapRoot, Record};
-use super::{Lsn, Pid, Position};
+use super::record::{Begun, Edit, Malformed, MapRoot, Record};
+use super::{Life, Lsn, Pid, Position};
 
 mod archive;
 mod backup;
@@ -37,6 +37,7 @@ mod stamp_latch;
 mod unforced;
 
 const BLOCK: usize = 128;
+const LIFE: Life = Life::from_le_bytes([1; 8]);
 
 /// A pager's options and the scratch directory holding its files.
 pub(super) struct Bed {
@@ -191,11 +192,18 @@ fn header(seq: u64) -> FileHeader {
         checkpoint: Lsn::from_raw(1234),
         catalog_root: Pid::from_raw(9),
         quarantine: Pid::from_raw(11),
-        epoch: 3,
+        opened: Begun {
+            life: Life::from_le_bytes([5; 8]),
+            prev: Life::from_le_bytes([4; 8]),
+            ended: Lsn::from_raw(1000),
+            epoch: 3,
+        },
         encryption: 0,
         bitmap_groups: 3,
-        history: vec![(1, Lsn::from_raw(500)), (2, Lsn::from_raw(900))],
-        log_start: Lsn::from_raw(900),
+        start: Lsn::from_raw(1024),
+        forced: Lsn::from_raw(2048),
+        lives: Pid::from_raw(15),
+        backed_up: Lsn::from_raw(900),
         damage_list: Pid::from_raw(13),
         log_damage: vec![LogFinding {
             lsn: Lsn::from_raw(4096),
@@ -431,7 +439,7 @@ fn a_page_record_that_does_not_fit_the_data_pages_is_malformed_and_fails_recover
 
     let recovered = |bytes: &[u8]| {
         let segment = 16 * TAIL_BLOCK as u64;
-        let mut seg = frame(Lsn::from_raw(0), 1, 1, &[0; 16], bytes, TAIL_BLOCK);
+        let mut seg = frame(Lsn::from_raw(0), 1, LIFE, &[0; 16], bytes, TAIL_BLOCK);
         seg.resize(segment as usize, 0);
         let mut img =
             LogImage::in_memory(TAIL_BLOCK, segment, size, BTreeMap::from([(0, Some(seg))]));
@@ -515,7 +523,7 @@ fn image(sizes: &[usize]) -> (Vec<u8>, Vec<Lsn>) {
         let b = frame(
             Lsn::from_raw(at as u64),
             i as u64 + 1,
-            1,
+            LIFE,
             &[0; 16],
             &records(n),
             BLOCK,
@@ -622,7 +630,7 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
     let elsewhere = frame(
         Lsn::from_raw(s[1].get() + BLOCK as u64),
         2,
-        1,
+        LIFE,
         &[0; 16],
         &records(1),
         BLOCK,
@@ -659,12 +667,12 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
 
     let (mut seg, s) = image(&[2]);
     let at = s[1].get() as usize;
-    let discarded = frame(s[1], 2, 1, &[0; 16], &records(9), BLOCK);
-    let rewritten = frame(s[1], 2, 1, &[0; 16], &records(1), BLOCK);
+    let discarded = frame(s[1], 2, LIFE, &[0; 16], &records(9), BLOCK);
+    let rewritten = frame(s[1], 2, LIFE, &[0; 16], &records(1), BLOCK);
     let newer = frame(
         Lsn::from_raw(s[1].get() + BLOCK as u64),
         3,
-        1,
+        LIFE,
         &[0; 16],
         &records(1),
         BLOCK,
@@ -690,7 +698,7 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
     );
 
     let (mut seg, s) = image(&[2, 2]);
-    let skipped = frame(s[1], 7, 1, &[0; 16], &records(2), BLOCK);
+    let skipped = frame(s[1], 7, LIFE, &[0; 16], &records(2), BLOCK);
     let at = s[1].get() as usize;
     seg[at..at + skipped.len()].copy_from_slice(&skipped);
     let gap = found(s[1], Gap);
@@ -718,7 +726,14 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
 fn a_first_segment_opening_on_a_batch_begun_before_it_starts_at_the_next_batch() {
     let block = 512;
     let segment = 2 * block as u64;
-    let long = frame(Lsn::from_raw(0), 1, 1, &[0; 16], &vec![7; block * 2], block);
+    let long = frame(
+        Lsn::from_raw(0),
+        1,
+        LIFE,
+        &[0; 16],
+        &vec![7; block * 2],
+        block,
+    );
     let blocks = long.len() / block;
     assert_eq!(3, blocks);
     let mut held = vec![0; segment as usize];
@@ -733,7 +748,7 @@ fn a_first_segment_opening_on_a_batch_begun_before_it_starts_at_the_next_batch()
         Some(Lsn::from_raw(segment + block as u64)),
         img.first_batch()
     );
-    let whole = frame(Lsn::from_raw(segment), 1, 1, &[0; 16], &[7; 8], block);
+    let whole = frame(Lsn::from_raw(segment), 1, LIFE, &[0; 16], &[7; 8], block);
     let mut held = vec![0; segment as usize];
     held[..block].copy_from_slice(&whole);
     let mut img = LogImage::in_memory(
@@ -766,7 +781,7 @@ fn committed_segments() -> Segments {
             b.copy_from_slice(&frame(
                 Lsn::from_raw(n * BLOCK as u64),
                 n + 1,
-                1,
+                LIFE,
                 &[0; 16],
                 &data,
                 BLOCK,
@@ -796,10 +811,10 @@ fn commits_from_a_log_are_those_from_the_batch_holding_the_start_or_fail_at_its_
     unreadable.insert(SEGMENT, None);
     let mut undecoded = committed_segments();
     let at = (block_at(20).get() - SEGMENT) as usize;
-    let bad = frame(block_at(20), 21, 1, &[0; 16], &[0xff; 8], BLOCK);
+    let bad = frame(block_at(20), 21, LIFE, &[0; 16], &[0xff; 8], BLOCK);
     undecoded.get_mut(&SEGMENT).unwrap().as_mut().unwrap()[at..at + BLOCK].copy_from_slice(&bad);
     let mut straddled = without(0);
-    let straddling = frame(block_at(15), 16, 1, &[0; 16], &records(6), BLOCK);
+    let straddling = frame(block_at(15), 16, LIFE, &[0; 16], &records(6), BLOCK);
     assert_eq!(2 * BLOCK, straddling.len());
     straddled.get_mut(&SEGMENT).unwrap().as_mut().unwrap()[..BLOCK]
         .copy_from_slice(&straddling[BLOCK..]);
@@ -970,7 +985,7 @@ fn tailed(len: usize, batches: u64, planted: Planted, at: u64) -> Vec<u8> {
         let b = frame(
             Lsn::from_raw(i * block),
             i + 1,
-            1,
+            LIFE,
             &[0; 16],
             &records(1),
             TAIL_BLOCK,
@@ -979,12 +994,12 @@ fn tailed(len: usize, batches: u64, planted: Planted, at: u64) -> Vec<u8> {
     }
     let lsn = Lsn::from_raw(at * block);
     let mut b = match planted {
-        Planted::Torn | Planted::Stale => frame(lsn, 1, 1, &[0; 16], &records(1), TAIL_BLOCK),
-        Planted::Foreign => frame(lsn, batches + 1, 1, &[7; 16], &records(1), TAIL_BLOCK),
+        Planted::Torn | Planted::Stale => frame(lsn, 1, LIFE, &[0; 16], &records(1), TAIL_BLOCK),
+        Planted::Foreign => frame(lsn, batches + 1, LIFE, &[7; 16], &records(1), TAIL_BLOCK),
         Planted::Misplaced => frame(
             Lsn::from_raw(lsn.get() + block),
             batches + 1,
-            1,
+            LIFE,
             &[0; 16],
             &records(1),
             TAIL_BLOCK,

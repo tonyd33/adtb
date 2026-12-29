@@ -16,7 +16,6 @@ const FILE: &str = "archived.adt";
 const COPY: &str = "copy.adt";
 const DEST: &str = "store";
 const SEGMENT: u64 = 1 << 14;
-const NO_PARENT: &str = "adtb archive epoch\nparent none\n";
 
 fn options(name: &str) -> Options {
     Options {
@@ -110,12 +109,11 @@ fn absent(what: impl Into<String>) -> BackupError {
     }
 }
 
-/// Assert the archive holds one epoch directory, as [`assert_archived`] states, and return its
-/// epoch file's text.
-fn assert_one(files: &Files, log_dir: &str, run: (u64, u64)) -> String {
+/// Assert the archive holds one epoch directory, as [`assert_archived`] states.
+fn assert_one(files: &Files, log_dir: &str, run: (u64, u64)) {
     let dirs = epochs(files);
     assert_eq!(1, dirs.len());
-    assert_archived(dirs.values().next().unwrap(), files, log_dir, run)
+    assert_archived(dirs.values().next().unwrap(), files, log_dir, run);
 }
 
 /// Returns each epoch directory of the archive, as `ID/EPOCH`, with its files by name.
@@ -144,26 +142,19 @@ fn named(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
-/// Assert `entries` hold exactly an epoch file named by its hash and the segments of `log_dir` in
-/// `files` from `first` below `through`, each named by its first LSN and hash. Returns the epoch
-/// file's text.
+/// Assert `entries` hold exactly the segments of `log_dir` in `files` from `first` below `through`,
+/// each named by its first LSN and hash.
 fn assert_archived(
     entries: &BTreeMap<String, Vec<u8>>,
     files: &Files,
     log_dir: &str,
     (first, through): (u64, u64),
-) -> String {
+) {
     let mut want = BTreeMap::new();
     for base in (first..through).step_by(SEGMENT as usize) {
         let bytes = &files[&format!("{log_dir}/{base:016x}")];
         want.insert(format!("{base:016x}-{}", named(bytes)), bytes.clone());
     }
-    let (epoch, text) = entries
-        .iter()
-        .find(|(name, _)| name.starts_with("epoch-"))
-        .expect("the epoch file is published");
-    assert_eq!(format!("epoch-{}", named(text)), *epoch);
-    want.insert(epoch.clone(), text.clone());
     assert_eq!(
         want.keys().collect::<Vec<_>>(),
         entries.keys().collect::<Vec<_>>()
@@ -172,8 +163,6 @@ fn assert_archived(
         want == *entries,
         "every published segment holds the log's bytes"
     );
-    let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-    String::from_utf8(text[..end].to_vec()).unwrap()
 }
 
 #[test]
@@ -202,33 +191,10 @@ fn every_complete_segment_is_archived_in_order_under_its_hash() {
         dir.split_once('/').map(|(i, e)| (i.len(), e.to_owned()))
     );
     let log_dir = format!("{FILE}-log");
-    assert_eq!(NO_PARENT, assert_one(&files, &log_dir, (0, 5 * SEGMENT)));
+    assert_one(&files, &log_dir, (0, 5 * SEGMENT));
     assert!(
         files.contains_key(&format!("{log_dir}/{:016x}", 5 * SEGMENT)),
         "the incomplete tail is not archived"
-    );
-}
-
-#[test]
-fn an_epoch_file_is_written_once_and_another_is_never_replaced() {
-    let (status, files) = archived(3, filled(), |_| {});
-    assert_eq!(ok(3 * SEGMENT), status);
-    let other = "adtb archive epoch\nparent 7 9\n";
-    let held = format!("epoch-{}", named(other.as_bytes()));
-    let published = files.keys().find(|p| p.contains("/epoch-")).unwrap();
-    let dir = format!("{}/", published.rsplit_once('/').unwrap().0);
-    let mut planted: Files = files
-        .clone()
-        .into_iter()
-        .filter(|(p, _)| !p.starts_with(&dir))
-        .collect();
-    planted.insert(format!("{dir}{held}"), other.into());
-    let (status, files) = archived(4, planted.clone(), |_| {});
-    assert_eq!(stopped(None, BackupError::Damaged { part: held }), status);
-    assert_eq!(
-        epochs(&planted),
-        epochs(&files),
-        "only the planted epoch file is there, as it was"
     );
 }
 
@@ -333,7 +299,6 @@ fn a_crash_during_an_archive_copy_publishes_no_partial_segment_and_the_next_pass
     };
     let is_segment = |path: &str| {
         path.starts_with(&format!("{DEST}/"))
-            && !path.contains("/epoch-")
             && !path.contains(".partial-")
             && !path.ends_with("/keep")
     };
@@ -442,7 +407,7 @@ fn a_missing_destination_is_refused_and_not_made() {
 }
 
 /// Restore a backup whose log spans two segments: the restored epoch archives from the segment
-/// holding its branch, under its own directory, naming where it branched.
+/// holding its branch, under its own directory.
 #[test]
 fn a_restored_epoch_archives_from_its_branch_to_its_own_directory() {
     let mut sim = rooted(8, DEST);
@@ -475,29 +440,18 @@ fn a_restored_epoch_archives_from_its_branch_to_its_own_directory() {
     let source = format!("{id}/{:016x}", end.epoch);
     assert_eq!(2, dirs.len());
     let log = format!("{FILE}-log");
-    assert_eq!(
-        NO_PARENT,
-        assert_archived(&dirs[&source], &files, &log, (0, 5 * SEGMENT))
-    );
+    assert_archived(&dirs[&source], &files, &log, (0, 5 * SEGMENT));
     assert!(end.lsn.get() < 5 * SEGMENT, "the backup's end is covered");
     let (restored, entries) = dirs.iter().find(|(d, _)| **d != source).unwrap();
     assert_eq!(id, restored.split_once('/').unwrap().0);
     let branch = end.lsn.get() - end.lsn.get() % SEGMENT;
     let lowest = segments(&files, &format!("{COPY}-log"))[0];
     assert!(lowest < branch, "the backup's log spans two segments");
-    let parent = assert_archived(
+    assert_archived(
         entries,
         &files,
         &format!("{COPY}-log"),
         (branch, 6 * SEGMENT),
-    );
-    assert_eq!(
-        format!(
-            "adtb archive epoch\nparent {} {}\n",
-            end.epoch,
-            end.lsn.get()
-        ),
-        parent
     );
     let (source, restored) = (at_base(&dirs[&source], branch), at_base(entries, branch));
     assert_ne!(
@@ -506,8 +460,7 @@ fn a_restored_epoch_archives_from_its_branch_to_its_own_directory() {
     );
 }
 
-/// A file made after a dumped position starts its own log at 0: it archives from there and names
-/// no parent.
+/// A file made after a dumped position starts its own log at 0: it archives from there.
 #[test]
 fn a_new_file_after_a_position_archives_its_own_log_from_the_start() {
     let mut sim = rooted(18, DEST);
@@ -531,8 +484,5 @@ fn a_new_file_after_a_position_archives_its_own_log_from_the_start() {
         archiver.status()
     });
     assert_eq!(ok(3 * SEGMENT), status);
-    assert_eq!(
-        NO_PARENT,
-        assert_one(&sim.files(), &format!("{FILE}-log"), (0, 3 * SEGMENT))
-    );
+    assert_one(&sim.files(), &format!("{FILE}-log"), (0, 3 * SEGMENT));
 }

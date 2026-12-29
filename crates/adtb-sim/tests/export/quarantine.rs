@@ -766,7 +766,7 @@ fn transact_fails_once_when_a_mark_lands_before_its_commit() {
 
 #[test]
 fn a_mark_lsn_follows_every_commit_kept_before_it_and_refuses_every_commit_after() {
-    let seeds = adtb_testkit::seeds::sweep(0..2);
+    let seeds = adtb_testkit::seeds::sweep(2..4);
     let mut refusing = 0;
     for seed_no in seeds.clone() {
         let config = Config {

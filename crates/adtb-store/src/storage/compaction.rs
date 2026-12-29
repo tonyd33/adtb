@@ -4,14 +4,14 @@
 
 use crate::runtime::{FileId, IoError, Op, Runtime};
 
+use super::Pid;
 use super::backup::{BackupError, Fs, Io, io_error};
 use super::create::{creating, parent};
 use super::driver::{Driver, Failed};
 use super::error::{Damage, OpenError};
-use super::header::{self, FileHeader, HISTORY_CAPACITY, REGION};
+use super::header::{self, FileHeader, REGION};
 use super::log::parse_segment;
 use super::pager::{Options, PageError, Pager};
-use super::{Lsn, Pid};
 
 const INTO: u8 = 1;
 const REPLACED: u8 = 2;
@@ -119,26 +119,6 @@ impl<R: Runtime> Pager<R> {
     /// Returns the id of the file.
     pub fn file_id(&self) -> [u8; 16] {
         self.read_header(|h| h.file_id)
-    }
-
-    /// Returns the history of this file through its durable end: each ended epoch, oldest first,
-    /// then the current one ended there.
-    pub fn history_through(&self) -> Vec<(u64, Lsn)> {
-        let (epoch, mut history) = self.read_header(|h| (h.epoch, h.history.clone()));
-        history.push((epoch, self.durable()));
-        history
-    }
-
-    /// Make `history`, the latest last, the ended epochs of this file's history, forgetting the
-    /// oldest past the header's room, and force a header copy saying so.
-    ///
-    /// Precondition: each epoch of `history` is below this file's own.
-    pub fn continue_history(&self, mut history: Vec<(u64, Lsn)>) {
-        let excess = history.len().saturating_sub(HISTORY_CAPACITY);
-        history.drain(..excess);
-        self.flush_log();
-        self.header().set_history(self.rt(), history);
-        self.write_header(None);
     }
 }
 
@@ -331,11 +311,10 @@ fn remove_partial<R: Runtime>(fs: &mut Fs<R>, target: &str, aside: &str, id: &[u
     }
 }
 
-/// Remove log directory `log` when it holds only segments and witnesses.
+/// Remove log directory `log` when it holds only segments.
 fn discard_log<R: Runtime>(fs: &mut Fs<R>, log: &str) -> Io<()> {
     let entries = fs.list(log)?;
-    let own = |e: &&String| parse_segment(e).is_some() || e[log.len()..].contains('-');
-    if !entries.iter().all(|e| own(&e)) {
+    if !entries.iter().all(|e| parse_segment(e).is_some()) {
         return Ok(());
     }
     if entries.is_empty() && !is_dir(fs, log)? {

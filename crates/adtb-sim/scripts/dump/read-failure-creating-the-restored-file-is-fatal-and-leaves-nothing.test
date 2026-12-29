@@ -27,7 +27,7 @@ d/settings
 
 fail read copy.adt.partial-*
 
-restore d to copy.adt fatal Storage { detail: "`copy.adt.partial-b48b6991de2a49c6`: other error" }
+restore d to copy.adt fatal Storage { detail: "`copy.adt.partial-ad8c562a477d0932`: other error" }
 
 heal
 

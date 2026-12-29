@@ -11,10 +11,11 @@ use super::crc::{Crc32c, crc32c_skipping};
 use super::error::OpenError;
 use super::page::{MAX_PAGE_SIZE, MIN_PAGE_SIZE, array_at, valid_page_size};
 use super::pager::Pager;
-use super::{Lsn, Pid};
+use super::record::Begun;
+use super::{Life, Lsn, Pid};
 
 /// The file format this build writes, and the only one it opens.
-pub const FILE_FORMAT: u16 = 11;
+pub const FILE_FORMAT: u16 = 12;
 
 /// The bytes of a header copy at the start of its page; the rest of the page is unused.
 pub(super) const REGION: usize = 4096;
@@ -24,25 +25,19 @@ const LAYOUT: u32 = 3;
 const CHECKSUM: usize = 8;
 const ATOMIC_PAGE_WRITES: u16 = 1;
 const BITMAP_GROUPS: usize = REGION - 8;
-const HISTORY: usize = 2048;
-/// Zero in a header written before the field existed.
-const LOG_START: usize = HISTORY - 8;
-const HISTORY_ENTRY: usize = 16;
+const LIFE: usize = 2048;
 /// The end of the encryption parameters.
 const DAMAGE_LIST: usize = 1024;
 const LOG_DAMAGE: usize = DAMAGE_LIST + 8;
 const LOG_DAMAGE_ENTRY: usize = 16;
 const LOG_DAMAGE_ENTRIES: usize = LOG_DAMAGE + 8;
-/// The length of the compaction note past the region, then its checksum; zero in a header
-/// written before the field existed.
-const NOTE: usize = LOG_START - 8;
+/// The length of the compaction note past the region, then its checksum.
+const NOTE: usize = 2032;
 /// The log findings a header holds.
 pub(super) const LOG_DAMAGE_CAPACITY: usize = (NOTE - LOG_DAMAGE_ENTRIES) / LOG_DAMAGE_ENTRY;
 const LOG_STALE: u64 = 1;
 /// The bit of the log findings' count set when more were found than a header holds.
 const LOG_DAMAGE_FULL: u64 = 1 << 63;
-/// The ended epochs a header holds; a restore past it forgets the oldest.
-pub(crate) const HISTORY_CAPACITY: usize = (BITMAP_GROUPS - HISTORY - 4) / HISTORY_ENTRY;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileHeader {
@@ -59,16 +54,20 @@ pub struct FileHeader {
     pub catalog_root: Pid,
     /// The page holding the quarantine marks, 0 before it exists.
     pub quarantine: Pid,
-    pub epoch: u64,
+    /// The beginning of the file's last life, which the log may lack: then it logged nothing.
+    pub opened: Begun,
     /// The encryption scheme; 0 is a plaintext file, the only one written so far.
     pub encryption: u32,
     /// The allocation bitmap groups started by the time of the checkpoint this header names.
     pub bitmap_groups: u64,
-    /// Each epoch of the file's history before the current one, oldest first, with the log's end
-    /// where it ended.
-    pub history: Vec<(u64, Lsn)>,
-    /// Where this file's log starts in its epoch: 0, or a restored backup's end.
-    pub log_start: Lsn,
+    /// Where the last life's log starts.
+    pub start: Lsn,
+    /// An LSN the log was forced to.
+    pub forced: Lsn,
+    /// The newest page listing the file's lives, 0 before it exists.
+    pub lives: Pid,
+    /// The greatest end of a backup taken of the file or that made it, 0 with none.
+    pub backed_up: Lsn,
     /// The page listing the damage recorded, 0 before it exists.
     pub damage_list: Pid,
     /// Stale blocks recovery found past the end of the log and the damage list does not hold yet,
@@ -99,9 +98,27 @@ impl Cursor<'_> {
     fn u64(&mut self) -> u64 {
         u64::from_le_bytes(self.take())
     }
+    fn lsn(&mut self) -> Lsn {
+        Lsn::from_le_bytes(self.take())
+    }
+    fn pid(&mut self) -> Pid {
+        Pid::from_le_bytes(self.take())
+    }
+    fn life(&mut self) -> Life {
+        Life::from_le_bytes(self.take())
+    }
 }
 
 impl FileHeader {
+    /// Name the pages `names`. Returns those named before.
+    fn name(&mut self, names: Names) -> Names {
+        Names {
+            marks: std::mem::replace(&mut self.quarantine, names.marks),
+            list: std::mem::replace(&mut self.damage_list, names.list),
+            lives: std::mem::replace(&mut self.lives, names.lives),
+        }
+    }
+
     /// Returns header copy `copy` (0 or 1) as the first [`REGION`] bytes of its page.
     pub fn encode(&self, copy: u64) -> Vec<u8> {
         self.encode_noted(copy, None)
@@ -131,7 +148,7 @@ impl FileHeader {
         out.extend_from_slice(&self.checkpoint.get().to_le_bytes());
         out.extend_from_slice(&self.catalog_root.get().to_le_bytes());
         out.extend_from_slice(&self.quarantine.get().to_le_bytes());
-        out.extend_from_slice(&self.epoch.to_le_bytes());
+        out.extend_from_slice(&self.opened.epoch.to_le_bytes());
         out.extend_from_slice(&self.encryption.to_le_bytes());
         out.resize(DAMAGE_LIST, 0);
         out.extend_from_slice(&self.damage_list.get().to_le_bytes());
@@ -164,11 +181,17 @@ impl FileHeader {
             note_sum(copy, note)
         };
         out.extend_from_slice(&sum.to_le_bytes());
-        out.extend_from_slice(&self.log_start.get().to_le_bytes());
-        out.extend_from_slice(&(self.history.len() as u32).to_le_bytes());
-        for (epoch, end) in &self.history {
-            out.extend_from_slice(&epoch.to_le_bytes());
-            out.extend_from_slice(&end.get().to_le_bytes());
+        out.resize(LIFE, 0);
+        for word in [
+            self.opened.life.get(),
+            self.opened.prev.get(),
+            self.opened.ended.get(),
+            self.start.get(),
+            self.forced.get(),
+            self.lives.get(),
+            self.backed_up.get(),
+        ] {
+            out.extend_from_slice(&word.to_le_bytes());
         }
         out.resize(BITMAP_GROUPS, 0);
         out.extend_from_slice(&self.bitmap_groups.to_le_bytes());
@@ -186,6 +209,7 @@ impl FileHeader {
         if c.u32() != LAYOUT {
             return None;
         }
+        let mut life = Cursor { bytes, at: LIFE };
         let header = FileHeader {
             seq: c.u64(),
             file_id: c.take(),
@@ -196,31 +220,30 @@ impl FileHeader {
             highest_format: c.u16(),
             upgrade_state: c.u16(),
             atomic_page_writes: c.u16() & ATOMIC_PAGE_WRITES != 0,
-            checkpoint: Lsn::from_raw(c.u64()),
-            catalog_root: Pid::from_raw(c.u64()),
-            quarantine: Pid::from_raw(c.u64()),
-            epoch: c.u64(),
+            checkpoint: c.lsn(),
+            catalog_root: c.pid(),
+            quarantine: c.pid(),
+            opened: Begun {
+                epoch: c.u64(),
+                life: life.life(),
+                prev: life.life(),
+                ended: life.lsn(),
+            },
+            start: life.lsn(),
+            forced: life.lsn(),
+            lives: life.pid(),
+            backed_up: life.lsn(),
             encryption: c.u32(),
             bitmap_groups: Cursor {
                 bytes,
                 at: BITMAP_GROUPS,
             }
             .u64(),
-            history: history(bytes)?,
-            log_start: Lsn::from_raw(
-                Cursor {
-                    bytes,
-                    at: LOG_START,
-                }
-                .u64(),
-            ),
-            damage_list: Pid::from_raw(
-                Cursor {
-                    bytes,
-                    at: DAMAGE_LIST,
-                }
-                .u64(),
-            ),
+            damage_list: Cursor {
+                bytes,
+                at: DAMAGE_LIST,
+            }
+            .pid(),
             log_damage: log_damage(bytes)?,
             log_damage_full: Cursor {
                 bytes,
@@ -265,12 +288,6 @@ pub(super) fn note_of(copy: u64, bytes: &[u8]) -> Option<Option<Vec<u8>>> {
     (sum == note_sum(copy, note)).then(|| Some(note.to_vec()))
 }
 
-fn history(bytes: &[u8]) -> Option<Vec<(u64, Lsn)>> {
-    let mut c = Cursor { bytes, at: HISTORY };
-    let n = c.u32() as usize;
-    (n <= HISTORY_CAPACITY).then(|| (0..n).map(|_| (c.u64(), Lsn::from_raw(c.u64()))).collect())
-}
-
 fn log_damage(bytes: &[u8]) -> Option<Vec<LogFinding>> {
     let mut c = Cursor {
         bytes,
@@ -282,7 +299,7 @@ fn log_damage(bytes: &[u8]) -> Option<Vec<LogFinding>> {
     }
     (0..n)
         .map(|_| {
-            let lsn = Lsn::from_raw(c.u64());
+            let lsn = c.lsn();
             (c.u64() == LOG_STALE).then_some(LogFinding {
                 lsn,
                 problem: LogProblem::Stale,
@@ -293,8 +310,7 @@ fn log_damage(bytes: &[u8]) -> Option<Vec<LogFinding>> {
 
 /// Returns the refusal of a file whose header records a format other than [`FILE_FORMAT`]: too
 /// new when either recorded format is newer, else too old.
-pub(super) fn opened_format(h: &FileHeader) -> Result<(), OpenError> {
-    let (low, high) = (h.lowest_format, h.highest_format);
+pub(super) fn opened_format(low: u16, high: u16) -> Result<(), OpenError> {
     if low > FILE_FORMAT || high > FILE_FORMAT {
         Err(OpenError::FormatTooNew(low.max(high)))
     } else if low < FILE_FORMAT || high < FILE_FORMAT {
@@ -362,9 +378,8 @@ pub(crate) fn choose(
 /// Invariants:
 ///
 /// - Each write takes the other copy and the next sequence number.
-/// - The checkpoint and the bitmap group count only rise.
-/// - A copy written, or the header read, names the marks page and the damage list page their
-///   owners name at the time; the header keeps no value of its own for either past the open.
+/// - The checkpoint, the bitmap group count and the LSN the log was forced to only rise.
+/// - A copy written, and the header read, name the pages their owners name at the time.
 #[derive(Debug)]
 pub(super) struct Header(
     Lock<(FileHeader, u64)>,
@@ -374,6 +389,14 @@ pub(super) struct Header(
     /// The copy the open found damaged and wrote over.
     pub(super) OnceLock<u64>,
 );
+
+/// The pages a header copy names, each as its owner names it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Names {
+    pub(super) marks: Pid,
+    pub(super) list: Pid,
+    pub(super) lives: Pid,
+}
 
 impl Header {
     /// Returns the header of a file opened from `header`, read from copy `copy`, naming no
@@ -387,6 +410,18 @@ impl Header {
         )
     }
 
+    /// Name `opened`, beginning at `start`, as the file's last life from the next write.
+    pub(super) fn begin<R: Runtime>(&self, rt: &R, opened: Begun, start: Lsn) {
+        let mut h = self.0.lock(rt);
+        (h.0.opened, h.0.start) = (opened, start);
+    }
+
+    /// Say that a backup of the file ends at `end` from the next write.
+    pub(super) fn backed_up<R: Runtime>(&self, rt: &R, end: Lsn) {
+        let mut h = self.0.lock(rt);
+        h.0.backed_up = h.0.backed_up.max(end);
+    }
+
     /// Record that this process has forced the data file.
     pub(super) fn data_forced(&self) {
         self.2.store(true, Ordering::Release);
@@ -398,24 +433,18 @@ impl Header {
         *self.1.lock(rt) = note;
     }
 
-    /// Returns what `f` reads of the header as last written, naming `marks` as the marks page
-    /// and `list` as the damage list page.
+    /// Returns what `f` reads of the header as last written, naming `names`.
     pub(super) fn read<R: Runtime, T>(
         &self,
         rt: &R,
-        marks: Pid,
-        list: Pid,
+        names: Names,
         f: impl FnOnce(&FileHeader) -> T,
     ) -> T {
         let mut h = self.0.lock(rt);
-        h.0.quarantine = marks;
-        h.0.damage_list = list;
-        f(&h.0)
-    }
-
-    /// Name `history` as the ended epochs of the file's history from the next write.
-    pub(super) fn set_history<R: Runtime>(&self, rt: &R, history: Vec<(u64, Lsn)>) {
-        self.0.lock(rt).0.history = history;
+        let written = h.0.name(names);
+        let read = f(&h.0);
+        h.0.name(written);
+        read
     }
 
     /// Name `root` as the catalog's root from the next write.
@@ -450,16 +479,16 @@ impl Header {
         h.0.log_damage_full = false;
     }
 
-    /// Pass `write` the next copy and its bytes, naming `marks` as the marks page, `list` as the
-    /// damage list page and the checkpoint of `checkpoint` unless the header names a later one,
-    /// under the header lock. Write nothing when it names a later one. The bitmap group count
-    /// rises to the checkpoint's in either case.
+    /// Pass `write`, which forces it, the next copy and its bytes, saying the log is forced to
+    /// `forced`, under the header lock. It names `names` and the checkpoint of
+    /// `checkpoint` unless the header names a later one: then write nothing. The bitmap group
+    /// count rises to the checkpoint's in either case.
     pub(super) fn write_next<R: Runtime>(
         &self,
         rt: &R,
         checkpoint: Option<(Lsn, u64)>,
-        marks: Pid,
-        list: Pid,
+        names: Names,
+        forced: Lsn,
         write: impl FnOnce(u64, &[u8]),
     ) {
         let mut h = self.0.lock(rt);
@@ -471,8 +500,8 @@ impl Header {
             }
             header.checkpoint = at;
         }
-        header.quarantine = marks;
-        header.damage_list = list;
+        header.name(names);
+        header.forced = header.forced.max(forced);
         header.seq += 1;
         *copy = 1 - *copy;
         let note = self.1.lock(rt).clone();
@@ -490,9 +519,9 @@ impl<R: Runtime> Pager<R> {
         if !self.header().2.load(Ordering::Acquire) {
             self.sync_data();
         }
-        let (marks, list) = (self.quarantine_page(), self.damage_list_page());
+        let (names, forced) = (self.names(), self.durable());
         self.header()
-            .write_next(self.rt(), checkpoint, marks, list, |copy, bytes| {
+            .write_next(self.rt(), checkpoint, names, forced, |copy, bytes| {
                 let offset = copy * self.page_size() as u64;
                 self.io(|d| {
                     d.write_all(vec![(self.data(), offset, AlignedBuf::from_slice(bytes))]);
@@ -501,10 +530,17 @@ impl<R: Runtime> Pager<R> {
             });
     }
 
+    fn names(&self) -> Names {
+        Names {
+            marks: self.quarantine_page(),
+            list: self.damage_list_page(),
+            lives: self.lives_page(),
+        }
+    }
+
     /// Returns what `f` reads of the header as a copy written now would hold it.
     pub(super) fn read_header<T>(&self, f: impl FnOnce(&FileHeader) -> T) -> T {
-        let (marks, list) = (self.quarantine_page(), self.damage_list_page());
-        self.header().read(self.rt(), marks, list, f)
+        self.header().read(self.rt(), self.names(), f)
     }
 
     /// Returns the header copy this open found damaged and wrote over, 0 or 1 as its page.
@@ -535,6 +571,7 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Returns the LSN of the checkpoint record the file header names.
+    #[cfg(test)]
     pub(crate) fn checkpoint_lsn(&self) -> Lsn {
         self.read_header(|h| h.checkpoint)
     }

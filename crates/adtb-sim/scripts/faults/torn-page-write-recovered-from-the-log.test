@@ -1,5 +1,6 @@
 # A write of a heap page torn by a crash before its force is repaired by recovery from the log:
-# every committed row reads back, and no damage is recorded.
+# every committed row reads back, and no damage is recorded. The header copy that says the
+# log of the page is forced, and its force, come before the write.
 use dump-app
 
 reopen
@@ -9,7 +10,7 @@ run
 
 tear heap app::users User
 
-crash at sync app.adt
+crash after 24
 
 reopen
 

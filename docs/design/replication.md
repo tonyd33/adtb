@@ -92,9 +92,9 @@ Rulings: repl/commit-ack/local, repl/commit-ack/quorum, repl/commit-ack/rpo/stat
 ## 6. Epochs and fencing
 
 Promoting a replica first fences the old primary from its storage or
-network, then starts a new epoch: the file header and every log block
-the new primary writes carry it
-([storage.md §5.3](storage.md#53-blocks-and-segments)).
+network, then starts a new epoch with a life of its own: the file header and
+the record that begins the life carry it
+([storage.md §5.4](storage.md#54-lives)).
 
 Invariant: a node that sees a log block or a peer with a higher epoch
 stops writing.
@@ -151,8 +151,10 @@ copy the chain holds of it is the page as it stands, and replay from the
 last link's redo LSN brings every page to its end. The links live under
 `increments/N` of the backup directory, from 1, each a backup directory
 of its own whose manifest's `parent` is the hash of the previous link's
-manifest. A link is added only by a file whose log directory witnesses the
-previous one ([storage.md §5.3](storage.md#53-blocks-and-segments)).
+manifest. A link is added only by the file of the previous one, or one restored or put
+back from a copy of it, whose history holds that one's end
+([storage.md §5.4](storage.md#54-lives)). The manifest names the life its log
+ends in.
 Backups copy pages and log as stored, encrypted or not.
 
 A backup or restore builds under a private name beside its destination
@@ -174,6 +176,9 @@ the point, or, when none holds that byte, the last that ends where its segment
 begins, and it holds the bytes the backup's log holds in every segment both
 hold. A damaged run is passed over when another serves. With none the restore
 is refused, and one with no point is refused while a later run holds a segment.
+Two runs that hold the last block of the backup's log in its life and other
+bytes of a segment from there on are refused as forked, unless the point is a
+position before that segment.
 It cuts the log after the last commit record the point covers, never before the
 backup's end:
 at a log position, every commit record at or before it; at a wall-clock

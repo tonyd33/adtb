@@ -19,6 +19,8 @@ pub enum Held {
     Bitmap,
     MarksPage,
     DamageList,
+    /// A page of the list of the file's lives.
+    Lives,
     LsnMap,
     Log,
     /// A page of a tree a swap replaced that no sweep has freed.
@@ -30,7 +32,7 @@ pub enum Held {
 }
 
 impl Held {
-    pub const ALL: [Held; 15] = crate::every![Held;
+    pub const ALL: [Held; 16] = crate::every![Held;
         Held::Relation,
         Held::EngineRelation,
         Held::CatalogRoot,
@@ -41,6 +43,7 @@ impl Held {
         Held::Bitmap,
         Held::MarksPage,
         Held::DamageList,
+        Held::Lives,
         Held::LsnMap,
         Held::Log,
         Held::Retired,
@@ -141,7 +144,7 @@ pub const ROWS: [Row; 14] = [
     ),
     (
         Class::Damaged,
-        &[Held::Log, Held::Retired, Held::Free],
+        &[Held::Lives, Held::Log, Held::Retired, Held::Free],
         BOTH,
         Stated::Nothing,
     ),
@@ -159,6 +162,7 @@ pub const ROWS: [Row; 14] = [
             Held::Bitmap,
             Held::MarksPage,
             Held::DamageList,
+            Held::Lives,
             Held::LsnMap,
             Held::Log,
             Held::Retired,

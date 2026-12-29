@@ -18,15 +18,16 @@ use super::digest::{hex, sealed, unhex, unsealed};
 use super::driver::Failed;
 use super::error::{Damage, OpenError};
 use super::evidence::JudgedRead;
-use super::header::{self, FileHeader, HISTORY_CAPACITY, REGION};
+use super::header::{self, FileHeader, REGION};
 use super::log::{FileSource, SegmentFile, parse_segment, segment_name};
 use super::page::{self, spoil, valid_page_size};
 use super::pager::{LoggedCheckpoint, Pager};
 use super::pitr::{self, Point, Reached};
 use super::policy::{self, Holder, Phase};
 use super::quarantine::Quarantine;
+use super::record::Begun;
 use super::record::Record;
-use super::{Lsn, PageError, Pid, Position, witness};
+use super::{Life, Lsn, PageError, Pid, Position};
 
 /// The layout of a backup directory this engine reads and writes.
 pub(super) const FORMAT: u32 = 1;
@@ -95,8 +96,10 @@ pub struct Manifest {
 pub enum BackupError {
     /// The target of a backup holds files.
     Occupied(String),
-    /// This file's log directory does not witness the last link of the chain at the target.
+    /// The last link of the chain at the target ends off this file's history.
     OtherHistory(String),
+    /// This file no longer lists the life the last link of the chain at the target ends in.
+    Forgotten(String),
     /// The path a restore would write exists.
     Exists(String),
     /// The caller's visit asked to stop.
@@ -134,6 +137,10 @@ pub enum BackupError {
     /// The run of the archive that covers the backup ends at `end`, and a later run goes on.
     Superseded {
         end: Position,
+    },
+    /// The runs `runs` of the archive hold the log of the backup and go on in different histories.
+    Forked {
+        runs: [String; 2],
     },
     /// The point a restore names is outside what the backup and the archive reach.
     Unreachable {
@@ -215,10 +222,9 @@ impl Manifest {
             format!("checkpoint {}", h.checkpoint.get()),
             format!("end {}/{}", self.end.epoch, self.end.lsn.get()),
             format!("end_time {}", self.end_time),
+            format!("life {}", h.opened.life.get()),
+            format!("lives_page {}", h.lives.get()),
         ];
-        for (epoch, end) in &h.history {
-            lines.push(format!("epoch_ended {epoch} {}", end.get()));
-        }
         if let Some(parent) = &self.parent {
             lines.push(format!("parent {parent}"));
         }
@@ -258,6 +264,12 @@ impl Manifest {
             Some(other) => return Err(BackupError::OtherKind(other.to_owned())),
             None => return Err(damaged()),
         }
+        let formats = found("page_formats").and_then(|f| f.split_once(' '));
+        let formats = formats.and_then(|(low, high)| low.parse().ok().zip(high.parse().ok()));
+        let (low, high) = formats
+            .filter(|(low, high)| low <= high)
+            .ok_or_else(damaged)?;
+        header::opened_format(low, high).map_err(BackupError::FileFormat)?;
         Manifest::read_lines(lines)
             .filter(Manifest::in_bounds)
             .ok_or_else(damaged)
@@ -293,8 +305,8 @@ impl Manifest {
             && self.start.epoch <= self.end.epoch
             && self.start.lsn <= h.checkpoint
             && h.checkpoint < self.end.lsn
-            && h.history.len() <= HISTORY_CAPACITY
-            && h.history.windows(2).all(|w| w[0].0 < w[1].0)
+            && h.opened.life != Life::NONE
+            && pid_fits(h.lives)
     }
 
     fn read_lines(lines: &str) -> Option<Manifest> {
@@ -327,16 +339,11 @@ impl Manifest {
                 hash: words.next()?.to_owned(),
             });
         }
-        let mut history = Vec::new();
-        for h in all("epoch_ended") {
-            let (epoch, end) = h.split_once(' ')?;
-            history.push((epoch.parse().ok()?, Lsn::from_raw(end.parse().ok()?)));
-        }
         let mut damaged = Vec::new();
         for d in all("damaged") {
             damaged.push(Pid::from_raw(d.parse().ok()?));
         }
-        let start = position("start")?;
+        let (start, end) = (position("start")?, position("end")?);
         let header = FileHeader {
             seq: 0,
             file_id: unhex(found("file_id")?)?,
@@ -350,11 +357,18 @@ impl Manifest {
             checkpoint: Lsn::from_raw(number("checkpoint")?),
             catalog_root: Pid::from_raw(number("catalog_root")?),
             quarantine: Pid::from_raw(number("quarantine_page")?),
-            epoch: start.epoch,
+            opened: Begun {
+                life: Life::from_le_bytes(number("life")?.to_le_bytes()),
+                prev: Life::NONE,
+                ended: Lsn::MIN,
+                epoch: end.epoch,
+            },
+            start: Lsn::MIN,
+            forced: end.lsn,
+            lives: Pid::from_raw(number("lives_page")?),
+            backed_up: end.lsn,
             encryption: small("encryption")?,
             bitmap_groups: number("bitmap_groups")?,
-            history,
-            log_start: Lsn::MIN,
             damage_list: Pid::from_raw(number("damage_list_page")?),
             log_damage: Vec::new(),
             log_damage_full: false,
@@ -370,7 +384,7 @@ impl Manifest {
             header,
             file_pages: number("file_pages")?,
             start,
-            end: position("end")?,
+            end,
             end_time: found("end_time")?.parse().ok()?,
             parent: found("parent").map(str::to_owned),
             parts,
@@ -512,8 +526,7 @@ impl<R: Runtime> Pager<R> {
         self.publish_backup(&mut fs, run, holders, &target, None, taken)
     }
 
-    /// Build a backup beside `to`, as a link building on `base` when given, and publish it once
-    /// the log directory witnesses it.
+    /// Build a backup beside `to`, as a link building on `base` when given, and publish it.
     pub(super) fn publish_backup(
         &self,
         fs: &mut Fs<R>,
@@ -524,23 +537,11 @@ impl<R: Runtime> Pager<R> {
         taken: impl FnOnce() -> BackupError,
     ) -> Io<Manifest> {
         let aside = fs.aside_dir(to)?;
-        let mut own = Fs::new(self.rt().clone());
         let done = self.build_aside(fs, run, holders, &aside, base);
-        let done = done.and_then(|manifest| {
-            let witness = witness::of_backup(&self.log_dir(), &manifest);
-            witness::keep(&mut own, &witness)?;
-            let published = fs.publish(&aside, to, taken);
-            let stands = |fs: &mut Fs<R>| match manifest_of(fs, to) {
-                Ok((_, text)) => text == manifest.text(),
-                Err(e) => !matches!(e, BackupError::Absent(_)),
-            };
-            if published.is_err() && !stands(fs) {
-                own.remove(&witness).ok();
-            }
-            published.map(|()| manifest)
-        });
-        if done.is_err() {
-            fs.discard(&aside).ok();
+        let done = done.and_then(|manifest| fs.publish(&aside, to, taken).map(|()| manifest));
+        match &done {
+            Ok(manifest) => self.header().backed_up(self.rt(), manifest.end.lsn),
+            Err(_) => drop(fs.discard(&aside)),
         }
         done
     }
@@ -579,9 +580,9 @@ impl<R: Runtime> Pager<R> {
         if self.is_quarantined(Quarantine::Database) {
             return Err(BackupError::Quarantined);
         }
-        let header = self.taken_header(logged);
         self.flush_log();
         let end = self.durable();
+        let header = self.taken_header(logged, end);
         parts.extend(self.copy_log(fs, run, aside, redo, end)?);
         let mut quarantined: Vec<String> = self.quarantined().into_iter().map(run.name).collect();
         quarantined.sort();
@@ -601,9 +602,17 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns the header a restore starts from. It names the backup's checkpoint, whatever later
     /// one the file names, whose redo point would skip the repair of pages copied before it.
-    fn taken_header(&self, checkpoint: LoggedCheckpoint) -> FileHeader {
+    /// Of the file's lives it names the one the backup ends in at `end`, and no other.
+    fn taken_header(&self, checkpoint: LoggedCheckpoint, end: Lsn) -> FileHeader {
         let mut header = self.read_header(FileHeader::clone);
         header.seq = 0;
+        header.opened = Begun {
+            prev: Life::NONE,
+            ended: Lsn::MIN,
+            ..header.opened
+        };
+        header.start = Lsn::MIN;
+        (header.forced, header.backed_up) = (end, end);
         header.checkpoint = checkpoint.at;
         header.bitmap_groups = checkpoint.groups;
         header
@@ -759,23 +768,6 @@ impl<R: Runtime> Pager<R> {
         fs.sync_dir(&inside(aside, PAGES))?;
         fs.sync_dir(&inside(aside, LOG))?;
         Ok(parts)
-    }
-
-    /// Returns whether `at` lies on the history of this file: in an epoch the header names, at or
-    /// before its end, or in the current one at or before the log's end. A header that has
-    /// forgotten epochs takes one older than those it holds, up to the oldest one's end.
-    pub fn on_history(&self, at: Position) -> bool {
-        let (epoch, ended) = self.read_header(|h| (h.epoch, h.history.clone()));
-        if at.epoch == epoch {
-            return at.lsn <= self.durable();
-        }
-        if let Some((_, end)) = ended.iter().find(|(e, _)| *e == at.epoch) {
-            return at.lsn <= *end;
-        }
-        ended.len() == HISTORY_CAPACITY
-            && ended
-                .first()
-                .is_some_and(|(oldest, end)| at.epoch < *oldest && at.lsn <= *end)
     }
 }
 
@@ -983,7 +975,6 @@ pub fn restore_to<R: Runtime>(
     let mut fs = Fs::new(rt.clone());
     let (links, _) = chain::checked(&mut fs, source)?;
     let manifest = links[links.len() - 1].manifest().clone();
-    header::opened_format(&manifest.header).map_err(BackupError::FileFormat)?;
     let (path, log_dir) = (final_name(path), final_name(log_dir));
     let exists = || BackupError::Exists(path.to_owned());
     let log_exists = || BackupError::Exists(log_dir.to_owned());
@@ -997,7 +988,6 @@ pub fn restore_to<R: Runtime>(
             &mut fs, rt, &links, &file, &log_aside, &manifest, archive, to,
         )
         .and_then(|end| {
-            witness::keep(&mut fs, &witness::of_backup(&log_aside, &manifest))?;
             publish_restored(&mut fs, &file_aside, path, &log_aside, log_dir)?;
             Ok(end)
         });
@@ -1063,7 +1053,7 @@ fn build_restored<R: Runtime>(
                 part: LOG.to_owned(),
             });
         }
-        write_header(fs, rt, file, manifest, end)?;
+        write_header(fs, rt, file, manifest, &reached)?;
         Ok(reached)
     })
 }
@@ -1245,14 +1235,17 @@ fn write_header<R: Runtime>(
     rt: &R,
     file: &Opened,
     m: &Manifest,
-    end: Position,
+    reached: &Reached,
 ) -> Io<()> {
     let mut header = m.header.clone();
-    header.history.push((end.epoch, end.lsn));
-    let excess = header.history.len().saturating_sub(HISTORY_CAPACITY);
-    header.history.drain(..excess);
-    header.epoch = end.epoch + rt.next_u64() % EPOCH_STEP + 1;
-    header.log_start = end.lsn;
+    let end = reached.end;
+    header.opened = Begun {
+        life: Life::drawn(rt.next_u64(), reached.life, end.lsn),
+        prev: reached.life,
+        ended: reached.ended,
+        epoch: end.epoch + rt.next_u64() % EPOCH_STEP + 1,
+    };
+    (header.start, header.forced) = (end.lsn, end.lsn);
     for (seq, copy) in [(1, 1u64), (2, 0)] {
         header.seq = seq;
         let offset = copy * u64::from(header.page_size);

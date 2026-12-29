@@ -16,7 +16,7 @@ use adtb::{
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime, Struck};
 use adtb_simkit::api;
 use adtb_simkit::open;
-use adtb_store::storage::{self, BackupError, HEADER_LEN, Lsn, Manifest, Options, Pager, Pid};
+use adtb_store::storage::{self, BackupError, HEADER_LEN, Manifest, Options, Pager, Pid};
 use adtb_store::test_world::{backup_with, envelope};
 use adtb_testkit::common;
 use adtb_testkit::damage::DataFile;
@@ -759,40 +759,6 @@ fn a_page_that_lost_a_write_before_the_open_is_listed() {
         let (pager, _) = Pager::open(rt, &Options::new(FILE)).unwrap();
         let got = backup_with(&pager, TARGET, &mut |_, _| true).unwrap();
         assert_eq!(vec![pid], got.damaged);
-        pager.close();
-    });
-}
-
-/// Keep the epochs a header holds, forget the oldest past its capacity, and refuse an epoch it never
-/// held.
-#[test]
-fn history_truncates_at_capacity() {
-    let files = resealed(backed_up(1), |body| {
-        let lines: String = (1..=127_u64)
-            .map(|k| format!("epoch_ended {k} {}\n", k * 1000))
-            .collect();
-        let end = body.lines().find(|l| l.starts_with("end ")).unwrap();
-        let lsn = end.rsplit_once('/').unwrap().1;
-        let raised = format!("end 100000/{lsn}");
-        format!("{}{lines}", body.replace(end, &raised))
-    });
-    let mut sim = Sim::with_files(62, Config::default(), files);
-    process::run(&mut sim, |rt| {
-        restore(&rt).unwrap();
-        let db = open::open(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
-        db.close().unwrap();
-        let (pager, _) = Pager::open(rt, &Options::new(COPY)).unwrap();
-        let on = |epoch, lsn| {
-            pager.on_history(storage::Position {
-                epoch,
-                lsn: Lsn::from_raw(lsn),
-            })
-        };
-        assert!(on(2, 2000), "the oldest kept epoch");
-        assert!(!on(2, 2001), "past that epoch's end");
-        assert!(on(1, 2000), "a forgotten epoch up to the oldest end");
-        assert!(!on(1, 2001), "a forgotten epoch past the oldest end");
-        assert!(!on(500, 1), "an epoch the history never held");
         pager.close();
     });
 }

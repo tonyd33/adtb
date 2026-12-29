@@ -865,23 +865,23 @@ fn verify_beside_writes_checkpoints_and_recycles_finds_nothing() {
 }
 
 /// Space: seed 1, eight seeds under `deep`, each running [`verifies_beside_writes`] with a
-/// millisecond between runs over 9 thresholds of log and over 18, so a new run pins the log while
+/// millisecond between runs over 18 thresholds of log and over 36, so a new run pins the log while
 /// the recycle its last run stopped is under way. The checkpointer recycles, and the most segments
-/// the log holds after a run over 18 thresholds is at most two more than over 9.
+/// the log holds after a run over 36 thresholds is at most two more than over 18.
 #[test]
 fn back_to_back_verifies_keep_the_log_within_a_bound() {
     let files = sixteen_pages();
     for seed in profile::sweep(1..2) {
         let pause = Some(Duration::from_millis(1));
-        let n = verifies_beside_writes(seed, &files, pause, 9);
-        let twice = verifies_beside_writes(seed, &files, pause, 18);
+        let n = verifies_beside_writes(seed, &files, pause, 18);
+        let twice = verifies_beside_writes(seed, &files, pause, 36);
         for v in [&n, &twice] {
             assert_eq!(Vec::<Finding>::new(), v.found, "seed {seed}");
             assert!(v.recycled, "seed {seed}: the checkpointer recycled nothing");
         }
         assert!(
             twice.most <= n.most + 2,
-            "seed {seed}: the log held up to {} segments over 9 thresholds, {} over 18",
+            "seed {seed}: the log held up to {} segments over 18 thresholds, {} over 36",
             n.most,
             twice.most
         );

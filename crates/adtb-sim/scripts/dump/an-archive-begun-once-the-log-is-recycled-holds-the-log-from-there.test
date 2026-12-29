@@ -61,7 +61,7 @@ query
 command
   verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:02.639410Z, where: "the log archive `store`: the log before 1/475136 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:02.651388Z, where: "the log archive `store`: the log before 1/475136 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }
 
 run
   backup to "since"
@@ -93,7 +93,7 @@ advance 1m
 query
   from a in sys::archive select { f: a.failure, whole: a.lag < 16384 }
 ----
-{ f: Some { value: "the log before 1973283607/540672 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }, whole: True }
+{ f: Some { value: "the log before 2899098442/540672 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }, whole: True }
 
 run
   backup to "compacted"

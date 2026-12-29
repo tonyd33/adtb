@@ -1007,8 +1007,8 @@ impl<R: Runtime> Pager<R> {
     /// - A walk stopped by damage holds the page, or leaves the mapping incomplete when its
     ///   holder's damage marks nothing. One stopped by an I/O failure, or on a shape it could not
     ///   follow in all its tries, leaves the mapping incomplete.
-    /// - An allocation bitmap page, the damage list's page, the marks page and a page of the page
-    ///   LSN map are held as such, with no walk and no page read. A map page is found as one
+    /// - An allocation bitmap page, the damage list's page, the marks page, a page of the list of
+    ///   lives and one of the page LSN map are held as such, with no walk and no page read. A map page is found as one
     ///   when it was made in this open, or the open's read of the map, which goes on past a
     ///   refused page to the rest of the map, reached it or a page naming it. A map page below a
     ///   refused one at open is not found as one.
@@ -1035,7 +1035,7 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Returns what holds `pid` with no walk: an allocation bitmap page, the damage list's page,
-    /// the marks page or a page of the page LSN map.
+    /// the marks page, a page of the page LSN map or one of the list of lives.
     pub fn held_unwalked(&self, pid: Pid) -> Option<Holder> {
         if self.is_bitmap_page(pid) {
             return Some(Holder::Bitmap);
@@ -1048,6 +1048,9 @@ impl<R: Runtime> Pager<R> {
         }
         if self.holds_map_page(pid) {
             return Some(Holder::LsnMap);
+        }
+        if self.lists_lives(pid) {
+            return Some(Holder::Lives);
         }
         None
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::storage::Life;
 
 /// What arming the read-in gate goes by.
 struct Readings {
@@ -8,6 +9,8 @@ struct Readings {
     arming: Arming,
     /// What the retained log says of every page as of the end of the log recovery kept.
     log: RetainedLog,
+    /// Each life the retained log holds, with the LSN of its first batch read.
+    lives: BTreeMap<Life, Lsn>,
 }
 
 impl<R: Runtime> Pager<R> {
@@ -129,20 +132,22 @@ impl<R: Runtime> Pager<R> {
     /// a record before a gap or a damaged batch as a least LSN. Turn the gate off, setting none,
     /// when the log directory, a segment or a block of the retained log cannot be read. Set only
     /// the retained log's, unproven, when a map page cannot be read or is refused, failing in the
-    /// first case. Unproven when the log cannot prove a record before the end recovery kept.
-    pub(in crate::storage) fn arm(&self) -> Arming {
+    /// first case. Unproven when the log cannot prove a record before the end recovery kept. Returns
+    /// it with each life the retained log holds and the LSN of a batch of it.
+    pub(in crate::storage) fn arm(&self) -> (Arming, BTreeMap<Life, Lsn>) {
         match self.expected() {
             Ok(Readings {
                 expected,
                 arming,
                 log,
+                lives,
             }) => {
                 let mut e = self.evidence();
                 e.gate = Gate::Armed(expected);
                 e.armed_log = Some(log);
-                arming
+                (arming, lives)
             }
-            Err(why) => self.unarmed_by(why),
+            Err(why) => (self.unarmed_by(why), BTreeMap::new()),
         }
     }
 
@@ -185,6 +190,7 @@ impl<R: Runtime> Pager<R> {
             expected,
             arming,
             log: read,
+            lives: log.lives,
         })
     }
 
@@ -276,6 +282,8 @@ impl<R: Runtime> Pager<R> {
 /// What the retained log holds of every page to the end of the log recovery kept.
 #[derive(Debug)]
 struct Retained {
+    /// The LSN of the first batch read of each life.
+    lives: BTreeMap<Life, Lsn>,
     /// The LSN of the last record read of each page.
     last: BTreeMap<Pid, Lsn>,
     /// The LSN of the first batch.
@@ -299,6 +307,7 @@ fn retained<S: LogSource>(
     let Some(first) = img.first_batch() else {
         return (
             Retained {
+                lives: BTreeMap::new(),
                 last,
                 first: None,
                 gap: (end != Lsn::MIN).then_some(end),
@@ -308,9 +317,10 @@ fn retained<S: LogSource>(
         );
     };
     let block = img.block();
-    let mut undecoded = None;
+    let (mut undecoded, mut lives) = (None, BTreeMap::new());
     let s = scan(img, first, Mode::Before(end), |batch, after_gap| {
         let counts = batch.start() < end && undecoded.is_none();
+        lives.entry(batch.life()).or_insert(batch.start());
         let whole = reading.visit(batch, after_gap, block, |pid, lsn| {
             if counts {
                 last.insert(pid, lsn);
@@ -324,6 +334,7 @@ fn retained<S: LogSource>(
     let unreadable = |f: &&LogFinding| f.problem == LogProblem::Unreadable;
     let found = before().filter(|f| !unreadable(f)).map(|f| f.lsn);
     let retained = Retained {
+        lives,
         last,
         first: Some(first),
         gap: found

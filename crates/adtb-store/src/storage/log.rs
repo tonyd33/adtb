@@ -9,15 +9,16 @@ use super::create::parent;
 use super::driver::{Driver, Failed};
 use super::page::blank;
 use super::pager::{ArchiveHook, PageError, Pager};
-use super::record::Record;
+use super::record::{Begun, Record};
 use super::stamp::{Stamp, Stamped};
-use super::{Lsn, Pid, Position};
+use super::{Life, Lsn, Pid, Position};
 
 /// The redo log's appender: the batch being filled, behind the log lock.
 #[derive(Debug)]
 pub(crate) struct Log {
     block: usize,
     epoch: u64,
+    life: Life,
     file_id: [u8; 16],
     /// The first LSN of the batch being filled.
     start: Lsn,
@@ -102,10 +103,11 @@ pub(crate) fn parse_segment(path: &str) -> Option<u64> {
 }
 
 impl Log {
-    pub(crate) fn new(block: usize, epoch: u64, file_id: [u8; 16]) -> Log {
+    pub(crate) fn new(block: usize, opened: Begun, file_id: [u8; 16]) -> Log {
         Log {
             block,
-            epoch,
+            epoch: opened.epoch,
+            life: opened.life,
             file_id,
             start: Lsn::MIN,
             seq: 1,
@@ -126,6 +128,11 @@ impl Log {
     /// [`UNFORCED_BOUND`].
     pub(crate) fn unforced_full(&self) -> bool {
         self.pending.len() >= UNFORCED_BOUND
+    }
+
+    #[cfg(test)]
+    pub(super) fn life(&self) -> Life {
+        self.life
     }
 
     /// Returns the LSN the next appended record gets.
@@ -162,6 +169,15 @@ impl Log {
         self.seq = seq;
     }
 
+    /// Begin the life `opened`, whose first batch begins with the record of it.
+    ///
+    /// Precondition: nothing is appended since the log was made or resumed.
+    pub(super) fn begin(&mut self, opened: Begun) {
+        assert!(self.pending.is_empty(), "a life begins with its record");
+        (self.life, self.epoch) = (opened.life, opened.epoch);
+        self.append(&Record::Opened(opened));
+    }
+
     pub(crate) fn append(&mut self, record: &Record) -> Lsn {
         let lsn = self.next_lsn();
         record.encode(&mut self.pending);
@@ -188,7 +204,7 @@ impl Log {
         let blocks = frame(
             self.start,
             self.seq,
-            self.epoch,
+            self.life,
             &self.file_id,
             &self.pending,
             self.block,
@@ -576,7 +592,7 @@ impl Segments {
             drv.sync_with_names(&kept, &[&self.dir, parent(&self.dir)])?;
             self.made = true;
         }
-        let seq = s.last_seq.expect("a batch was accepted") + 1;
+        let seq = s.last.expect("a batch was accepted").0 + 1;
         Ok(Forced { end, seq })
     }
 
@@ -844,7 +860,7 @@ impl<R: Runtime> Pager<R> {
 
     /// Return once every record below `lsn` is durable, leading a flush when no other thread
     /// is. A waiter parks until the segments lock is released, then rechecks durability before it
-    /// tries to lead, and raises the fatal I/O failure that stopped the database once one has: the
+    /// tries to lead. Raise the fatal I/O failure that stopped the database once one has: the
     /// records a failed batch took are lost. A waiter whose thread unwinds returns instead, writing
     /// nothing.
     pub(super) fn force_below(&self, lsn: Lsn) {
@@ -870,6 +886,10 @@ impl<R: Runtime> Pager<R> {
                 self.wake_checkpointer();
             }
         }
+    }
+
+    pub(super) fn log_dir(&self) -> String {
+        self.segments().lock(self.rt()).dir().to_owned()
     }
 
     pub(super) fn close_files(&self) {
@@ -1000,11 +1020,18 @@ impl<R: Runtime> Pager<R> {
 #[cfg(test)]
 mod tests {
     use super::Log;
-    use crate::storage::Lsn;
+    use crate::storage::record::Begun;
+    use crate::storage::{Life, Lsn};
 
     #[test]
     fn each_pin_holds_the_log_from_its_lsn_until_it_is_given_back() {
-        let mut log = Log::new(512, 1, [0; 16]);
+        let opened = Begun {
+            life: Life::from_le_bytes([1; 8]),
+            prev: Life::NONE,
+            ended: Lsn::MIN,
+            epoch: 1,
+        };
+        let mut log = Log::new(512, opened, [0; 16]);
         log.checkpointed(Lsn::from_raw(100), Lsn::from_raw(100));
         log.release_session();
         assert_eq!(Lsn::from_raw(100), log.needed());

@@ -13,14 +13,15 @@ use super::driver::{Driver, Drivers, Drives};
 use super::error::{Damage, OpenError, Shape};
 use super::evidence::{Evidence, Judged, JudgedRead, Met, Refusal, Unmapped};
 use super::header::{FileHeader, Header};
+use super::lives::Lives;
 use super::log::{Log, LogPin, Segments};
 use super::lsnmap::Mapped;
 use super::page::{self, FIRST_EDITABLE, HEADER_LEN};
 use super::pagetable::{DirtyTable, Logged};
 use super::quarantine::Marks;
-use super::record::{Edit, MapRoot, Record};
+use super::record::{Begun, Edit, MapRoot, Record};
 use super::stamp::{self, Stamped};
-use super::{Lsn, Pid, Position};
+use super::{Life, Lsn, Pid, Position};
 use adtb_sys::{fatal::Stop, lock::Lock, lock::LockGuard, lock::ParkLock};
 
 #[derive(Clone, Debug)]
@@ -433,6 +434,7 @@ pub struct Shared<R: Runtime> {
     /// dirty page table.
     forcing: Lock<Forcing>,
     header: Header,
+    lives: Lock<Lives>,
     log: Lock<Appended>,
     /// Held by the one thread writing and forcing a batch: the group commit leader.
     segments: ParkLock<Segments>,
@@ -873,7 +875,8 @@ impl<R: Runtime> Pager<R> {
         let marks = Marks::new(header.quarantine);
         let evidence = Evidence::new(header.damage_list);
         let unmapped = evidence.unmapped_flag();
-        let log = Log::new(header.log_block as usize, header.epoch, header.file_id);
+        let log = Log::new(header.log_block as usize, header.opened, header.file_id);
+        let lives = Lives::new(header.lives);
         let segments = Segments::new(
             o.log_dir(),
             header.log_block as usize,
@@ -891,6 +894,7 @@ impl<R: Runtime> Pager<R> {
             drivers: Drivers::new(reads_only),
             forcing: Lock::ranked(ranks::FORCING, Forcing(())),
             header: Header::new(header, copy),
+            lives: Lock::new(lives),
             log: Lock::ranked(
                 ranks::LOG,
                 Appended {
@@ -930,6 +934,14 @@ impl<R: Runtime> Pager<R> {
         data: FileId,
         file_id: [u8; 16],
     ) -> Result<Pager<R>, OpenError> {
+        let opened = Begun {
+            life: Life::drawn(rt.next_u64(), Life::NONE, Lsn::MIN),
+            prev: Life::NONE,
+            ended: Lsn::MIN,
+            epoch: options.after.map_or(1, |at| {
+                at.epoch + rt.next_u64() % super::backup::EPOCH_STEP + 1
+            }),
+        };
         let header = FileHeader {
             seq: 0,
             file_id,
@@ -943,17 +955,13 @@ impl<R: Runtime> Pager<R> {
             checkpoint: Lsn::MIN,
             catalog_root: Pid::NONE,
             quarantine: Pid::NONE,
-            epoch: options.after.map_or(1, |at| {
-                at.epoch + rt.next_u64() % super::backup::EPOCH_STEP + 1
-            }),
+            opened,
             encryption: 0,
             bitmap_groups: 0,
-            history: options
-                .after
-                .map(|at| (at.epoch, at.lsn))
-                .into_iter()
-                .collect(),
-            log_start: Lsn::MIN,
+            start: Lsn::MIN,
+            forced: Lsn::MIN,
+            lives: Pid::NONE,
+            backed_up: Lsn::MIN,
             damage_list: Pid::NONE,
             log_damage: Vec::new(),
             log_damage_full: false,
@@ -969,9 +977,11 @@ impl<R: Runtime> Pager<R> {
             pager.close_files();
             return Err(OpenError::LogPresent);
         }
+        pager.log().begin(opened);
         let made = pager.reserve_marks().and_then(|(new, marks)| {
             pager.format_marks(new, marks)?;
-            pager.create_damage_list()
+            pager.create_damage_list()?;
+            pager.create_lives(options.after, opened)
         });
         if let Err(e) = made {
             pager.close_files();
@@ -1073,6 +1083,10 @@ impl<R: Runtime> Pager<R> {
 
     pub(super) fn header(&self) -> &Header {
         &self.header
+    }
+
+    pub(super) fn lives(&self) -> &Lock<Lives> {
+        &self.lives
     }
 
     /// Take the meta lock.

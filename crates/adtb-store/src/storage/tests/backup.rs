@@ -658,8 +658,8 @@ fn a_backup_or_restore_removes_and_forces_only_the_directories_it_creates() {
     });
 }
 
-/// Contract: a backup whose publishing fails is witnessed exactly when it stands at its target, so
-/// a link goes on it then, and is refused as absent when nothing stands.
+/// Contract: a link goes on a backup whose publishing failed when it stands at its target, and is
+/// refused as absent when nothing stands.
 #[test]
 fn a_backup_whose_publishing_fails_takes_a_link_exactly_when_it_stands() {
     for stands in [false, true] {
@@ -679,11 +679,6 @@ fn a_backup_whose_publishing_fails_takes_a_link_exactly_when_it_stands() {
             let what = what.to_owned();
             assert_eq!(Err(BackupError::Io { what, error }), got, "{stands}");
             rt.plan(Plan::new());
-            let witnesses = rt
-                .files()
-                .into_keys()
-                .filter(|p| p.contains("-log/backup-"));
-            assert_eq!(usize::from(stands), witnesses.count(), "{stands}");
             let mut run = storage::BackupRun {
                 target: TARGET,
                 envelope: crate::test_world::envelope(),

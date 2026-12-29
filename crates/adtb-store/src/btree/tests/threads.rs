@@ -436,14 +436,17 @@ fn leaves_emptied_and_refilled_by_many_threads_stay_linearizable_by_key() {
 #[test]
 fn inner_pages_dissolved_by_many_threads_stay_linearizable_by_key() {
     const SEEDS: Range<u64> = 0..3;
-    let mut overlaps = 0;
+    let (mut overlaps, mut dissolved) = (0, 0);
     for seed in sweep(SEEDS) {
         let before = super::super::unlink::UNLINKED[super::super::unlink::DISSOLVED].load(Relaxed);
         overlaps += concurrent_run(seed, 5, 40, 32, Keys::Runs(64), Shape::Long).1;
-        let dissolved =
+        dissolved +=
             super::super::unlink::UNLINKED[super::super::unlink::DISSOLVED].load(Relaxed) - before;
-        assert!(dissolved >= 4, "seed {seed}: {dissolved} pages dissolved");
     }
+    assert!(
+        dissolved >= share(SEEDS, 12),
+        "only {dissolved} pages dissolved"
+    );
     assert!(
         overlaps >= share(SEEDS, 100),
         "only {overlaps} overlapping pairs"

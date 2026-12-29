@@ -137,7 +137,9 @@ fn load(
         out.samples.push((
             pager.appended(),
             pager.checkpoint_lsn(),
-            pager.dirty_pages(),
+            (pager.dirty_pages().into_iter())
+                .filter(|&(pid, _)| pid != pager.lives_page())
+                .collect(),
         ));
     }
     out

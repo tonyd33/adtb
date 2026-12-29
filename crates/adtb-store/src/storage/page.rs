@@ -47,6 +47,7 @@ pub enum PageKind {
     Quarantine = 11,
     LsnMap = 12,
     DamageList = 13,
+    Lives = 14,
 }
 
 impl PageKind {
@@ -66,6 +67,7 @@ impl PageKind {
             11 => Quarantine,
             12 => LsnMap,
             13 => DamageList,
+            14 => Lives,
             _ => return None,
         })
     }

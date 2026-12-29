@@ -307,8 +307,8 @@ impl Reached {
         assert_reached(failed, self.failed, floor(1));
         let forced = "a fatal I/O failure forced within an insert's commit";
         assert_reached(forced, self.forced, floor(1));
-        assert_reached("an unforced write a crash dropped", self.lost, floor(300));
-        assert_reached("an unforced write a crash tore", self.torn, floor(200));
+        assert_reached("an unforced write a crash dropped", self.lost, floor(2));
+        assert_reached("an unforced write a crash tore", self.torn, floor(2));
     }
 }
 

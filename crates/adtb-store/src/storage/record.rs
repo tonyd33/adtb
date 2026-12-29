@@ -1,6 +1,6 @@
 use super::error::{Damage, Shape, Undecoded};
 use super::page::{array_at, blank, edit_fits};
-use super::{Lsn, Pid, Position};
+use super::{Life, Lsn, Pid, Position};
 
 /// Bytes written at `offset` of a page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +50,18 @@ pub struct MapRoot {
     pub root: Pid,
     pub lsn: Lsn,
     pub height: u32,
+}
+
+/// The beginning of a life of the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Begun {
+    pub life: Life,
+    /// The last life before it that logged a batch, [`Life::NONE`] for a file's first.
+    pub prev: Life,
+    /// Where `prev` ended: the end of its log or, once a restore cut records of its last batch,
+    /// the LSN after that of the last record kept.
+    pub ended: Lsn,
+    pub epoch: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +128,8 @@ pub enum Record<B = Vec<u8>> {
     /// The process closed the file owing it nothing. A log ending past this record ends at a
     /// crash, or at a close that owed the file a mend pass.
     Closed,
+    /// The first record of a life.
+    Opened(Begun),
 }
 
 const CHANGE: u8 = 1;
@@ -130,6 +144,7 @@ const DAMAGED: u8 = 9;
 const FREED: u8 = 10;
 const CLOSED: u8 = 11;
 const MIGRATED_COMMIT: u8 = 12;
+const OPENED: u8 = 13;
 
 const CHECKSUM: u8 = 1;
 const STALE: u8 = 2;
@@ -239,8 +254,8 @@ fn put_map(out: &mut Vec<u8>, m: &MapRoot) {
 
 fn map_root(b: &mut Reader<'_>) -> Result<MapRoot, Malformed> {
     Ok(MapRoot {
-        root: Pid::from_raw(b.u64()?),
-        lsn: Lsn::from_raw(b.u64()?),
+        root: b.pid()?,
+        lsn: b.lsn()?,
         height: b.u32()?,
     })
 }
@@ -278,6 +293,15 @@ impl<'a> Reader<'a> {
     }
     pub fn u64(&mut self) -> Result<u64, Malformed> {
         Ok(u64::from_le_bytes(array_at(self.take(8)?, 0)))
+    }
+    pub(super) fn life(&mut self) -> Result<Life, Malformed> {
+        Ok(Life::from_le_bytes(array_at(self.take(8)?, 0)))
+    }
+    pub(super) fn pid(&mut self) -> Result<Pid, Malformed> {
+        Ok(Pid::from_le_bytes(array_at(self.take(8)?, 0)))
+    }
+    pub(super) fn lsn(&mut self) -> Result<Lsn, Malformed> {
+        Ok(Lsn::from_le_bytes(array_at(self.take(8)?, 0)))
     }
 }
 
@@ -453,6 +477,13 @@ impl Record {
                 FREED
             }
             Record::Closed => CLOSED,
+            Record::Opened(o) => {
+                put_u64(out, o.life.get());
+                put_u64(out, o.prev.get());
+                put_u64(out, o.ended.get());
+                put_u64(out, o.epoch);
+                OPENED
+            }
         };
         let body = len32(out.len() - start - PREFIX);
         out[start] = tag;
@@ -482,8 +513,8 @@ pub(super) fn decode<B: Held>(
     };
     let record = match tag {
         CHANGE => {
-            let pid = Pid::from_raw(b.u64()?);
-            let prev = Lsn::from_raw(b.u64()?);
+            let pid = b.pid()?;
+            let prev = b.lsn()?;
             let n = b.u32()?;
             let mut edits = Vec::new();
             for _ in 0..n {
@@ -500,8 +531,8 @@ pub(super) fn decode<B: Held>(
             Record::Change { pid, prev, edits }
         }
         IMAGE => {
-            let pid = Pid::from_raw(b.u64()?);
-            let prev = Lsn::from_raw(b.u64()?);
+            let pid = b.pid()?;
+            let prev = b.lsn()?;
             let at = b.u32()? as usize;
             let run = b.u32()? as usize;
             let kept = std::mem::take(&mut b.bytes);
@@ -524,11 +555,11 @@ pub(super) fn decode<B: Held>(
         ABORT => Record::Abort { xid: b.u64()? },
         XID_ALLOCATION => Record::XidAllocation { next: b.u64()? },
         CHECKPOINT => {
-            let redo = Lsn::from_raw(b.u64()?);
+            let redo = b.lsn()?;
             let n = b.u32()?;
             let mut dirty = Vec::new();
             for _ in 0..n {
-                dirty.push((Pid::from_raw(b.u64()?), Lsn::from_raw(b.u64()?)));
+                dirty.push((b.pid()?, b.lsn()?));
             }
             let map = if b.is_empty() {
                 None
@@ -538,30 +569,34 @@ pub(super) fn decode<B: Held>(
             Record::Checkpoint { redo, dirty, map }
         }
         MAP_ROOT => Record::MapRoot {
-            root: Pid::from_raw(b.u64()?),
+            root: b.pid()?,
             height: b.u32()?,
         },
         SAFE_SNAPSHOT => {
             let epoch = b.u64()?;
-            let lsn = Lsn::from_raw(b.u64()?);
+            let lsn = b.lsn()?;
             Record::SafeSnapshot {
                 at: Position { epoch, lsn },
                 snapshot: std::mem::take(&mut b.bytes).to_vec(),
             }
         }
         DAMAGED => {
-            let pid = Pid::from_raw(b.u64()?);
+            let pid = b.pid()?;
             let kind = b.take(1)?[0];
-            let (a, c) = (Lsn::from_raw(b.u64()?), Lsn::from_raw(b.u64()?));
+            let (a, c) = (b.lsn()?, b.lsn()?);
             Record::Damaged {
                 pid,
                 damage: damage_of(kind, a, c).ok_or(Malformed)?,
             }
         }
-        FREED => Record::Freed {
-            pid: Pid::from_raw(b.u64()?),
-        },
+        FREED => Record::Freed { pid: b.pid()? },
         CLOSED => Record::Closed,
+        OPENED => Record::Opened(Begun {
+            life: b.life()?,
+            prev: b.life()?,
+            ended: b.lsn()?,
+            epoch: b.u64()?,
+        }),
         _ => return Err(Malformed),
     };
     if !b.bytes.is_empty() || record.page().is_some_and(|(pid, _)| pid < Pid::FIRST_DATA) {

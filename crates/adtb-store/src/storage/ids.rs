@@ -58,6 +58,11 @@ impl Lsn {
         Lsn(raw)
     }
 
+    /// Returns the log position `to_le_bytes` of `get` stored as `bytes`.
+    pub const fn from_le_bytes(bytes: [u8; 8]) -> Lsn {
+        Lsn(u64::from_le_bytes(bytes))
+    }
+
     pub const fn get(self) -> u64 {
         self.0
     }
@@ -75,5 +80,30 @@ impl Lsn {
     /// Returns the position `bytes` before this one.
     pub const fn minus(self, bytes: u64) -> Lsn {
         Lsn(self.0 - bytes)
+    }
+}
+
+/// The number of a life: the log one open of a file to write appends, drawn at random.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Life(u64);
+
+impl Life {
+    /// The number of no life.
+    pub const NONE: Life = Life(0);
+
+    /// Returns the life `to_le_bytes` of `get` stored as `bytes`.
+    pub const fn from_le_bytes(bytes: [u8; 8]) -> Life {
+        Life(u64::from_le_bytes(bytes))
+    }
+
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// Returns the life the random bits `raw` number, begun at `start` after `prev`. Lives that
+    /// follow one another differ even where `raw` repeats.
+    pub(super) fn drawn(raw: u64, prev: Life, start: Lsn) -> Life {
+        let after = (prev.0 ^ start.0).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        Life(((raw ^ after) >> 1).max(1))
     }
 }

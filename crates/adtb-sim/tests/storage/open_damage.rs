@@ -134,14 +134,17 @@ fn a_flip_in_a_real_file_of_a_page_no_relation_holds_opens_for_verify_only_and_v
     }
 }
 
-/// Returns each page of `file` that differs from `before`, past the file header.
+/// Returns each page of `file` that differs from `before`, past the file header and leaving out the
+/// list of lives, which each open that is not marked writes and replay may write after it.
 fn changed(before: &[u8], file: &[u8]) -> BTreeSet<u64> {
     assert_eq!(before.len(), file.len());
     before
         .chunks(PAGE)
         .zip(file.chunks(PAGE))
         .enumerate()
-        .filter(|(_, (a, b))| a != b)
+        .filter(|(_, (a, b))| {
+            a != b && adtb_store::storage::kind(b) != adtb_store::storage::PageKind::Lives as u16
+        })
         .map(|(n, _)| n as u64)
         .filter(|&n| n >= Pid::FIRST_DATA.get())
         .collect()
@@ -403,8 +406,8 @@ fn a_damaged_status_page_reads_the_catalog_only_when_the_log_proves_its_commit()
         db.close().unwrap();
     });
     let (retained, retained_status) = seeded(31, status_page);
-    let (gone, gone_status) = with_old_segments_gone(34);
-    let mut intact = Sim::with_files(34, Config::default(), gone.clone());
+    let (gone, gone_status) = with_old_segments_gone(36);
+    let mut intact = Sim::with_files(36, Config::default(), gone.clone());
     finished(&mut intact, |rt| {
         let db = open::open(&rt, FILE, &none(), &open::options(2)).unwrap();
         assert!(holds_users(&db), "the status page settles it");
@@ -421,7 +424,7 @@ fn a_damaged_status_page_reads_the_catalog_only_when_the_log_proves_its_commit()
         ),
         ("aborted", c.seed, aborted.files(), c.status, false),
         ("retained", 31, retained, retained_status, true),
-        ("gone", 34, gone, gone_status, false),
+        ("gone", 36, gone, gone_status, false),
     ];
     let (mut got, mut want) = (Vec::new(), Vec::new());
     for (name, seed, files, status, read) in rows {

@@ -970,11 +970,13 @@ zero, nor a link an unfinished backup is writing, naming the entry,
 it holds a later one is refused with `BackupDamaged` naming the missing
 segment, whatever its point. An incremental backup to a target that holds no
 backup is refused, and so is one to a chain whose last link was not
-taken of this file's history. The file's log directory names each backup
-taken of the file, and the one the file was restored from, so a link is
-refused of another file and of a file put back from a copy made before
-the chain's last link, with `Invalid` naming the target and that cause: a new
-full backup begins a new chain.
+taken of this file's history: a link is refused of another file, a compacted
+one included, and of a file put back from a copy or restored to a point before
+the end of the chain's last link, with `Invalid` naming the target and that
+cause. A file lists the histories its log was written in, and forgets the
+oldest once a file of 8 KiB pages was opened some 16,000 times: a link to a chain that ends in one
+forgotten is refused with `Invalid` saying so. A new full backup begins a new
+chain.
 
 ```sh
 $ adtb backup app.adt backups/app
@@ -1021,11 +1023,16 @@ unproven and names the function. A backup copies encrypted
 pages as they are stored ([security.md](security.md#95-backups-and-dumps)).
 
 A database is its file and its log directory together. A copy is put
-back by removing both and writing both. Writing a copy over standing
-files, or putting back one of the two, may leave log of the history
-abandoned beside the one put back, and an open or a backup then may mix
-the two with no finding. After it, only a copy or a backup made before is
-sound.
+back by removing both and writing both. When a copy is written over standing
+files, or one of the two is put back alone, an open serves the copy or the
+standing file whole, or it is refused as `Corrupt` and changes no file but the
+header copies and the log's discarded tail. The refusal names the two histories
+that met and the log position, or how far the log goes and how far it was
+forced, and what to remove or put back. One case has no refusal: when a
+file that was in use or crashed has its log replaced by an older copy of the
+same log, taken since its last open, the commits past that copy may be missing
+with no finding. So may the last commits of a file that crashed when the device
+lost the end of its log.
 
 ### 7.2 Point-in-time restore
 
@@ -1047,7 +1054,10 @@ of a file put back from a copy ([catalog.md](catalog.md#103-open-settings)).
 A restore uses one run: the last that holds the last byte of the backup's
 log and reaches the point asked for, or, when none holds that byte, the last
 that ends where the segment holding it begins. Such a run also starts before
-the backup's end and holds the bytes the backup's log holds. The restore reads
+the backup's end and holds the bytes the backup's log holds. When two runs hold
+that byte and go on in different histories, as those of a file and of a copy of
+it do, the restore is refused with `Invalid` naming both runs, unless its point
+is a position before the log segment in which they part. The restore reads
 its segments from the one holding the backup's end, in order. It passes over a
 damaged run when an earlier one serves, and otherwise answers `BackupDamaged`
 naming a segment that is missing or whose bytes are not those it was archived
