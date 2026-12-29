@@ -58,6 +58,15 @@ fn word(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
 }
 
+/// Returns the time `entry` was recorded with, `None` when it is no entry this engine writes.
+fn recorded_time(entry: &[u8]) -> Option<u64> {
+    match *entry.first()? {
+        COMMIT | POSITION => word(entry, 9),
+        MARKER => Some(decode_marker(entry)?.time),
+        _ => None,
+    }
+}
+
 fn decode_marker(entry: &[u8]) -> Option<Marker> {
     let epoch = !word(entry, 1)?;
     let lsn = !word(entry, 9)?;
@@ -109,7 +118,7 @@ impl Past {
         x: Xid,
     ) -> Result<Option<u64>, btree::Error> {
         let found = self.tree.prefix(&commit_key(x)).next(pager)?;
-        Ok(found.and_then(|e| word(&e, 9)))
+        Ok(found.and_then(|e| recorded_time(&e)))
     }
 
     /// Returns the latest commit time recorded, or 0 when none is kept.
@@ -117,7 +126,7 @@ impl Past {
         let mut latest = 0;
         let mut c = self.tree.prefix(&[COMMIT]);
         while let Some(e) = c.next(pager)? {
-            latest = word(&e, 9).map_or(latest, |t| t.max(latest));
+            latest = recorded_time(&e).map_or(latest, |t| t.max(latest));
         }
         Ok(latest)
     }
@@ -142,7 +151,7 @@ impl Past {
         while let Some(e) = cursor.next(pager)? {
             let malformed = btree::Error::Rot(btree::Rot::Malformed(self.tree.root()));
             let xid = Xid::from_raw(word(&e, 1).ok_or(malformed)?);
-            let time = word(&e, 9).ok_or(malformed)?;
+            let time = recorded_time(&e).ok_or(malformed)?;
             let epoch = word(&e, 17).ok_or(malformed)?;
             let lsn = Lsn::from_raw(word(&e, 25).ok_or(malformed)?);
             commits.push(Commit {
@@ -222,13 +231,7 @@ impl Past {
     ) -> Result<Walk, btree::Error> {
         self.tree.retain(
             pager,
-            |e| {
-                let time = match e.first() {
-                    Some(&COMMIT | &POSITION) => word(e, 9),
-                    _ => word(e, 13),
-                };
-                time.is_none_or(|t| t >= cutoff)
-            },
+            |e| recorded_time(e).is_none_or(|t| t >= cutoff),
             between,
         )
     }

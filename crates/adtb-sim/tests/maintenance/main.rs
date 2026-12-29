@@ -9,6 +9,7 @@ mod query_windows;
 mod reindex;
 mod reindex_interleavings;
 mod reindex_review;
+mod retention;
 mod scrub;
 mod truncation_search;
 mod vacuum_budget;
