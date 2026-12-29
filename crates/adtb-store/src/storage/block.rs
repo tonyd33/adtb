@@ -123,6 +123,9 @@ pub(crate) trait LogSource {
 
     /// Returns the first LSN of every segment the source holds, in order.
     fn bases(&self) -> Vec<u64>;
+
+    /// Returns the bytes the segment starting at `base` holds, 0 when the source holds none.
+    fn len(&self, base: u64) -> u64;
 }
 
 /// Returns the length in bytes of the blank blocks, `block` bytes each, that `bytes` starts with.
@@ -148,6 +151,14 @@ pub(crate) struct InMemory(pub BTreeMap<u64, Option<Vec<u8>>>);
 impl LogSource for InMemory {
     fn bases(&self) -> Vec<u64> {
         self.0.keys().copied().collect()
+    }
+
+    fn len(&self, base: u64) -> u64 {
+        match self.0.get(&base) {
+            Some(Some(bytes)) => bytes.len() as u64,
+            Some(None) => 1 << 32,
+            None => 0,
+        }
     }
 
     fn block(&mut self, base: u64, at: Lsn, block: usize) -> Slot {
@@ -200,6 +211,14 @@ impl LogImage<InMemory> {
     }
 }
 
+/// Returns the finding of a segment file that ends at `end`, which is not its segment's end.
+fn of_length(end: Lsn) -> LogFinding {
+    LogFinding {
+        lsn: end,
+        problem: LogProblem::Length,
+    }
+}
+
 impl<S: LogSource> LogImage<S> {
     /// Returns the log `source` holds, of blocks of `block` bytes in segments of `segment`, for
     /// the file `file_id` of pages of `page_size` bytes.
@@ -220,21 +239,79 @@ impl<S: LogSource> LogImage<S> {
         }
     }
 
+    /// Returns the end of the bytes the file of the segment holding `at` holds, the segment's start
+    /// when it is not present, unless the file holds the block at `at` whole.
+    fn ended_before(&self, at: Lsn) -> Option<Lsn> {
+        let base = at.minus(at.get() % self.segment);
+        let end = self.end_of(base);
+        (at.plus(self.block as u64) > end).then_some(end)
+    }
+
+    fn end_of(&self, base: Lsn) -> Lsn {
+        let present = self.bases.binary_search(&base.get()).is_ok();
+        base.plus(if present {
+            self.source.len(base.get())
+        } else {
+            0
+        })
+    }
+
+    /// Returns the block at `at`, missing when its segment's file ends before the block does.
     pub(crate) fn slot(&mut self, at: Lsn) -> Slot {
-        let base = at.get() - at.get() % self.segment;
-        if self.bases.binary_search(&base).is_err() {
+        if self.ended_before(at).is_some() {
             return Slot::Missing;
         }
+        let base = at.get() - at.get() % self.segment;
         self.source.block(base, at, self.block)
     }
 
-    /// Returns what [`LogSource::blank_run`] returns at `at`: 0 in a segment not present.
+    /// Returns what [`LogSource::blank_run`] returns at `at`, or where its segment's file has
+    /// ended, the rest of the segment.
     pub(crate) fn blank_run(&mut self, at: Lsn) -> u64 {
-        let base = at.get() - at.get() % self.segment;
-        if self.bases.binary_search(&base).is_err() {
-            return 0;
+        let within = at.get() % self.segment;
+        if self.ended_before(at).is_some() {
+            return self.segment - within;
         }
-        self.source.blank_run(base, at, self.block)
+        (self.source).blank_run(at.get() - within, at, self.block)
+    }
+
+    fn starts(&self) -> Vec<Lsn> {
+        self.bases.iter().map(|&b| Lsn::from_raw(b)).collect()
+    }
+
+    /// Returns a finding for each segment from the one holding `from` whose file is shorter than
+    /// a segment and does not start with a blank block. A file is given its length and forced
+    /// before its first batch, so a shorter one is blank unless it lost what it held.
+    fn cut_short(&mut self, from: Lsn) -> Vec<LogFinding> {
+        let mut out = Vec::new();
+        for base in self.starts() {
+            let end = self.end_of(base);
+            if base.plus(self.segment) > from.max(end)
+                && let Slot::Bytes(b) = self.source.block(base.get(), base, self.block)
+                && !blank(&b)
+            {
+                out.push(of_length(end));
+            }
+        }
+        out
+    }
+
+    /// Returns a finding for each segment whose file is longer than a segment.
+    pub(super) fn overlong(&self) -> Vec<LogFinding> {
+        let long = |b: &Lsn| self.source.len(b.get()) > self.segment;
+        let ends = self.starts().into_iter().filter(long);
+        ends.map(|b| of_length(self.end_of(b))).collect()
+    }
+
+    /// Returns the finding of the first segment file the batch holding block `h` reaches into that
+    /// ends before the batch does. Every segment of a batch is whole, and named, before the batch's
+    /// first block is written.
+    fn reaches_past(&self, h: &BlockHeader) -> Option<LogFinding> {
+        let block = self.block as u64;
+        let first = h.lsn.minus(u64::from(h.index) * block);
+        (0..u64::from(h.count))
+            .find_map(|i| self.ended_before(first.plus(i * block)))
+            .map(of_length)
     }
 
     /// Returns the first LSN of the first block at or after `from`, in the segments present.
@@ -279,11 +356,15 @@ impl<S: LogSource> LogImage<S> {
         self.bases
     }
 
-    /// Returns the finding of a log that cannot be read from `at`: `Unreadable` at the block at
+    /// Returns the finding of a log that cannot be read from `at`: `Length` of the first segment
+    /// from there on whose file lost what it held; else `Unreadable` at the block at
     /// `at` when the device failed its read; `Foreign` at that block when it is a valid block
     /// another file's log wrote, or else at the first such first block of a segment present;
     /// `Damaged` at `at` when there is none.
     pub(crate) fn unread_at(&mut self, at: Lsn) -> LogFinding {
+        if let Some(&cut) = self.cut_short(at).first() {
+            return cut;
+        }
         let block = at.minus(at.get() % self.block as u64);
         if matches!(self.slot(block), Slot::Unreadable) {
             return LogFinding {
@@ -291,9 +372,8 @@ impl<S: LogSource> LogImage<S> {
                 problem: LogProblem::Unreadable,
             };
         }
-        let bases: Vec<Lsn> = self.bases.iter().map(|&b| Lsn::from_raw(b)).collect();
         match std::iter::once(block)
-            .chain(bases)
+            .chain(self.starts())
             .find(|&b| self.foreign(b))
         {
             Some(lsn) => LogFinding {
@@ -425,6 +505,9 @@ pub enum LogProblem {
     Foreign,
     /// A block of an accepted batch that recovery read again and got other bytes of.
     Changed,
+    /// A segment file that holds bytes, or that a batch of the log reaches into, and is not as long
+    /// as the file header says. The finding's LSN is that of the file's end.
+    Length,
     /// Page `pid` carried LSN `page`, on the page or as a record's previous LSN, which no retained
     /// record wrote, past the finding's LSN: the last record the log holds for the page before it
     /// or, with none, the end of the log recovery kept. The log lost the record that wrote it.
@@ -816,7 +899,13 @@ pub(super) fn scan<S: LogSource>(
                             lsn: at,
                             problem: LogProblem::Stale,
                         }),
-                        Some(p) if h.seq == p + 1 => {}
+                        Some(p) if h.seq == p + 1 => {
+                            // A crash as recovery removes the segments of a discarded batch leaves
+                            // some, but no block of it in the segment holding the end.
+                            if in_segment || img.ended_before(pos).is_some() {
+                                out.findings.extend(img.reaches_past(&h));
+                            }
+                        }
                         _ => {
                             if !out
                                 .findings
@@ -848,27 +937,35 @@ pub(super) fn scan<S: LogSource>(
             None => break,
         }
     }
+    out.findings.extend(img.cut_short(from));
     out.findings.sort();
     out.findings.dedup();
-    out.fatal = match mode {
-        Mode::Recovery => out
-            .findings
-            .iter()
-            .filter(|f| {
-                matches!(
-                    f.problem,
-                    LogProblem::Gap
-                        | LogProblem::Unreadable
-                        | LogProblem::Malformed
-                        | LogProblem::Foreign
-                )
-            })
-            // At one LSN, name a foreign block before the gap it opens.
-            .min_by_key(|f| (f.lsn, f.problem != LogProblem::Foreign))
-            .copied(),
-        Mode::Verify | Mode::Before(_) => None,
-    };
+    if mode == Mode::Recovery {
+        out.fatal = fatal(&out.findings);
+    }
     out
+}
+
+/// Returns the finding of `findings` that stops recovery: a file cut short before what follows
+/// from it, then the lowest, and at one LSN a foreign block before the gap it opens.
+fn fatal(findings: &[LogFinding]) -> Option<LogFinding> {
+    let stops = |f: &&LogFinding| {
+        matches!(
+            f.problem,
+            LogProblem::Gap
+                | LogProblem::Length
+                | LogProblem::Unreadable
+                | LogProblem::Malformed
+                | LogProblem::Foreign
+        )
+    };
+    (findings.iter().filter(stops).copied()).min_by_key(|f| {
+        (
+            f.problem != LogProblem::Length,
+            f.lsn,
+            f.problem != LogProblem::Foreign,
+        )
+    })
 }
 
 /// What a stretch of the log says of the commit log's status pages.

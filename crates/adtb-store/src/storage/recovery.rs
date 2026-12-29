@@ -85,13 +85,18 @@ fn checkpoint_at<S: LogSource>(
 }
 
 /// Returns the refusal of a log that cannot give the checkpoint at `ck`: a gap, or the block the
-/// device failed to read, where the log read from its oldest batch stops below `ck`, unless
-/// [`LogImage::unread_at`] finds a foreign block; else what it finds at `ck`.
+/// device failed to read, where the log read from its oldest batch stops below `ck`, unless a
+/// segment file lost what it held or [`LogImage::unread_at`] finds a foreign block; else what it
+/// finds at `ck`.
 fn checkpoint_lost<S: LogSource>(img: &mut LogImage<S>, ck: Lsn) -> OpenError {
     let unread = img.unread_at(ck);
     let scanned = img
         .first_batch()
         .map(|first| scan(img, first, Mode::Verify, |_, _| {}));
+    let mut findings = scanned.iter().flat_map(|s| &s.findings);
+    if let Some(cut) = findings.find(|f| f.problem == LogProblem::Length) {
+        return OpenError::Log(*cut);
+    }
     match scanned {
         Some(s) if s.end < ck && unread.problem != LogProblem::Foreign => match s.unread_stop() {
             Some(at) => damaged_at(at, LogProblem::Unreadable),

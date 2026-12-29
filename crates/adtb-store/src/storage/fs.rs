@@ -386,7 +386,10 @@ impl<R: Runtime> Fs<R> {
             Err(IoError::NotFound | IoError::NotADirectory) => return Ok(None),
             Err(e) => return Err(io_error(path)(e)),
         };
-        let whole = usize::try_from(len).unwrap_or(0).next_multiple_of(REGION);
+        let whole = usize::try_from(len)
+            .unwrap_or(0)
+            .max(1)
+            .next_multiple_of(REGION);
         let bytes = self.closing(&file, |fs| fs.read(&file, 0, whole))?;
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
         Ok(Some(String::from_utf8_lossy(&bytes[..end]).into_owned()))

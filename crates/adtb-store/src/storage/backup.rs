@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::runtime::{AlignedBuf, FileId, IoError, Runtime};
+use crate::runtime::{AlignedBuf, IoError, Runtime};
 
 use super::alloc::Bitmapped;
 use super::block::{
@@ -19,7 +19,7 @@ use super::driver::Failed;
 use super::error::{Damage, OpenError};
 use super::evidence::JudgedRead;
 use super::header::{self, FileHeader, HISTORY_CAPACITY, REGION};
-use super::log::{FileSource, parse_segment, segment_name};
+use super::log::{FileSource, SegmentFile, parse_segment, segment_name};
 use super::page::{self, spoil, valid_page_size};
 use super::pager::{LoggedCheckpoint, Pager};
 use super::pitr::{self, Point};
@@ -1086,7 +1086,7 @@ fn restored_log_ends<R: Runtime>(
         );
         log_ends(&mut img, manifest, end)
     });
-    for file in files.into_values() {
+    for (file, _) in files.into_values() {
         let closed = fs.close(&file);
         out = out.and_then(|ends| closed.map(|()| ends));
     }
@@ -1096,22 +1096,21 @@ fn restored_log_ends<R: Runtime>(
 pub(super) fn open_segments<R: Runtime>(
     fs: &mut Fs<R>,
     log_dir: &str,
-    files: &mut BTreeMap<u64, Opened>,
+    files: &mut BTreeMap<u64, (Opened, u64)>,
 ) -> Io<()> {
     for path in fs.list(log_dir)? {
         if let Some(base) = parse_segment(&path) {
-            let (file, _) = fs.open(&path, false)?;
-            files.insert(base, file);
+            files.insert(base, fs.open(&path, false)?);
         }
     }
     Ok(())
 }
 
-/// Returns the id of each of `files`.
-pub(super) fn ids_of(files: &BTreeMap<u64, Opened>) -> BTreeMap<u64, FileId> {
+/// Returns the id and length of each of `files`.
+pub(super) fn ids_of(files: &BTreeMap<u64, (Opened, u64)>) -> BTreeMap<u64, SegmentFile> {
     files
         .iter()
-        .map(|(&base, file)| (base, file.id()))
+        .map(|(&base, &(ref file, len))| (base, SegmentFile { id: file.id(), len }))
         .collect()
 }
 

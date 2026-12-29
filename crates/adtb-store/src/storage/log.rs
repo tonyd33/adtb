@@ -57,6 +57,13 @@ impl Batch {
     }
 }
 
+/// An open segment file and its length.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SegmentFile {
+    pub id: FileId,
+    pub len: u64,
+}
+
 /// The log's segment files, behind the segments lock, which one flusher holds at a time.
 #[derive(Debug)]
 pub(crate) struct Segments {
@@ -66,7 +73,8 @@ pub(crate) struct Segments {
     segment: u64,
     file_id: [u8; 16],
     page_size: usize,
-    files: BTreeMap<u64, FileId>,
+    /// Each segment open, by its first LSN, its length as opened or made.
+    files: BTreeMap<u64, SegmentFile>,
     /// The directory exists and its creation is forced.
     made: bool,
     /// The first LSN of the oldest segment present, as last listed or recycled.
@@ -394,8 +402,8 @@ impl Segments {
 
     /// Open the segment starting at `base`, creating and preallocating it if absent.
     fn segment_file<R: Runtime>(&mut self, drv: &mut Driver<R>, base: u64) -> FileId {
-        if let Some(&f) = self.files.get(&base) {
-            return f;
+        if let Some(f) = self.files.get(&base) {
+            return f.id;
         }
         if !self.made {
             drv.create_dir(&self.dir);
@@ -411,14 +419,15 @@ impl Segments {
             drv.sync_all(&[file]);
         }
         drv.sync_dir(&self.dir);
-        self.files.insert(base, file);
+        let len = self.segment;
+        self.files.insert(base, SegmentFile { id: file, len });
         file
     }
 
     /// Close every segment file open in this process.
     pub(crate) fn close<R: Runtime>(&mut self, drv: &mut Driver<R>) {
         for file in std::mem::take(&mut self.files).into_values() {
-            drv.close(file);
+            drv.close(file.id);
         }
     }
 
@@ -436,7 +445,7 @@ impl Segments {
         let mut removed = 0;
         for &base in bases.iter().take_while(|&&b| b + self.segment <= floor) {
             if let Some(file) = self.files.remove(&base) {
-                drv.close(file);
+                drv.close(file.id);
             }
             drv.remove(&self.path(base));
             drv.sync_dir(&self.dir);
@@ -507,7 +516,7 @@ impl Segments {
             let file = match self.files.get(&base) {
                 Some(&f) => f,
                 None => match drv.open(&self.path(base), false).map_err(Failed::cause) {
-                    Ok((f, _)) => f,
+                    Ok((id, len)) => SegmentFile { id, len },
                     Err(IoError::NotFound) => continue,
                     Err(e) => return Err((self.path(base), e)),
                 },
@@ -533,7 +542,8 @@ impl Segments {
         log.image().bases().iter().all(|&b| b <= base) && s.used.is_none()
     }
 
-    /// Zero every nonzero block past the end of `log` and remove later segments, then force both.
+    /// Zero every nonzero block past the end of `log`, give a segment never written its length,
+    /// and remove later segments, then force what that changed.
     pub(super) fn clear_tail<R: Runtime, S: LogSource>(
         &mut self,
         drv: &mut Driver<R>,
@@ -542,21 +552,28 @@ impl Segments {
         let (img, s) = (log.image(), log.found());
         let end = s.end;
         let base = end.get() - end.get() % self.segment;
-        if img.bases().contains(&base) {
-            let file = self.segment_file(drv, base);
+        if let Some(file) = self.files.get_mut(&base) {
+            let short = file.len < self.segment;
             if let Some(last) = s.used {
                 let from = end.get() - base;
                 let to = last.get() + self.block as u64 - base;
-                drv.write_all(vec![(file, from, AlignedBuf::zeroed((to - from) as usize))]);
+                drv.write_all(vec![(
+                    file.id,
+                    from,
+                    AlignedBuf::zeroed((to - from) as usize),
+                )]);
             }
-            drv.allocate(file, self.segment);
-            drv.sync_all(&[file]);
+            if short {
+                drv.allocate(file.id, self.segment);
+                file.len = self.segment;
+            }
+            drv.sync_all(&[file.id]);
         }
         let later: Vec<u64> = img.bases().iter().copied().filter(|&b| b > base).collect();
         for b in &later {
             drv.remove(&self.path(*b));
             if let Some(file) = self.files.remove(b) {
-                drv.close(file);
+                drv.close(file.id);
             }
         }
         if !later.is_empty() {
@@ -575,7 +592,7 @@ pub(crate) const UNFORCED_BOUND: usize = 4 * CHUNK;
 /// The reader of a log's blocks from its segment files, holding one chunk of one segment at a time.
 pub(crate) struct FileSource<R: Runtime> {
     drv: Driver<R>,
-    files: BTreeMap<u64, FileId>,
+    files: BTreeMap<u64, SegmentFile>,
     segment: u64,
     /// The LSN the cached chunk starts at, and its bytes; `None` bytes where the read failed.
     chunk: Option<(u64, Option<AlignedBuf>)>,
@@ -590,7 +607,7 @@ impl<R: Runtime> FileSource<R> {
         segment: u64,
         file_id: [u8; 16],
         page_size: usize,
-        files: BTreeMap<u64, FileId>,
+        files: BTreeMap<u64, SegmentFile>,
     ) -> LogImage<FileSource<R>> {
         let source = FileSource {
             drv,
@@ -602,13 +619,14 @@ impl<R: Runtime> FileSource<R> {
     }
 
     /// Returns the bytes from `at` to the end of the chunk of segment `file`, starting at `base`,
-    /// that holds `at`, reading the chunk unless it is the one held. `None` when its read failed.
-    fn read(&mut self, file: FileId, base: u64, at: Lsn) -> Option<&[u8]> {
+    /// that holds `at`, zero past the end of the file, reading the chunk unless it is the one held.
+    /// `None` when its read failed.
+    fn read(&mut self, file: SegmentFile, base: u64, at: Lsn) -> Option<&[u8]> {
         let chunk = (CHUNK as u64).min(self.segment);
         let start = base + (at.get() - base) / chunk * chunk;
         if self.chunk.as_ref().is_none_or(|(s, _)| *s != start) {
             let len = chunk.min(base + self.segment - start) as usize;
-            let bytes = self.drv.read(file, start - base, len).ok();
+            let bytes = self.drv.read(file.id, start - base, len).ok();
             self.chunk = Some((start, bytes));
         }
         match &self.chunk {
@@ -629,6 +647,10 @@ impl<R: Runtime> std::fmt::Debug for FileSource<R> {
 impl<R: Runtime> LogSource for FileSource<R> {
     fn bases(&self) -> Vec<u64> {
         self.files.keys().copied().collect()
+    }
+
+    fn len(&self, base: u64) -> u64 {
+        self.files.get(&base).map_or(0, |f| f.len)
     }
 
     fn block(&mut self, base: u64, at: Lsn, block: usize) -> Slot {

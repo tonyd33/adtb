@@ -165,7 +165,7 @@ pub(super) fn cut<R: Runtime>(
         );
         chosen(&mut img, m, to)
     });
-    for file in files.into_values() {
+    for (file, _) in files.into_values() {
         let closed = fs.close(&file);
         out = out.and_then(|cut| closed.map(|()| cut));
     }

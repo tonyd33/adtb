@@ -37,6 +37,10 @@ struct Reread {
 }
 
 impl LogSource for Reread {
+    fn len(&self, _: u64) -> u64 {
+        1 << 32
+    }
+
     fn bases(&self) -> Vec<u64> {
         self.first.bases()
     }

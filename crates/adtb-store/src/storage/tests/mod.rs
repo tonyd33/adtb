@@ -27,6 +27,7 @@ mod damage_race;
 mod evidence;
 mod in_session;
 mod incarnation;
+mod lengths;
 mod mapping_race;
 mod pager;
 mod real_file;
@@ -1061,7 +1062,7 @@ const PLANTED: [Planted; 4] = [
 #[test]
 fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
     use super::driver::Driver;
-    use super::log::{CHUNK, FileSource, Segments};
+    use super::log::{CHUNK, FileSource, SegmentFile, Segments};
     use crate::runtime::AlignedBuf;
 
     let block = TAIL_BLOCK as u64;
@@ -1116,7 +1117,13 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
             let seg = tailed(segment as usize, batches, planted, at);
             drv.write_all(vec![(file, 0, AlignedBuf::from_slice(&seg))]);
             let image = || {
-                let files = BTreeMap::from([(0, file)]);
+                let files = BTreeMap::from([(
+                    0,
+                    SegmentFile {
+                        id: file,
+                        len: segment,
+                    },
+                )]);
                 FileSource::image(
                     Driver::alone(rt.clone()),
                     TAIL_BLOCK,
@@ -1138,11 +1145,12 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
             }
             let mut segments = Segments::new("log".into(), TAIL_BLOCK, segment, [0; 16], 4096);
             let stop = tail_expected(Mode::Recovery, batches, planted, at).fatal;
-            let log = match Accepted::scan(image(), Lsn::MIN) {
+            let log = match Accepted::scan(segments.load(&mut drv), Lsn::MIN) {
                 Ok(log) => log,
                 Err(f) => {
                     refused += 1;
                     assert_eq!(stop, Some(f), "{planted:?} at {at} after {batches}");
+                    segments.close(&mut drv);
                     continue;
                 }
             };

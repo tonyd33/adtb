@@ -201,6 +201,10 @@ impl fmt::Display for LogFinding {
             LogProblem::Changed => {
                 write!(f, "the log block at LSN {at} read otherwise a second time")
             }
+            LogProblem::Length => write!(
+                f,
+                "the log segment file that ends at LSN {at} is not of the segment size"
+            ),
             LogProblem::Unlogged { pid, page } => write!(
                 f,
                 "page {} holds LSN {}, which no record the log retains past LSN {at} wrote",

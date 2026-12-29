@@ -174,7 +174,9 @@ impl<R: Runtime> Archiver<R> {
         while let Some(held) = published.get(&next).filter(|_| next + segment <= durable) {
             if next >= *checked {
                 let path = inside(log_dir, &segment_name(next));
-                if read_segment(&mut fs, &path, None)?.is_some_and(|h| hex(h.as_bytes()) != *held) {
+                if read_segment(&mut fs, &path, segment, None)?
+                    .is_some_and(|h| hex(h.as_bytes()) != *held)
+                {
                     self.status.lock(rt).through = Some(Lsn::from_raw(next));
                     return Err(BackupError::Damaged {
                         part: format!("{}-{held}", segment_name(next)),
@@ -257,7 +259,8 @@ impl<R: Runtime> Archiver<R> {
     /// Copy the segment at `path`, starting at `base`, to the destination.
     fn copy(&self, fs: &mut Fs<R>, path: &str, base: u64, held: Option<&String>) -> Io<()> {
         self.put(fs, &segment_name(base), held, |fs, file| {
-            read_segment(fs, path, Some(file))?.ok_or_else(|| io_error(path)(IoError::NotFound))
+            read_segment(fs, path, self.segment, Some(file))?
+                .ok_or_else(|| io_error(path)(IoError::NotFound))
         })
     }
 
@@ -295,10 +298,11 @@ impl<R: Runtime> Archiver<R> {
 }
 
 /// Read the segment at `path` whole, writing it to `to` when given. Returns its hash, `None` when
-/// the log no longer holds it.
+/// the log no longer holds it. Fail as damaged when it is not `segment` bytes long.
 fn read_segment<R: Runtime>(
     fs: &mut Fs<R>,
     path: &str,
+    segment: u64,
     to: Option<&Opened>,
 ) -> Io<Option<blake3::Hash>> {
     let (source, len) = match fs.open(path, false) {
@@ -309,6 +313,11 @@ fn read_segment<R: Runtime>(
         opened => opened?,
     };
     fs.closing(&source, |fs| {
+        if len != segment {
+            return Err(BackupError::Damaged {
+                part: path.to_owned(),
+            });
+        }
         let mut hash = blake3::Hasher::new();
         let mut at = 0;
         while at < len {
@@ -329,7 +338,7 @@ impl Status {
     pub fn failure_text(&self) -> Option<String> {
         Some(match self.failure.as_ref()? {
             BackupError::Io { what, error } => format!("`{what}`: {}", io_text(*error)),
-            BackupError::Damaged { part } => format!("`{part}` differs from the log"),
+            BackupError::Damaged { part } => format!("`{part}` is damaged or differs from the log"),
             BackupError::Occupied(name) => format!("`{name}` is taken"),
             BackupError::Exists(name) => format!("`{name}` exists"),
             BackupError::Absent(name) => format!("`{name}` is absent"),
