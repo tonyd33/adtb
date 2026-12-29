@@ -1,0 +1,63 @@
+# Opens without the archive recycle log it lacks, so the archive goes on in a later run. A restore
+# to the end of a backup only the first run covers is refused, naming where that run ends; without
+# the archive it yields the backup's own end.
+mkdir store
+
+option segment_size 16384
+
+option archive store
+
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "first " ++ print(a * 10 + b) })
+
+run
+  backup to "bk"
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "second " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "third " ++ print(a * 10 + b) })
+
+option archive
+
+reopen
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "unarchived 0 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "unarchived 1 " ++ print(a * 10 + b) })
+
+reopen
+
+option archive store
+
+reopen
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "later " ++ print(a * 10 + b) })
+
+close
+
+restore bk to a.adt error Invalid { detail: "" }
+
+probe files a.adt
+----
+
+option archive
+
+restore bk to b.adt
+----
+
+reopen
+
+query
+  count(u for u in users)
+----

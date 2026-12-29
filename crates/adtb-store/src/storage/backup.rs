@@ -22,7 +22,7 @@ use super::header::{self, FileHeader, HISTORY_CAPACITY, REGION};
 use super::log::{FileSource, SegmentFile, parse_segment, segment_name};
 use super::page::{self, spoil, valid_page_size};
 use super::pager::{LoggedCheckpoint, Pager};
-use super::pitr::{self, Point};
+use super::pitr::{self, Point, Reached};
 use super::policy::{self, Holder, Phase};
 use super::quarantine::Quarantine;
 use super::record::Record;
@@ -127,6 +127,10 @@ pub enum BackupError {
     /// No run of the archive holds the log of the backup, which ends at `end`.
     Uncovered {
         archive: String,
+        end: Position,
+    },
+    /// The run of the archive that covers the backup ends at `end`, and a later run goes on.
+    Superseded {
         end: Position,
     },
     /// The point a restore names is outside what the backup and the archive reach.
@@ -945,8 +949,9 @@ pub fn check_backup<R: Runtime>(rt: &R, source: &str) -> Result<(Manifest, Strin
 
 /// Build the database of the backup at `source` aside, its log extended by the segments the
 /// archive `to` names holds and cut at its point, check it, and publish it as the new file `path`
-/// and its log directory `log_dir`, the file's name last. Returns the backup's manifest and the
-/// end of the restored log.
+/// and its log directory `log_dir`, the file's name last. Returns the backup's manifest and where
+/// the restored log ends. Fail with `Superseded` when it is asked for the latest state and a later
+/// run of the archive goes on past the one that covers the backup.
 ///
 /// Postconditions:
 /// - Until the file's name exists the database does not open, and it is whole once it does.
@@ -968,7 +973,7 @@ pub fn restore_to<R: Runtime>(
     log_dir: &str,
     archive: Option<&str>,
     to: Point,
-) -> Result<(Manifest, Position), BackupError> {
+) -> Result<(Manifest, Reached), BackupError> {
     let mut fs = Fs::new(rt.clone());
     let (links, _) = chain::checked(&mut fs, source)?;
     let manifest = links[links.len() - 1].manifest().clone();
@@ -1024,7 +1029,7 @@ fn build_restored<R: Runtime>(
     manifest: &Manifest,
     archive: Option<&str>,
     to: Point,
-) -> Io<Position> {
+) -> Io<Reached> {
     let source = links[links.len() - 1].dir();
     fs.closing(file, |fs| {
         let page = manifest.header.page_size as usize;
@@ -1044,14 +1049,13 @@ fn build_restored<R: Runtime>(
             let to = inside(log_aside, name);
             restore_segment(fs, source, part, &to, manifest.header.segment_size)?;
         }
-        let extended = match archive {
-            Some(dest) => pitr::extend(fs, dest, manifest, log_aside)? > 0,
-            None => false,
-        };
-        let end = Position {
-            epoch: manifest.end.epoch,
-            lsn: pitr::cut(fs, manifest, log_aside, to, extended)?,
-        };
+        let from = archive.map(|dest| pitr::extend(fs, dest, manifest, log_aside));
+        let from = from.transpose()?.unwrap_or_default();
+        let reached = pitr::cut(fs, manifest, log_aside, to, from.copied > 0)?;
+        let end = reached.end;
+        if from.later && to == Point::Latest {
+            return Err(BackupError::Superseded { end });
+        }
         fs.sync_dir(log_aside)?;
         if !restored_log_ends(fs, manifest, end.lsn, log_aside)? {
             return Err(BackupError::Damaged {
@@ -1059,7 +1063,7 @@ fn build_restored<R: Runtime>(
             });
         }
         write_header(fs, rt, file, manifest, end)?;
-        Ok(end)
+        Ok(reached)
     })
 }
 

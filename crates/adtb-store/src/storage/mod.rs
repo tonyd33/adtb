@@ -90,7 +90,7 @@ pub use page::{
 pub use pager::{
     LATCHES_PER_THREAD, Options, PageError, PageExclusive, PageOptimistic, PageShared, Pager,
 };
-pub use pitr::Point;
+pub use pitr::{Point, Reached};
 pub use policy::{Fault, Holder, Mark, Pageless, Phase, mark, marks};
 pub use quarantine::StaleCopy;
 pub use quarantine::{HeldBy, MarkFailure, Quarantine, Release, Stopped};

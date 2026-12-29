@@ -353,9 +353,9 @@ impl Status {
             BackupError::FileFormat(e) => format!("{e}"),
             BackupError::OtherKind(kind) => format!("a {kind} is not an archive"),
             BackupError::KeyMismatch { .. } => "the key does not match".to_owned(),
-            BackupError::Unreachable { .. } | BackupError::Uncovered { .. } => {
-                "the point is not in the archive".to_owned()
-            }
+            BackupError::Unreachable { .. }
+            | BackupError::Uncovered { .. }
+            | BackupError::Superseded { .. } => "the point is not in the archive".to_owned(),
         })
     }
 }

@@ -108,6 +108,13 @@ pub(super) fn refused(e: BackupError) -> Error {
             end.epoch,
             end.lsn.get()
         )),
+        BackupError::Superseded { end } => Error::invalid(format!(
+            "the run of the log archive that holds the log of the backup ends at {0}/{1}, and a \
+             later run goes on: restore to position {0}/{1} for the end of that run, or a backup \
+             the later run holds",
+            end.epoch,
+            end.lsn.get()
+        )),
         BackupError::Unreachable { oldest, newest } => {
             Error::rejected(RejectReason::RestorePointUnavailable {
                 oldest: oldest.into(),
@@ -137,6 +144,8 @@ pub struct Restored {
     pub manifest: String,
     pub damaged: Vec<u64>,
     pub dormant: Vec<Dormant>,
+    /// The end of a restored backup's log and the instant of its last commit, in microseconds.
+    pub reached: Option<(Position, i64)>,
 }
 
 fn restored<R: Runtime>(
@@ -157,6 +166,7 @@ fn restored<R: Runtime>(
             manifest: manifest.text(),
             damaged: Vec::new(),
             dormant,
+            reached: None,
         });
     }
     storage::check_backup(rt, source).map_err(refused)?;
@@ -173,12 +183,17 @@ fn restored<R: Runtime>(
         },
         RestorePoint::Version(v) => Point::Before(v),
     };
-    let (manifest, _) = storage::restore_to(rt, source, path, &log_dir, archive.as_deref(), point)
-        .map_err(refused)?;
+    let (manifest, reached) =
+        storage::restore_to(rt, source, path, &log_dir, archive.as_deref(), point)
+            .map_err(refused)?;
     Ok(Restored {
         manifest: manifest.text(),
         damaged: manifest.damaged.iter().map(|pid| pid.get()).collect(),
         dormant: Vec::new(),
+        reached: Some((
+            reached.end.into(),
+            i64::try_from(reached.at / 1000).unwrap_or(i64::MAX),
+        )),
     })
 }
 
@@ -227,10 +242,11 @@ pub fn restore(
     to: RestorePoint,
     options: OpenOptions,
 ) -> Result<Vec<u64>, Error> {
-    restore_decrypted(archive, path, to, options, None)
+    Ok(restore_decrypted(archive, path, to, options, None)?.damaged)
 }
 
-/// Restore `archive` as [`restore`] does, an encrypted dump under `phrase`.
+/// Restore `archive` as [`restore`] does, an encrypted dump under `phrase`. Returns what the
+/// restore wrote.
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub fn restore_decrypted(
@@ -239,12 +255,12 @@ pub fn restore_decrypted(
     to: RestorePoint,
     options: OpenOptions,
     phrase: Option<&Passphrase>,
-) -> Result<Vec<u64>, Error> {
+) -> Result<Restored, Error> {
     entry(|marked| {
         let (rt, path) = host_runtime(path.as_ref(), &options)?;
         let source = std::path::absolute(&archive.0).map_err(Error::invalid)?;
         let source = source.to_string_lossy();
-        Ok(restored(&rt, &source, phrase, &path, to, &options, marked)?.damaged)
+        restored(&rt, &source, phrase, &path, to, &options, marked)
     })
 }
 

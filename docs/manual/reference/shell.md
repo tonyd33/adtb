@@ -256,7 +256,7 @@ link.
 
 `adtb backup FILE TARGET` copies the database to the empty directory `TARGET`
 and `adtb restore TARGET PATH` writes a new database file from it, recovered
-to the end of the copy. A restored file starts a new epoch. A restore prints each page the backup copied damaged, one line per page, and still exits 0. Neither overwrites
+to the end of the copy. A restored file starts a new epoch. A restore prints each page the backup copied damaged, one line per page, and still exits 0. With `--archive DIR` it prints first the position the restored log ends at and the instant of its last commit. Neither overwrites
 anything: a target that holds files and a path that exists are refused.
 
 A run builds beside its destination under a name ending `.partial-` and a random

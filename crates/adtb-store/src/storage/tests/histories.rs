@@ -180,7 +180,7 @@ impl Case {
         let name = format!("r{}", self.restores);
         let log_dir = format!("{name}-log");
         let archive = archive.then_some(DEST);
-        let (_, end) = storage::restore_to(rt, &b.target, &name, &log_dir, archive, to)?;
+        let (_, reached) = storage::restore_to(rt, &b.target, &name, &log_dir, archive, to)?;
         let (copy, _) = Pager::open(rt.clone(), &options(&name)).unwrap();
         let read = |&pid: &Pid| {
             let page = copy.read(pid).unwrap_or_else(|e| panic!("{at}: {e:?}"));
@@ -190,18 +190,32 @@ impl Case {
         let found = copy.verify().findings;
         assert!(found.is_empty(), "{at}: {found:?}");
         copy.close();
-        Ok((name, end.lsn.get(), held))
+        Ok((name, reached.end.lsn.get(), held))
     }
 
     /// Restore a drawn backup, its archive given or not: it yields the end of the backup without
     /// one, and with one a state some history of the backup committed at or past there, or a
-    /// refusal. Now and then go on with the restored file.
+    /// refusal. One naming the end of a run later ones go on past restores to there. Now and then go on with the restored file.
     fn restore_drawn(&mut self, rt: &SimRuntime, at: &str) {
         let i = self.rng.below(self.backups.len() as u64) as usize;
         let (b, archive) = (self.backups[i].clone(), self.rng.below(3) > 0);
         let at = format!("{at}: {} link {} archive {archive}", b.target, b.link);
-        let (name, end, held) = match self.restored(rt, &b, archive, Point::Latest, &at) {
-            Ok(restored) => restored,
+        let latest = self.restored(rt, &b, archive, Point::Latest, &at);
+        let last = last_run(&rt.files(), b.end.epoch).first().copied();
+        let covered = last.is_some_and(|first| first < b.end.lsn.get());
+        let (name, end, held) = match latest {
+            Ok(restored) => {
+                assert!(!archive || covered, "{at}: stops at a run before the last");
+                restored
+            }
+            Err(BackupError::Superseded { end }) => {
+                assert!(archive, "{at}: ends at {end:?}");
+                self.reached("a later run goes on");
+                let restored = self.restored(rt, &b, true, Point::Position(end), &at);
+                let restored = restored.unwrap_or_else(|e| panic!("{at}: {end:?}: {e:?}"));
+                assert_eq!(end.lsn.get(), restored.1, "{at}");
+                restored
+            }
             Err(e) => {
                 let uncovered = BackupError::Uncovered {
                     archive: DEST.to_owned(),
@@ -336,7 +350,7 @@ impl Case {
     }
 }
 
-/// Returns the first LSN of each segment the archive's last run of `epoch` holds.
+/// Returns the first LSN of each segment the archive's last run of `epoch` to hold one holds.
 fn last_run(files: &Files, epoch: u64) -> Vec<u64> {
     let mut runs: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     for path in files.keys().filter_map(|p| p.strip_prefix(DEST)) {
@@ -351,6 +365,7 @@ fn last_run(files: &Files, epoch: u64) -> Vec<u64> {
             );
         }
     }
+    runs.retain(|_, bases| !bases.is_empty());
     runs.pop_last().map_or(Vec::new(), |(_, bases)| bases)
 }
 
@@ -435,6 +450,7 @@ fn every_backup_link_and_archive_restores_a_state_its_file_committed() {
         ("archive needs a backup", 8),
         ("went on with a restored file", 4),
         ("later run", 4),
+        ("a later run goes on", 4),
     ]
     .map(|(what, floor)| (what, share(SEEDS, floor)));
     sweep_until(SEEDS, &mut |seed| {

@@ -29,9 +29,28 @@ pub enum Point {
     Before(u64),
 }
 
+/// Where a restored log ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reached {
+    pub end: Position,
+    /// The wall instant of the last commit past the backup's end, else that the backup's copy
+    /// ended, in nanoseconds since the Unix epoch.
+    pub at: u64,
+}
+
+/// What a restore took of an archive.
+#[derive(Default)]
+pub(super) struct Extended {
+    /// The segments copied.
+    pub(super) copied: usize,
+    /// Whether a run after the one used holds a segment.
+    pub(super) later: bool,
+}
+
 /// The log a restore writes: where it ends, and the blocks of the batch it cuts short.
 struct Cut {
     end: Lsn,
+    at: u64,
     batch: Option<(Lsn, Vec<u8>)>,
 }
 
@@ -42,8 +61,7 @@ fn damaged() -> BackupError {
 }
 
 /// Copy each segment the last run of the archive at `dest` that covers the backup holds, from the
-/// one holding the backup's end, in order and gapless, into the restored log `log_dir`. Returns
-/// how many it copied.
+/// one holding the backup's end, in order and gapless, into the restored log `log_dir`.
 ///
 /// Postconditions:
 /// - Each copied segment matched the hash its name states, and the run every byte the backup's log
@@ -57,12 +75,15 @@ pub(super) fn extend<R: Runtime>(
     dest: &str,
     m: &Manifest,
     log_dir: &str,
-) -> Io<usize> {
+) -> Io<Extended> {
     let first = epoch_dir(dest, &m.header.file_id, m.end.epoch);
+    let mut later = false;
     for dir in runs(fs, &first)?.iter().rev() {
-        if let Some(copied) = extend_from(fs, dir, m, log_dir)? {
-            return Ok(copied);
+        let (held, _) = published(fs, dir)?;
+        if let Some(copied) = extend_from(fs, dir, &held, m, log_dir)? {
+            return Ok(Extended { copied, later });
         }
+        later |= !held.is_empty();
     }
     Err(BackupError::Uncovered {
         archive: dest.to_owned(),
@@ -70,16 +91,16 @@ pub(super) fn extend<R: Runtime>(
     })
 }
 
-/// Copy the segments of the run at `dir` as [`extend`] does. Returns `None`, having changed no
+/// Copy the segments `held` of the run at `dir` as [`extend`] does. Returns how many, or `None`, having changed no
 /// byte of the backup's log, when the run does not cover the backup: it starts past the segment
 /// holding the backup's end, ends before that segment, or holds other bytes of the backup's log.
 fn extend_from<R: Runtime>(
     fs: &mut Fs<R>,
     dir: &str,
+    held: &BTreeMap<u64, String>,
     m: &Manifest,
     log_dir: &str,
 ) -> Io<Option<usize>> {
-    let (held, _) = published(fs, dir)?;
     let segment = m.header.segment_size;
     let end = m.end.lsn.get();
     let last = end - end % segment;
@@ -154,7 +175,7 @@ fn copy_archived<R: Runtime>(
 
 /// Cut the restored log in `log_dir` after the last commit `to` covers, no earlier than the
 /// backup's end. When `extended`, zero what follows the cut in its segment and remove the
-/// segments after it. Returns where the log ends.
+/// segments after it.
 ///
 /// Fail with [`BackupError::Unreachable`] when the log cannot show the state `to` names: a
 /// position of another epoch, before the backup's end or past the log, an instant before the
@@ -166,9 +187,12 @@ pub(super) fn cut<R: Runtime>(
     log_dir: &str,
     to: Point,
     extended: bool,
-) -> Io<Lsn> {
+) -> Io<Reached> {
     if !extended && to == Point::Latest {
-        return Ok(m.end.lsn);
+        return Ok(Reached {
+            end: m.end,
+            at: ended_at(m),
+        });
     }
     let mut files = BTreeMap::new();
     let mut out = open_segments(fs, log_dir, &mut files).and_then(|()| {
@@ -194,7 +218,14 @@ pub(super) fn cut<R: Runtime>(
     if extended {
         clear_after(fs, log_dir, segment, cut.end)?;
     }
-    Ok(cut.end)
+    let epoch = m.end.epoch;
+    Ok(Reached {
+        end: Position {
+            epoch,
+            lsn: cut.end,
+        },
+        at: cut.at,
+    })
 }
 
 fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cut> {
@@ -229,7 +260,7 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
                 early |= lsn < end;
                 later = true;
             } else if lsn >= end {
-                last = Some((lsn, batch.start()));
+                last = Some((lsn, batch.start(), wall_nanos));
             }
         }
     });
@@ -248,10 +279,12 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
         oldest: m.end,
         newest,
     };
+    let at = last.map_or_else(|| ended_at(m), |(.., at)| at);
     match to {
         Point::Latest => {
             return Ok(Cut {
                 end: scanned.end,
+                at,
                 batch: None,
             });
         }
@@ -262,8 +295,9 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
         Point::Before(_) if early || !later => return Err(unreachable),
         Point::Position(_) | Point::Time(_) | Point::Before(_) => {}
     }
-    let Some((lsn, start)) = last else {
-        return Ok(Cut { end, batch: None });
+    let Some((lsn, start, _)) = last else {
+        let batch = None;
+        return Ok(Cut { end, at, batch });
     };
     let batch = batch_at(img, start).ok_or_else(damaged)?;
     let blocks = batch
@@ -271,6 +305,7 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
         .ok_or_else(damaged)?;
     Ok(Cut {
         end: start.plus(blocks.len() as u64),
+        at,
         batch: Some((start, blocks)),
     })
 }

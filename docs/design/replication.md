@@ -171,7 +171,8 @@ segments of one run of the archive of the backup's epoch
 holding the backup's end, each checked against the hash its name states.
 The run is the last that starts before the backup's end, reaches the
 segment holding it, and holds the bytes the backup's log holds in every
-segment both hold; with none the restore is refused. It cuts the log after
+segment both hold; with none the restore is refused, and one with no point is
+refused while a later run holds a segment. It cuts the log after
 the last commit record the point covers, never before the backup's end:
 at a log position, every commit record at or before it; at a wall-clock
 time, every commit record whose recorded time is at or before it, up to

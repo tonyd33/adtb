@@ -1042,7 +1042,11 @@ backup's log holds. It reads that run's segments from the one holding the
 backup's end, in order, and answers `BackupDamaged` naming a segment whose
 bytes are not those it was archived with. An archive with no such run
 refuses the restore, whatever its point, with `Invalid` naming the archive
-and the backup's end. A position, an instant or a
+and the backup's end. A restore with no point is refused with `Invalid` too
+when a later run holds a segment, naming the position the run it uses ends at:
+a restore to that position yields the end of that run, and one of a backup the
+later run covers goes on through it. `adtb restore` with an archive prints the
+position the restored log ends at and the instant of its last commit. A position, an instant or a
 version cuts the restored log after the last commit it covers; an
 instant covers every commit recorded at or before it, up to the first
 recorded after it.

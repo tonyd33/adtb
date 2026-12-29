@@ -609,8 +609,8 @@ fn written(
 
 /// Write the new database `path` from the backup or dump at `source`, a dump decrypted under
 /// `key` when given, up to `position` as `EPOCH/LSN`, an
-/// instant if `timed`, or `before` a version, and print the pages its manifest lists as copied
-/// damaged. Returns true, or why it could not run.
+/// instant if `timed`, or `before` a version, and print where the restore through `log_archive`
+/// ended and the pages its manifest lists as copied damaged. Returns true, or why it could not run.
 fn restored(
     source: &Path,
     key: Option<&adtb::Passphrase>,
@@ -628,14 +628,20 @@ fn restored(
         (None, None, Some(version)) => RestorePoint::Version(version),
         (None, None, None) => RestorePoint::Latest,
     };
+    let archived = log_archive.is_some();
     let options = OpenOptions {
         log_archive,
         ..OpenOptions::default()
     };
-    let damaged =
+    let restored =
         adtb::restore_decrypted(&archive, path, to, options, key).map_err(|e| failed(&e))?;
     let mut out = io::stdout();
-    for page in damaged {
+    if let Some((end, at)) = restored.reached.filter(|_| archived) {
+        let at = jiff::Timestamp::from_microsecond(at).map_err(|e| failed(&e))?;
+        let end = format!("{}/{}", end.epoch, end.lsn);
+        writeln!(out, "restored to position {end}, at {at}").map_err(|e| failed(&e))?;
+    }
+    for page in restored.damaged {
         writeln!(out, "page {page} was copied damaged").map_err(|e| failed(&e))?;
     }
     Ok(true)
