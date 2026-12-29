@@ -16,5 +16,8 @@ reference. The directives are the doc comment of `crates/adtb-conformance/src/sc
   `every_directive_has_a_malformed_form_probe` fails without it.
 
 Run an area or a file with `cargo conformance --file-name crates/adtb-sim/scripts/execution`;
-`--update` writes the rows each differing directive got. As tests:
+`--update` writes the rows each differing directive got. A script with a step the
+trace has no form for in its setup is listed in `crates/adtb-conformance/export-unexported.txt`;
+`cargo conformance --parity --export target/exported --file-name crates/adtb-sim/scripts/execution`,
+the directory empty, fails on one the file lacks, where `--parity` alone passes. As tests:
 `cargo nextest run -p adtb-sim --test scripted -E 'test(/^scripts::/)'`.

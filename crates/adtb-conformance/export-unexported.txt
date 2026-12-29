@@ -70,6 +70,7 @@ scripts/dump/restore-lacking-host-function-refused.test: a Host step in the setu
 scripts/execution/activity/a-held-call-shows-with-its-session-until-it-ends.test: a Loose step in the setup
 scripts/execution/activity/a-held-calls-wait-is-sampled-each-interval-and-totalled.test: a Loose step in the setup
 scripts/execution/activity/terminate-session-fails-its-calls-and-ends-it.test: a Loose step in the setup
+scripts/execution/an-insert-checks-its-entries-within-the-grant-its-rows-need.test: a Knob step in the setup
 scripts/execution/requests/a-resend-of-a-running-request-waits-for-it-and-returns-its-outcome.test: a Loose step in the setup
 scripts/execution/ssi/a-page-lock-conflicts-with-a-write-on-its-page.test: a Knob step in the setup
 scripts/execution/ssi/a-whole-scan-leaves-a-heap-lock-and-an-early-one-its-pages.test: a Knob step in the setup
