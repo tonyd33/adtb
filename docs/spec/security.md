@@ -521,6 +521,11 @@ to each named bundle for the `BlockingNoticePeriod` setting
 migration that removes a grant option some live bundle's registration
 relied on.
 
+A refusal for a missing grant is judged apart from the transaction it
+is met in: a grant or a revoke that commits meanwhile has no place in
+the order of that transaction, which goes on after the refusal as if it
+had not asked.
+
 ### 3.6 Grants across schema changes
 
 Structural operators carry grants to the constructors they produce
