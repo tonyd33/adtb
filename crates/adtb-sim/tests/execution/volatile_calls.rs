@@ -1,5 +1,5 @@
 //! Contract: a nondeterministic host function is called once for each element of the set its call
-//! ranges over, and once for each binding of a group it is a value of, whatever reads the group.
+//! ranges over, and where a group whose value calls it is read, once for each binding of the group.
 //! The calls each text's meaning makes are written beside it. Each call returns a value of its
 //! own, so rows that hold two are two.
 
@@ -122,7 +122,57 @@ const QUERIES: &[(&str, &[i64], usize)] = &[
     ),
     (
         "from u in us group tick(u.id) by u.g into g select g.key",
+        &[],
+        2,
+    ),
+    (
+        "from u in us group tick(u.id) by u.g into g where g.key == 1 select { m: max(x for x in g), n: min(x for x in g) }",
+        &[1, 2],
+        1,
+    ),
+    (
+        "from u in us group tick(u.id) by u.g into g select if g.key == 1 then max(x for x in g) - min(x for x in g) else 0",
+        &[1, 2],
+        2,
+    ),
+    (
+        "from u in us group tick(u.id) by u.g into g select if g.key == 1 then 0 else max(x for x in g) - min(x for x in g)",
+        &[3],
+        1,
+    ),
+    (
+        "from u in us group tick(u.id) by u.g into g from v in us select max(x for x in g) + v.id * 0",
         &[1, 2, 3],
+        2,
+    ),
+    (
+        "from u in us group tick(u.id) by u.g into g from v in us where v.id == g.key select { m: max(x for x in g), v: v.id }",
+        &[1, 2, 3],
+        2,
+    ),
+    (
+        "from u in us group tick(u.id) by u.g into g where max(x for x in g) > 0 select { n: min(x for x in g), k: count(x for x in g) }",
+        &[1, 2, 3],
+        2,
+    ),
+    (
+        "from u in us group tick(u.id) by u.g into g select { k: g.key, m: max(x for x in g), n: min(x for x in g) } order by g.key",
+        &[1, 2, 3],
+        2,
+    ),
+    (
+        "from u in us group tick(u.id) by u.g into g select { k: g.key, e: exists x in g where x < min(y for y in g) }",
+        &[1, 2, 3],
+        2,
+    ),
+    (
+        "from u in us group tick(u.id) by u.g into g select match g.key | 1 -> [min(x for x in g), max(x for x in g)] | _ -> [0]",
+        &[1, 2],
+        2,
+    ),
+    (
+        "from u in us group 10 / (tick(u.id) * 0) by u.g into g select g.key",
+        &[],
         2,
     ),
     ("count(tick(u.id) for u in us)", &[1, 2, 3], 1),

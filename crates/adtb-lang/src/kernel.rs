@@ -901,6 +901,11 @@ impl Kind {
         matches!(self, Kind::Fix(..))
     }
 
+    /// Returns whether this evaluates its first child and then one of the others.
+    pub(crate) fn chooses(&self) -> bool {
+        matches!(self, Kind::If(..) | Kind::Case { .. })
+    }
+
     /// Returns whether this is a write term, `fail` included.
     pub fn is_write(&self) -> bool {
         self.written().is_some() || matches!(self, Kind::Fail(_))

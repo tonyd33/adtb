@@ -571,8 +571,20 @@ impl Checker<'_> {
         out
     }
 
-    /// The grouped value for one row of a group.
+    /// What a read of group `g`, bound to `zeta`, ranges over.
+    pub(super) fn group_rows(&mut self, zeta: Var, g: &GroupInfo) -> Tm {
+        if g.shared {
+            return self.var_tm(g.value);
+        }
+        let z = self.var_tm(zeta);
+        self.b().transport_field(z, "rows")
+    }
+
+    /// The grouped value for one element of [`Checker::group_rows`].
     pub(super) fn group_value(&mut self, g: &GroupInfo, row: Tm) -> Tm {
+        if g.shared {
+            return self.b().transport_field(row, "value");
+        }
         let f = self.var_tm(g.value);
         let Ty::Fn(param, _) = self.terms.ty(f).clone() else {
             unreachable!("a grouped value is a function of its row")
@@ -583,8 +595,7 @@ impl Checker<'_> {
 
     /// A group binder used as a set: the values of its grouped expression.
     fn group_as_set(&mut self, zeta: Var, g: &GroupInfo) -> Out {
-        let z = self.var_tm(zeta);
-        let rows_tm = self.b().transport_field(z, "rows");
+        let rows_tm = self.group_rows(zeta, g);
         let row_elem = self.elem_ty(&g.rows_ty).expect("rows is a set");
         let xi = self.fresh(row_elem);
         let xt = self.var_tm(xi);

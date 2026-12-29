@@ -325,11 +325,14 @@ struct Local {
 /// What a group binder `g` stands for after `into`.
 #[derive(Debug)]
 struct GroupInfo {
-    /// The function from a row of the group to its grouped value.
+    /// The function from a row of the group to its grouped value, or where `shared` the rows, each
+    /// a record of the row and its value.
     value: Var,
+    shared: bool,
     value_ty: Ty,
     value_rows: Option<RelId>,
     value_provenance: Provenance,
+    /// The type of what a read of the group ranges over.
     rows_ty: Ty,
 }
 

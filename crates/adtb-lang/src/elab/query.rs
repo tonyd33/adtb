@@ -8,6 +8,8 @@ use crate::limit::{self, Pass};
 enum Frame {
     For(Var, Tm),
     Let(Var, Tm),
+    /// A `Let` evaluated only where its variable is read.
+    Shared(Var, Tm),
     Where(Tm),
 }
 
@@ -195,6 +197,7 @@ impl Checker<'_> {
             inner = match f {
                 Frame::For(v, src) => self.b().for_(v, src, inner, set_ty.clone()),
                 Frame::Let(v, bound) => self.b().let_(v, bound, inner, set_ty.clone()),
+                Frame::Shared(v, bound) => self.shared(v, bound, inner),
                 Frame::Where(p) => {
                     let none = self.b().empty_set(set_ty.clone());
                     self.b().if_(p, inner, none, set_ty.clone())
@@ -202,6 +205,37 @@ impl Checker<'_> {
             };
         }
         inner
+    }
+
+    /// Returns `t` with its reads of `v` reading one evaluation of `bound`, bound as far in as
+    /// every read of it stays below and no loop comes between.
+    fn shared(&mut self, v: Var, bound: Tm, t: Tm) -> Tm {
+        let kind = self.terms.kind(t).clone();
+        if kind.as_var() == Some(v) {
+            return bound;
+        }
+        let mut children = self.terms.children(t);
+        let reads: Vec<bool> = (children.iter())
+            .map(|&c| self.frees.of(&self.terms, c).contains(&v))
+            .collect();
+        let count = reads.iter().filter(|r| **r).count();
+        let branches = kind.chooses() && !reads[0];
+        let once = kind.chooses() || kind.as_let().is_some();
+        let looped = (kind.bound().iter().zip(&reads)).any(|(b, read)| *read && !b.is_empty());
+        if count == 0 {
+            return t;
+        }
+        if (count > 1 && !branches) || (looped && !once) {
+            let x = self.terms.var_like(v);
+            let renamed = BTreeMap::from([(v, x)]);
+            let body = self.terms.renamed(t, &renamed, &mut self.frees);
+            let ty = self.terms.ty(t).clone();
+            return self.b().let_(x, bound, body, ty);
+        }
+        for (c, _) in children.iter_mut().zip(reads).filter(|(_, read)| *read) {
+            *c = self.shared(v, bound, *c);
+        }
+        self.b().rebuild_kept(t, &children)
     }
 
     /// `for x' in source do body`, `x'` a new variable that `body` reads in place of `x`.
@@ -262,13 +296,7 @@ impl Checker<'_> {
         let mut binders = Vec::new();
         self.clauses(&c.clauses, &mut frames, &mut binders)?;
         if let Some((g, after)) = &c.group {
-            let mut value = self.synth(&g.value)?;
-            if self.volatile.called(self.schema, &self.terms, value.tm) {
-                let v = self.terms.var("value", value.ty.clone());
-                frames.push(Frame::Let(v, value.tm));
-                binders.push(v);
-                value.tm = self.var_tm(v);
-            }
+            let value = self.synth(&g.value)?;
             let key = self.synth(&g.by)?;
             let BinderRecord {
                 labels,
@@ -284,10 +312,7 @@ impl Checker<'_> {
             let row = self.fresh(rec_ty.clone());
             let row_tm = self.var_tm(row);
             let of_row = self.over_record(&labels, row_tm, value.tm);
-            let fn_ty = Ty::Fn(Box::new(rec_ty.clone()), Box::new(value.ty.clone()));
-            let lam = self.b().lam(row, of_row, fn_ty.clone());
-            let value_fn = self.fresh(fn_ty);
-            let rows_ty = Ty::NonEmpty(Box::new(rec_ty));
+            let rows_ty = Ty::NonEmpty(Box::new(rec_ty.clone()));
             let zeta_ty = Ty::Record(Fields::new([
                 ("key".into(), key.ty),
                 ("rows".into(), rows_ty.clone()),
@@ -296,6 +321,24 @@ impl Checker<'_> {
             self.scope.pop();
             self.scope.push();
             let zeta = self.terms.var(&g.into.text, zeta_ty.clone());
+            let shared = self.volatile.called(self.schema, &self.terms, value.tm);
+            let (read_ty, bound) = if shared {
+                let pair = [("row", row_tm, &rec_ty), ("value", of_row, &value.ty)];
+                let pair_ty =
+                    Ty::Record(Fields::new(pair.map(|(n, _, ty)| (n.into(), ty.clone()))));
+                let fields = pair.map(|(n, t, ty)| (n.into(), self.placed_checked(t, ty)));
+                let pair = self.b().record(fields.into(), pair_ty.clone());
+                let read_ty = Ty::NonEmpty(Box::new(pair_ty));
+                let one = self.singleton_checked(pair, read_ty.clone());
+                let z = self.var_tm(zeta);
+                let rows = self.b().transport_field(z, "rows");
+                (read_ty.clone(), self.b().for_(row, rows, one, read_ty))
+            } else {
+                let fn_ty = Ty::Fn(Box::new(rec_ty), Box::new(value.ty.clone()));
+                (rows_ty, self.b().lam(row, of_row, fn_ty))
+            };
+            let bound_ty = self.terms.ty(bound).clone();
+            let read = self.fresh(bound_ty);
             self.scope.bind(
                 &g.into.text,
                 Local {
@@ -304,17 +347,21 @@ impl Checker<'_> {
                     rows: None,
                     provenance: Provenance::Built,
                     group: Some(Rc::new(GroupInfo {
-                        value: value_fn,
+                        value: read,
+                        shared,
                         value_ty: value.ty,
                         value_rows: value.rows,
                         value_provenance: value.provenance,
-                        rows_ty,
+                        rows_ty: read_ty,
                     })),
                 },
             );
-            frames.push(Frame::Let(value_fn, lam));
-            frames.push(Frame::For(zeta, group_tm));
-            binders = vec![zeta];
+            if shared {
+                frames.extend([Frame::For(zeta, group_tm), Frame::Shared(read, bound)]);
+            } else {
+                frames.extend([Frame::Let(read, bound), Frame::For(zeta, group_tm)]);
+            }
+            binders = vec![zeta, read];
             self.clauses(after, &mut frames, &mut binders)?;
         }
         let select = select(self, &c.select)?;
@@ -1070,8 +1117,7 @@ impl Checker<'_> {
                 if let Some(local) = self.group_local(&g.source) {
                     let info = local.group.clone().expect("a group");
                     let row_ty = self.elem_ty(&info.rows_ty).expect("rows is a set");
-                    let z = self.var_tm(local.var);
-                    let rows_tm = self.b().transport_field(z, "rows");
+                    let rows_tm = self.group_rows(local.var, &info);
                     let xi = self.fresh(row_ty);
                     frames.push(Frame::For(xi, rows_tm));
                     binders.push(xi);
