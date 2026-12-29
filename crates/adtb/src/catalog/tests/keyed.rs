@@ -114,14 +114,28 @@ struct Running {
     failed: Option<Error>,
 }
 
-/// Returns what the store holds after the steps of `order` run `puts`, and which transactions
-/// committed.
-fn run(seed: u64, puts: &[Put; 2], order: &[usize]) -> (Held, [bool; 2]) {
-    let mut out = None;
-    let mut sim = Sim::new(seed, Config::default());
+/// The files of a simulated disk.
+type Files = BTreeMap<String, Vec<u8>>;
+
+/// Returns the files of a database whose keyed storage holds nothing.
+fn created() -> Files {
+    let mut sim = Sim::new(0, Config::default());
     finished(&mut sim, |rt: SimRuntime| {
         let pager = Pager::create(rt.clone(), &options(64)).expect("create");
-        let (catalog, txns) = Catalog::create(rt, &pager).expect("the catalog");
+        Catalog::create(rt, &pager).expect("the catalog");
+        pager.close();
+    });
+    sim.files()
+}
+
+/// Returns what the store over a copy of `files` holds after the steps of `order` run `puts`, and
+/// which transactions committed.
+fn run(files: &Files, seed: u64, puts: &[Put; 2], order: &[usize]) -> (Held, [bool; 2]) {
+    let mut out = None;
+    let mut sim = Sim::with_files(seed, Config::default(), files.clone());
+    finished(&mut sim, |rt: SimRuntime| {
+        let (pager, _) = Pager::open(rt.clone(), &options(64)).expect("open");
+        let (catalog, txns, _) = Catalog::open(rt, &pager).expect("the catalog");
         let mut running: Vec<Running> = (0..2)
             .map(|_| Running {
                 xid: None,
@@ -251,11 +265,12 @@ fn two_writers_of_one_key_of_keyed_storage_conflict_and_of_two_keys_both_commit(
     ];
     let orders = interleavings();
     assert_eq!(20, orders.len());
+    let files = created();
     let mut conflicted = 0;
     for (puts, same_key) in &cases {
         for (i, order) in orders.iter().enumerate() {
             let want = expected(puts, *same_key, order);
-            let got = run(i as u64, puts, order);
+            let got = run(&files, i as u64, puts, order);
             assert_eq!(want, got, "{puts:?} in order {order:?}");
             conflicted += usize::from(!got.1[0] || !got.1[1]);
         }
