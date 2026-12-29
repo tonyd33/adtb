@@ -563,6 +563,11 @@ impl Segments {
         ))
     }
 
+    /// Returns whether a batch from `start` to `end` holds the first byte of a segment.
+    fn enters(&self, start: Lsn, end: Lsn) -> bool {
+        start.get().next_multiple_of(self.segment) < end.get()
+    }
+
     /// Returns whether [`Segments::clear_tail`] would find no block to zero and no segment to
     /// remove.
     pub(super) fn tail_clear<S: LogSource>(&self, log: &Accepted<S>) -> bool {
@@ -860,7 +865,8 @@ impl<R: Runtime> Pager<R> {
 
     /// Return once every record below `lsn` is durable, leading a flush when no other thread
     /// is. A waiter parks until the segments lock is released, then rechecks durability before it
-    /// tries to lead. Raise the fatal I/O failure that stopped the database once one has: the
+    /// tries to lead. A batch that enters a segment is durable once a header copy says so, so a lost
+    /// last segment is told from the log's end. Raise the fatal I/O failure that stopped the database once one has: the
     /// records a failed batch took are lost. A waiter whose thread unwinds returns instead, writing
     /// nothing.
     pub(super) fn force_below(&self, lsn: Lsn) {
@@ -876,6 +882,9 @@ impl<R: Runtime> Pager<R> {
                 return;
             };
             self.io(|d| segments.write(d, &batch));
+            if segments.enters(batch.start, batch.end()) {
+                self.name_forced(batch.end());
+            }
             if self.stop().stopped().is_some() {
                 return;
             }

@@ -2298,8 +2298,9 @@ the open refuses naming the log position where commits were lost,
 except in three cases that one file holds no evidence of:
 
 - a write of the last batches the log forced that the device reports
-  durable and then loses whole, when no later batch is forced and no
-  page reaches the file carrying a position they hold;
+  durable and then loses whole, when no later batch is forced, no
+  page reaches the file carrying a position they hold and they lie in
+  the log's last segment, not at its start;
 - such a write misdirected into another file;
 - such a write misdirected within the log onto bytes a later write the
   crash tore overwrites.

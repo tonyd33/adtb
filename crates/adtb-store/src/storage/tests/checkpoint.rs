@@ -411,13 +411,12 @@ fn crash_in_a_cycle_loses_nothing(atomic: bool) {
                 .unwrap()
                 .get_or_insert_with(|| image.clone())
                 .clone();
-            let header = 0..PAGER.range(Pid::FIRST_DATA).start;
             let log = |f: &Files| -> Vec<Vec<u8>> {
                 let dir = format!("{}/", options(atomic).log_dir());
                 let held = f.iter().filter(|(k, _)| k.starts_with(&dir));
                 held.map(|(_, v)| v.clone()).collect()
             };
-            let phase = if image[harness::NAME][header.clone()] != first[harness::NAME][header] {
+            let phase = if named != header_checkpoint(&first).0 {
                 Some(2)
             } else if log(&image) != log(&first) {
                 Some(1)
@@ -619,7 +618,6 @@ fn page_written_during_a_force_stays_dirty_through_a_checkpoint() {
     sim.record();
     sim.crash_at(sim.now() + Duration::from_secs(1));
     let mut changed = None;
-    let updated = Arc::new(AtomicBool::new(false));
     let published = sim.logged(Match::kind(OpKind::Rename).path("forced.adt"));
     let mut logs = None;
     let outcome = sim.run(|rt| {
@@ -628,47 +626,37 @@ fn page_written_during_a_force_stays_dirty_through_a_checkpoint() {
         let pid = pager.allocate(1, PageKind::HeapSlotted, 7).unwrap();
         changed = Some(pid);
         pager.update(&[pid], |v| v[0][100] = 1).unwrap();
-        pager.flush_log();
+        pager.checkpoint();
         let second = pager.clone();
-        let (spawner, first, marked, seen) =
-            (rt.clone(), rt.clone(), updated.clone(), updated.clone());
-        let during = Action::Run(Box::new(move || {
-            let (waker, waiter) = (first.clone(), first.current());
-            spawner.spawn("second force", move || {
-                second.update(&[pid], |v| v[0][100] = 2).unwrap();
-                marked.store(true, Ordering::SeqCst);
-                waker.unpark(waiter);
-                second.flush_log();
-                second.flush_pages(usize::MAX);
-            });
-            while !seen.load(Ordering::SeqCst) {
-                first.park();
-            }
-        }));
         let data_forces = Match::kind(OpKind::Sync).path(&data);
         let page = pid.get() * u64::from(options.page_size);
+        let forces = rt.logged(data_forces.clone());
         logs = Some((
-            rt.logged(data_forces.clone()),
+            forces.clone(),
             rt.logged(Match::kind(OpKind::Write).path(&data).covers(page)),
             page,
         ));
+        // The changed page is written once a header copy, the second force, says its change is
+        // forced.
         rt.plan(
             Plan::new()
-                .first(data_forces.clone(), during)
+                .first(data_forces.clone(), Action::Slow(Duration::from_millis(10)))
+                .first(data_forces.clone(), Action::Slow(Duration::ZERO))
                 .rule(data_forces, Action::Hold),
         );
         rt.spawn("first force", move || {
             pager.flush_pages(usize::MAX);
             pager.checkpoint();
         });
-        common::sleep(&rt, Duration::from_secs(10));
+        while forces.is_empty() {
+            common::sleep(&rt, Duration::from_micros(1));
+        }
+        second.update(&[pid], |v| v[0][100] = 2).unwrap();
+        second.flush_log();
+        second.flush_pages(usize::MAX);
         unreachable!("the crash comes first");
     });
     assert_eq!(Outcome::Crashed, outcome);
-    assert!(
-        updated.load(Ordering::SeqCst),
-        "the page changed during the first force"
-    );
     let (forces, writes, page) = logs.expect("the run planned");
     let forces = forces.entries();
     assert!(

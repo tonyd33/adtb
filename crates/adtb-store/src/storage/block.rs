@@ -554,6 +554,11 @@ pub enum LogProblem {
     /// A segment file that holds bytes, or that a batch of the log reaches into, and is not as long
     /// as the file header says. The finding's LSN is that of the file's end.
     Length,
+    /// The log ends at the finding's LSN, below `forced`, to which the file header says it was
+    /// forced.
+    Lost {
+        forced: Lsn,
+    },
     /// A block of life `found`, which is not of the file's history: its log ends in life `ours`.
     OtherLife {
         ours: Life,

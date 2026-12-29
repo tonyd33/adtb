@@ -125,10 +125,11 @@ ranks! {
         /// Held across a force of the data file, before and after which the dirty page table is
         /// read.
         FORCING, Forcing, "the force lock";
+        /// The log's segments, held by the group commit leader as it writes a batch and
+        /// the header copy that says one in a new segment is forced.
+        SEGMENTS, Segments, "the segments lock";
         /// Held across the write of a header copy.
         HEADER, Header, "the header lock";
-        /// The log's segments, held by the group commit leader as it writes a batch.
-        SEGMENTS, Segments, "the segments lock";
         LOG, Log, "the log lock";
         /// The dirty page table and the evidence, taken under the log lock only by an append.
         META, Meta, "the meta lock";

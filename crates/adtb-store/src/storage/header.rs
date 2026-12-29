@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use adtb_sys::lock::Lock;
 
@@ -62,7 +62,7 @@ pub struct FileHeader {
     pub bitmap_groups: u64,
     /// Where the last life's log starts.
     pub start: Lsn,
-    /// An LSN the log was forced to.
+    /// An LSN the log was forced to. No page of the data file has an LSN at or past it.
     pub forced: Lsn,
     /// The newest page listing the file's lives, 0 before it exists.
     pub lives: Pid,
@@ -379,7 +379,9 @@ pub(crate) fn choose(
 ///
 /// - Each write takes the other copy and the next sequence number.
 /// - The checkpoint, the bitmap group count and the LSN the log was forced to only rise.
-/// - A copy written, and the header read, name the pages their owners name at the time.
+/// - The copies written for what a caller changed, and the header read, name the pages their
+///   owners name at the time. One written only to say how far the log is forced names those of
+///   the copy before it: a page named since may not be logged yet.
 #[derive(Debug)]
 pub(super) struct Header(
     Lock<(FileHeader, u64)>,
@@ -388,6 +390,8 @@ pub(super) struct Header(
     AtomicBool,
     /// The copy the open found damaged and wrote over.
     pub(super) OnceLock<u64>,
+    /// The LSN the last copy forced says the log was forced to.
+    AtomicU64,
 );
 
 /// The pages a header copy names, each as its owner names it.
@@ -402,12 +406,19 @@ impl Header {
     /// Returns the header of a file opened from `header`, read from copy `copy`, naming no
     /// compaction.
     pub(super) fn new(header: FileHeader, copy: u64) -> Header {
+        let forced = AtomicU64::new(header.forced.get());
         Header(
             Lock::ranked(crate::ranks::HEADER, (header, copy)),
             Lock::new(None),
             AtomicBool::new(false),
             OnceLock::new(),
+            forced,
         )
+    }
+
+    /// Returns the LSN a forced copy says the log was forced to.
+    pub(super) fn forced(&self) -> Lsn {
+        Lsn::from_raw(self.4.load(Ordering::Acquire))
     }
 
     /// Name `opened`, beginning at `start`, as the file's last life from the next write.
@@ -480,19 +491,23 @@ impl Header {
     }
 
     /// Pass `write`, which forces it, the next copy and its bytes, saying the log is forced to
-    /// `forced`, under the header lock. It names `names` and the checkpoint of
+    /// `forced`, under the header lock. With `names` it names them and the checkpoint of
     /// `checkpoint` unless the header names a later one: then write nothing. The bitmap group
-    /// count rises to the checkpoint's in either case.
+    /// count rises to the checkpoint's in either case. With no `names`, write nothing when the
+    /// last copy says as much of the log, or before the file has one.
     pub(super) fn write_next<R: Runtime>(
         &self,
         rt: &R,
         checkpoint: Option<(Lsn, u64)>,
-        names: Names,
+        names: Option<Names>,
         forced: Lsn,
         write: impl FnOnce(u64, &[u8]),
     ) {
         let mut h = self.0.lock(rt);
         let (header, copy) = &mut *h;
+        if names.is_none() && (header.forced >= forced || header.seq == 0) {
+            return;
+        }
         if let Some((at, groups)) = checkpoint {
             header.bitmap_groups = header.bitmap_groups.max(groups);
             if at < header.checkpoint {
@@ -500,12 +515,15 @@ impl Header {
             }
             header.checkpoint = at;
         }
-        header.name(names);
+        if let Some(names) = names {
+            header.name(names);
+        }
         header.forced = header.forced.max(forced);
         header.seq += 1;
         *copy = 1 - *copy;
         let note = self.1.lock(rt).clone();
         write(*copy, &header.encode_noted(*copy, note.as_deref()));
+        self.4.store(header.forced.get(), Ordering::Release);
     }
 }
 
@@ -519,15 +537,16 @@ impl<R: Runtime> Pager<R> {
         if !self.header().2.load(Ordering::Acquire) {
             self.sync_data();
         }
-        let (names, forced) = (self.names(), self.durable());
-        self.header()
-            .write_next(self.rt(), checkpoint, names, forced, |copy, bytes| {
-                let offset = copy * self.page_size() as u64;
-                self.io(|d| {
-                    d.write_all(vec![(self.data(), offset, AlignedBuf::from_slice(bytes))]);
-                    d.sync_all(&[self.data()]);
-                });
-            });
+        self.put_header(checkpoint, Some(self.names()), self.durable());
+    }
+
+    /// Say in a forced header copy that the log is forced to `end`, unless one does.
+    ///
+    /// Precondition: the log is forced to `end`.
+    pub(super) fn name_forced(&self, end: Lsn) {
+        if self.header().forced() < end {
+            self.put_header(None, None, end);
+        }
     }
 
     fn names(&self) -> Names {
@@ -536,6 +555,17 @@ impl<R: Runtime> Pager<R> {
             list: self.damage_list_page(),
             lives: self.lives_page(),
         }
+    }
+
+    fn put_header(&self, checkpoint: Option<(Lsn, u64)>, names: Option<Names>, forced: Lsn) {
+        self.header()
+            .write_next(self.rt(), checkpoint, names, forced, |copy, bytes| {
+                let offset = copy * self.page_size() as u64;
+                self.io(|d| {
+                    d.write_all(vec![(self.data(), offset, AlignedBuf::from_slice(bytes))]);
+                    d.sync_all(&[self.data()]);
+                });
+            });
     }
 
     /// Returns what `f` reads of the header as a copy written now would hold it.

@@ -364,7 +364,9 @@ fn an_unforced_log_batch_written_elsewhere_refuses_the_reopen_at_its_gap() {
         let outcome = sim.run(|rt| match Pager::open(rt, &options(PLAIN)).err() {
             Some(OpenError::Log(LogFinding { lsn, problem })) => {
                 assert_eq!(over.unwrap_or(cut), lsn, "{at}");
-                assert_eq!(LogProblem::Gap, problem, "{at}");
+                // Over the last batch forced, nothing follows the gap.
+                let last = over.is_some() && matches!(problem, LogProblem::Lost { .. });
+                assert!(last || problem == LogProblem::Gap, "{at}: {problem:?}");
             }
             other => panic!("{at}: {other:?}"),
         });

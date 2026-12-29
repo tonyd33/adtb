@@ -380,7 +380,8 @@ pub(super) fn wrote_for_test(pid: Pid) -> Wrote {
 ///
 /// Invariants:
 ///
-/// - A page is written only under a latch, and only once the log is durable past its LSN.
+/// - A page is written only under a latch, and only once the log is durable past its LSN and a
+///   forced header copy says so.
 /// - A page is in the dirty page table from the change that dirties its clean page, which logs a
 ///   full-page image, until a data file force covers a write of it with no change since, or, for
 ///   a page refused holding changes the file lacks, until a free of it is durable or a chain
@@ -1410,6 +1411,9 @@ impl<R: Runtime> Pager<R> {
     /// Write `bytes`, page `pid` under a latch the caller holds, to the file.
     pub(super) fn write_out(&self, pid: Pid, bytes: &[u8]) {
         let staged = self.staged(pid, bytes);
+        if page::lsn(bytes) >= self.header().forced() {
+            self.name_forced(self.durable());
+        }
         let offset = pid.get() * self.page_size as u64;
         self.io(|d| d.write_all(vec![(self.data, offset, staged)]));
         if self.stop().stopped().is_some() {

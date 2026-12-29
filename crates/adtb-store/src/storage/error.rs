@@ -205,6 +205,12 @@ impl fmt::Display for LogFinding {
                 f,
                 "the log segment file that ends at LSN {at} is not of the segment size"
             ),
+            LogProblem::Lost { forced } => write!(
+                f,
+                "the log ends at LSN {at}, and the file header says it was forced to LSN {}: put \
+                 back the file and the log directory of one copy together",
+                forced.get()
+            ),
             LogProblem::OtherLife { ours, found } => write!(
                 f,
                 "the log is of another history than the file at LSN {at}: the file's ends in {}, \

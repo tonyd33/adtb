@@ -495,18 +495,18 @@ operating error and never handed out as data.
 | Lost or zeroed bitmap | A blank bitmap page of a started group (§1.1) is refused on every allocation, free and read of the bitmap, before anything is written, and marks the database (§8) |
 | Lost write | Page LSN older than the retained log says it must be, in recovery (§7); after recovery, an LSN below the page's expected LSN, the one LSN every check of a copy read from the file compares against: its last record in the retained log, or else its entry in the page LSN map (§6), or the LSN of the last record logged for it since the open. A record the open read before a gap in the retained log still gives its page a least expected LSN. A read refuses such a copy as stale, a backup copies it as damaged, and `verify` and scrub ([../spec/catalog.md §11.1](../spec/catalog.md#111-verification)) report and refuse it; while the database is held quarantined because the open could not prove the retained log (§10.3), only `verify`, scrub and, once it has armed the gate (§8), a `dump` check it. A blank page with an expected LSN is stale with LSN 0. A copy below its expected LSN of a page the allocation bitmap calls free is not refused at read-in: the expected LSN is of the incarnation a free ended (§5.1), whose lost write `verify` reports as a chain break (§7). A page whose bitmap page is refused counts as allocated. The commit log alone reads a stale status page, settles it and writes it back ([mvcc.md §4.2](mvcc.md#42-the-commit-log)) |
 | Page out of shape | A page whose checksum and LSN pass but whose bytes are not what the page naming it, or the role it is read for, requires: blank, of another kind, of another owner, with a header or entries outside their bounds (frame), or of an unknown format. A shape fault is refused, and recorded as `Shape`, only by a caller holding the page's exclusive latch that finds it still out of shape there; a page that changed before that latch is recorded as nothing and read again, or, when the caller abandoned its write to take that latch in order, the write fails as changed. The page refused is the one whose bytes are proved wrong under that latch, never an innocent page another one names: a page a directory entry, a directory page or an out-of-line pointer names is refused only when its header claims the role that name gives it (a heap or large-value page of that owner, a directory page of that space at the level below); otherwise the page holding the entry or pointer is. A large-value page is so judged only in an open that checks every page it reads in against its expected LSN; in an open that does not, a copy claiming another role may be a stale copy of the named page, which is refused. Where both pages claim their roles and still disagree, as a directory page a second entry names or a large-value page lacking the chunk a pointer names, the page holding the second entry or the pointer is refused, and both belong to one heap, so the mark is that heap's and names neither page as the sole culprit; `verify` also reports the large-value page as `Structure`, naming the page holding the pointer or the chunk naming it. Its `verify` finding is `Checksum`, or `Structure` for a page of an unknown format |
-| Lost or misdirected log write | A batch found only at another position of its segment, forced or not, since the file cannot tell which, stops recovery at a gap at the end of the log, which refuses the open naming that LSN (§7); a page read from the file at or past the end of the log recovery kept, or past the log's next LSN once the open has written the page, refused as stale on every read, write, replay and backup that reads it, and in `verify` and scrub; a page LSN, on the page or as a record's previous LSN, that no retained record wrote: past the page's last record in a log with no gap, or at or past the end of the log recovery kept in a gapless log retained from at or before that end; in `verify` and scrub, as an `Unlogged` log finding (§7), judged from the file's copy on every check, whether or not an earlier check refused the page. A read serves a page past its last record below the end of the log; `verify` and scrub refuse it; a trailing forced batch the device loses whole or in part, with no later force and no page carrying its LSN, since its blocks left read as a batch the crash tore, one misdirected into another file, one misdirected onto bytes a later torn write overwrites, and a last segment file that is gone or blank where its first block began a batch leave no evidence in the file and are not detected |
+| Lost or misdirected log write | A batch found only at another position of its segment, forced or not, since the file cannot tell which, stops recovery at a gap at the end of the log, which refuses the open naming that LSN (§7); a page read from the file at or past the end of the log recovery kept, or past the log's next LSN once the open has written the page, refused as stale on every read, write, replay and backup that reads it, and in `verify` and scrub; a page LSN, on the page or as a record's previous LSN, that no retained record wrote: past the page's last record in a log with no gap, or at or past the end of the log recovery kept in a gapless log retained from at or before that end; in `verify` and scrub, as an `Unlogged` log finding (§7), judged from the file's copy on every check, whether or not an earlier check refused the page. A read serves a page past its last record below the end of the log; `verify` and scrub refuse it; a trailing forced batch the device loses whole or in part, with no later force and no page carrying its LSN, since its blocks left read as a batch the crash tore, one misdirected into another file, and one misdirected onto bytes a later torn write overwrites leave no evidence in the file and are not detected past the LSN the header says the log was forced to (§5.4); below it the open is refused |
 
 A page that fails verification on read quarantines the heap or index
 holding it (§8).
 
 Outside what the engine detects: a device that drops a forced write of
 the last batch of the log before a crash, or damages a block of that
-batch, leaves the log ending at the batch before. Its commits were
-acknowledged and are lost without a report, since recovery cannot tell
-the batch from one that was never forced (§7), unless a page that batch
-changed reached the file: `verify` then reports the page's LSN as
-unlogged. Earlier in the log the same damage is a gap and stops
+batch, leaves the log ending at the batch before. When the header says the log was
+forced past there (§5.4), as it does once a page the batch changed is in the
+file or the batch began a segment, the open is refused. Otherwise its commits
+were acknowledged and are lost without a report, since recovery cannot tell
+the batch from one that was never forced (§7). Earlier in the log the same damage is a gap and stops
 recovery.
 
 Rulings: buffer/faults/corrupt-detect, buffer/faults/stale-page/lsn-check
@@ -750,6 +750,11 @@ Invariants:
 - Both header copies name a life before a block of it is written, and before
   a page the open replayed is. No commit is acknowledged before a header
   names a checkpoint of its life.
+- No page is in the data file with an LSN at or past the `forced` of every
+  forced header copy. A write of such a page first writes a copy whose
+  `forced` is all the log then durable.
+- The first batch in a segment is durable, and acknowledges, only once a
+  forced header copy says so.
 - An epoch changes only where a life begins.
 
 The steps of an open, each forced before the next, and what a crash leaves; N
@@ -790,12 +795,24 @@ Who asks it:
 - The archive, of the last block of the run it would go on with (§6).
 - A read at a commit position.
 
+What stays silent:
+
+- The log of a file that crashed, lost past the header's `forced` by the
+  device, or by an older log of the same life put back beside the data file.
+  Commits are missing from its end, at most a segment of them, and what is
+  left is a prefix.
+- The same with the newest header copy damaged too. The older copy may say
+  less of the log was forced, so more may be missing, and a page written
+  since may be newer than the log.
+- A machine restored with its memory, whose process goes on in the same life.
+- Two processes writing one file, which the lock on the file prevents.
+
 ## 6. Write-ahead and checkpoints
 
 Invariants:
 
 - A dirty frame is written only after the log is durable to the
-  frame's page LSN.
+  frame's page LSN, and a forced header copy says it is (§5.4).
 - A written frame is counted clean, and drops out of the dirty page
   table, only after an `fdatasync` of the data file covers the write.
 - The checkpoint never passes a logged change that the file's copy
@@ -1152,6 +1169,8 @@ of the accepted log is removed.
 The log must then lead to the life the header names (§5.4). Recovery refuses
 the open:
 
+- as `Lost`, naming the end of the log and the header's `forced`, when the
+  log ends below it;
 - as `OtherLife`, naming the last life of the file and the one found, when the
   log ends in a life that is not the header's last. The one exception is a
   last life that logged nothing: the log then ends in the life before it, where

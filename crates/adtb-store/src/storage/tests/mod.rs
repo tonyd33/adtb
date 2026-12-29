@@ -35,6 +35,7 @@ mod real_file;
 mod second_read;
 mod stamp_latch;
 mod unforced;
+mod ways;
 
 const BLOCK: usize = 128;
 const LIFE: Life = Life::from_le_bytes([1; 8]);

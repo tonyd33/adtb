@@ -170,9 +170,8 @@ fn lengths(len: usize, rng: &mut Rng) -> Vec<Option<usize>> {
     out
 }
 
-/// What the log says of a segment left `len` bytes, when it can say it: a finding at the end of the
-/// bytes left. Nothing tells a segment gone whole at the end of the log, whose first block starts a
-/// batch, from one never written.
+/// What the log says of a segment left `len` bytes: a finding at the end of the bytes left, or
+/// `None` where only the header tells it from one never written.
 fn expected(files: &Files, path: &str, len: Option<usize>) -> Option<LogFinding> {
     let was = &files[path];
     let base = u64::from_str_radix(path.rsplit_once('/')?.1, 16).expect("a segment's name");
@@ -200,10 +199,11 @@ fn refusal(path: &str, len: Option<usize>) -> BackupError {
 }
 
 /// Space: seeds x each file of a database, its log, a backup and an archive x drawn lengths shorter
-/// and longer than it was written, and its absence.
+/// and longer than it was written, and its absence. A segment lost whole ends the log at its start,
+/// below where the header says it was forced.
 #[test]
 fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
-    const SEEDS: Range<u64> = 0..2;
+    const SEEDS: Range<u64> = 6..8;
     let (mut refused, mut found, mut unseen, mut copies, mut data) = (0, 0, 0, 0, 0);
     let mut failed = Vec::new();
     for seed in sweep(SEEDS) {
@@ -219,7 +219,6 @@ fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
             p.strip_prefix(&log_dir)
                 .is_some_and(|name| name.len() == 17)
         };
-        let last = files.keys().rfind(|p| is_segment(p)).cloned();
         let (sound, _) = over(&files, QUIET, |rt| restored(&rt, &pages));
         let sound = sound.expect("a sound backup restores");
         for (path, bytes) in &files {
@@ -249,11 +248,13 @@ fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
                     data += 1;
                     continue;
                 }
+                assert!(is_segment(path), "{what}: a segment");
                 let Some(finding) = expected(&files, path, len) else {
-                    unseen += usize::from(bytes.iter().any(|&b| b != 0));
-                    let silent = Some(path) == last.as_ref();
-                    let reports = !matches!(&shown, Ok(s) if !s.reports && s.wrote != whole);
-                    assert!(silent || reports, "{what}: {shown:?}");
+                    let held = matches!(&shown, Ok(s) if s.wrote == whole);
+                    let lost = matches!(&shown, Err(OpenError::Log(f))
+                        if matches!(f.problem, LogProblem::Lost { .. } | LogProblem::Gap));
+                    assert!(held || lost, "{what}: {shown:?}");
+                    unseen += usize::from(lost);
                     continue;
                 };
                 match &shown {
@@ -270,7 +271,7 @@ fn a_file_of_another_length_loses_no_acknowledged_write_without_a_report() {
     for (what, count, floor) in [
         ("opens refused for a segment's length", refused, 50),
         ("lengths found by verify", found, 65),
-        ("segments lost whole at a batch's start", unseen, 3),
+        ("opens refused for a segment lost whole", unseen, 3),
         ("copies refused", copies, 100),
         ("lengths of the data file", data, 19),
     ] {

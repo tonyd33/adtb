@@ -115,7 +115,7 @@ fn checkpoint_lost<S: LogSource>(img: &mut LogImage<S>, h: &FileHeader) -> OpenE
 
 /// Returns whether the log `s` read holds a batch of the last life `h` names.
 ///
-/// Fail with
+/// Fail with [`LogProblem::Lost`] when the log ends before `h` says it was forced, and with
 /// [`LogProblem::OtherLife`] when it does not lead to that life, unless that life logged nothing:
 /// then the log ends where it began, in the life before it.
 fn logged_life(h: &FileHeader, s: &Scan) -> Result<bool, LogFinding> {
@@ -126,6 +126,9 @@ fn logged_life(h: &FileHeader, s: &Scan) -> Result<bool, LogFinding> {
         })
     };
     let last = s.last.map_or(Life::NONE, |(_, life)| life);
+    if s.end < h.forced {
+        return ended(LogProblem::Lost { forced: h.forced });
+    }
     if last == h.opened.life {
         return Ok(true);
     }
