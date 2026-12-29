@@ -1468,6 +1468,9 @@ criterion is decided by these forms; a query has no translation when:
   total ([semantics.md §3.4](semantics.md#34-totality)) or varies between
   two evaluations; a `union`, a list and a count of the rows of one
   relation translate whatever the fill;
+- it orders values lacking a field added since (`<`, `min`, `max`,
+  `top`, `order by`), the field stands before one the bundle knows in
+  their order, and its fill reads the value: the fill would decide first;
 - it compares keys whose value reaches a field added since: a key names
   one row;
 - its translation across the operator does not type check.

@@ -2,14 +2,22 @@ use crate::kernel::{Terms, Tm};
 use crate::types::*;
 
 use super::super::R;
-use super::Walk;
+use super::{Compared, Walk};
 
 impl<'a> Walk<'_, 'a> {
+    /// Returns `x`, the value of `of` at the later version, as [`Walk::known`] gives it.
+    pub(super) fn compared_as(&mut self, out: &mut Terms, of: &Compared, x: Tm) -> R<Tm> {
+        self.ordering = of.ordered;
+        let known = self.known(out, self.src.ty(of.t), x);
+        self.ordering = false;
+        known
+    }
+
     /// Returns `x`, the value at the later version of a term of type `ty` at the pin, with each
     /// field the pin does not know, at any depth, given as its fill gives it: two such values are
     /// equal exactly when the pin knows them as one, and are ordered as at the pin.
     ///
-    /// Fail for a key whose value reaches such a field: it names a row.
+    /// Fail, when the values are ordered, for such a field that would decide their order, and for a key whose value reaches such a field: it names a row.
     pub(super) fn known(&mut self, out: &mut Terms, ty: &Ty, x: Tm) -> R<Tm> {
         let Err(loss) = self.map.whole(ty, true, false) else {
             return Ok(x);

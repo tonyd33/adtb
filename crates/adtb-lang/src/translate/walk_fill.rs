@@ -136,7 +136,7 @@ impl Walk<'_, '_> {
     /// Returns the value of field `lacked` that a write into `rel` of a value with the fields
     /// `given` lacks when no replaced row gives it: the relation's default, else the fill of the
     /// operator that added the field. With no `rel`, the fill, refused when two values of one row
-    /// may differ or it may fault.
+    /// may differ or it may fault, or where it would decide an order the pin knows.
     fn fallback(
         &mut self,
         out: &mut Terms,
@@ -225,6 +225,19 @@ impl Walk<'_, '_> {
             at.read_set(fun.reads(), &fresh, &projected, false)
                 .map_err(blamed)?,
         );
+        let decides = || {
+            let fields = Map::fields(self.map.to, def, &[], k);
+            let mut after = fields.iter().skip_while(|(n, _)| n != name).skip(1);
+            after.any(|(n, _)| given.gives(n))
+        };
+        if self.ordering && self.frees.of(out, x).iter().next().is_some() && decides() {
+            return Err(refused(
+                Some(op.clone()),
+                format!(
+                    "it orders values without `{name}`, which stands before a field it knows and whose fill reads the value"
+                ),
+            ));
+        }
         Ok(x)
     }
 }

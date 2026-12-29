@@ -34,6 +34,12 @@ pub(super) struct Site {
     only: Option<Tm>,
 }
 
+/// A child of a term whose values the term compares, by their order when `ordered`.
+pub(super) struct Compared {
+    t: Tm,
+    ordered: bool,
+}
+
 /// A field a write's value lacks: field `name` of type `ty` of constructor `k` of `def`, at the
 /// later version.
 pub(super) struct Lacked<'s> {
@@ -66,6 +72,8 @@ pub(super) struct Walk<'p, 'a> {
     spliced: ReadNeeds,
     fresh: Fresh,
     projected: Projected,
+    /// Whether the value [`Walk::known`] gives is one the term walked orders by.
+    ordering: bool,
     /// The schema the walked terms are typed at, for the reads of the past whose bodies are kept.
     typed: Option<&'p Arc<Committed>>,
 }
@@ -111,6 +119,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             spliced: ReadNeeds::none(),
             fresh: Fresh::new(),
             projected: Projected::new(),
+            ordering: false,
             typed,
         }
     }
@@ -705,7 +714,7 @@ impl<'p, 'a> Walk<'p, 'a> {
         out: &mut Terms,
         kind: &Kind,
         site: Option<Site>,
-        known: &[Tm],
+        known: &[Compared],
     ) -> R<Kind> {
         let carried = carries(kind);
         let bound = if let Kind::Let(v, ..) = kind {
@@ -721,9 +730,9 @@ impl<'p, 'a> Walk<'p, 'a> {
         for (i, (c, keeps)) in kind.children().into_iter().zip(carried).enumerate() {
             let at = (bound.filter(|_| i == 0)).or_else(|| site.filter(|_| keeps));
             let x = self.tm(out, c, at)?;
-            children.push(match known.contains(&c) {
-                true => self.known(out, self.src.ty(c), x)?,
-                false => x,
+            children.push(match known.iter().find(|k| k.t == c) {
+                Some(compared) => self.compared_as(out, compared, x)?,
+                None => x,
             });
             if let (Kind::Let(v, ..), [value]) = (kind, &children[..]) {
                 self.let_var(out, *v, *value)?;
@@ -922,11 +931,11 @@ impl<'p, 'a> Walk<'p, 'a> {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
-    fn compared(&self, kind: &Kind, ty: &Ty) -> R<Vec<Tm>> {
+    fn compared(&self, kind: &Kind, ty: &Ty) -> R<Vec<Compared>> {
         let mut known = Vec::new();
         let mut check = |t: Tm, ordered: bool| {
             if self.merges(self.src.ty(t), ordered, "compares")? {
-                known.push(t);
+                known.push(Compared { t, ordered });
             }
             Ok(())
         };
@@ -1081,7 +1090,7 @@ impl<'p, 'a> Walk<'p, 'a> {
 
     /// Add `set` to `known` when two of its elements may be one value at the pin: its elements
     /// may and, for rows read from one relation, their keys may.
-    fn distinct(&self, set: Tm, known: &mut Vec<Tm>) -> R<()> {
+    fn distinct(&self, set: Tm, known: &mut Vec<Compared>) -> R<()> {
         if let Some(rel) = forms::rows_of(self.src, set)
             && (self.map.from.relation(rel).key.iter()).all(|f| {
                 let ty = key_field_ty(self.map.from, rel, f);
@@ -1091,7 +1100,10 @@ impl<'p, 'a> Walk<'p, 'a> {
             return Ok(());
         }
         if self.merges(elem(self.src.ty(set)), false, "counts the values of")? {
-            known.push(set);
+            known.push(Compared {
+                t: set,
+                ordered: false,
+            });
         }
         Ok(())
     }
