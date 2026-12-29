@@ -200,6 +200,10 @@ add relation boxed : Box (Key ids.Fed) key id
                 ),
             );
         }
+        out.push((
+            set("Key ids"),
+            "fix up = (from l in links select l.fed) union (from l in links select l.any) union (from k in up select k) in (from k in up select k)".to_owned(),
+        ));
         let first = out.len() as u64;
         for f in FIELDS {
             let t = &match f {

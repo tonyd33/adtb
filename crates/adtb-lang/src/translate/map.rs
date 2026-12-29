@@ -287,6 +287,12 @@ impl<'a> Map<'a> {
                 let def = self.from.relation(rel).elem_def;
                 let ctors = match ctors {
                     KeyCtors::All => KeyCtors::All,
+                    KeyCtors::Only(cs)
+                        if pinned == Narrow::Grown
+                            && self.from.covers(RelRef::Declared(rel), cs) =>
+                    {
+                        KeyCtors::All
+                    }
                     KeyCtors::Only(cs) => {
                         let mut out = self.set(def, &Some(cs.clone()), false).unwrap_or_default();
                         if pinned == Narrow::Grown {
@@ -600,7 +606,8 @@ enum Narrow {
     None,
     Rows,
     All,
-    /// As `Rows`, and each key at what every named set within its type has gained too.
+    /// As `Rows`, and each key at what every named set within its type has gained too, one of
+    /// every constructor of its relation at the relation itself.
     Grown,
 }
 
