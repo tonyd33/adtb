@@ -191,7 +191,7 @@ impl Walk<'_, '_> {
             return Err(refused(
                 Some(op),
                 format!(
-                    "it compares, groups, counts, copies or builds a value without `{name}`, whose fill may fault or vary"
+                    "it compares, groups, counts or builds a value without `{name}`, whose fill may fault or vary"
                 ),
             ));
         }
@@ -225,6 +225,7 @@ impl Walk<'_, '_> {
             at.read_set(fun.reads(), &fresh, &projected, false)
                 .map_err(blamed)?,
         );
+        self.merging |= rel.is_none();
         let decides = || {
             let fields = Map::fields(self.map.to, def, &[], k);
             let mut after = fields.iter().skip_while(|(n, _)| n != name).skip(1);

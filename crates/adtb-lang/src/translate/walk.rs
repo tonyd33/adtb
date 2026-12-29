@@ -10,6 +10,7 @@ use crate::kernel::{
 use crate::schema::{Committed, Schema, key_field_ty, subtype};
 use crate::types::*;
 
+use super::map::Loss;
 use super::{Fresh, Given, Map, Pinned, Projected, ProjectedField, R, carries, forms, refused};
 use crate::evolve::{Does, Reached};
 use crate::ids::Space;
@@ -74,6 +75,10 @@ pub(super) struct Walk<'p, 'a> {
     projected: Projected,
     /// Whether the value [`Walk::known`] gives is one the term walked orders by.
     ordering: bool,
+    /// Whether the term compares, counts or unites values that may be one at the pin alone.
+    merging: bool,
+    /// Why a value an insert stores as read may be one with another at the pin alone.
+    copied: Option<Loss>,
     /// The schema the walked terms are typed at, for the reads of the past whose bodies are kept.
     typed: Option<&'p Arc<Committed>>,
 }
@@ -89,6 +94,15 @@ pub(super) struct Spliced {
 }
 
 impl<'p, 'a> Walk<'p, 'a> {
+    /// Refuse a walk that inserts a value as read and compares, counts or unites such values: it
+    /// may write one value of the pin twice.
+    pub(super) fn written_once(&self) -> R<()> {
+        match &self.copied {
+            Some(l) if self.merging => Err(self.p.lost(l, "inserts and compares")),
+            _ => Ok(()),
+        }
+    }
+
     /// Returns what the defaults and fills spliced reach.
     pub(super) fn spliced(self) -> Spliced {
         Spliced {
@@ -120,6 +134,8 @@ impl<'p, 'a> Walk<'p, 'a> {
             fresh: Fresh::new(),
             projected: Projected::new(),
             ordering: false,
+            merging: false,
+            copied: None,
             typed,
         }
     }
@@ -353,9 +369,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Ty::Sum { .. }
             | Ty::Fn(..) => None,
             Ty::Open(_) => {
-                return Err(self
-                    .p
-                    .lost(&super::map::Loss::Inferred, "reaches a value of"));
+                return Err(self.p.lost(&Loss::Inferred, "reaches a value of"));
             }
         };
         let ty = match self.ty_probed(&info.ty)? {
@@ -931,8 +945,9 @@ impl<'p, 'a> Walk<'p, 'a> {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
-    fn compared(&self, kind: &Kind, ty: &Ty) -> R<Vec<Compared>> {
+    fn compared(&mut self, kind: &Kind, ty: &Ty) -> R<Vec<Compared>> {
         let mut known = Vec::new();
+        let mut unites = false;
         let mut check = |t: Tm, ordered: bool| {
             if self.merges(self.src.ty(t), ordered, "compares")? {
                 known.push(Compared { t, ordered });
@@ -947,6 +962,10 @@ impl<'p, 'a> Walk<'p, 'a> {
             }
             Kind::Prim(Prim::Print, xs) => shown(self.src.ty(xs[0]), "prints"),
             Kind::Prim(Prim::Parse, _) => shown(ty, "parses"),
+            Kind::Union(..) => {
+                unites = self.map.whole(ty, true, false).is_err();
+                Ok(())
+            }
             Kind::Group { by, .. } => check(*by, false),
             Kind::Top { keys, source, .. } => {
                 keys.iter().try_for_each(|&(k, _)| check(k, true))?;
@@ -1053,7 +1072,6 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::Restrict(..)
             | Kind::EmptySet
             | Kind::Singleton(..)
-            | Kind::Union(..)
             | Kind::For(..)
             | Kind::IsEmpty(..)
             | Kind::Exists(..)
@@ -1076,6 +1094,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::Block(..)
             | Kind::Transact(..) => Ok(()),
         }?;
+        self.merging |= unites || !known.is_empty();
         Ok(known)
     }
 
@@ -1239,22 +1258,23 @@ impl<'p, 'a> Walk<'p, 'a> {
         let ty = self.src.ty(t).clone();
         if let Ty::Set(e) | Ty::NonEmpty(e) = &ty {
             if !self.gains(e, site) {
-                return self.inserted(out, &ty, x, site);
+                self.copies(&ty, site);
+                return Ok(x);
             }
             return self.each(out, x, |w, out, row| w.whole_row(out, e, row, Some(site)));
         }
         if !self.gains(&ty, site) {
-            return self.inserted(out, &ty, x, site);
+            self.copies(&ty, site);
+            return Ok(x);
         }
         self.whole_row(out, &ty, x, Some(site))
     }
 
-    /// Returns `x`, a value of `ty` at the pin stored at `site`, as the pin knows it when it
-    /// replaces no row and is no key, since the rows of an insert are a set.
-    fn inserted(&mut self, out: &mut Terms, ty: &Ty, x: Tm, site: Site) -> R<Tm> {
-        match (site.old, ty) {
-            (Some(_), _) | (_, Ty::Key { .. }) => Ok(x),
-            _ => self.known(out, ty, x),
+    /// Note a value of `ty` at the pin that an insert at `site` stores as read, when the later
+    /// version may tell it apart from one that is the same at the pin.
+    fn copies(&mut self, ty: &Ty, site: Site) {
+        if site.old.is_none() {
+            self.copied = (self.copied.take()).or(self.map.whole(ty, true, false).err());
         }
     }
 
@@ -1312,10 +1332,10 @@ impl<'p, 'a> Walk<'p, 'a> {
                     continue;
                 };
                 let mut value = self.b(out).field(y_tm, image.clone());
-                value = match site {
-                    Some(site) => self.inserted(out, &fty, value, site)?,
-                    None => self.known(out, &fty, value)?,
-                };
+                match site {
+                    Some(site) => self.copies(&fty, site),
+                    None => value = self.known(out, &fty, value)?,
+                }
                 given.give(image, value);
             }
             for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {

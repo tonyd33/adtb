@@ -22,7 +22,7 @@ bundle same-1.0 pins 1 edition "2026-10"
 bundle united-1.0 pins 1 edition "2026-10"
   import shop
   query n () -> I64 = count(o for o in (orders union (from o in orders where o.quoted.cents == 0 select o)))
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add field Price.share: I64 fill match | Price p -> 100 / p.cents", detail: "bundle same-1.0 pins 1: `n` has no translation: it compares, groups, counts, copies or builds a value without `share`, whose fill may fault or vary" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add field Price.share: I64 fill match | Price p -> 100 / p.cents", detail: "bundle same-1.0 pins 1: `n` has no translation: it compares, groups, counts or builds a value without `share`, whose fill may fault or vary" } } }
   module shop
   add field Price.share: I64 fill match | Price p -> 100 / p.cents
 

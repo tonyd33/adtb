@@ -1402,10 +1402,9 @@ to the bundle: they are equal, group and order as one, and a set of `v`,
 a `union` and a list among them, holds them once. So a count of values
 read out of a field may be smaller than the count at the current
 version. Rows of one relation stay apart, since their keys do, unless
-the field was added to the type of a key field. An insert, and an
-insert with a conflict branch, of values read holds the values of `v`:
-those that are one there write one row, whose fields added after `v`
-take their fill at any depth.
+the field was added to the type of a key field. A write that copies a
+value read keeps the fields of it the bundle does not see, so an insert
+of values that are one at `v` alone writes a row for each.
 
 Definitions under pinning:
 
@@ -1467,16 +1466,19 @@ criterion is decided by these forms; a query has no translation when:
 - it reads or writes a constructor that a split with non-invertible
   routing replaces;
 - it compares, groups, orders, counts or folds values lacking a field
-  added since, inserts a copy of one held in a field, or builds one
-  outside a write, and the field's fill is not
+  added since, or builds one outside a write, and the field's fill is not
   total ([semantics.md §3.4](semantics.md#34-totality)) or varies between
   two evaluations; a `union`, a list and a count of the rows of one
   relation translate whatever the fill;
 - it orders values lacking a field added since (`<`, `min`, `max`,
   `top`, `order by`), the field stands before one the bundle knows in
   their order, and its fill reads the value: the fill would decide first;
-- it compares, groups or counts values of an anonymous sum, or inserts a
-  copy of one, that hold a value lacking a field added since;
+- it compares, groups or counts values of an anonymous sum that hold a
+  value lacking a field added since;
+- it is a transaction that inserts a copy of a value read that lacks a
+  field added since, and that also compares, groups, counts or unites
+  such values, or builds one outside a write: it could write twice what
+  is one value at `v`;
 - it compares keys whose value reaches a field added since: a key names
   one row;
 - its translation across the operator does not type check.

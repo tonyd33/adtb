@@ -297,6 +297,7 @@ impl<'a> Pinned<'a> {
             .whole(q.terms().ty(q.body()), false, false)
             .map_err(|l| self.lost(&l, "returns"))?;
         let body = w.tm(&mut out, q.body(), None)?;
+        w.written_once()?;
         let Spliced {
             mut needs,
             fresh,

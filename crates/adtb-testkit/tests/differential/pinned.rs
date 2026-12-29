@@ -333,8 +333,6 @@ add type Order { id: Key orders, quoted: Price } = Placed { tier: Tier } | Kept 
 add relation orders : Order key id generate sequence
 add type Held = { id: Key helds, quoted: Price }
 add relation helds : Held key id generate sequence
-add type Named = { sku: I64, cents: I64, quoted: Price }
-add relation nameds : Named key (sku, cents)
 ";
 
 /// An operator whose fill would decide the order of two values of `Tier` before `days` does.
@@ -345,12 +343,11 @@ add field Tier.rank: I64 fill match
   | Trial t -> (if t.days == 0 then 1 else 0)
 ";
 
-/// The inserts of a value of each row, of which the pin knows some as one: by a generated key, by a
-/// key the value gives and with a conflict branch.
-const COPIES: [&str; 3] = [
+/// Statements that change no value they read: a copy into another relation, and an upsert of each row as
+/// it is.
+const COPIES: [&str; 2] = [
     "insert helds from (from o in orders select { quoted: o.quoted })",
-    "insert nameds from (from o in orders select { sku: o.quoted.sku, cents: o.quoted.cents, quoted: o.quoted })",
-    "insert nameds from (from o in orders select { sku: o.quoted.sku, cents: o.quoted.cents, quoted: o.quoted }) unless conflict on key else update old set new",
+    "insert orders from (from o in orders select o) unless conflict on key else update old set new",
 ];
 
 /// The operators the nested search crosses, together.
@@ -364,8 +361,8 @@ rename constructor Tier.Paid to Bought
 ";
 
 /// Queries that unite, list, compare, group, count and order values of `orders` that lose a field at
-/// the pin, the last over what [`COPIES`] writes.
-const NESTED: [&str; 11] = [
+/// the pin.
+const NESTED: [&str; 10] = [
     "from o in orders select o.quoted",
     "(from o in orders select o.quoted) union (from o in orders.Placed select o.quoted)",
     "count(p for p in (from o in orders select o.quoted))",
@@ -376,7 +373,6 @@ const NESTED: [&str; 11] = [
     "from o in orders, p in [o.quoted, Price { sku: 1, cents: 1 }] select p",
     "max(o.tier for o in orders.Placed)",
     "from t in (top 5 by (o.tier, key o) (from o in orders.Placed select o)) select key t",
-    "count(h for h in helds) * 100 + count(n for n in nameds)",
 ];
 
 /// Returns the writes of `rows` drawn from `rng`, over a domain small enough that values repeat:
@@ -441,7 +437,7 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
             .map(|(i, q)| {
                 let ty = match i {
                     0 | 1 | 7 => "Set Price",
-                    2 | 4 | 10 => "I64",
+                    2 | 4 => "I64",
                     3 => "Option I64",
                     6 => "Set { sku: I64, n: I64 }",
                     8 => "Option Tier",
@@ -463,7 +459,7 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
             let want = NESTED.map(|q| ad_hoc(&db, q).unwrap_or_else(|| panic!("`{q}` fails")));
             write(
                 &db,
-                &["orders", "helds", "nameds"].map(|r| format!("delete r in {r}")),
+                &["orders", "helds"].map(|r| format!("delete r in {r}")),
             );
             close(db);
             want
@@ -478,8 +474,18 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
                 .unwrap_or_else(|e| panic!("seed {seed}: a whole form is refused: {e:?}"));
             write(&db, &later);
             let nested = db.registered("nested-1.0").expect("it is served");
+            let held = |at: &str| ad_hoc(&db, at).unwrap_or_else(|| panic!("`{at}` fails"));
+            let before = (
+                held("from o in orders select o"),
+                held("from o in orders select o.quoted"),
+            );
             let copied = nested.call(NESTED.len() as u32 + 1, &[], &CallOptions::default());
             assert!(matches!(copied, Ok(Called::Committed(_))), "{copied:?}");
+            let after = (
+                held("from o in orders select o"),
+                held("from h in helds select h.quoted"),
+            );
+            assert_eq!(before, after, "a copy keeps what the pin does not see");
             let got = std::array::from_fn(|i| {
                 match nested.call(i as u32 + 1, &[], &CallOptions::default()) {
                     Ok(Called::Rows(rows)) => rows_of(rows.value),
@@ -496,50 +502,86 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
     profile::assert_reached("a value that is another's at the pin alone", merged, 2);
 }
 
+const CURRENCY: &str = "module app\nadd field Price.currency: I64 fill 0\n";
+
 #[test]
-fn an_order_a_new_fields_fill_would_decide_is_refused_across_it() {
+fn an_order_a_fill_would_decide_and_a_value_written_twice_are_refused() {
     let replayed = |log: &[&str]| {
         let source = adtb_lang::signature::replay(log.iter().copied()).expect("the log replays");
         let compiled = source.check().expect("the version checks");
         (source, compiled)
     };
-    let ((source, compiled), later) = (replayed(&[SHOP]), replayed(&[SHOP, DECIDES]));
-    let p =
-        adtb_lang::translate::Pinned::new(compiled.schema(), &source, &later.1, &later.0, false)
-            .expect("the versions are of one log");
-    for (body, ordered) in [
+    let (source, compiled) = replayed(&[SHOP]);
+    let ordered = Some(
+        "it orders values without `rank`, which stands before a field it knows and whose fill reads the value",
+    );
+    let twice = Some("it inserts and compares `Price` whole, and its field `currency` differs");
+    let write = |rows: &str| {
+        format!("txn q () -> I64 = transact\n  insert helds from ({rows})\n  return 1")
+    };
+    let orders = [
+        ("Option Tier = max(o.tier for o in orders.Placed)", ordered),
+        ("Option Tier = min(o.tier for o in orders.Placed)", ordered),
         (
-            "query q () -> Option Tier = max(o.tier for o in orders.Placed)",
-            true,
+            "Set Order.Placed = top 1 by (o.tier, key o) (from o in orders.Placed select o)",
+            ordered,
         ),
         (
-            "query q () -> Option Tier = min(o.tier for o in orders.Placed)",
-            true,
+            "Set { t: Tier, k: Key orders } = from o in orders.Placed select { t: o.tier, k: key o } order by (o.tier, key o)",
+            ordered,
         ),
         (
-            "query q () -> Set Order.Placed = top 1 by (o.tier, key o) (from o in orders.Placed select o)",
-            true,
+            "Bool = exists o in orders.Placed, q in orders.Placed where o.tier <= q.tier",
+            ordered,
         ),
         (
-            "query q () -> Set { t: Tier, k: Key orders } = from o in orders.Placed select { t: o.tier, k: key o } order by (o.tier, key o)",
-            true,
+            "Bool = exists o in orders.Placed, q in orders.Placed where o.tier == q.tier",
+            None,
+        ),
+    ];
+    let writes = [
+        (
+            "from p in ((from o in orders select o.quoted) union (from o in orders.Kept select o.quoted)) select { quoted: p }",
+            twice,
         ),
         (
-            "query q () -> Bool = exists o in orders.Placed, q in orders.Placed where o.tier <= q.tier",
-            true,
+            "from o in orders, p in [o.quoted, o.quoted] select { quoted: p }",
+            twice,
         ),
         (
-            "query q () -> Bool = exists o in orders.Placed, q in orders.Placed where o.tier == q.tier",
+            "from o in orders where o.quoted == Price { sku: 1, cents: 1 } select { quoted: o.quoted }",
+            twice,
+        ),
+        (
+            "from o in orders group o by o.quoted into g select { quoted: g.key }",
+            twice,
+        ),
+        ("from o in orders select { quoted: o.quoted }", None),
+        (
+            "from s in [1, 2] select { quoted: Price { sku: s, cents: 1 } }",
+            None,
+        ),
+    ];
+    let cases = (orders
+        .map(|(q, why)| (DECIDES, format!("query q () -> {q}"), why))
+        .into_iter())
+    .chain(writes.map(|(rows, why)| (CURRENCY, write(rows), why)));
+    for (across, body, why) in cases {
+        let later = replayed(&[SHOP, across]);
+        let p = adtb_lang::translate::Pinned::new(
+            compiled.schema(),
+            &source,
+            &later.1,
+            &later.0,
             false,
-        ),
-    ] {
-        let (q, reads) = normal(&compiled, body).unwrap_or_else(|| panic!("`{body}` checks"));
+        )
+        .expect("the versions are of one log");
+        let (q, reads) = normal(&compiled, &body).unwrap_or_else(|| panic!("`{body}` checks"));
         let refused = match p.query(&q, &reads) {
             Ok(_) => None,
             Err(Refused::Untranslatable(u)) => Some(u.reason),
             Err(e) => panic!("`{body}` fails to translate: {e:?}"),
         };
-        let why = "it orders values without `rank`, which stands before a field it knows and whose fill reads the value";
-        assert_eq!(ordered.then(|| why.to_owned()), refused, "{body}");
+        assert_eq!(why.map(str::to_owned), refused, "{body}");
     }
 }
