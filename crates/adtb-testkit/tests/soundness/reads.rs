@@ -595,7 +595,7 @@ fn granted(
             fields.entry(target(r, c).1).or_default();
         }
     }
-    for (r, admits) in rs.references() {
+    for (r, admits) in rs.references().keys() {
         let every = || (0..schema.ty(schema.relation(*r).elem_def).ctors().len() as u32).collect();
         for c in admits.clone().unwrap_or_else(every) {
             fields.entry(target(*r, c).1).or_default();

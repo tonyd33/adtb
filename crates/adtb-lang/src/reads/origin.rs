@@ -8,10 +8,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Bodies, CaseArm, dead, declared, parameters};
+use super::{Bodies, CaseArm, dead, declared, parameters, stored_field};
 use crate::kernel::{Agg, Kind, Terms, Tm, Transition, Var};
 use crate::limit::{self, Pass};
-use crate::schema::{Schema, has_param};
+use crate::schema::{FieldRef, Schema, has_param};
 use crate::types::{FnId, RelId, Ty, TypeId};
 
 /// The state of the database a row is read at. Rows of one relation in one known state are equal
@@ -52,7 +52,12 @@ pub(super) struct Flow {
     origins: BTreeSet<Origin>,
     unknown: bool,
     loose: bool,
+    keys: BTreeSet<Source>,
 }
+
+/// Where a key a value holds was read from: the field that declares it, or `None` for one no
+/// field gave, as a parameter's.
+pub(super) type Source = Option<FieldRef>;
 
 impl Flow {
     fn built() -> Flow {
@@ -64,10 +69,15 @@ impl Flow {
 
     fn unknown() -> Flow {
         Flow {
-            origins: BTreeSet::new(),
             unknown: true,
-            loose: true,
+            ..Flow::built().given()
         }
+    }
+
+    /// Returns this flow with a key no field gave.
+    fn given(mut self) -> Flow {
+        self.keys.insert(None);
+        self
     }
 
     fn stored(schema: &Schema, rel: RelId, ctors: Option<&[u32]>, state: State) -> Flow {
@@ -88,6 +98,7 @@ impl Flow {
         self.origins.extend(other.origins);
         self.unknown |= other.unknown;
         self.loose |= other.loose;
+        self.keys.extend(other.keys);
     }
 
     fn loosened(mut self) -> Flow {
@@ -97,6 +108,11 @@ impl Flow {
 
     pub(super) fn origins(&self) -> &BTreeSet<Origin> {
         &self.origins
+    }
+
+    /// Returns the sources of the keys the value holds outside the stored rows it holds.
+    pub(super) fn keys(&self) -> &BTreeSet<Source> {
+        &self.keys
     }
 
     pub(super) fn is_unknown(&self) -> bool {
@@ -130,7 +146,7 @@ impl Context {
     pub(super) fn query() -> Context {
         Context {
             args: Vec::new(),
-            rest: Flow::built(),
+            rest: Flow::built().given(),
             at: false,
         }
     }
@@ -423,6 +439,21 @@ impl<'t> Flows<'t> {
         }
     }
 
+    /// Returns what field `name` of `x` holds: the keys the field declares, else those `x` holds.
+    fn field(&mut self, bodies: &mut Bodies, x: Tm, name: &str) -> Flow {
+        let mut f = self.flow(bodies, x).loosened();
+        let schema = bodies.schema;
+        let declaring: BTreeSet<Source> = (stored_field(schema, self.terms, x, name).1)
+            .into_iter()
+            .filter(|&d| schema.ty(d.def()).field_def(d).ty.mentions(&is_key))
+            .map(Some)
+            .collect();
+        if !declaring.is_empty() {
+            f.keys = declaring;
+        }
+        f
+    }
+
     /// Returns what the value of `t` holds, before its type limits it: rows of any relation where
     /// the spend of the text runs out, which the read set meets at its next charge.
     fn raw(&mut self, bodies: &mut Bodies, t: Tm) -> Flow {
@@ -455,18 +486,18 @@ impl<'t> Flows<'t> {
             }
             Kind::Const(..)
             | Kind::Caller
-            | Kind::Key(..)
             | Kind::KeyOf(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. } => Flow::built().given(),
+            Kind::Key(..)
             | Kind::Tag(..)
             | Kind::IsEmpty(..)
             | Kind::Exists(..)
-            | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
             | Kind::Lam(..) => Flow::built(),
             Kind::EmptySet | Kind::Reject(..) | Kind::Unreachable | Kind::Skip | Kind::Fail(..) => {
                 Flow::default()
             }
-            Kind::Prim(_, xs) => self.join(bodies, xs.iter().copied()).loosened(),
+            Kind::Prim(_, xs) => self.join(bodies, xs.iter().copied()).loosened().given(),
             Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => {
                 let mut out = Flow::built();
                 for &(_, a) in fs {
@@ -479,7 +510,7 @@ impl<'t> Flows<'t> {
                 }
                 out
             }
-            Kind::Field(x, _) => self.flow(bodies, *x).loosened(),
+            Kind::Field(x, name) => self.field(bodies, *x, name),
             Kind::Case { scrutinee, arms } => {
                 let live: Vec<Tm> = arms
                     .iter()
@@ -602,10 +633,17 @@ fn called(bodies: &mut Bodies, f: FnId, ctx: Context) -> Flow {
     out
 }
 
-/// Returns `f` limited to the rows a value of `ty` can hold.
+fn is_key(ty: &Ty) -> bool {
+    matches!(ty, Ty::Key { .. })
+}
+
+/// Returns `f` limited to the rows and keys a value of `ty` can hold.
 fn typed(schema: &Schema, ty: &Ty, mut f: Flow) -> Flow {
     if has_param(ty) {
         return f;
+    }
+    if !ty.mentions(&is_key) {
+        f.keys.clear();
     }
     let mut defs: BTreeSet<TypeId> = BTreeSet::new();
     schema.reached(ty, &mut defs, &mut BTreeSet::new());

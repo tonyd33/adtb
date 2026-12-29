@@ -8,7 +8,7 @@ use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::schema::{Schema, Stage};
 use adtb_lang::span::{Diag, FileDiag, Span};
 use adtb_lang::translate::operator_text;
-use adtb_lang::types::{RelId, Ty, TypeId};
+use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 
 use super::Rot;
 use super::ids::{
@@ -40,10 +40,13 @@ pub(crate) enum Read {
     /// A query ranges over the whole relation variable, or a feed names it whole. A feed or a
     /// query that reads its rows whole also reads each of their fields.
     Relation(CatRelId),
-    /// A query follows a reference `Key relation`, or `Key relation.set` for a named set.
+    /// A query follows a reference to the relation: a key that `field` holds, or one no field holds,
+    /// as a parameter is. `set` is `None` for a type `Key relation`, else a named set within the
+    /// type.
     Reference {
         relation: CatRelId,
         set: Option<CatSetId>,
+        field: Option<CatFieldId>,
     },
     /// A query reads the field of the rows of its constructor.
     Field(CatFieldId),
@@ -68,7 +71,7 @@ pub(super) struct Pinned {
     version: u64,
     hides_new: bool,
     whole: BTreeSet<CatRelId>,
-    references: Vec<(CatRelId, Option<CatSetId>)>,
+    references: Vec<(CatRelId, Option<CatSetId>, Option<CatFieldId>)>,
     fields: BTreeSet<CatFieldId>,
     writes: BTreeSet<(CatRelId, CatCtorId)>,
     /// The constructors that exist at `version`.
@@ -107,10 +110,17 @@ impl Pinned {
         if self.whole.contains(&rid) {
             return Some(format!("reads {} whole", rel.name));
         }
-        let follows = self
-            .references
-            .iter()
-            .any(|&(to, set)| to == rid && set.is_none_or(|s| in_set(schema, r, s, c)));
+        let admits = |t: &Ty| {
+            matches!(t, Ty::Key { rel, ctors } if *rel == RelRef::Declared(r)
+                && ctors.committed().is_none_or(|cs| cs.contains(&c)))
+        };
+        let follows = self.references.iter().any(|&(to, set, field)| {
+            to == rid
+                && match field.and_then(|f| schema.ids().field_of(f)) {
+                    Some(f) => schema.ty(f.def()).field_def(f).ty.mentions(&admits),
+                    None => set.is_none_or(|s| in_set(schema, r, s, c)),
+                }
+        });
         follows.then(|| {
             let ctor = &schema.ty(rel.elem_def).ctors()[c as usize].name;
             format!("follows a reference that admits {}.{ctor}", rel.name)
@@ -1128,14 +1138,27 @@ fn pinned(source: &Source, schema: &Schema, reader: &Reader) -> Result<Pinned, S
     };
     let held =
         |r: CatRelId| relation(schema, r).ok_or_else(|| lacks("reads", &|s| relation_name(s, r)));
+    let known = |f: CatFieldId| match schema.ids().field_of(f) {
+        Some(_) => Ok(()),
+        None => Err(lacks("reads", &|v| {
+            let f = v.ids().field_of(f)?;
+            let t = v.ty(f.def());
+            Some(format!("field `{}` of `{}`", t.field_def(f).name, t.name))
+        })),
+    };
     for read in &reader.reads {
         match *read {
             Read::Relation(r) => {
                 held(r)?;
                 p.whole.insert(r);
             }
-            Read::Reference { relation, set } => {
+            Read::Reference {
+                relation,
+                set,
+                field,
+            } => {
                 let r = held(relation)?;
+                field.map_or(Ok(()), known)?;
                 if let Some(s) = set
                     && schema.ids().set_of(s).is_none_or(|(of, _)| of != r)
                 {
@@ -1145,16 +1168,10 @@ fn pinned(source: &Source, schema: &Schema, reader: &Reader) -> Result<Pinned, S
                             .then(|| format!("set `{name}` of relation `{}`", v.relation(r).name))
                     }));
                 }
-                p.references.push((relation, set));
+                p.references.push((relation, set, field));
             }
             Read::Field(f) => {
-                if schema.ids().field_of(f).is_none() {
-                    return Err(lacks("reads", &|v| {
-                        let f = v.ids().field_of(f)?;
-                        let t = v.ty(f.def());
-                        Some(format!("field `{}` of `{}`", t.field_def(f).name, t.name))
-                    }));
-                }
+                known(f)?;
                 p.fields.insert(f);
             }
         }
@@ -1214,6 +1231,7 @@ impl Read {
         Read::Reference {
             relation: rel_id(schema, r),
             set,
+            field: None,
         }
     }
 

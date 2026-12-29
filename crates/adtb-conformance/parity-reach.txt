@@ -58,7 +58,6 @@ scripts/bundles/drop-of-returned-constructor-field-refused.test: in process only
 scripts/bundles/enable-beside-a-reader-ranging-each-constructor-apart.test: in process only: no step has a wire form
 scripts/bundles/enable-held-by-read-key-refused.test: in process only: no step has a wire form
 scripts/bundles/enable-refused-while-a-function-reaches-it-in-dead-code.test: in process only: no step has a wire form
-scripts/bundles/enable-refused-while-a-reference-admits-it.test: in process only: no step has a wire form
 scripts/bundles/expired-untranslatable-registered-again.test: in process only: no step has a wire form
 scripts/bundles/fails-to-check-at-pin.test: in process only: no step has a wire form
 scripts/bundles/hiding-nested-field-scan-blocks-enable.test: in process only: no step has a wire form

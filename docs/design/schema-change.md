@@ -352,9 +352,10 @@ Obligations of the registrant, for every bundle it serves:
 
 The catalog holds its live readers, each a `catalog::Reader`: a
 bundle, its pinned version, whether it hides new constructors, the
-relations it ranges over whole, the references it follows, the fields
-it reads and the constructor relations it can write into, each by its
-catalog id at its version. Ranging over a relation reads none of its fields: a
+relations it ranges over whole, the references it follows, each with
+the field that holds the key, if one does, and the named sets its type
+covers, the fields it reads and the constructor relations it can write
+into, each by its catalog id at its version. Ranging over a relation reads none of its fields: a
 reader that returns, compares or passes on whole rows states each of
 their fields as read. A delete writes into no constructor, since a
 deprecated constructor's rows can still be deleted.
@@ -372,7 +373,9 @@ Postconditions of `Catalog::migrate` with live readers:
 - A migration whose operators enable, deprecate or disable a
   constructor, a `revert` included, in a way a live reader blocks under
   [../spec/evolution.md §4.3 and §8](../spec/evolution.md#8-readers-first)
-  is refused, changing nothing; each reason names the blocking bundle.
+  is refused, changing nothing; each reason names the blocking bundle. A
+  reference a field holds is judged by the type the field has after the
+  migration, and by the sets where the field is gone or none holds it.
 - A migration whose operators drop a constraint or check, a `revert`
   of its `add` included, whose object exists at a live reader's version
   applies and produces its version, and the drop is pending:

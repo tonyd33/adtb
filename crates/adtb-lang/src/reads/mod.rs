@@ -30,7 +30,7 @@ pub struct Charge {
 pub struct ReadSet {
     ranged: BTreeMap<RelId, CtorSet>,
     whole: BTreeSet<RelId>,
-    references: BTreeSet<(RelId, Option<CtorSet>)>,
+    references: BTreeMap<(RelId, Option<CtorSet>), BTreeSet<Option<FieldRef>>>,
     rows: BTreeSet<TypeId>,
     fields: BTreeMap<FieldRef, Uses>,
     charged: BTreeMap<Charge, Uses>,
@@ -47,15 +47,16 @@ impl ReadSet {
         &self.ranged
     }
 
-    /// Returns the relations ranged over with every constructor by one term, or kept whole by an
-    /// upsert.
+    /// Returns the relations one term ranges over by the relation's own name, or an upsert keeps
+    /// whole.
     pub fn whole(&self) -> &BTreeSet<RelId> {
         &self.whole
     }
 
     /// Returns the relations followed by reference, each with the constructors its reference
-    /// admits, `None` for every constructor.
-    pub fn references(&self) -> &BTreeSet<(RelId, Option<CtorSet>)> {
+    /// admits, `None` for a reference to the relation itself, and the fields that declare the keys
+    /// followed, `None` among them for a key no field gave.
+    pub fn references(&self) -> &BTreeMap<(RelId, Option<CtorSet>), BTreeSet<Option<FieldRef>>> {
         &self.references
     }
 
@@ -87,7 +88,9 @@ impl ReadSet {
             self.range(r, cs);
         }
         self.whole.extend(other.whole);
-        self.references.extend(other.references);
+        for (r, from) in other.references {
+            self.references.entry(r).or_default().extend(from);
+        }
         self.rows.extend(other.rows);
         for (f, u) in other.fields {
             self.fields.entry(f).or_default().union(u);
@@ -624,7 +627,7 @@ impl ReadSet {
                         }
                     }
                 }
-                if covers(schema, *r, &cs) {
+                if set.is_none() {
                     self.whole.insert(*r);
                 }
                 self.range(*r, cs);
@@ -634,8 +637,9 @@ impl ReadSet {
                     match declared(schema, *rel) {
                         Some(rel) => {
                             self.reached.insert(rel);
-                            let admits = admits.clone().filter(|s| !covers(schema, rel, s));
-                            self.references.insert((rel, admits));
+                            let from = arena.flows.flow(bodies, *key).keys().clone();
+                            (self.references.entry((rel, admits.clone())).or_default())
+                                .extend(from);
                         }
                         None if used != Use::Unused => rows_in(terms.ty(t), &mut self.rows),
                         None => {}
@@ -1003,13 +1007,6 @@ fn binds_alias(terms: &Terms, e: Tm) -> bool {
         return !terms.is_transport(e) && binds_alias(terms, *x);
     }
     terms.kind(e).as_var().is_some()
-}
-
-/// Returns whether `set` holds every constructor of `r`.
-fn covers(schema: &Schema, r: RelId, set: &CtorSet) -> bool {
-    let n = schema.ty(schema.relation(r).elem_def).ctors().len();
-    let n = u32::try_from(n).expect("a sum has fewer than 2^32 constructors");
-    (0..n).all(|c| set.contains(&c))
 }
 
 /// Returns each child of `t` with whether its value is used whole, given whether the value of `t`

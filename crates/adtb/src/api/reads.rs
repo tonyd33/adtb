@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use adtb_lang::check::{Compiled, Source};
-use adtb_lang::ids::{CatFieldId, held_id};
+use adtb_lang::ids::{CatFieldId, CatSetId, held_id};
 use adtb_lang::kernel::{Kind, Terms, Tm};
 use adtb_lang::limit::Spent;
 use adtb_lang::reads::{self, ReadSet};
@@ -147,19 +147,26 @@ impl Reads {
             .iter()
             .map(|&r| Read::Relation(rel(r)))
             .collect();
-        for (r, ctors) in self.source.references() {
-            let set = ctors.as_ref().and_then(|cs| {
-                schema
-                    .relation(*r)
-                    .sets
-                    .iter()
-                    .find(|s| same(&s.ctors, cs))
-                    .map(|s| held_id(ids.set_id(*r, &s.name)))
-            });
-            reads.push(Read::Reference {
-                relation: rel(*r),
-                set,
-            });
+        for ((r, ctors), from) in self.source.references() {
+            let sets: Vec<Option<CatSetId>> = match ctors {
+                None => vec![None],
+                Some(cs) => (schema.relation(*r).sets.iter())
+                    .filter(|s| s.ctors.iter().all(|c| cs.contains(c)))
+                    .map(|s| Some(held_id(ids.set_id(*r, &s.name))))
+                    .collect(),
+            };
+            for &source in from {
+                // A key a field typed by the relation holds fits a selection of its every constructor.
+                let sets = match source {
+                    Some(_) if sets.is_empty() => &[None][..],
+                    _ => &sets,
+                };
+                reads.extend(sets.iter().map(|&set| Read::Reference {
+                    relation: rel(*r),
+                    set,
+                    field: source.map(|f| held_id(ids.field_id(f))),
+                }));
+            }
         }
         let fields: BTreeSet<CatFieldId> = (self.source.charged().keys())
             .map(|c| held_id(ids.field_id(c.field)))
@@ -190,10 +197,4 @@ fn element(ty: &Ty) -> Option<&Ty> {
     } else {
         None
     }
-}
-
-fn same(a: &[u32], b: &[u32]) -> bool {
-    let a: BTreeSet<&u32> = a.iter().collect();
-    let b: BTreeSet<&u32> = b.iter().collect();
-    a == b
 }

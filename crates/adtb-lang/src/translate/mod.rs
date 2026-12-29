@@ -372,7 +372,7 @@ impl<'a> Pinned<'a> {
     ) -> R<ReadNeeds> {
         let (from, to) = (self.map.from, self.map.to);
         let mut out = ReadNeeds::none();
-        let referenced = reads.references().iter().map(|(r, admits)| {
+        let referenced = reads.references().keys().map(|(r, admits)| {
             let all = || (0..from.ty(from.relation(*r).elem_def).ctors().len() as u32).collect();
             (*r, admits.clone().unwrap_or_else(all))
         });

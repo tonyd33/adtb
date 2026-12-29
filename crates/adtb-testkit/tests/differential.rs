@@ -41,6 +41,8 @@ mod migration_searches;
 mod migrations;
 #[path = "differential/pinned.rs"]
 mod pinned;
+#[path = "differential/pinned_sets.rs"]
+mod pinned_sets;
 #[path = "differential/schemas.rs"]
 mod schemas;
 #[path = "differential/sum_joins.rs"]

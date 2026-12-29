@@ -273,12 +273,14 @@ Postconditions:
   one. `whole`, `references` and `reached` count relations by
   occurrence, those terms included.
 - `whole` holds each relation the term ranges over, or a transition of,
-  with every constructor; each relation an upsert's conflict branch
+  by the relation's own name; each relation an upsert's conflict branch
   names the stored row of; and the relation of an upsert bound by
   `let!` whose conflict branch can leave the stored row in its result,
   when the `let!` body names the binding.
 - `references` holds each relation a reference is followed into, with
-  the constructors it admits, `None` when it admits every one.
+  the constructors it admits, `None` for a reference to the relation
+  itself, and the fields that declare the keys followed, `None` among
+  them for a key no field gave, as a parameter is.
 - `rows` holds every declared type the type of a value used whole
   holds, at any depth and through no reference. A value is used whole
   at every occurrence whose value is used but these: the base of a

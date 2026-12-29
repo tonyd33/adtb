@@ -180,7 +180,7 @@ pub fn reads(schema: &Schema, reads: &ReadSet) -> ReadNeeds {
             out.range(schema, r, c);
         }
     }
-    for (r, admits) in reads.references() {
+    for (r, admits) in reads.references().keys() {
         for c in admitted(schema, *r, admits.as_deref()) {
             out.range(schema, *r, c);
         }
