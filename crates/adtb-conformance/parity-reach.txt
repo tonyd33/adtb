@@ -48,7 +48,6 @@ scripts/bundles/a-lost-write-under-a-pending-unique-is-met-by-a-migration-and-fr
 scripts/bundles/a-pin-holding-a-dropped-check-or-unique-names-it-by-kind.test: in process only: no step has a wire form
 scripts/bundles/ad-hoc-priority.test: in process only: no step has a wire form
 scripts/bundles/another-lease-different-content.test: in process only: no step has a wire form
-scripts/bundles/cannot-build-type-outside-write.test: in process only: no step has a wire form
 scripts/bundles/default-folds-by-changed-aggregate-refused.test: in process only: no step has a wire form
 scripts/bundles/deprecate-inserted-constructor-refused.test: in process only: no step has a wire form
 scripts/bundles/deprecate-of-a-constructor-no-bundle-writes-applies.test: in process only: no step has a wire form
