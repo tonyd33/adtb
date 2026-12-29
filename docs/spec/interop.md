@@ -299,6 +299,13 @@ back at the sum's type (§3.1).
 A JSON reader must accept exactly what the writer produces, with
 object members in any order.
 
+A record of NDJSON nests at most 512 levels deep, its own object at
+level 1 and each array or object one level below the one holding it, in
+members its row type does not name too. One that nests deeper is a
+record that does not convert (§3.1). A value of a type of 256 levels,
+the most a result's type has ([wire.md](wire.md#72-resulttype)), nests
+no deeper than 512.
+
 ### 2.5 No JSON type
 
 There is no JSON value type. JSON is only a format: a payload received

@@ -1,0 +1,63 @@
+# A record of an NDJSON file nests at most 512 arrays and objects, itself among them, wherever it nests
+# them; one that nests more does not convert, and is a reject of its own among the records around it.
+schema
+  module test
+  type Small = { id: I64, name: Text }
+  relation outs : Small key id
+  relation out_rejects : RejectedRow key (load, line)
+  type W a = Deep { a: a } | Flat
+  type T1 = Deep { a: W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (I64)))))))))))))))))))))))))))))) } | Flat
+  type T2 = Deep { a: W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (T1)))))))))))))))))))))))))))))) } | Flat
+  type T3 = Deep { a: W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (T2)))))))))))))))))))))))))))))) } | Flat
+  type T4 = Deep { a: W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (T3)))))))))))))))))))))))))))))) } | Flat
+  type T5 = Deep { a: W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (T4)))))))))))))))))))))))))))))) } | Flat
+  type T6 = Deep { a: W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (T5)))))))))))))))))))))))))))))) } | Flat
+  type T7 = Deep { a: W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (T6)))))))))))))))))))))))))))))) } | Flat
+  type T8 = Deep { a: W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (T7)))))))))))))))))))))))))))))) } | Flat
+  type T9 = Deep { a: W (W (W (W (W (T8))))) } | Flat
+  type Deepest = { v: T9 }
+run
+  insert outs from (from r in read_ndjson("data/scan/nested.ndjson", Small) select r)
+  rejects into out_rejects
+query rowsort
+  from o in outs select o.id
+----
+1
+3
+5
+10
+11
+query rowsort
+  from j in out_rejects select { line: j.line, source: j.source }
+----
+{ line: 2, source: "data/scan/nested.ndjson" }
+{ line: 4, source: "data/scan/nested.ndjson" }
+{ line: 6, source: "data/scan/nested.ndjson" }
+{ line: 7, source: "data/scan/nested.ndjson" }
+{ line: 8, source: "data/scan/nested.ndjson" }
+{ line: 9, source: "data/scan/nested.ndjson" }
+{ line: 12, source: "data/scan/nested.ndjson" }
+# The nesting is the reason of each but the last, whose key is an object.
+query rowsort
+  from j in out_rejects where matches(j.reason, "nests more than 512 levels deep") select j.line
+----
+2
+4
+6
+7
+8
+9
+# Without a rejects relation the read fails naming the file and the record.
+error BadInput { source: "data/scan/nested.ndjson", line: 2 }
+  read_ndjson("data/scan/nested.ndjson", Small)
+# A value of a type of 256 levels, the most a type has, converts from NDJSON and from a text cell.
+query
+  from r in read_ndjson("data/scan/deepest.ndjson", Deepest)
+  select match r.v | Deep { a: _ } -> "deep" | Flat -> "flat"
+----
+"deep"
+query
+  from r in read_csv("data/scan/deepest.csv", Deepest)
+  select match r.v | Deep { a: _ } -> "deep" | Flat -> "flat"
+----
+"deep"

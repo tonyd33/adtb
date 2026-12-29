@@ -9,6 +9,10 @@ use crate::{
     some, text,
 };
 
+/// The arrays and objects a record nests at most, itself among them: two for each of the 256
+/// levels a type nests, since a constructor with fields is an object holding an object.
+const DEPTH: usize = 512;
+
 #[derive(Clone, Debug, PartialEq)]
 enum Json {
     Null,
@@ -142,11 +146,17 @@ fn ctor<V: Textual>(schema: &Committed, j: &Json, sum: &Sum) -> Result<V, String
 struct Parser<'t> {
     text: &'t str,
     at: usize,
+    /// The arrays and objects open at `at`.
+    open: usize,
 }
 
 impl<'t> Parser<'t> {
     fn new(text: &'t str) -> Parser<'t> {
-        Parser { text, at: 0 }
+        Parser {
+            text,
+            at: 0,
+            open: 0,
+        }
     }
 
     fn fail<T>(&self, what: &str) -> Result<T, String> {
@@ -185,8 +195,8 @@ impl<'t> Parser<'t> {
     fn value(&mut self) -> Result<Json, String> {
         self.skip_space();
         match self.peek() {
-            Some(b'{') => self.object(),
-            Some(b'[') => self.array(),
+            Some(b'{') => self.nested(Self::object),
+            Some(b'[') => self.nested(Self::array),
             Some(b'"') => Ok(Json::String(self.string()?)),
             Some(b'-' | b'0'..=b'9') => self.number(),
             _ => {
@@ -203,6 +213,16 @@ impl<'t> Parser<'t> {
                 self.fail("not a JSON value")
             }
         }
+    }
+
+    fn nested(&mut self, read: fn(&mut Self) -> Result<Json, String>) -> Result<Json, String> {
+        if self.open == DEPTH {
+            return self.fail(&format!("the record nests more than {DEPTH} levels deep"));
+        }
+        self.open += 1;
+        let v = read(self)?;
+        self.open -= 1;
+        Ok(v)
     }
 
     fn object(&mut self) -> Result<Json, String> {

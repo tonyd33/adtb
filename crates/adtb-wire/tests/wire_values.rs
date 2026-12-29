@@ -584,8 +584,8 @@ fn values_outside_their_type_are_refused() {
 }
 
 /// A descriptor nesting [`DEPTH`] types reads; one nesting deeper is refused at the limit. A type
-/// nesting [`DEPTH`] levels through each kind that nests writes and reads back, and one a level
-/// deeper is refused before it is written.
+/// nesting [`DEPTH`] levels through each kind that nests writes and reads back, as does a value of
+/// it, and one a level deeper is refused before it is written.
 #[test]
 fn descriptors_nest_to_the_depth_limit_and_no_deeper() {
     let nested = |n: usize| {
@@ -610,37 +610,65 @@ fn descriptors_nest_to_the_depth_limit_and_no_deeper() {
             ty,
         }]
     }
-    type Wrap = (&'static str, fn(Type) -> Type);
+    type Wrap = (&'static str, fn(Type) -> Type, fn(Value) -> Value);
     let wraps: [Wrap; 5] = [
-        ("Record", |t| Type::Record {
-            name: String::new(),
-            fields: field(t),
-        }),
-        ("Sum", |t| Type::Sum {
-            name: "s".into(),
-            ctors: vec![Ctor {
-                tag: 1,
-                name: "A".into(),
+        (
+            "Record",
+            |t| Type::Record {
+                name: String::new(),
                 fields: field(t),
-            }],
-        }),
-        ("Set", |t| Type::Set(Box::new(t))),
-        ("Key", |t| Type::Key {
-            relation: "r".into(),
-            ctors: vec![1024],
-            value: Box::new(t),
-        }),
-        ("Newtype", |t| Type::Newtype {
-            name: "n".into(),
-            inner: Box::new(t),
-        }),
+            },
+            |v| Value::Record(vec![v]),
+        ),
+        (
+            "Sum",
+            |t| Type::Sum {
+                name: "s".into(),
+                ctors: vec![Ctor {
+                    tag: 1,
+                    name: "A".into(),
+                    fields: field(t),
+                }],
+            },
+            |v| Value::Ctor {
+                tag: 1,
+                fields: vec![v],
+            },
+        ),
+        ("Set", |t| Type::Set(Box::new(t)), |v| Value::Set(vec![v])),
+        (
+            "Key",
+            |t| Type::Key {
+                relation: "r".into(),
+                ctors: vec![1024],
+                value: Box::new(t),
+            },
+            |v| v,
+        ),
+        (
+            "Newtype",
+            |t| Type::Newtype {
+                name: "n".into(),
+                inner: Box::new(t),
+            },
+            |v| v,
+        ),
     ];
-    for (kind, wrap) in wraps {
+    for (kind, wrap, wrap_value) in wraps {
         let deepest = (1..DEPTH).fold(Type::I64, |t, _| wrap(t));
         let desc = described(&deepest);
         assert_eq!(
             read_whole(&desc, Type::read),
             Ok((deepest.clone(), desc.len())),
+            "{kind}"
+        );
+        let value = (1..DEPTH).fold(Value::Int(7), |v, _| wrap_value(v));
+        let mut w = Writer::new();
+        encode(&deepest, &value, &mut w).expect("a value of the type encodes");
+        let bytes = w.into_bytes();
+        assert_eq!(
+            read_whole(&bytes, |r| decode(&deepest, r)),
+            Ok((value, bytes.len())),
             "{kind}"
         );
         let mut w = Writer::new();
