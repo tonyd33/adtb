@@ -166,9 +166,12 @@ run `verify` with every structural, cross and logical check over the
 result ([../spec/catalog.md §11.1](../spec/catalog.md#111-verification)).
 
 With a continuous log archive, a restore replays a base backup and the
-archive's segments of the backup's epoch from the one holding the
-backup's end, gapless, each checked against the hash its name states and
-against the backup's copy of the bytes both hold. It cuts the log after
+segments of one run of the archive of the backup's epoch
+([storage.md §6](storage.md#6-write-ahead-and-checkpoints)) from the one
+holding the backup's end, each checked against the hash its name states.
+The run is the last that starts before the backup's end, reaches the
+segment holding it, and holds the bytes the backup's log holds in every
+segment both hold; with none the restore is refused. It cuts the log after
 the last commit record the point covers, never before the backup's end:
 at a log position, every commit record at or before it; at a wall-clock
 time, every commit record whose recorded time is at or before it, up to

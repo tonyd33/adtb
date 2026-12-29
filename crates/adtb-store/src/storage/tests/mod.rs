@@ -25,6 +25,7 @@ mod commit;
 mod damage_log;
 mod damage_race;
 mod evidence;
+mod histories;
 mod in_session;
 mod incarnation;
 mod lengths;

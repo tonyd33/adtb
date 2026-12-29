@@ -124,6 +124,11 @@ pub enum BackupError {
         what: String,
         error: IoError,
     },
+    /// No run of the archive holds the log of the backup, which ends at `end`.
+    Uncovered {
+        archive: String,
+        end: Position,
+    },
     /// The point a restore names is outside what the backup and the archive reach.
     Unreachable {
         oldest: Position,

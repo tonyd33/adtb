@@ -1032,10 +1032,17 @@ the archived log up to a chosen point:
   every commit before the one that applied it.
 
 The archive is the directory the source's open setting named
-(`--archive DIR` on the command line). A restore reads the segments of
-the backup's epoch it holds, from the one holding the backup's end, in
-order, and answers `BackupDamaged` naming a segment whose bytes are not
-those it was archived with. A position, an instant or a
+(`--archive DIR` on the command line). The archive of an epoch is made of
+runs, each a range of the log without a gap: an archive begins a new run
+where it cannot go on with the last, as after opens without the setting or
+of a file put back from a copy ([catalog.md](catalog.md#103-open-settings)).
+A restore uses one run, the last that covers the backup: it starts before
+the backup's end, reaches the segment holding it and holds the bytes the
+backup's log holds. It reads that run's segments from the one holding the
+backup's end, in order, and answers `BackupDamaged` naming a segment whose
+bytes are not those it was archived with. An archive with no such run
+refuses the restore, whatever its point, with `Invalid` naming the archive
+and the backup's end. A position, an instant or a
 version cuts the restored log after the last commit it covers; an
 instant covers every commit recorded at or before it, up to the first
 recorded after it.
@@ -1046,8 +1053,9 @@ $ adtb restore backups/app restored.adt --to-time 2026-10-24T13:02:00Z
 $ adtb restore backups/app restored.adt --to-position 3/81234 --archive archive/app
 ```
 
-A point the source cannot reach, including any point on a dump or on a
-backup with no archive past its end, answers `RestorePointUnavailable` with
+A point the source cannot reach, including any point on a dump, on a
+backup with no archive past its end or past the end of the run a restore
+uses, answers `RestorePointUnavailable` with
 the reachable range.
 
 The archive destination is an open setting

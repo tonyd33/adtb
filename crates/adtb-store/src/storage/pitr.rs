@@ -5,10 +5,9 @@ use std::collections::BTreeMap;
 
 use crate::runtime::Runtime;
 
-use super::archive::epoch_dir;
+use super::archive::{epoch_dir, published, runs};
 use super::backup::{
-    BackupError, Fs, IO_CHUNK, Io, LOG, Manifest, PARTIAL, ids_of, inside, open_segments,
-    read_failed,
+    BackupError, Fs, IO_CHUNK, Io, LOG, Manifest, ids_of, inside, open_segments, read_failed,
 };
 use super::block::{LogImage, LogProblem, LogSource, Mode, Slot, batch_at, scan};
 use super::digest::hex;
@@ -42,57 +41,75 @@ fn damaged() -> BackupError {
     }
 }
 
-/// Copy each segment the archive at `dest` holds of the backup's epoch, from the one holding the
-/// backup's end, in order and gapless, into the restored log `log_dir`. Returns how many it
-/// copied.
+/// Copy each segment the last run of the archive at `dest` that covers the backup holds, from the
+/// one holding the backup's end, in order and gapless, into the restored log `log_dir`. Returns
+/// how many it copied.
 ///
 /// Postconditions:
-/// - Each copied segment matched the hash its name states and every byte the backup's log holds
-///   of it, or the copy failed as damaged naming the archived file.
-/// - A segment missing while a later one is held fails as damaged naming the missing one.
+/// - Each copied segment matched the hash its name states, and the run every byte the backup's log
+///   holds of its segments. A segment of other bytes than its name states fails as damaged naming
+///   the archived file.
+/// - A segment missing from a run that starts no later than the backup's end, while it holds a
+///   later one, fails as damaged naming the missing one.
+/// - An archive with no such run fails as uncovered.
 pub(super) fn extend<R: Runtime>(
     fs: &mut Fs<R>,
     dest: &str,
     m: &Manifest,
     log_dir: &str,
 ) -> Io<usize> {
-    let dir = epoch_dir(dest, &m.header.file_id, m.end.epoch);
-    let mut held = BTreeMap::new();
-    for path in fs.list(&dir)? {
-        let name = path.rsplit_once('/').map_or(path.as_str(), |(_, n)| n);
-        let Some((stem, hash)) = name.split_once('-').filter(|_| !name.contains(PARTIAL)) else {
-            continue;
-        };
-        if let Some(base) = parse_segment(stem)
-            && held
-                .insert(base, (inside(&dir, name), hash.to_owned()))
-                .is_some()
-        {
-            return Err(BackupError::Damaged {
-                part: inside(&dir, stem),
-            });
+    let first = epoch_dir(dest, &m.header.file_id, m.end.epoch);
+    for dir in runs(fs, &first)?.iter().rev() {
+        if let Some(copied) = extend_from(fs, dir, m, log_dir)? {
+            return Ok(copied);
         }
     }
-    let segment = m.header.segment_size;
-    let end = m.end.lsn.get();
-    let mut base = end - end % segment;
-    let mut copied = 0;
-    while let Some((path, hash)) = held.get(&base) {
-        let to = inside(log_dir, &segment_name(base));
-        copy_archived(fs, path, hash, &to, segment, end.saturating_sub(base))?;
-        copied += 1;
-        base += segment;
-    }
-    if held.range(base..).next().is_some() {
-        return Err(BackupError::Damaged {
-            part: inside(&dir, &segment_name(base)),
-        });
-    }
-    Ok(copied)
+    Err(BackupError::Uncovered {
+        archive: dest.to_owned(),
+        end: m.end,
+    })
 }
 
-/// Copy the archived segment `from` named by `hash` to `to`, whose first `prefix` bytes it must
-/// match.
+/// Copy the segments of the run at `dir` as [`extend`] does. Returns `None`, having changed no
+/// byte of the backup's log, when the run does not cover the backup: it starts past the segment
+/// holding the backup's end, ends before that segment, or holds other bytes of the backup's log.
+fn extend_from<R: Runtime>(
+    fs: &mut Fs<R>,
+    dir: &str,
+    m: &Manifest,
+    log_dir: &str,
+) -> Io<Option<usize>> {
+    let (held, _) = published(fs, dir)?;
+    let segment = m.header.segment_size;
+    let end = m.end.lsn.get();
+    let last = end - end % segment;
+    let Some(&first) = held.keys().next().filter(|&&first| first < end) else {
+        return Ok(None);
+    };
+    let expected = (first..).step_by(segment as usize);
+    if let Some((missing, _)) = expected.zip(held.keys()).find(|(at, base)| at != *base) {
+        return Err(BackupError::Damaged {
+            part: inside(dir, &segment_name(missing)),
+        });
+    }
+    if first + segment * (held.len() as u64) < last {
+        return Ok(None);
+    }
+    let start = m.start.lsn.get();
+    let mut copied = 0;
+    for (&base, hash) in held.range(start - start % segment..) {
+        let name = segment_name(base);
+        let (path, to) = (format!("{dir}/{name}-{hash}"), inside(log_dir, &name));
+        if !copy_archived(fs, &path, hash, &to, segment, end.saturating_sub(base))? {
+            return Ok(None);
+        }
+        copied += usize::from(base >= last);
+    }
+    Ok(Some(copied))
+}
+
+/// Copy the archived segment `from` named by `hash` to `to`. Returns false, having changed none of
+/// the first `prefix` bytes of `to`, when they differ from the segment's.
 fn copy_archived<R: Runtime>(
     fs: &mut Fs<R>,
     from: &str,
@@ -100,7 +117,7 @@ fn copy_archived<R: Runtime>(
     to: &str,
     segment: u64,
     prefix: u64,
-) -> Io<()> {
+) -> Io<bool> {
     let refused = || BackupError::Damaged {
         part: from.to_owned(),
     };
@@ -112,25 +129,25 @@ fn copy_archived<R: Runtime>(
         let (target, _) = fs.open(to, true)?;
         fs.closing(&target, |fs| {
             let mut sum = blake3::Hasher::new();
-            let mut at = 0;
+            let (mut at, mut same) = (0, true);
             while at < len {
                 let n = IO_CHUNK.min(len - at);
                 let bytes = fs.read(&source, at, n as usize)?;
                 sum.update(&bytes);
-                if at < prefix {
+                if same && at < prefix {
                     let k = (prefix - at).min(n) as usize;
-                    let held = fs.read(&target, at, n as usize)?;
-                    if held[..k] != bytes[..k] {
-                        return Err(refused());
-                    }
+                    same = fs.read(&target, at, n as usize)?[..k] == bytes[..k];
                 }
-                fs.write(&target, at, &bytes)?;
+                if same {
+                    fs.write(&target, at, &bytes)?;
+                }
                 at += n;
             }
             if hex(sum.finalize().as_bytes()) != hash {
                 return Err(refused());
             }
-            fs.sync(&target)
+            fs.sync(&target)?;
+            Ok(same)
         })
     })
 }

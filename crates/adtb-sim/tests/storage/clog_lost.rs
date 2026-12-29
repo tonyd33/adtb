@@ -734,7 +734,9 @@ fn segment_bases(files: &Files) -> Vec<u64> {
         storage::Options::new(adtb_store::test_world::NAME).log_dir()
     );
     let names = files.keys().filter_map(|k| k.strip_prefix(&dir));
-    names.map(|n| u64::from_str_radix(n, 16).unwrap()).collect()
+    names
+        .filter_map(|n| u64::from_str_radix(n, 16).ok())
+        .collect()
 }
 
 /// Returns a database whose first process inserts a row, whose second resolves ids as `resolve`

@@ -102,6 +102,12 @@ pub(super) fn refused(e: BackupError) -> Error {
             Error::invalid("the backup stopped".to_owned())
         }
         BackupError::Io { what, error } => Error::storage(Failure::File { path: what, error }),
+        BackupError::Uncovered { archive, end } => Error::invalid(format!(
+            "no run of the log archive `{archive}` holds the log of the backup, which ends at \
+             {}/{}: a restore without the archive yields that point",
+            end.epoch,
+            end.lsn.get()
+        )),
         BackupError::Unreachable { oldest, newest } => {
             Error::rejected(RejectReason::RestorePointUnavailable {
                 oldest: oldest.into(),

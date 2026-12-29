@@ -2225,7 +2225,19 @@ epoch, `None` until a pass of the archive has read the destination;
 `lag` is the bytes of durable log past it; `failure` says why the last
 pass stopped. A failed pass stops no commit: the log keeps every
 segment the archive does not hold, and each later pass, at most a
-second apart, copies them in order from the first the archive lacks. A full `verify` reports a failure
+second apart, copies them in order from the first the archive lacks.
+
+A pass goes on with the archive's last run
+([interop.md](interop.md#72-point-in-time-restore)) while the log keeps the
+segment after it and the run is of the file's own history. Otherwise it
+begins a new run at the oldest segment the log keeps: when archiving is
+turned on for a file whose log was recycled before, when opens without the
+setting recycled what the archive lacks, after an online compaction, for a
+new destination, and for a file put back from a copy the archive went on
+without. While the last run lacks the start of the epoch's log and no
+backup of the file ends past the run's start, `failure` names the position
+it starts at and says that a restore through the archive needs a new
+backup that ends past there. A full `verify` reports a failure
 as a `Structure` finding naming the destination (§11.1).
 
 ```adt

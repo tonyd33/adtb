@@ -78,6 +78,7 @@ Some { value: Position { epoch: 1, lsn: 475136 } }
 
 probe files app.adt-log
 ----
+app.adt-log/0000000000000001-0000000000070000-835e62cc3aeeb496f13d160d24fb85f3278d0a0b9f3ccf7e1cc8b71957af18db
 app.adt-log/0000000000074000
 app.adt-log/0000000000078000
 app.adt-log/000000000007c000
@@ -104,5 +105,6 @@ reopen
 
 probe files app.adt-log
 ----
+app.adt-log/0000000000000001-0000000000070000-835e62cc3aeeb496f13d160d24fb85f3278d0a0b9f3ccf7e1cc8b71957af18db
 app.adt-log/00000000000b4000
 app.adt-log/00000000000b8000

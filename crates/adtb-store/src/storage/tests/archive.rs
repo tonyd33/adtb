@@ -79,6 +79,7 @@ fn ok(through: u64) -> ArchiveStatus {
     ArchiveStatus {
         through: Some(Lsn::from_raw(through)),
         failure: None,
+        gap: None,
     }
 }
 
@@ -86,6 +87,19 @@ fn stopped(through: Option<u64>, failure: BackupError) -> ArchiveStatus {
     ArchiveStatus {
         through: through.map(Lsn::from_raw),
         failure: Some(failure),
+        gap: None,
+    }
+}
+
+/// Returns `status` of a run that starts at `first` and that no backup reaches.
+fn lacking(status: ArchiveStatus, first: u64) -> ArchiveStatus {
+    let gap = Position {
+        epoch: 1,
+        lsn: Lsn::from_raw(first),
+    };
+    ArchiveStatus {
+        gap: Some(gap),
+        ..status
     }
 }
 
@@ -228,11 +242,11 @@ fn a_segment_missing_from_the_log_stops_the_archive_with_a_recorded_failure() {
     assert_one(&files, &format!("{FILE}-log"), (0, SEGMENT));
     let (_, mut files) = archived(16, filled(), |_| {});
     files.retain(|p, _| !p.ends_with("/0000000000000000") && !p.contains("/0000000000000000-"));
-    let gap = absent(format!("{FILE}-log/{:016x}", 0));
+    let gap = lacking(ok(3 * SEGMENT), SEGMENT);
     assert_eq!(
-        stopped(None, gap),
+        gap,
         archived(17, files, |_| {}).0,
-        "a run not from the first"
+        "a run whose first segments were removed"
     );
 }
 
@@ -348,45 +362,51 @@ fn a_crash_during_an_archive_copy_publishes_no_partial_segment_and_the_next_pass
     );
 }
 
-/// Archive a log to 6 segments, then pass over a copy of the file as it was at 3: unchanged, and
-/// with other writes to 4.
+/// Archive a log to 6 segments, then pass over a copy of the file as it was at 3, with other writes
+/// to 4: the archive of the other history stays as it was, and the copy's log goes in a run of its
+/// own from the oldest segment kept. The copy goes on with its run, and the file that went on, put
+/// back in its turn, begins another.
 #[test]
-fn an_archive_of_another_history_is_claimed_only_where_it_matches_the_log() {
+fn a_file_put_back_from_a_copy_is_archived_in_a_run_of_its_own() {
     let mut sim = rooted(10, DEST);
     process::run(&mut sim, |rt| {
         let pager = Pager::create(rt, &options(FILE)).unwrap();
         fill(&pager, 3);
         pager.close();
     });
-    let mut rolled = sim.files();
-    process::run(&mut sim, |rt| {
-        let (pager, _) = Pager::open(rt, &options(FILE)).unwrap();
-        fill(&pager, 6);
-        let archiver = Archiver::new(pager.clone(), DEST);
-        archiver.archive();
-        assert_eq!(ok(6 * SEGMENT), archiver.status());
-        pager.close();
-    });
-    let other = sim.files();
-    rolled.extend(
-        other
-            .into_iter()
-            .filter(|(p, _)| p.starts_with(&format!("{DEST}/"))),
-    );
-    let (status, files) = archived(11, rolled.clone(), |_| {});
-    assert_eq!(ok(3 * SEGMENT), status, "no claim past the log's end");
-    assert_eq!(epochs(&rolled), epochs(&files));
-    let (status, files) = archived(12, rolled.clone(), |pager| {
+    let copy = sim.files();
+    let (status, went_on) = archived(19, copy.clone(), |pager| fill(pager, 6));
+    assert_eq!(ok(6 * SEGMENT), status);
+    let with_archive = |own: &Files, archive: &Files| {
+        let in_dest = |p: &str| p.starts_with(&format!("{DEST}/"));
+        let mut files = own.clone();
+        files.retain(|p, _| !in_dest(p));
+        let archive = archive.iter().filter(|(p, _)| in_dest(p));
+        files.extend(archive.map(|(p, b)| (p.clone(), b.clone())));
+        files
+    };
+    let first = epochs(&went_on);
+    let (status, put_back) = archived(12, with_archive(&copy, &went_on), |pager| {
         pager.allocate(1, PageKind::HeapSlotted, 9).unwrap();
         fill(pager, 4);
     });
-    let dirs = epochs(&rolled);
-    let held = at_base(dirs.values().next().unwrap(), 3 * SEGMENT)
-        .0
-        .clone();
-    let refused = BackupError::Damaged { part: held };
-    assert_eq!(stopped(Some(3 * SEGMENT), refused), status);
-    assert_eq!(epochs(&rolled), epochs(&files), "nothing more is published");
+    assert_eq!(ok(4 * SEGMENT), status);
+    let log_dir = format!("{FILE}-log");
+    let runs = epochs(&put_back);
+    let (dir, held) = first.iter().next().unwrap();
+    let second = format!("{dir}.1");
+    assert_eq!(vec![dir, &second], runs.keys().collect::<Vec<_>>());
+    assert_eq!(*held, runs[dir]);
+    assert_archived(&runs[&second], &put_back, &log_dir, (0, 4 * SEGMENT));
+    let (status, put_back) = archived(20, put_back, |p| fill(p, 5));
+    assert_eq!(ok(5 * SEGMENT), status);
+    let (status, went_on) = archived(21, with_archive(&went_on, &put_back), |p| fill(p, 7));
+    assert_eq!(ok(7 * SEGMENT), status);
+    let (runs, third) = (epochs(&went_on), format!("{dir}.2"));
+    assert_eq!(vec![dir, &second, &third], runs.keys().collect::<Vec<_>>());
+    assert_eq!(*held, runs[dir]);
+    assert_archived(&runs[&second], &put_back, &log_dir, (0, 5 * SEGMENT));
+    assert_archived(&runs[&third], &went_on, &log_dir, (0, 7 * SEGMENT));
 }
 
 #[test]
@@ -401,7 +421,7 @@ fn two_names_for_one_segment_are_refused() {
     );
     let (status, _) = archived(14, files, |_| {});
     let refused = BackupError::Damaged {
-        part: "0".repeat(16),
+        part: format!("{dir}/{}", "0".repeat(16)),
     };
     assert_eq!(stopped(None, refused), status);
 }

@@ -59,6 +59,7 @@ scripts/commands/apply-migrations-refuses-a-set-the-log-does-not-continue.test: 
 scripts/commands/apply-migrations-stops-at-the-first-refused-migration.test: a FileRoot step in the setup
 scripts/commands/apply-migrations-waits-for-an-open-transaction-and-applies-nothing-when-it-stays-open.test: a FileRoot step in the setup
 scripts/commands/set-setting-statement-limit-bounds-a-call-stating-none.test: a Loose step in the setup
+scripts/dump/an-archive-begun-once-the-log-is-recycled-holds-the-log-from-there.test: a Files step in the setup
 scripts/dump/archive-restore-refuses-what-the-chain-and-archive-cannot-reach.test: a Files step in the setup
 scripts/dump/archive-worker-and-close-archive-every-complete-segment.test: a Files step in the setup
 scripts/dump/backup-needing-a-host-function-it-lacks-is-unproven-naming-it.test: a Host step in the setup

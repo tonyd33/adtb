@@ -23,6 +23,7 @@ probe files
 ----
 app.adt
 app.adt-log/0000000000000000
+app.adt-log/backup-0000000000040600-5310d3ce27bfd2c7228aabfbf428bef433d188f0ebf0cc27efdd10aa994fceeb
 bk/log/0000000000000000
 bk/manifest
 bk/pages/0000000000000002
@@ -38,6 +39,7 @@ probe files
 ----
 app.adt
 app.adt-log/0000000000000000
+app.adt-log/backup-0000000000040600-5310d3ce27bfd2c7228aabfbf428bef433d188f0ebf0cc27efdd10aa994fceeb
 bk/log/0000000000000000
 bk/manifest
 bk/pages/0000000000000002
@@ -53,6 +55,7 @@ probe files
 ----
 app.adt
 app.adt-log/0000000000000000
+app.adt-log/backup-0000000000040600-5310d3ce27bfd2c7228aabfbf428bef433d188f0ebf0cc27efdd10aa994fceeb
 bk/log/0000000000000000
 bk/manifest
 bk/pages/0000000000000002
@@ -80,6 +83,7 @@ probe files
 ----
 app.adt
 app.adt-log/0000000000000000
+app.adt-log/backup-0000000000040600-5310d3ce27bfd2c7228aabfbf428bef433d188f0ebf0cc27efdd10aa994fceeb
 bk/log/0000000000000000
 bk/manifest
 bk/pages/0000000000000002
@@ -94,3 +98,4 @@ probe files copy.adt
 ----
 copy.adt
 copy.adt-log/0000000000000000
+copy.adt-log/backup-0000000000040600-5310d3ce27bfd2c7228aabfbf428bef433d188f0ebf0cc27efdd10aa994fceeb

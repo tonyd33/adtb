@@ -1,0 +1,128 @@
+# An archive turned on for a database that has recycled its log holds the log from the oldest
+# segment kept. `sys::archive` and `verify` say from where, and that a restore through it needs a
+# new backup, until one is taken: that one restores through the archive to rows committed since it,
+# and a backup from before is refused with the archive and yields its own end without. An online
+# compaction, which starts a file of its own, leaves the archive so again.
+mkdir store
+
+option segment_size 16384
+
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "early 0 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "early 1 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "early 2 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "early 3 " ++ print(a * 10 + b) })
+
+reopen
+
+run
+  backup to "before"
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "between 0 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "between 1 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "between 2 " ++ print(a * 10 + b) })
+
+reopen
+
+option archive store
+
+reopen
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "later 0 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "later 1 " ++ print(a * 10 + b) })
+
+advance 2s
+
+query
+  from a in sys::archive select { f: a.failure, whole: a.lag < 16384 }
+----
+{ f: Some { value: "the log before 1/475136 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }, whole: True }
+
+command
+  verify
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:02.639410Z, where: "the log archive `store`: the log before 1/475136 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }
+
+run
+  backup to "since"
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "since 0 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "since 1 " ++ print(a * 10 + b) })
+
+advance 2s
+
+query
+  from a in sys::archive select { f: a.failure, whole: a.lag < 16384 }
+----
+{ f: None, whole: True }
+
+command
+  verify
+----
+
+command
+  compact into "c.adt"
+----
+{ job: jobs.key(3) }
+
+advance 1m
+
+query
+  from a in sys::archive select { f: a.failure, whole: a.lag < 16384 }
+----
+{ f: Some { value: "the log before 1973283607/540672 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }, whole: True }
+
+run
+  backup to "compacted"
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "last 0 " ++ print(a * 10 + b) })
+
+run
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "last 1 " ++ print(a * 10 + b) })
+
+advance 2s
+
+query
+  from a in sys::archive select { f: a.failure, whole: a.lag < 16384 }
+----
+{ f: None, whole: True }
+
+close
+
+restore before to b.adt error Invalid { detail: "no run of the log archive `store` holds the log of the backup, which ends at 1/390144: a restore without the archive yields that point" }
+
+restore compacted to c.adt
+----
+
+option archive
+
+reopen
+
+query
+  { all: count(u for u in users), last: count(u for u in users where u.id > users.key(1100)) >= 100 }
+----
+{ all: 1200, last: True }
