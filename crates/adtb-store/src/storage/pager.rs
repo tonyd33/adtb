@@ -692,14 +692,9 @@ impl<'a, R: Runtime> Held<'a, R> {
     )]
     fn blank(mut self, header: &[u8], prior: Option<Damage>) -> PageExclusive<'a, R> {
         self.pager.make_room(self.pid());
-        // An evicted page reads as zeros already.
-        let len = match self.g.resident() {
-            true => self.pager.page_size,
-            false => HEADER_LEN,
-        };
-        let mut blank = vec![0; len];
-        blank[FIRST_EDITABLE..HEADER_LEN].copy_from_slice(header);
-        self.g.write(0, &blank);
+        let mut whole = [0; HEADER_LEN];
+        whole[FIRST_EDITABLE..].copy_from_slice(header);
+        self.g.start(&whole);
         PageExclusive {
             held: Some(self),
             kind: Kind::Blank { prior },
@@ -714,7 +709,7 @@ impl<'a, R: Runtime> Held<'a, R> {
     fn overwrite(mut self) -> PageExclusive<'a, R> {
         if !self.resident() {
             self.pager.make_room(self.pid());
-            self.g.write(0, &vec![0; self.pager.page_size]);
+            self.g.start(&[]);
         }
         PageExclusive {
             held: Some(self),

@@ -574,6 +574,20 @@ impl Exclusive<'_> {
         self.resident = true;
     }
 
+    /// Write `header` at the start of the page, whose rest reads as zeros, making it resident.
+    ///
+    /// Panics:
+    /// - The page is resident.
+    /// - The header runs past the end of the page.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "permanent: the page is not resident, which this checks"
+    )]
+    pub fn start(&mut self, header: &[u8]) {
+        assert!(!self.resident, "page {} is resident", self.pid);
+        self.write(0, header);
+    }
+
     /// Write `bytes` at `offset` of the page, all in one word of it, keeping the word's others.
     fn write_within(&self, offset: usize, bytes: &[u8]) {
         if bytes.is_empty() {
@@ -971,6 +985,14 @@ mod tests {
         let g = m.lock_exclusive(5, &Alone);
         assert!(!g.resident());
         assert!(g.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    #[should_panic(expected = "page 5 is resident")]
+    fn a_resident_page_is_not_started_from_its_header() {
+        let m = memory();
+        m.lock_exclusive(5, &Alone).start(&[1; 8]);
+        m.lock_exclusive(5, &Alone).start(&[2; 8]);
     }
 
     #[test]
