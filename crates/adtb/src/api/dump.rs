@@ -667,15 +667,7 @@ pub(super) fn restore_copy<S: Runtime, R: Runtime>(
     path: &str,
     options: &OpenOptions,
 ) -> Result<Vec<Dormant>, Error> {
-    let CopyParts {
-        manifest,
-        whole,
-        mut rows,
-        kept,
-        carried,
-    } = copy.parts();
-    let input = Input::of(&manifest, &whole, &mut rows, kept, &carried);
-    restore_entries(rt, input, path, options)
+    copy.read(|input| restore_entries(rt, input, path, options))
 }
 
 /// Build the new database file `aside` of runtime `rt`, with its log directory, from `copy` as
@@ -688,47 +680,33 @@ pub(super) fn build_copy<S: Runtime, R: Runtime>(
     aside: &str,
     options: &OpenOptions,
 ) -> Result<(), Error> {
-    let CopyParts {
-        manifest,
-        whole,
-        mut rows,
-        kept,
-        carried,
-    } = copy.parts();
     let mut named = || Ok(aside.to_owned());
-    let input = Input::of(&manifest, &whole, &mut rows, kept, &carried);
-    settled(|| build_entries(rt, input, &mut named, options))?.map(drop)
+    let built = settled(|| copy.read(|input| build_entries(rt, input, &mut named, options)));
+    built?.map(drop)
 }
 
-/// What a restore reads of a copy.
-struct CopyParts<'s, 'e, R: Runtime> {
-    manifest: DumpManifest,
-    /// Its entries.
-    whole: Entries,
-    /// The reader of its rows.
-    rows: Snapshot<'s, 'e, R>,
-    /// Its kept rows.
-    kept: Rows,
-    /// Its carried rows.
-    carried: Vec<KeptRow>,
-}
-
-impl<'s, 'e, R: Runtime> Copy<'s, 'e, R> {
-    fn parts(self) -> CopyParts<'s, 'e, R> {
+impl<R: Runtime> Copy<'_, '_, R> {
+    /// Returns what `build` returns of what a restore builds a database from.
+    fn read<T>(mut self, build: impl FnOnce(Input<'_>) -> T) -> T {
         let manifest = DumpManifest {
             envelope: self.envelope,
             snapshot: self.snapshot,
             parts: Vec::new(),
             sealing: None,
         };
-        let whole = self.entries.into_iter().collect();
-        CopyParts {
-            manifest,
-            whole,
-            rows: self.rows,
+        let whole = self.entries.into_iter().collect::<BTreeMap<_, _>>();
+        build(Input {
+            manifest: &manifest,
+            names: whole
+                .keys()
+                .chain(self.rows.names.keys())
+                .cloned()
+                .collect(),
+            whole: &whole,
+            data: &mut self.rows,
             kept: self.kept,
-            carried: self.carried,
-        }
+            carried: &self.carried,
+        })
     }
 }
 
@@ -743,30 +721,6 @@ struct Input<'a> {
     kept: Rows,
     carried: &'a [KeptRow],
 }
-
-impl<'a> Input<'a> {
-    /// Returns the input of a compaction's copy: `whole`, its entries but those of `data/`, and
-    /// `rows`, the reader of its rows.
-    fn of<R: Runtime>(
-        manifest: &'a DumpManifest,
-        whole: &'a Entries,
-        rows: &'a mut Snapshot<'_, '_, R>,
-        kept: Rows,
-        carried: &'a [KeptRow],
-    ) -> Input<'a> {
-        Input {
-            manifest,
-            whole,
-            names: whole.keys().chain(rows.names.keys()).cloned().collect(),
-            data: rows,
-            kept,
-            carried,
-        }
-    }
-}
-
-/// The bytes of each of several entries of a dump, by name.
-type Entries = BTreeMap<String, Vec<u8>>;
 
 /// The prefix of the name of every entry holding a relation's rows.
 const DATA: &str = "data/";
