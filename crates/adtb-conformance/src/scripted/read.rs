@@ -568,20 +568,26 @@ impl Head {
         )
     }
 
-    /// Returns whether the directive runs a text or a call on the open database, `adhoc` aside.
-    fn reads(&self) -> bool {
+    /// Returns whether the directive leaves the open database alone: it states what a later open
+    /// takes, moves the clock, works on files beside those of a database, or is an `adhoc` text,
+    /// which a script gives there to meet the files a restore wrote.
+    fn leaves_open(&self) -> bool {
         matches!(
             self,
-            Head::Run
-                | Head::Query { .. }
-                | Head::Error(_)
-                | Head::Failed(_)
-                | Head::Call { .. }
-                | Head::Command { .. }
-                | Head::Plan
-                | Head::Fatal(_)
-                | Head::Retry(_)
-                | Head::Begin { .. }
+            Head::QueryMemory(_)
+                | Head::ExportRoots(_)
+                | Head::FileRoots(_)
+                | Head::FileRoot(_)
+                | Head::Archive(_)
+                | Head::Knob(..)
+                | Head::Files(_)
+                | Head::Log
+                | Head::Bundle { .. }
+                | Head::Host(_)
+                | Head::Advance(_)
+                | Head::Restore(_)
+                | Head::Prove { .. }
+                | Head::Adhoc(_)
         )
     }
 
@@ -630,8 +636,8 @@ pub(super) fn starts(line: &str) -> bool {
 
 /// Returns the steps of the script at `path`, its fixtures under `root`.
 ///
-/// Returns an error for a script holding no directive but `seed` and `use`, and for one that reads
-/// the open database after a restore, which later opens leave for the restored file.
+/// Returns an error for a script holding no directive but `seed` and `use`, and for one with a step
+/// on the open database after a restore, which later opens leave for the restored file.
 pub(super) fn script(root: &Path, path: &Path) -> Result<Vec<Step>, String> {
     let steps = read(root, path, &mut Vec::new())?;
     if steps
@@ -647,7 +653,7 @@ pub(super) fn script(root: &Path, path: &Path) -> Result<Vec<Step>, String> {
     for s in &steps {
         if starts_process(&s.head) || matches!(s.head, Head::Close { .. }) {
             restored = false;
-        } else if restored && s.head.reads() {
+        } else if restored && !s.head.leaves_open() {
             return Err(format!(
                 "{}:{}: the step runs on the database that was open before the `restore`: \
                  `reopen` opens the restored file",

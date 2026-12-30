@@ -18,6 +18,6 @@ scripts/probes/fault-values.test:38: the restore point is no version or position
 scripts/probes/fault-values.test:41: the restore differs
   expected: [dormant { id: 1, grantee: "web", privilege: "read", target: "x" }]
   actual:   []
-scripts/probes/fault-values.test:45: no read meets the fault
 scripts/probes/fault-values.test:21: the fault meets no write
+scripts/probes/fault-values.test:47: no read meets the fault
 scripts/probes/fault-values.test:49: no read meets the fault

@@ -42,8 +42,8 @@ restore f to copy.adt
 ----
 dormant { id: 1, grantee: "web", privilege: "read", target: "x" }
 
-damage index app::users index (name)
-
 reopen
+
+damage index app::users index (name)
 
 flip index app::users index (name)
