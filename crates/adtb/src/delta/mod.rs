@@ -623,8 +623,9 @@ impl Compiler<'_> {
         })
     }
 
-    /// Returns the variable of the set parameter of `part` of `ctors` of `rel`.
-    fn input(&mut self, rel: RelId, ctors: &CtorSet, part: Part, elem: &Ty) -> Var {
+    /// Returns the variable of the set parameter of `part` of `ctors` of `rel`, typed as a read
+    /// of those constructors is.
+    fn input(&mut self, rel: RelId, ctors: &CtorSet, part: Part) -> Var {
         let k = InputKey {
             rel,
             ctors: ctors.clone(),
@@ -633,12 +634,17 @@ impl Compiler<'_> {
         if let Some(v) = self.inputs.get(&k) {
             return *v;
         }
-        let v = self.terms.var(
-            &format!("%{}{}", part.name(), rel.0),
-            Ty::Set(Box::new(elem.clone())),
-        );
+        let read = self.read(rel, ctors);
+        let ty = self.ty(read);
+        let v = self.terms.var(&format!("%{}{}", part.name(), rel.0), ty);
         self.inputs.insert(k, v);
         v
+    }
+
+    /// Returns the read of `ctors` of `rel` in the state after the change.
+    fn read(&mut self, rel: RelId, ctors: &CtorSet) -> Tm {
+        let selected = (*ctors != ctors_or_all(self.schema, rel, &None)).then(|| ctors.clone());
+        self.b().rel(rel, selected)
     }
 
     /// Returns the set parameter a transition variable stands for.
@@ -828,8 +834,7 @@ impl Compiler<'_> {
             var: x,
             body,
         } = f;
-        let elem = self.terms.var_info(x).ty.clone();
-        let d = self.input(o.rel, &o.ctors, Part::Inserted, &elem);
+        let d = self.input(o.rel, &o.ctors, Part::Inserted);
         let set = self.b().var(d);
         let ty = self.ty(f);
         let new = self.b().for_(x, set, body, ty);
@@ -934,7 +939,7 @@ impl Compiler<'_> {
         let given = self.kind(o.node).as_var();
         let (input, elem) = match (o.origin, given) {
             (Origin::Inserted | Origin::Deleted, Some(v)) => (v, o.elem.clone()),
-            _ => (self.input(o.rel, &o.ctors, Part::Changed, &elem), elem),
+            _ => (self.input(o.rel, &o.ctors, Part::Changed), elem),
         };
         let d = self.terms.var("%changed", elem);
         let mut sub: HashMap<Var, Var> = HashMap::new();
@@ -1353,8 +1358,8 @@ impl Compiler<'_> {
     fn prior_for(&mut self, y: Var, rel: RelId, ctors: &CtorSet, body: Tm, ty: Ty) -> Tm {
         let elem = self.terms.var_info(y).ty.clone();
         let set_ty = Ty::Set(Box::new(elem.clone()));
-        let plus = self.input(rel, ctors, Part::Inserted, &elem);
-        let minus = self.input(rel, ctors, Part::Deleted, &elem);
+        let plus = self.input(rel, ctors, Part::Inserted);
+        let minus = self.input(rel, ctors, Part::Deleted);
         let bool_ty = self.bool_ty();
         let z = self.terms.var("%inserted", elem);
         let mut b = self.b();
@@ -1370,9 +1375,8 @@ impl Compiler<'_> {
         let hits = b.for_(z, plus_set, hit, set_ty);
         let kept = b.is_empty(hits);
         let guarded = self.guard_inside(body, kept, &ty);
-        let selected = (*ctors != ctors_or_all(self.schema, rel, &None)).then(|| ctors.clone());
+        let src = self.read(rel, ctors);
         let mut b = self.b();
-        let src = b.rel(rel, selected);
         let state = b.for_(y, src, guarded, ty.clone());
         let minus_set = b.var(minus);
         let deleted = b.for_(y, minus_set, body, ty.clone());

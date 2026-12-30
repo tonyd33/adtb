@@ -1,0 +1,35 @@
+# A constraint may read a constructor relation alone and as a side of a union, in either order, and
+# the changes of that constructor reach both reads.
+schema
+  module test
+  type R { id: I64, u: I64 } = A | B
+  relation rs : R key id index (u)
+  type U = { id: I64 }
+  relation us : U key id
+  constraint union_first = from x in us
+    where (exists y in (rs.A union rs.B) where y.u == x.id) and not exists z in rs.B where z.u == x.id
+    select x.id
+  constraint union_last = from x in us
+    where (exists z in rs.A where z.u == x.id and z.id > 100) and exists y in (rs.B union rs.A) where y.u == x.id and y.id < 0
+    select x.id
+run
+  insert us from [U { id: 1 }, U { id: 2 }]
+  insert rs.B { id: 1, u: 1 }
+  insert rs.A { id: 2, u: 1 }
+error Violated
+  insert rs.A { id: 3, u: 2 }
+
+error Violated
+  delete r in rs where r.id == 1
+
+run
+  insert rs.A { id: 101, u: 1 }
+error Violated
+  insert rs.B { id: -1, u: 1 }
+
+query rowsort
+  from r in rs select r.id
+----
+1
+101
+2
