@@ -57,7 +57,7 @@ test("the Hello is the one the specification lays out, and Ready is read", async
     { clientName: "t", database: "d" },
   );
   const hello = [
-    "01 00 00 00 01 00 00 00",
+    "02 00 00 00 02 00 00 00",
     "00 00",
     "00 00 01 00",
     "00".repeat(16),
@@ -80,6 +80,15 @@ test("a refusal of the handshake states its code and reason, and another edition
       assert.deepEqual([e.code, e.reason], [2, "AuthFailed"]);
     },
     refused,
+  );
+  await against(
+    () => NONE,
+    (client) =>
+      assert.rejects(client(), {
+        name: "RefusedError",
+        message: "UnsupportedProtocol: 1.0..1.0, and this client speaks 2.0",
+      }),
+    frame(Got.Error, 0, hex("01 00 08 31 2e 30 2e 2e 31 2e 30")),
   );
   await against(
     () => NONE,

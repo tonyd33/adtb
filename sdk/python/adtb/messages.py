@@ -1,4 +1,5 @@
 import enum
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
@@ -9,8 +10,13 @@ from .value import Codec, Value
 from .wire import Position, Reader, Version, Writer, integer, whole, written
 from .wiretype import Type, write_type
 
-_PROTOCOL = (1, 0)
+_PROTOCOL = (2, 0)
 """The one protocol version this client speaks, its major and its minor number."""
+
+_VERSIONS = re.compile(
+    r"\d+\.\d+\.\.\d+\.\d+(, and the client offers \d+\.\d+\.\.\d+\.\d+)?", re.ASCII
+)
+"""What a refusal of the protocol states: the range of the server and the one it was offered."""
 
 HANDSHAKE_FRAME = 16384
 """The largest frame body before Ready, and the least a peer may state it accepts."""
@@ -201,7 +207,14 @@ def read_refusal(body: bytes) -> RefusedError:
     code, detail = whole(body, lambda r: (r.unsigned(2), r.text()))
     if not 1 <= code <= len(_REFUSALS):
         raise MalformedError("a refusal's code is unknown")
-    return RefusedError(code, _REFUSALS[code - 1], detail)
+    reason = _REFUSALS[code - 1]
+    shown = ""
+    if reason == "UnsupportedProtocol":
+        versions = _VERSIONS.fullmatch(detail)
+        shown = "{}this client speaks {}.{}".format(
+            f"{versions[0]}, and " if versions else "", *_PROTOCOL
+        )
+    return RefusedError(code, reason, detail, shown)
 
 
 @dataclass(frozen=True, slots=True)

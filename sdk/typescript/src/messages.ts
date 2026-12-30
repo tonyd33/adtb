@@ -5,7 +5,7 @@ import { type Type, writeType } from "./types.ts";
 import type { Codec, Duration, Instant, Value } from "./value.ts";
 
 /** The one protocol version this client speaks. */
-export const PROTOCOL = { major: 1, minor: 0 } as const;
+export const PROTOCOL = { major: 2, minor: 0 } as const;
 
 /** The least result credit a request grants. */
 export const LEAST_CREDIT = 16384;
@@ -139,7 +139,8 @@ export function readRefusal(body: Uint8Array): RefusedError {
     const code = r.u16();
     const reason = REFUSALS[code - 1];
     if (reason === undefined) throw new MalformedError(`the refusal code ${code} is unknown`);
-    return new RefusedError(code, reason, r.text());
+    const own = `, and this client speaks ${PROTOCOL.major}.${PROTOCOL.minor}`;
+    return new RefusedError(code, reason, r.text() + (code === 1 ? own : ""));
   });
 }
 

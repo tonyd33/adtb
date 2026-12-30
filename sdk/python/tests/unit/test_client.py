@@ -79,7 +79,7 @@ class ClientTest(unittest.TestCase):
                 ),
             )
         hello = (
-            "0100 0000 0100 0000 00 00 00000100" + "00" * 16 + "0174 0164 00"
+            "0200 0000 0200 0000 00 00 00000100" + "00" * 16 + "0174 0164 00"
             "04 70656572 03 776562 00 01 01 08 07 323032362d3130"
         )
         self.assertEqual(fake.asked, [Asked(Sent.HELLO, 0, bytes.fromhex(hello))])
@@ -89,7 +89,7 @@ class ClientTest(unittest.TestCase):
         with Fake() as fake:
             fake.connect(client_name="t", database="d", binding=binding, client_id=CLIENT_ID)
         bound = (
-            "0100 0000 0100 0000 00 00 00000100" + "07" * 16 + "0174 0164 01 03 772d31"
+            "0200 0000 0200 0000 00 00 00000100" + "07" * 16 + "0174 0164 01 03 772d31"
             "0c00000000000000" + "01" * 32 + "01 0300000000000000" + "02" * 32
             + "04 70656572 03 776562 00 00"
         )
@@ -101,7 +101,12 @@ class ClientTest(unittest.TestCase):
                 fake.connect()
         error = caught.exception
         self.assertEqual(
-            (error.code, error.reason, error.detail), (1, "UnsupportedProtocol", "1.0..1.0")
+            (error.code, error.reason, str(error)),
+            (
+                1,
+                "UnsupportedProtocol",
+                "UnsupportedProtocol: 1.0..1.0, and this client speaks 2.0",
+            ),
         )
         with Fake(hello=frame(Got.READY, 0, ready("2027-04"))) as fake:
             with self.assertRaises(adtb.ConnectError) as other:

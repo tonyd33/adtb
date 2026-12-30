@@ -204,10 +204,10 @@ Rulings: net/concurrency/multiplexed, net/concurrency/hol/chunked
 ### 3.1 Sequence
 
 ```text
--> 0 Hello { proto 1.0..1.0, auth SCRAM-SHA-256-PLUS, bundle web-2.4 at 12 (c41e...) }
+-> 0 Hello { proto 2.0..2.0, auth SCRAM-SHA-256-PLUS, bundle web-2.4 at 12 (c41e...) }
 <- 0 AuthChallenge { server-first }
 -> 0 AuthResponse { client-final }
-<- 0 Ready { proto 1.0, codec zstd, max_streams 256, ... }
+<- 0 Ready { proto 2.0, codec zstd, max_streams 256, ... }
 -> 1 Call login_key ...
 ```
 
@@ -231,7 +231,7 @@ not depend on any version:
 
 | Code | Reason |
 | --- | --- |
-| 1 | `UnsupportedProtocol`; the message states the server's range as `min..max` |
+| 1 | `UnsupportedProtocol`; the message states the server's range and the one the client offered: `2.0..2.0, and the client offers 1.0..1.0` |
 | 2 | `AuthFailed` |
 | 3 | `Overloaded` |
 | 4 | `Malformed` |
@@ -359,7 +359,7 @@ Ready:
 | `stream_idle` | `i64` | Stream idle limit as a Duration (§5.8) |
 | `txn_limit` | `opt i64` | The `TransactionLimit` file setting as a Duration, absent for no limit (§6.2) |
 | `idle_limit` | `opt i64` | The `IdleLimit` file setting as a Duration, absent for no limit (§6.2) |
-| options | `list option` | None are defined in protocol 1.0 |
+| options | `list option` | None are defined in protocol 2.0 |
 
 ### 3.5 Ping and Goodbye
 
@@ -1447,19 +1447,24 @@ Rulings: net/compression/frame
 ### 13.1 Negotiation
 
 A protocol version is a major and a minor number. This edition defines
-protocol 1.0. The client offers the range `proto_min` to `proto_max` in
+protocol 2.0. The client offers the range `proto_min` to `proto_max` in
 Hello. The server chooses the highest version in that range it
 supports and names it in Ready, or, if there is none, answers Error
-`UnsupportedProtocol` with the range it supports and closes. Within a
-major version a later minor version only adds message kinds, options,
-features or flag bits; it never changes the meaning of what an earlier
-minor version defined.
+`UnsupportedProtocol` with both ranges and closes, before it reads a
+statement. A client tells its user the version it speaks beside what the
+server says. Within a major version a later minor version only adds message
+kinds, options, features or flag bits; it never changes the bytes or the
+meaning of what an earlier minor version defined. The major version rises
+when any of these change: the bytes or the meaning of a message, an option, a
+type or a value that an earlier version defined, those of the prelude sums an
+edition fixes aside. Protocol 2.0 differs from 1.0 in the commit position,
+which holds a history after its epoch and LSN.
 
 ### 13.2 Features
 
 A feature is a named capability offered in Hello and granted in
 Ready. A peer must not use a feature that was not granted. Protocol
-1.0 defines the feature `arrow` (Arrow format results, §5.4, and the
+2.0 defines the feature `arrow` (Arrow format results, §5.4, and the
 Append stream, §7.3, whose data is Arrow IPC) and `feeds` (Subscribe,
 §9); a server that grants neither still conforms.
 

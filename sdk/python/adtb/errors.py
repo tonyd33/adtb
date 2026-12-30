@@ -76,12 +76,15 @@ class ConnectError(AdtbError):
 
 
 class RefusedError(AdtbError):
-    """The server refused the handshake. `detail` is the text it sent."""
+    """
+    The server refused the handshake. `detail` is the text it sent, which the error does not show
+    but for the versions of a refusal of the protocol, beside the one this client speaks.
+    """
 
     unsettled = False
 
-    def __init__(self, code: int, reason: str, detail: str) -> None:
-        super().__init__(reason)
+    def __init__(self, code: int, reason: str, detail: str, shown: str = "") -> None:
+        super().__init__(f"{reason}: {shown}" if shown else reason)
         self.code = code
         self.reason = reason
         self.detail = detail

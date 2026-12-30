@@ -20,8 +20,8 @@ use adtb_sys::runtime::{Addr, Runtime};
 use adtb_wire::scram::{self, NONCE};
 use adtb_wire::wire::{
     self, Begin, Bind, Call, CallOptions, CallText, Commit, End, Format, HANDSHAKE_FRAME, Hello,
-    Kind, LEAST_CREDIT, Limits, PREFACE, Param, Ready, Refused, ResultType, Type, Value, Writer,
-    read_nonce, read_opened,
+    Kind, LEAST_CREDIT, Limits, PREFACE, Param, Ready, Refusal, Refused, ResultType, Type, Value,
+    Writer, read_nonce, read_opened,
 };
 
 pub use error::{Class, Error, Failure};
@@ -229,7 +229,13 @@ impl<R: Runtime> Client<R> {
                         }
                         return Ok(ready);
                     }
-                    (Kind::Error, _) => return Err(Error::Handshake(Refused::read(&m.body)?)),
+                    (Kind::Error, _) => {
+                        let mut refused = Refused::read(&m.body)?;
+                        if refused.reason == Refusal::UnsupportedProtocol {
+                            refused.message += &format!(", and this client speaks {PROTO}");
+                        }
+                        return Err(Error::Handshake(refused));
+                    }
                     (kind, _) => return Err(Error::Unexpected { stream: 0, kind }),
                 }
             }

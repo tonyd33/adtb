@@ -50,7 +50,7 @@ fn ended(rows: u64) -> Vec<u8> {
 
 fn ready_body() -> Vec<u8> {
     let ready = Ready {
-        proto: Proto { major: 1, minor: 0 },
+        proto: Proto { major: 2, minor: 0 },
         features: Vec::new(),
         codec: String::new(),
         max_frame: 16384,
@@ -148,8 +148,24 @@ fn scripted(
 /// of the messages the server received after the Hello.
 fn against<T: Send + 'static>(
     greeting: Vec<u8>,
-    mut answer: impl FnMut(&Message) -> Vec<u8> + Send + 'static,
+    answer: impl FnMut(&Message) -> Vec<u8> + Send + 'static,
     body: impl FnOnce(&mut Conn) -> T + Send + 'static,
+) -> (T, Vec<Kind>) {
+    let greeting = [sent(0, READY, false, &ready_body()), greeting].concat();
+    greeted(greeting, answer, |connected| {
+        let mut c = connected.expect("the client connects");
+        let got = body(&mut c);
+        c.close().expect("the socket closes");
+        got
+    })
+}
+
+/// Run `body` with what the connect of a client returns to a server that answers its Hello with the
+/// bytes `greeting` and each message after with `answer`'s. Returns as [`against`] does.
+fn greeted<T: Send + 'static>(
+    greeting: Vec<u8>,
+    mut answer: impl FnMut(&Message) -> Vec<u8> + Send + 'static,
+    body: impl FnOnce(Result<Conn, client::Error>) -> T + Send + 'static,
 ) -> (T, Vec<Kind>) {
     let out = Arc::new(Mutex::new(None));
     let slot = out.clone();
@@ -173,7 +189,7 @@ fn against<T: Send + 'static>(
         let thread: ThreadId = rt.spawn("scripted", move || {
             let mut answer = |m: &Message| {
                 if m.kind == Kind::Hello {
-                    return [sent(0, READY, false, &ready_body()), greeting.clone()].concat();
+                    return greeting.clone();
                 }
                 kinds.lock().expect("unpoisoned").push(m.kind);
                 answer(m)
@@ -181,9 +197,7 @@ fn against<T: Send + 'static>(
             assert!(scripted(&server, socket, &mut answer));
         });
         let options = client::Options::peer("web", None);
-        let mut c = Conn::connect(&rt, &addr, &options).expect("the client connects");
-        let got = body(&mut c);
-        c.close().expect("the socket closes");
+        let got = body(Conn::connect(&rt, &addr, &options));
         rt.join(thread);
         assert_eq!(Ok(Done::Closed), done(Op::CloseSocket { socket }));
         let asked = asked.lock().expect("unpoisoned").clone();
@@ -207,6 +221,22 @@ fn committing(stream: Option<u32>, value: Vec<u8>) -> impl FnMut(&Message) -> Ve
         ),
         _ => Vec::new(),
     }
+}
+
+/// Contract: a client and a server of other major versions part at the greeting, and the client's error
+/// names the versions of both.
+#[test]
+fn a_server_of_another_major_version_is_left_at_the_greeting_naming_both() {
+    let range = b"1.0..1.0";
+    let refusal = [&[1, 0, range.len() as u8][..], range].concat();
+    let refused = sent(0, ERROR, false, &refusal);
+    let (got, asked) = greeted(refused, |_| Vec::new(), |connected| connected.map(drop));
+    let want = Refused {
+        reason: Refusal::UnsupportedProtocol,
+        message: "1.0..1.0, and this client speaks 2.0".to_owned(),
+    };
+    assert_eq!(Err(client::Error::Handshake(want)), got);
+    assert_eq!(Vec::<Kind>::new(), asked);
 }
 
 #[test]

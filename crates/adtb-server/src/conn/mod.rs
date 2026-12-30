@@ -28,7 +28,7 @@ use stream::{Msg, Stop, Stream, error, shutdown};
 const CONTROL_CREDIT: u64 = u64::MAX;
 
 /// The only protocol version served.
-const PROTO: Proto = Proto { major: 1, minor: 0 };
+const PROTO: Proto = Proto { major: 2, minor: 0 };
 
 /// What a wire connection serves and its limits.
 #[derive(Clone, Debug)]
@@ -562,7 +562,13 @@ impl<R: Runtime> Wire<R> {
     /// initial bytes its mechanism takes none of.
     fn admit(&self, hello: &Hello) -> Result<(), (Refusal, String)> {
         if !(hello.proto_min <= PROTO && PROTO <= hello.proto_max) {
-            return Err((Refusal::UnsupportedProtocol, "1.0..1.0".into()));
+            let Hello {
+                proto_min: min,
+                proto_max: max,
+                ..
+            } = hello;
+            let versions = format!("{PROTO}..{PROTO}, and the client offers {min}..{max}");
+            return Err((Refusal::UnsupportedProtocol, versions));
         }
         if !(hello.database.is_empty() || hello.database == self.config.database) {
             return Err((Refusal::UnknownDatabase, hello.database.clone()));

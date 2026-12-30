@@ -12,7 +12,7 @@ use crate::error::{Error, Failure};
 use crate::prelude;
 
 /// The one protocol version the client offers.
-pub(crate) const PROTO: Proto = Proto { major: 1, minor: 0 };
+pub(crate) const PROTO: Proto = Proto { major: 2, minor: 0 };
 
 #[derive(Debug, PartialEq, Eq)]
 enum Phase {

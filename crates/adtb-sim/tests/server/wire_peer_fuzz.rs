@@ -224,7 +224,7 @@ fn unoffered(body: &[u8]) -> Option<wire::Error> {
         Ok(ready) => ready,
         Err(e) => return Some(e),
     };
-    let field = if ready.proto != (Proto { major: 1, minor: 0 }) {
+    let field = if ready.proto != (Proto { major: 2, minor: 0 }) {
         "proto"
     } else if !ready.features.is_empty() {
         "features"
@@ -544,7 +544,10 @@ fn judge_refusal(c: &Case<'_>, connected: Result<(), client::Error>) -> bool {
         return false;
     }
     if c.of == Decoded::Refusal {
-        let refused = Refused::read(c.body).expect("the refusal reads");
+        let mut refused = Refused::read(c.body).expect("the refusal reads");
+        if refused.reason == Refusal::UnsupportedProtocol {
+            refused.message += ", and this client speaks 2.0";
+        }
         let want = Err(client::Error::Handshake(refused));
         assert_eq!(want, connected, "{name}");
         return true;

@@ -84,7 +84,8 @@ pub enum Error {
     Malformed(wire::Error),
     /// The server sent a message no request takes, which closes the connection.
     Unexpected { stream: u32, kind: Kind },
-    /// The server refused the handshake.
+    /// The server refused the handshake, for one of its protocol with the version of this client
+    /// after what the server says.
     Handshake(Refused),
     /// The TLS session failed: the server's certificate is not trusted, or a record is bad.
     Tls(String),

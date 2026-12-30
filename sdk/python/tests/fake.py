@@ -37,10 +37,10 @@ def frame(kind: Got, stream: int, body: bytes, *, more: bool = False) -> bytes:
 
 
 def ready(edition: str = "2026-10", final: bytes = b"") -> bytes:
-    """Returns the body of a Ready of protocol 1.0 with no features, codec or limits."""
+    """Returns the body of a Ready of protocol 2.0 with no features, codec or limits."""
     return b"".join(
         [
-            bytes.fromhex("0100 0000 00 00 00400000 08000000 0100000000000000 04 66616b65"),
+            bytes.fromhex("0200 0000 00 00 00400000 08000000 0100000000000000 04 66616b65"),
             bytes([len(edition)]) + edition.encode(),
             bytes([len(final)]) + final,
             bytes.fromhex("00 80c3c90100000000 00 00 00"),

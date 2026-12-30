@@ -18,6 +18,12 @@ pub struct Proto {
     pub minor: u16,
 }
 
+impl std::fmt::Display for Proto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
 impl Proto {
     fn read(r: &mut Reader<'_>) -> Result<Proto> {
         Ok(Proto {
