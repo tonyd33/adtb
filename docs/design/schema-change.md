@@ -404,7 +404,7 @@ the last drop, after its version, of each object that its version has and
 the current one lacks, though it has a relation the object is over, some constructor of its rows
 not taken out by a `remove constructor`. A drop left with no holder takes effect, durably. An object a
 reader holds whose drop took effect is held again: its index is built and
-its rows are checked. A reader for which that fails, as rows break the object,
+its rows are checked by it, and by no other constraint. A reader for which that fails, as rows break the object,
 is live no more, and `settle` returns why: the open latches its lease as
 expired and keeps a finding naming it. A database that is not written
 holds nothing again and latches such a lease for the open alone. An open fails for damage or a
@@ -413,6 +413,10 @@ registration finds its version's objects dropped is judged by the same pending d
 `Catalog::held_drops`, never by the ids the kept schema gives their images. The end of the
 migrations of an open settles too, and so does that of a restore's replay, over the
 bundles the dump pins.
+
+A replay of a log, a restore's or a compaction's, judges no constraint, at a
+migration or at an object it holds again: the rows come after the log. The restore
+judges every constraint once they are in, those held included.
 
 Before it migrates, an embedded open supersedes the bundles of earlier
 opens that it does not ship

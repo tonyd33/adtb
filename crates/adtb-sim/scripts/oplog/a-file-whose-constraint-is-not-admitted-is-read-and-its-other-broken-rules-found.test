@@ -39,9 +39,9 @@ raw app::ts A
 
 probe holding verify
 ----
-Missing { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.509677Z, relation: relations.key(1026), ctor: constructors.key(1025), index: indexes.key(1024), where: "a page no fault names slot 2" }
-Structure { id: verify_findings.key(3), run: RunId(1), at: 2026-01-01T00:00:00.509677Z, where: "constraint app::apart: not judged, since this build does not admit it: `inserted(app::ts)` is read under negation" }
-Violation { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.509677Z, constraint: constraints.key(1025), witness: "A { id: 2, n: -4 }" }
+Missing { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.509191Z, relation: relations.key(1026), ctor: constructors.key(1025), index: indexes.key(1024), where: "a page no fault names slot 2" }
+Structure { id: verify_findings.key(3), run: RunId(1), at: 2026-01-01T00:00:00.509191Z, where: "constraint app::apart: not judged, since this build does not admit it: `inserted(app::ts)` is read under negation" }
+Violation { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.509191Z, constraint: constraints.key(1025), witness: "A { id: 2, n: -4 }" }
 
 run
   dump to "d"

@@ -586,7 +586,10 @@ fn settled(fail: Option<(Site, usize)>) -> Ran {
     let (runs, failed) = run(&mut sim, |rt| {
         let (pager, mut catalog, txns) = catalog_at(&rt);
         arm(fail);
-        let failed = catalog.settle(&pager, &txns).err().map(|e| e.to_string());
+        let failed = catalog
+            .settle(&pager, &txns, false)
+            .err()
+            .map(|e| e.to_string());
         let runs = armed::reached();
         pager.close();
         (runs, failed)

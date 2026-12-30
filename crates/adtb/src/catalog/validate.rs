@@ -26,10 +26,9 @@ use super::{Broken, Catalog, Error, Migrating, Rot, Snapshot, not_normal};
 impl Catalog {
     /// Returns, for each constraint and check of this catalog that `old` lacks, whose root is in
     /// `roots`, the roots [`adtb_lang::depends::changed`] finds changed from `old` to this
-    /// catalog, or that reads a relation of the engine or one whose catalog id is in
-    /// `rewritten`, why the rows transaction `m.x` sees at the snapshot of `m.hold` violate it,
-    /// with its catalog id; then why they violate each domain of `roots`. `normal` is the normal
-    /// program of this catalog.
+    /// catalog, or that reads a relation whose catalog id is in `written`, why the rows
+    /// transaction `m.x` sees at the snapshot of `m.hold` violate it, with its catalog id; then
+    /// why they violate each domain of `roots`. `normal` is the normal program of this catalog.
     ///
     /// A constraint that reads a transition is validated over the empty change.
     ///
@@ -39,7 +38,7 @@ impl Catalog {
         &self,
         m: &Migrating<'_, R>,
         old: &Schema,
-        rewritten: &BTreeSet<CatRelId>,
+        written: &BTreeSet<CatRelId>,
         roots: &BTreeSet<Root>,
         normal: &NormalProgram,
     ) -> Result<Vec<(Option<CatConstraintId>, String)>, Error> {
@@ -70,10 +69,8 @@ impl Catalog {
             Denier::Denial { id, .. } => {
                 !existed.contains(id)
                     || changed.contains(id)
-                    || reads.iter().any(|r| {
-                        schema.is_engine(*r)
-                            || ids.relation_id(*r).is_some_and(|r| rewritten.contains(&r))
-                    })
+                    || (reads.iter())
+                        .any(|r| ids.relation_id(*r).is_some_and(|r| written.contains(&r)))
             }
             Denier::Domain { of, .. } => domains.contains(of),
         };

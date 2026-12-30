@@ -109,7 +109,8 @@ pub(super) fn migrate<R: Runtime>(
         let reader = Reader::pinned(bundle.clone(), pinned);
         catalog.register(reader).map_err(corrupt)?;
     }
-    catalog.settle(pager, txns).map(drop).map_err(corrupt)
+    let settled = catalog.settle(pager, txns, replay.is_some());
+    settled.map(drop).map_err(corrupt)
 }
 
 /// Returns the damage `e`, the failure of a migration, met.

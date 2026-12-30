@@ -11,7 +11,10 @@ use super::super::settings::deployed_state;
 use super::super::{OWNER_ID, micros};
 use crate::catalog::{Catalog, Fact, Mark, Origin, version_hash};
 use crate::test_world::{api, open};
-use crate::{CallOptions, Database, Error, Log, Registration, RejectReason};
+use crate::{
+    ArchiveTarget, CallOptions, Database, Error, Log, Registration, RejectReason, RestorePoint,
+    restore_in,
+};
 
 const FILE: &str = "app.adt";
 const APP: &str = "module app
@@ -148,6 +151,44 @@ fn a_locked_file_opens_and_holds_what_its_live_bundle_relies_on() {
             Vec::<String>::new(),
             pending(&open::opened(rt, FILE, &log(), &open::options(2)))
         );
+    });
+}
+
+/// Contract: an object held again is judged by itself: a constraint over the catalog that the file
+/// breaks already, as no open judges the rows it writes there, expires no bundle. A restore judges
+/// each, and names it rather than a damaged part.
+#[test]
+fn a_locked_file_that_breaks_another_constraint_holds_again_what_its_bundle_relies_on() {
+    const OTHER: &str = "module app
+add constraint unnamed = from b in catalog::bundles where b.name == \"api-1.0\" select b.name
+";
+    let log = Log::new([APP, DROPS, OTHER]);
+    let mut sim = Sim::new(4, Config::default());
+    process::run(&mut sim, |rt| {
+        for log in [&Log::new([APP]), &log] {
+            open::opened(&rt, FILE, log, &open::options(2))
+                .close()
+                .unwrap();
+        }
+        registered_late(&rt, &bundle(APP), |_| None);
+        let db = open::opened(&rt, FILE, &log, &open::options(2));
+        let mut got = pending(&db);
+        got.sort();
+        let held = ["app::low", "app::xs key id", "app::xs unique (h)"];
+        assert_eq!(held.map(|o| format!("{o:?}")).to_vec(), got);
+        assert_eq!("app::low", breaks(&db, "insert xs { id: 2, h: 2, k: 101 }"));
+        run(&db, "dump to \"d\"").unwrap();
+        db.close().unwrap();
+        let archive = ArchiveTarget::path("d").unwrap();
+        let options = open::options(2);
+        let restored = restore_in(rt, &archive, "copy.adt", RestorePoint::Latest, &options);
+        let broken = match restored.map(drop) {
+            Err(Error::Rejected {
+                reason: RejectReason::Violated { constraint, .. },
+            }) => constraint,
+            got => panic!("the restore ends in {got:?}"),
+        };
+        assert_eq!("app::unnamed", broken);
     });
 }
 

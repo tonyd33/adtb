@@ -234,11 +234,12 @@ impl Catalog {
             return Err(Error::Refused(vec![format!("bundle {bundle} is not live")]));
         }
         self.readers.live.remove(bundle);
-        self.settle(pager, txns).map(drop)
+        self.settle(pager, txns, false).map(drop)
     }
 
     /// Hold `pending`, those of them a reader waits for, in place of the drops held, durably: free
-    /// the index of each unique and old key held no more, and build that of each held anew.
+    /// the index of each unique and old key held no more, and build that of each held anew. Judge
+    /// the rows by each object held anew unless `replayed`.
     ///
     /// Fail with [`Error::Refused`] when rows break an object held anew, and as [`enforcing`] does,
     /// holding the drops held before.
@@ -247,6 +248,7 @@ impl Catalog {
         pager: &Pager<R>,
         txns: &Transactions<R>,
         mut pending: Vec<Pending>,
+        replayed: bool,
     ) -> Result<(), Error> {
         pending.retain(|p| !p.blocking.is_empty());
         if pending == self.readers.pending {
@@ -267,7 +269,7 @@ impl Catalog {
             change = change.mark(self.root)?;
         }
         let before = std::mem::replace(&mut self.readers, readers);
-        let indexes = match self.turned(change.writes(), &before) {
+        let indexes = match self.turned(change.writes(), &before, replayed) {
             Ok(indexes) => indexes,
             Err(e) => {
                 self.readers = before;
@@ -281,8 +283,14 @@ impl Catalog {
     }
 
     /// Write as `m.x` what takes the drops held from those of `before` to this catalog's, and check
-    /// the rows against each object held anew. Returns the indexes of this catalog.
-    fn turned<R: Runtime>(&self, m: &Migrating<'_, R>, before: &Readers) -> Result<Indexes, Error> {
+    /// the rows against each object held anew, and it alone, unless `replayed`. Returns the indexes
+    /// of this catalog.
+    fn turned<R: Runtime>(
+        &self,
+        m: &Migrating<'_, R>,
+        before: &Readers,
+        replayed: bool,
+    ) -> Result<Indexes, Error> {
         let indexing = Indexing::new(self, self.version(), &self.readers)?;
         let freed = (self.indexes.iter()).filter(|(id, _)| !indexing.specs().contains_key(id));
         let gone: Vec<RootsRow> = freed.map(|(_, held)| held.root()).collect();
@@ -316,7 +324,7 @@ impl Catalog {
         (self.roots).insert(m.pager, m.txns, m.x, self.roots.admit(named)?)?;
         let (rules, old) = (rule_ids(indexing.held()), before.checking(self.version()));
         let old = old.compiled.committed();
-        if !rules.is_subset(&rule_ids(old)) {
+        if !replayed && !rules.is_subset(&rule_ids(old)) {
             let normal = norm::program(self.checking())
                 .map_err(|e| not_normal(old, e, |e| Broken::NotNormal(e).into()))?;
             let none = (BTreeSet::new(), BTreeSet::new());

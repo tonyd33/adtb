@@ -83,7 +83,7 @@ pub(in crate::api) fn settled<R: Runtime>(
         let roles = catalog.committed_roles(pager, txns).map_err(corrupt)?;
         out = readers(catalog, hash, regs, live, stored, &roles)?;
     }
-    stored.lapsed = catalog.settle(pager, txns).map_err(corrupt)?;
+    stored.lapsed = catalog.settle(pager, txns, false).map_err(corrupt)?;
     out.retain(|l| !stored.lapsed.contains_key(&l.checked.name));
     let mut facts = Vec::new();
     for name in stored.lapsed.keys() {

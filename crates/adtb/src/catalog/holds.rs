@@ -297,18 +297,20 @@ impl Catalog {
     /// and the index of each such unique or old key is freed. Returns once this is durable, with
     /// each reader that is live no more, since an object of its version is not held again, and why.
     ///
-    /// A pager that writes nothing holds nothing again.
+    /// A pager that writes nothing holds nothing again. Where `replayed`, no object held again is
+    /// judged: the rows come after.
     pub(crate) fn settle<R: Runtime>(
         &mut self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
+        replayed: bool,
     ) -> Result<BTreeMap<String, String>, Error> {
         let (mut lapsed, writes) = (BTreeMap::new(), !pager.opens_unwritten());
         loop {
             let (mut pending, unheld) = self.waiting(self.readers.live.clone());
             if unheld.is_empty() {
                 match writes {
-                    true => self.unhold(pager, txns, pending)?,
+                    true => self.unhold(pager, txns, pending, replayed)?,
                     false => self.readers.pending = pending,
                 }
                 return Ok(lapsed);
@@ -326,7 +328,7 @@ impl Catalog {
             };
             let (object, gone) = (last.object(), last.blocking.clone());
             pending.push(last);
-            let why = match self.unhold(pager, txns, pending) {
+            let why = match self.unhold(pager, txns, pending, replayed) {
                 Ok(()) => continue,
                 Err(e) => unheld_for(e)?,
             };

@@ -127,8 +127,9 @@ impl Catalog {
     }
 
     /// Apply `text` as [`Catalog::migrate`] does, except that a grant to a role
-    /// `catalog::roles` does not hold is applied with a dormant row. Returns each dormant row
-    /// written, those of the grants of the source that had no row first among them.
+    /// `catalog::roles` does not hold is applied with a dormant row and no constraint is judged:
+    /// the rows come after. Returns each dormant row written, those of the grants of the source that
+    /// had no row first among them.
     ///
     /// Precondition: no `write::Database` holds the page of id counters.
     pub(crate) fn replay<R: Runtime>(
@@ -282,6 +283,7 @@ impl Catalog {
             changed,
             normal,
             author,
+            judged: account.is_new(),
         };
         let mut to = self.mapped(m, &file, text, &stepped, prepared, &rewritten, readers)?;
         change.reserve(self, to.catalog.next_heap)?;
@@ -406,7 +408,7 @@ impl Catalog {
     /// steps of each of the migration's operators in turn, from the rows the snapshot of `m.hold`
     /// sees, the `Log` rows of its grants and its audit rows; and returns too each dormant grant
     /// row written and the stamps of the audit rows. Judge the constraints last, over every row
-    /// the migration leaves.
+    /// the migration leaves, but in a replay none.
     fn mapped<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
@@ -424,6 +426,7 @@ impl Catalog {
             changed,
             normal,
             author,
+            judged,
         } = prepared;
         let mut data = Data::new();
         for &rid in rewritten {
@@ -548,8 +551,10 @@ impl Catalog {
         let count = file.operators.len();
         let stamps = built.record_migration(m, self, rewritten, author, count)?;
         let old = self.checking().committed();
-        let mut why = built.violations(m, old, rewritten, &changed, &normal)?;
-        why.extend(built.dangling(m)?.into_iter().map(|w| (None, w)));
+        let why = match judged {
+            true => built.broken(m, old, rewritten, &changed, &normal)?,
+            false => Vec::new(),
+        };
         if !why.is_empty() {
             let at = |id: Option<_>| id.and_then(|id| added.constraints.get(&id).copied());
             let why = why
@@ -562,6 +567,25 @@ impl Catalog {
             dormant,
             stamps,
         })
+    }
+
+    /// Returns why the rows `m.x` sees may not be left by the migration from `old`, which writes
+    /// rows of the catalog and of the relations `rewritten` names, each reason with the constraint
+    /// it is of, if one. `changed` and `normal` are as [`Catalog::violations`] takes them.
+    fn broken<R: Runtime>(
+        &self,
+        m: &Migrating<'_, R>,
+        old: &Schema,
+        rewritten: &BTreeSet<CatRelId>,
+        changed: &BTreeSet<Root>,
+        normal: &NormalProgram,
+    ) -> Result<Vec<(Option<CatConstraintId>, String)>, Error> {
+        let relations = self.schema().ids().relation_ids();
+        let engine = relations.filter(|(r, _)| self.schema().is_engine(*r));
+        let written = engine.map(|(_, id)| id).chain(rewritten.iter().copied());
+        let mut why = self.violations(m, old, &written.collect(), changed, normal)?;
+        why.extend(self.dangling(m)?.into_iter().map(|w| (None, w)));
+        Ok(why)
     }
 
     /// Returns why `data` refuses the step from `a` to `b`, which moves rows by `maps`, beyond
@@ -1184,4 +1208,6 @@ struct Prepared<'a> {
     changed: BTreeSet<Root>,
     normal: NormalProgram,
     author: Option<Author<'a>>,
+    /// Whether the rows are judged, those of a migration replayed coming after it.
+    judged: bool,
 }

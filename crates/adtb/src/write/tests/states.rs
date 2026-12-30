@@ -424,7 +424,9 @@ fn held_or_released_after_a_crash_at_every_flush(seed: u64, d: &Dropping) {
     let mut start = 0;
     with_pending_drop(&mut sim, d, |rt, catalog, pager, txns| {
         start = rt.recorded();
-        catalog.settle(pager, txns).expect("the holds settle");
+        catalog
+            .settle(pager, txns, false)
+            .expect("the holds settle");
     });
     let recording = sim.recording();
     let flushes: Vec<usize> = recording
