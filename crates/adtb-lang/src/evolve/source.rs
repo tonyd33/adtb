@@ -98,13 +98,18 @@ impl Source {
         states
     }
 
-    /// Returns this source, which keeps what a migration of `of`'s log dropped, with the ids `of`
-    /// gives each index and constraint both have, and the counters past those of both.
+    /// Returns this source, which keeps what a migration of `of`'s log dropped, with the log of `of`,
+    /// the ids `of` gives each index and constraint its last migration made, and the counters past
+    /// those of both.
     ///
     /// Fail naming the id when `of` gives an index of its own the id of one only this source has.
     pub fn numbered_as(&self, of: &Source) -> Result<Source, String> {
         let shown = |ds: Vec<FileDiag>| ds.into_iter().map(|d| d.diag.message).collect::<String>();
         let mut out = self.clone();
+        out.log.clone_from(&of.log);
+        let made = |space: &Space, id: u64| {
+            (of.log.last()).is_none_or(|l| l.before().next.get(space).is_none_or(|n| id >= *n))
+        };
         for (space, n) in &of.next {
             let own = out.next.entry(*space).or_default();
             *own = (*own).max(*n);
@@ -115,6 +120,7 @@ impl Source {
             let mut to = BTreeMap::new();
             for (key, &id) in out.ids.iter().filter(of_space) {
                 let new = match of.ids.get(key) {
+                    _ if !made(&space, id) => id,
                     Some(new) => *new,
                     None if !taken.contains(&id) => id,
                     None if space == Space::Index => {
@@ -232,7 +238,9 @@ impl Source {
     }
 
     /// Apply a migration as [`Source::migrate`] does, putting back after each operator every
-    /// declaration of `kept` it removes, as it was before that operator and with its catalog id.
+    /// constraint and check of `kept` it removes, as it was before that operator and with its
+    /// catalog id, and leaving each unique of `kept` in place of one a `drop unique` drops or an
+    /// operator adds again.
     pub fn migrate_keeping(
         &self,
         m: &MigrationFile,

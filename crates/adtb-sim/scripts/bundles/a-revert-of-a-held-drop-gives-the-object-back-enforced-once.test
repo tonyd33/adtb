@@ -1,0 +1,123 @@
+# A revert, or an add written out, takes back a drop of a unique a live bundle still holds. The
+# unique the bundle holds enforces it, once, however often it is dropped and taken back, and the one
+# of the version does when the bundle goes. The index of a reference comes and goes beside it.
+migrate
+  module app
+  add module app
+  add type U = { id: Key us, n: I64 }
+  add relation us : U key id generate sequence
+  add type S { id: I64 } = A { m: I64 } | B
+  add relation ss : S key id
+    unique (m) in A
+  add type X = { id: I64, u: Key us }
+  add relation xs : X key id
+    unique (u, id)
+  add relation zs : X key id
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> I64 = 1
+
+migrate
+  module app
+  drop unique (m) in ss.A
+  drop unique (u, id) in xs
+  add unique (u, id) in zs
+
+run
+  insert ss.A { id: 1, m: 1 }
+
+migrate
+  module app
+  revert 0002
+
+reopen
+
+query rowsort
+  from d in sys::pending_drops select d.object
+----
+"app::ss unique (m) in A"
+"app::xs unique (u, id)"
+
+error Violated { constraint: "app::ss.unique(m) in A", report: 2 rows, redacted: 0 }
+  insert ss.A { id: 2, m: 1 }
+
+register web-3.0 pins 3 edition "2026-10"
+  import app
+  query q () -> I64 = 1
+
+migrate
+  module app
+  drop unique (m) in ss.A
+
+migrate
+  module app
+  add unique (m) in ss.A
+
+migrate
+  module app
+  revert 0005
+
+migrate
+  module app
+  revert 0004
+
+query rowsort
+  from i in catalog::indexes where value(i.id) >= 1024 and i.dropped == None select { r: i.relation.name, c: i.clause }
+----
+{ r: "ss", c: "key id" }
+{ r: "ss", c: "unique (m) in A" }
+{ r: "us", c: "key id" }
+{ r: "xs", c: "key id" }
+{ r: "xs", c: "unique (u, id)" }
+{ r: "zs", c: "index (u) in X" }
+{ r: "zs", c: "key id" }
+
+query rowsort
+  from d in sys::pending_drops select { o: d.object, b: d.blocking.name }
+----
+{ o: "app::ss unique (m) in A", b: "web-1.0" }
+{ o: "app::ss unique (m) in A", b: "web-3.0" }
+{ o: "app::xs unique (u, id)", b: "web-1.0" }
+
+command
+  retire bundle web-1.0
+----
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0xea6e865f4737973e761627408a1c89133e3e94ac8e97d77ccc296dcedfb6aead, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014697Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:01.377434Z } }
+
+reopen
+
+query rowsort
+  from d in sys::pending_drops select { o: d.object, b: d.blocking.name }
+----
+{ o: "app::ss unique (m) in A", b: "web-3.0" }
+
+error Violated { constraint: "app::ss.unique(m) in A", report: 2 rows, redacted: 0 }
+  insert ss.A { id: 2, m: 1 }
+
+command
+  verify
+----
+
+command
+  retire bundle web-3.0
+----
+Bundle { id: bundles.key(2), name: "web-3.0", family: "web", owner: "owner", pins: migrations.key(3), hash: 0x706bf037ecc80d9ec1bd911a366d12e7d48d9ae4439be404f05937082e7a906f, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.920011Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:01.955499Z } }
+
+reopen
+
+error Violated { constraint: "app::ss.unique(m) in A", report: 2 rows, redacted: 0 }
+  insert ss.A { id: 2, m: 1 }
+
+run
+  insert us { id: us.key(1), n: 1 }
+  insert xs { id: 1, u: us.key(1) }
+
+query
+  from x in xs where x.u == us.key(1) select x.id
+----
+1
+
+command
+  verify
+----

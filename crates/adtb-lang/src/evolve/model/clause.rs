@@ -302,16 +302,14 @@ impl Model {
                 .map(|cs| cs.into_iter().collect::<BTreeSet<u64>>());
             run.note(&schema, &refs(reach.as_ref()).0);
         }
-        let Some(index) = self
-            .relations
-            .get_mut(&r)
-            .expect("the relation variable")
-            .remove_clause(k)
-            .and_then(|h| h.id())
-        else {
+        let Some(index) = self.relations[&r].index_at(k).and_then(Held::id) else {
             return broken("a dropped index held no id");
         };
-        self.settle_ids(run);
+        if !self.kept.contains(&index) {
+            let rel = self.relations.get_mut(&r).expect("the relation variable");
+            rel.remove_clause(k);
+            self.settle_ids(run);
+        }
         let resolved = match kind {
             IndexKind::Unique => Resolved::DropUnique { index },
             _ => Resolved::DropIndex { index },

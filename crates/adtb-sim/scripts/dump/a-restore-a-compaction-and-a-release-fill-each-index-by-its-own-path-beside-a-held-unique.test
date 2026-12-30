@@ -1,0 +1,87 @@
+# A live bundle holds the drop of a unique through a constructor, declared before an index through
+# the same constructor. Whether the unique is held anew, as in the file a restore or a compaction
+# writes, or let go, the index holds the values of its own path.
+migrate
+  module app
+  add module app
+  add type St = Draft | Paid { a: I64, b: I64 }
+  add type Y = { id: I64, st: St }
+  add relation ys : Y key id
+    unique (st.Paid.b)
+    index (st.Paid.a)
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> I64 = 1
+
+migrate
+  module app
+  drop unique (st.Paid.b) in ys
+
+run
+  insert ys from [Y { id: 1, st: Paid { a: 10, b: 20 } }, Y { id: 2, st: Paid { a: 11, b: 21 } }]
+
+run
+  dump to "d"
+
+restore d to copy.adt
+----
+
+reopen
+
+query rowsort
+  from y in ys where (match y.st | Paid p -> p.a == 10 | Draft -> False) select y.id
+----
+1
+
+command
+  verify
+----
+
+error Violated { constraint: "app::ys.unique(st.Paid.b)", report: 2 rows, redacted: 0 }
+  insert ys { id: 3, st: Paid { a: 12, b: 21 } }
+
+command
+  compact into "small.adt"
+----
+{ job: jobs.key(2) }
+
+advance 1m
+
+query rowsort
+  from y in ys where (match y.st | Paid p -> p.a == 10 | Draft -> False) select y.id
+----
+1
+
+command
+  verify
+----
+
+command
+  retire bundle web-1.0
+----
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0xe48f1d4ecc089eac9ea78dc4ad064ae12c3dbca1289dbdbd898493e559b53173, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014697Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:01:01.621564Z } }
+
+reopen
+
+query rowsort
+  from y in ys where (match y.st | Paid p -> p.a == 10 | Draft -> False) select y.id
+----
+1
+
+command
+  verify
+----
+
+run
+  insert ys { id: 3, st: Paid { a: 10, b: 21 } }
+
+query rowsort
+  from y in ys where (match y.st | Paid p -> p.a == 10 | Draft -> False) select y.id
+----
+1
+3
+
+command
+  verify
+----

@@ -2,7 +2,7 @@ use super::model::Replay;
 use super::*;
 use crate::canon;
 use crate::elab::FileRef;
-use crate::ids::{CatConstraintId, Obj, Space};
+use crate::ids::CatConstraintId;
 
 impl Source {
     /// Returns the names of each declaration, by span in its file of [`Source::files`], declaration `i`
@@ -11,29 +11,39 @@ impl Source {
         Ok(self.names_in(&self.schema()?))
     }
 
-    /// Returns the relation variables each constraint of `schema`, this source's, names itself or
-    /// through the functions it calls.
-    pub fn constrained(&self, schema: &Schema) -> BTreeMap<CatConstraintId, BTreeSet<CatRelId>> {
-        let (names, ids) = (self.names_in(schema), schema.ids());
-        let reached = |file: FileId| {
-            let (mut out, mut seen, mut todo) = (BTreeSet::new(), BTreeSet::new(), vec![file]);
-            while let Some(file) = todo.pop() {
-                let named = names.get(file.get() as usize).filter(|_| seen.insert(file));
-                for Obj { space, id } in named.into_iter().flat_map(Names::ids) {
-                    if space == Space::Shared {
-                        let of = ids.relation_ids().map(|(_, r)| r);
-                        out.extend(of.filter(|r| r.raw() == id));
-                    } else if space == Space::Function {
-                        let of = ids.function_ids().filter(|(_, f)| f.raw() == id);
-                        todo.extend(of.map(|(f, _)| schema.function(f).file));
-                    }
+    /// Returns the constructors of each relation each constraint of this source ranges over, itself or
+    /// through the functions it calls, leaving out one whose reads are not known.
+    pub fn constrained(&self) -> BTreeMap<CatConstraintId, BTreeMap<RelId, CtorSet>> {
+        let Ok(compiled) = self.check() else {
+            return BTreeMap::new();
+        };
+        let ranged = |c| {
+            let src = compiled.program().constraint_source(c)?;
+            let reads = crate::limit::uncharged(|| crate::reads::of(&compiled, src)).ok()?;
+            Some(reads.ranged().clone())
+        };
+        (compiled.schema().ids().constraint_ids())
+            .filter_map(|(c, id)| Some((id, ranged(c)?)))
+            .collect()
+    }
+
+    /// Returns the id of every constructor a `remove constructor` of the log removed.
+    pub fn removed_ctors(&self) -> Replaying<BTreeSet<u64>> {
+        let removes =
+            |op: &Operator| matches!(op.kind, OperatorKind::Ctor(CtorOperator::Remove(_)));
+        let mut out = BTreeSet::new();
+        for l in self
+            .log
+            .iter()
+            .filter(|l| l.operators().iter().any(removes))
+        {
+            for op in self.resolved(l.number())? {
+                if let Resolved::Ctor(ResolvedCtor::Remove { ctor }) = op.op {
+                    out.insert(ctor);
                 }
             }
-            out
-        };
-        (ids.constraint_ids())
-            .map(|(c, id)| (id, reached(schema.constraint(c).file)))
-            .collect()
+        }
+        Ok(out)
     }
 
     pub(super) fn names_in(&self, schema: &Schema) -> Vec<Names> {

@@ -383,10 +383,12 @@ Postconditions of `Catalog::migrate` with live readers:
   Validation and admission of every later migration run against the
   schema that keeps each pending-dropped object, carried by the later
   operators; a migration that leaves one without an image is refused,
-  naming it. After each migration of its fold that schema gives each index
-  and constraint the version has too the version's id
+  naming it. After each migration of its fold that schema takes the version's log
+  and gives each index and constraint the migration made, and the version has too, the version's id
   (`Source::numbered_as`), whatever ids its own operators took, so the structures of
-  both are one set by id.
+  both are one set by id and a `revert` finds what it names. A pending-dropped unique
+  stands in for one like it that a later migration adds: that one's own index is built as the
+  drop takes effect.
 - A migration that drops a unique a live reader's version holds is
   refused, naming the bundle.
 
@@ -399,7 +401,8 @@ commits it with its holders, and a release commits before it returns.
 file holds. `Catalog::settle` derives the holders from the live readers,
 whatever the file holds and whenever each was registered: a reader holds
 the last drop, after its version, of each object that its version has and
-the current one lacks, though it has a relation the object is over. A drop left with no holder takes effect, durably. An object a
+the current one lacks, though it has a relation the object is over, some constructor of its rows
+not taken out by a `remove constructor`. A drop left with no holder takes effect, durably. An object a
 reader holds whose drop took effect is held again: its index is built and
 its rows are checked. A reader for which that fails, as rows break the object,
 is live no more, and `settle` returns why: the open latches its lease as

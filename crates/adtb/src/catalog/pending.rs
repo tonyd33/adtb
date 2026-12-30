@@ -19,7 +19,7 @@ use adtb_store::storage::Pager;
 use super::Rot;
 use super::admit::Indexing;
 use super::ids::{CatFieldId, CatIndexId, ctor_id, field_id, relation, stored};
-use super::indexed::HeldIndex;
+use super::indexed::Indexes;
 use super::readers::{Kind, Pending, Readers, enforcing, rule_ids};
 use super::roots::RootsRow;
 use super::roots_heap::Roots;
@@ -204,9 +204,6 @@ pub(super) fn rewrite<R: Runtime>(
     roots.insert(m.pager, m.txns, m.x, roots.admit(added)?)
 }
 
-/// The indexes freed as other drops are held, and those built.
-type Turned = (Vec<CatIndexId>, Vec<(CatIndexId, HeldIndex)>);
-
 impl Readers {
     /// Returns the readers of a catalog at `source` as it opens: none live, the drops of
     /// `pending` held by the bundles stored with them, and the source that keeps every
@@ -270,33 +267,29 @@ impl Catalog {
             change = change.mark(self.root)?;
         }
         let before = std::mem::replace(&mut self.readers, readers);
-        let (gone, built) = match self.turned(change.writes(), &before) {
-            Ok(turned) => turned,
+        let indexes = match self.turned(change.writes(), &before) {
+            Ok(indexes) => indexes,
             Err(e) => {
                 self.readers = before;
                 return Err(change.fail(self, e));
             }
         };
         let landed = change.commit()?;
-        self.indexes.replace(&gone, built);
+        self.indexes = indexes;
         self.end_landed(pager, txns, landed);
         Ok(())
     }
 
     /// Write as `m.x` what takes the drops held from those of `before` to this catalog's, and check
-    /// the rows against each object held anew. Returns the indexes freed and those built.
-    fn turned<R: Runtime>(&self, m: &Migrating<'_, R>, before: &Readers) -> Result<Turned, Error> {
+    /// the rows against each object held anew. Returns the indexes of this catalog.
+    fn turned<R: Runtime>(&self, m: &Migrating<'_, R>, before: &Readers) -> Result<Indexes, Error> {
         let indexing = Indexing::new(self, self.version(), &self.readers)?;
-        let (mut gone, mut freed) = (Vec::new(), Vec::new());
-        for (&id, held) in self.indexes.iter() {
-            if !indexing.specs().contains_key(&id) {
-                gone.push(held.root());
-                freed.push(id);
-            }
-        }
-        let (mut built, mut named, mut why) = (Vec::new(), Vec::new(), Vec::new());
+        let freed = (self.indexes.iter()).filter(|(id, _)| !indexing.specs().contains_key(id));
+        let gone: Vec<RootsRow> = freed.map(|(_, held)| held.root()).collect();
+        let (mut indexes, mut named, mut why) = (Vec::new(), Vec::new(), Vec::new());
         for (&id, spec) in indexing.specs() {
-            if self.indexes.get(&id).is_some() {
+            if let Some(held) = self.indexes.get(&id) {
+                indexes.push((id, indexing.over(id, held.index.clone())));
                 continue;
             }
             let held = indexing.create(m.pager, id)?;
@@ -306,7 +299,7 @@ impl Catalog {
                 let ctor = stored(ctor_id(self.schema(), spec.relation, c));
                 for v in self.versions(&Snapshot::of(m), spec.relation, c)? {
                     if let Some(key) = row_key(&held.keys, keyed, c, &v.row)? {
-                        if !seen.insert(keyed.encode(&key)?) {
+                        if spec.unique && !seen.insert(keyed.encode(&key)?) {
                             why = vec![format!("rows share a key of `{}`", spec.clause)];
                         }
                         let tid = v.tid;
@@ -316,7 +309,7 @@ impl Catalog {
             }
             held.index.fill(m.pager, &entries)?;
             named.push(held.root());
-            built.push((id, held));
+            indexes.push((id, held));
         }
         rewrite(m, &self.roots, &before.pending, &self.readers.pending)?;
         self.roots.delete(m, &gone)?;
@@ -331,7 +324,7 @@ impl Catalog {
             why.extend(broken.into_iter().map(|(_, w)| w));
         }
         match why.is_empty() {
-            true => Ok((freed, built)),
+            true => Ok(indexes.into_iter().collect()),
             false => Err(Error::Refused(why)),
         }
     }

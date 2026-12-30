@@ -176,16 +176,24 @@ impl<'a> Indexing<'a> {
         pager: &Pager<R>,
         id: CatIndexId,
     ) -> Result<HeldIndex, Error> {
-        let spec = self.specs[&id].clone();
+        let spec = &self.specs[&id];
         let past = || vec![format!("index id {id} is past the ids an index takes")];
         let index = Index::create(
             pager,
             owner(id).ok_or_else(|| Error::Refused(past()))?,
-            self.key_schema(&spec)?,
-            index_ctors(self.held, &spec),
+            self.key_schema(spec)?,
+            index_ctors(self.held, spec),
         )?;
-        let keys = self.keyed(id).clone();
-        Ok(HeldIndex { spec, index, keys })
+        Ok(self.over(id, index))
+    }
+
+    /// Returns index `id` over tree `index`, each element at the place the schema gives it.
+    pub(super) fn over(&self, id: CatIndexId, index: Index) -> HeldIndex {
+        HeldIndex {
+            spec: self.specs[&id].clone(),
+            index,
+            keys: self.keyed(id).clone(),
+        }
     }
 
     pub(super) fn key_schema(&self, spec: &IndexSpec) -> Result<KeySchema, Error> {

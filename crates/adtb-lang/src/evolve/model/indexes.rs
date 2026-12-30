@@ -1421,7 +1421,10 @@ impl Model {
     /// clause order, and is refused as one declaration's when `prior` held neither nor a clause
     /// either is the image of. The uniques and indexes of a relation variable whose terms wait
     /// to be lifted again are left to the build that lifts them.
-    pub(super) fn indexes_hold(&self, prior: &Model) -> Res<()> {
+    ///
+    /// Returns each unique `prior` did not hold that is one with a kept one, which is no collision.
+    pub(super) fn indexes_hold(&self, prior: &Model) -> Res<Vec<u64>> {
+        let mut again = Vec::new();
         let eq = |a: &Bound, b: &Bound| a == b;
         let shown = |r: u64, rel: &RelM, at: usize, h: &Held| -> String {
             let images = h.id().and_then(|id| self.images.get(&id));
@@ -1504,6 +1507,12 @@ impl Model {
                     if !an.same(bn, &eq) {
                         continue;
                     }
+                    if let (Some(a), Some(b)) = (a.id().filter(|_| !held_before(a)), b.id())
+                        && self.kept.contains(&b)
+                    {
+                        again.push(a);
+                        continue;
+                    }
                     if !held_before(b) && !held_before(a) {
                         return refuse(schema::one_refusal(
                             Said::Declaration,
@@ -1529,7 +1538,7 @@ impl Model {
                 }
             }
         }
-        Ok(())
+        Ok(again)
     }
 
     /// Returns each name of a set or a function the migration dropped that a unique or index

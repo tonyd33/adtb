@@ -290,7 +290,7 @@ pub(super) struct OperatorGave {
 impl Model {
     /// Apply migration `m`, whose text is `text`, numbered one past the model's version, putting
     /// back after each operator every constraint and check of `kept` it drops, with its catalog
-    /// id, and with a `revert` refusing a fill no inverse takes when `new_text`; naming its text
+    /// id, keeping each unique of `kept` through a `drop unique`, and with a `revert` refusing a fill no inverse takes when `new_text`; naming its text
     /// when `naming`.
     pub(in crate::evolve) fn migrate_keeping(
         &self,
@@ -307,6 +307,7 @@ impl Model {
         model.lifted.clear();
         model.expecting(m);
         model.naming = Arc::default();
+        model.kept = Kept::uniques(kept);
         let mut ops = Vec::new();
         let mut inputs = Vec::new();
         let mut maps = Vec::new();
@@ -326,7 +327,7 @@ impl Model {
                 };
                 next.images.clear();
                 let applied = next.operator_as(&mut run, &op.kind).and_then(|x| {
-                    next.indexes_hold(&model)?;
+                    next.hold_indexes(&model, &mut run)?;
                     next.principal_holds(&model, &run, &op.kind)?;
                     if renames(&op.kind) {
                         next.faithful(&model, &mut run)?;
@@ -505,10 +506,20 @@ impl Model {
         Ok(covered)
     }
 
+    /// Refuse as [`Model::indexes_hold`] does, and remove each unique it returns.
+    fn hold_indexes(&mut self, prior: &Model, run: &mut Run) -> Res<()> {
+        for id in self.indexes_hold(prior)? {
+            self.drop_index_id(id);
+            self.settle_ids(run);
+        }
+        Ok(())
+    }
+
     /// Put back each constraint and check of `kept` that `prior` declares and this model does not.
     fn keep(&mut self, prior: &Model, kept: &[Kept]) {
         for k in kept {
-            let id = k.0.raw();
+            let Kept::Rule(id) = k else { continue };
+            let id = id.raw();
             let held = prior
                 .decls
                 .iter()

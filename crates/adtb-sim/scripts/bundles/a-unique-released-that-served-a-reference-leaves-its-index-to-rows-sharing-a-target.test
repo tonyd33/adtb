@@ -1,0 +1,46 @@
+# A held unique serves the reference it leads with. Two rows name one target, which the unique
+# allows, and the bundle goes: the reference gets a plain index of its own over both rows.
+migrate
+  module app
+  add module app
+  add type U = { id: Key us, n: I64 }
+  add relation us : U key id generate sequence
+  add type X = { id: I64, u: Key us }
+  add relation xs : X key id
+    unique (u, id)
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> I64 = 1
+
+migrate
+  module app
+  drop unique (u, id) in xs
+
+run
+  insert us { id: us.key(1), n: 1 }
+  insert xs from [X { id: 1, u: us.key(1) }, X { id: 2, u: us.key(1) }]
+
+command
+  retire bundle web-1.0
+----
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0xd4a0dab6b29c10c07a9266a18e8e23c3c26d35e20455d922709f3d2a35105e2f, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014697Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:00.327231Z } }
+
+reopen
+
+query rowsort
+  from x in xs where x.u == us.key(1) select x.id
+----
+1
+2
+
+command
+  verify
+----
+
+reopen
+
+query
+  count(x for x in xs)
+----
+2

@@ -33,7 +33,7 @@ use super::grants::{Dormant, Grantees};
 use super::history::{Rebuilding, key_indexes};
 use super::hosts::classify;
 use super::ids::{CatConstraintId, CatIndexId, stored, type_ctor_id};
-use super::indexed::{HeldIndex, Indexes};
+use super::indexed::Indexes;
 use super::readers::unique_ids;
 use super::roots::RootsRow;
 use super::rows::StoredRow;
@@ -753,16 +753,8 @@ impl Catalog {
         for (&id, spec) in b.indexing.specs() {
             let rid = rel_id(next.schema(), spec.relation);
             if !b.rewritten.contains(&rid) {
-                let HeldIndex { index, .. } = &self.indexes[&id];
-                let index = index.clone();
-                indexes.push((
-                    id,
-                    HeldIndex {
-                        spec: spec.clone(),
-                        index,
-                        keys: b.indexing.keyed(id).clone(),
-                    },
-                ));
+                let index = self.indexes[&id].index.clone();
+                indexes.push((id, b.indexing.over(id, index)));
                 continue;
             }
             let index = b.indexing.create(pager, id)?;

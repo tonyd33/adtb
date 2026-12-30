@@ -237,6 +237,8 @@ pub(super) struct Model {
     /// The log as the source the model was lifted from holds it, with the source before each
     /// migration.
     logged: Arc<Vec<super::Logged>>,
+    /// The uniques the migration being applied keeps through a `drop unique`.
+    kept: BTreeSet<u64>,
     /// While the operators being applied replay a logged migration as an inverse, the id each
     /// object the inverse created again takes, by the id it had.
     replaying: Option<inverse::Recreated>,

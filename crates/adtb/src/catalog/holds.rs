@@ -6,16 +6,17 @@ use std::sync::Arc;
 
 use adtb_lang::evolve::Source;
 use adtb_lang::schema::Schema;
+use adtb_lang::types::RelId;
 
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
 
-use super::ids::{CatFieldId, CatRelId, rel_id, relation};
+use super::ids::{CatFieldId, CatRelId, ctor_id, rel_id, relation};
 use super::pending::{held_key_index, key_fields};
 use super::readers::{Kind, Pending, Pinned, Readers, enforcing, rule_ids, schema_at, unique_ids};
 use super::rows::ElementTexts;
-use super::{Broken, Catalog, Error, Rot};
+use super::{Broken, Catalog, Checked, Error, Rot, ctor_relations};
 
 /// Returns whether the key `new` of a relation implies its key `old`.
 fn implies(new: &[CatFieldId], old: &[CatFieldId]) -> bool {
@@ -104,28 +105,48 @@ pub(super) fn objects(source: &Source, schema: &Schema) -> Result<Vec<Object>, E
     Ok(out)
 }
 
-/// Take out of `of`, what `schema`, the schema of `source`, enforces, what `now` has no row left
-/// for: a check, a unique or a key of a relation it lacks, and a constraint over only such relations.
-/// Returns them.
+/// Take out of `of`, what `schema`, the schema of `source`, enforces, what `now`, the schema of
+/// `later`, a later version of its log, has no row left for: an object over only relations `now`
+/// lacks and constructors a `remove constructor` up to `later` removed. Returns them.
 pub(super) fn split_ended(
     of: &mut Vec<Object>,
     source: &Source,
     schema: &Schema,
+    later: &Source,
     now: &Schema,
-) -> Vec<Object> {
-    let here = |r: &CatRelId| relation(now, *r).is_some();
-    if schema.ids().relation_ids().all(|(_, id)| here(&id)) {
-        return Vec::new();
+) -> Result<Vec<Object>, Error> {
+    let removed = later.removed_ctors().map_err(super::unresolved)?;
+    let gone = |&(r, c): &(RelId, u32)| {
+        relation(now, rel_id(schema, r)).is_none() || removed.contains(&ctor_id(schema, r, c).raw())
+    };
+    let every = ctor_relations(schema);
+    if !every.iter().any(gone) {
+        return Ok(Vec::new());
     }
-    let over = source.constrained(schema);
-    of.extract_if(.., |o| match (&o.kind, &o.relation) {
-        (_, Some(r)) => !here(r),
-        (Kind::Constraint(id), None) => {
-            (over.get(id)).is_some_and(|over| !over.is_empty() && !over.iter().any(here))
-        }
-        _ => false,
-    })
-    .collect()
+    let mut over: BTreeMap<Kind, Vec<(RelId, u32)>> = BTreeMap::new();
+    for (id, cs) in source.constrained() {
+        let cs = cs
+            .into_iter()
+            .flat_map(|(r, cs)| cs.into_iter().map(move |c| (r, c)));
+        over.insert(Kind::Constraint(id), cs.collect());
+    }
+    for (id, spec) in super::indexes(schema, &ElementTexts::of(source, schema)?) {
+        let cs = spec.ctors.iter().map(|&c| (spec.relation, c));
+        over.insert(Kind::Unique(id), cs.collect());
+    }
+    for (i, id) in schema.ids().check_ids() {
+        let check = schema.check(i);
+        let cs = every.iter().filter(|(r, c)| {
+            *r == check.relation && check.scope.named().is_none_or(|cs| cs.contains(c))
+        });
+        over.insert(Kind::Check(id), cs.copied().collect());
+    }
+    let ended = of.extract_if(.., |o| match (over.get(&o.kind), o.relation) {
+        (Some(over), _) => !over.is_empty() && over.iter().all(gone),
+        (None, Some(r)) => relation(now, r).is_none(),
+        (None, None) => false,
+    });
+    Ok(ended.collect())
 }
 
 /// Returns those of `of` that `now` does not enforce, though it has the relation of each unique and
@@ -144,19 +165,20 @@ pub(super) fn lacking(of: &[Object], now: &Schema) -> Vec<Object> {
 }
 
 impl Readers {
-    /// Returns these readers after a migration of `source` to `now`, holding nothing it leaves no row
+    /// Returns these readers after a migration of `source` to `next`, holding nothing it leaves no row
     /// for, as [`split_ended`] tells of `held`, the schema held before it.
     pub(super) fn left_by(
         &self,
         source: &Source,
         held: &Schema,
-        now: &Schema,
+        next: &Checked,
     ) -> Result<Readers, Error> {
         if self.live.is_empty() {
             return Ok(self.clone());
         }
         let base = self.checking_source(source);
-        let ended = split_ended(&mut objects(base, held)?, base, held, now);
+        let now = next.schema();
+        let ended = split_ended(&mut objects(base, held)?, base, held, &next.source, now)?;
         if ended.is_empty() {
             return Ok(self.clone());
         }

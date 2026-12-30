@@ -129,7 +129,8 @@ impl Model {
         }
         if !drops.is_empty() {
             for id in drops {
-                if !self.drop_index_id(id) {
+                // One added over the rows of a kept unique is that one.
+                if !self.drop_index_id(id) && self.kept.is_empty() {
                     return broken(UNHELD);
                 }
             }
@@ -160,7 +161,7 @@ impl Model {
     }
 
     /// Drop the unique or index of id `id`. Returns false when no relation variable holds it.
-    fn drop_index_id(&mut self, id: u64) -> bool {
+    pub(super) fn drop_index_id(&mut self, id: u64) -> bool {
         let holds = |_, r: &RelM| r.holds_index(id);
         (self.relations.where_mut(holds)).any(|(_, r)| r.remove_index_id(id))
     }

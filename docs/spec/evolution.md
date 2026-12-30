@@ -1365,11 +1365,14 @@ object for carrying (§6.2) and recheck (§3.2): later structural
 operators rewrite it, and one that leaves it without an image is
 refused, naming it and the bundles that hold it. So is one that gives a pending-dropped unique
 another id, as a split, a merge or a nest that re-scopes it does
-([catalog.md §1.2](catalog.md#12-identity-of-catalog-objects)). The drop of a relation is not
-refused for a pending-dropped unique, old key or check on it, or for a constraint that names no
-other relation, itself or through a function: no row is left for them to
-speak of, and their drops take effect with it. A constraint that names a relation that stays is
-refused as one without an image. A migration that adds a constraint or check under
+([catalog.md §1.2](catalog.md#12-identity-of-catalog-objects)). The drop of a relation or the
+removal of a constructor is not
+refused for a pending-dropped unique, old key or check on it alone, or for a constraint that ranges
+over nothing else, itself or through a function: no row is left for them to
+speak of, and their drops take effect with it. A constraint that ranges over what stays too is
+refused as one without an image. A migration may give the relation a unique like a
+pending-dropped one, by a `revert` of the drop or an `add unique`: it is a unique of its own, with an
+id of its own, and a row that breaks both is refused once. A migration that adds a constraint or check under
 the name of a pending-dropped constraint or check is refused, naming
 the drop and the bundles holding it; once the drop takes effect the
 name is free, and a constraint added under it is a new one, validated

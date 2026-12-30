@@ -30,6 +30,7 @@ add type X1 = { id: I64, h: Key hs, k: I64 }
 add type X2 { id: I64, h: I64, k: I64 } = A { z: I64 } | B
 add relation a0 : X0 key id
   unique (h)
+  index (abs(k))
 add constraint low0 = from x in a0 where x.k > 2 select x.id
 add relation a1 : X1 key id
   unique (h)
@@ -154,6 +155,26 @@ fn operator(rng: &mut Rng, rel: &Rel, version: u64) -> (Option<Rel>, String) {
     (Some(to), text)
 }
 
+/// Returns what `revert` of the last of `versions` takes it to, `None` when that added or split
+/// a relation's constructor or dropped a relation.
+fn reverted(versions: &[Vec<Rel>]) -> Option<Vec<Rel>> {
+    let [.., before, last] = versions else {
+        return None;
+    };
+    let made = versions.len() as u64 + 1;
+    // An object added again is a new one.
+    let back = |was: Option<u64>, is: Option<u64>| if was == is { is } else { was.map(|_| made) };
+    let of = |old: &Rel| {
+        let new = last.iter().find(|r| r.id == old.id)?;
+        (new.ctor == old.ctor).then(|| Rel {
+            unique: back(old.unique, new.unique),
+            rule: back(old.rule, new.rule),
+            ..old.clone()
+        })
+    };
+    before.iter().map(of).collect()
+}
+
 /// Returns whether the key `new` of a relation implies its key `old`.
 fn implies(new: &[&str], old: &[&str]) -> bool {
     new.iter().all(|f| old.contains(f))
@@ -274,6 +295,8 @@ struct Reached {
     /// How many splits were refused beside a held drop of the unique they give another id.
     barred: usize,
     compacted: usize,
+    /// How many reverts gave back a unique whose drop was held.
+    reverted: usize,
 }
 
 /// A drawn database: each version, its log, the live bundles and the rows of each relation.
@@ -406,6 +429,22 @@ fn migrated(w: &mut World, rt: &SimRuntime, rng: &mut Rng, label: &str, reached:
         next.extend(to);
         text = format!("{text}{op}\n");
     }
+    let revert = reverted(&w.versions).filter(|_| next.len() == now.len() && rng.below(3) == 0);
+    let holds = held(&w.versions, &w.live);
+    let is_held = |r: &Rel| {
+        let of = |h: &&Hold| h.rel == r.id && h.object == Object::Unique && h.row.1 == version;
+        holds.iter().any(|h| of(&h))
+    };
+    let mut taken = false;
+    if let Some(to) = revert {
+        // Each object it gives back is a unique whose drop is held, so no row and no name bars it.
+        taken = now.iter().zip(&to).all(|(is, to)| {
+            let unique = is.unique == to.unique || is.unique.is_none() && is_held(is);
+            unique && is.rule == to.rule && implies(is.key, to.key)
+        });
+        reached.reverted += usize::from(taken && to.iter().any(|r| r.unique == Some(version + 1)));
+        (next, text) = (to, format!("module app\nrevert {version:04}\n"));
+    }
     w.log.push(text);
     match open::open(rt, FILE, &Log::new(&w.log), &open::options(2)) {
         Ok(db) => {
@@ -426,11 +465,10 @@ fn migrated(w: &mut World, rt: &SimRuntime, rng: &mut Rng, label: &str, reached:
                     reason: RejectReason::SchemaRefused { .. },
                 },
             ..
-        }) => {}
-        Err(e) => panic!("{label}: {e:?}"),
+        }) if !taken => {}
+        Err(e) => panic!("{label}: {e:?}: {:#?}, {:?}", w.log, w.live),
     }
     let tried = w.log.pop().expect("the migration refused");
-    let holds = held(&w.versions, &w.live);
     let barred = |h: &Hold| h.rel == 2 && h.object == Object::Unique;
     let split = tried.lines().any(|l| l.starts_with("split constructor"));
     reached.barred += usize::from(split && holds.iter().any(barred));
@@ -471,7 +509,8 @@ fn session(
                     need.rel == by.rel
                         && match (need.object, by.object) {
                             (Object::Key(old), Object::Key(key)) => implies(key, old),
-                            (need, by) => need == by,
+                            // One dropped and added again since is another.
+                            (object, of) => object == of && need.row.1 == by.row.1,
                         }
                 };
                 let kept = needs.iter().all(|n| holds.iter().any(|h| is(n, h)));
@@ -559,6 +598,8 @@ fn copied(w: &mut World, rt: &SimRuntime, rng: &mut Rng, label: &str, reached: &
         let broken = w.insert(rng, &copy, &holds, label);
         reached.broken += usize::from(broken);
     }
+    let found = api::query(&copy, "verify");
+    assert!(found.is_empty(), "{label}: verify finds {found:?}");
     copy.close().unwrap();
     reached.kept += usize::from(!holds.is_empty());
 }
@@ -633,7 +674,8 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
 /// registration when a drop its version lies before has taken effect.
 ///
 /// Space: 14 drawn steps, some after 4 hours, each a migration of up to three relations by a rekey, a
-/// unique or a constraint added or dropped, a rename, a split or a drop, or a session of four acts:
+/// unique or a constraint added or dropped, a rename, a split or a drop, a revert of the last
+/// migration, or a session of four acts:
 /// the registration of a bundle pinned at any version, some for a lease of 5 hours, up to three live
 /// at once, the retirement of the one registered first or an insert.
 #[test]
@@ -657,6 +699,7 @@ fn a_file_opens_and_holds_the_drops_its_live_bundles_rely_on_and_no_others() {
             r.split,
             r.barred,
             r.compacted,
+            r.reverted,
         ];
         least.contains(&0)
     });
@@ -683,4 +726,5 @@ fn a_file_opens_and_holds_the_drops_its_live_bundles_rely_on_and_no_others() {
     floor("a split", reached.split);
     floor("a split of a held unique refused", reached.barred);
     floor("a compaction", reached.compacted);
+    floor("a revert of a held drop of a unique", reached.reverted);
 }

@@ -1,0 +1,94 @@
+# A constructor is removed once it holds no row, so what a live bundle holds over it alone, a unique,
+# a check, a constraint and one through a function, is held no more. A constraint over another
+# constructor too still speaks of rows: the removal is refused, naming that one alone.
+migrate
+  module app
+  add module app
+  add type S { id: I64 } = A { m: I64 } | B | C { n: I64 }
+  add relation ss : S key id
+    unique (n) in C
+    unique (m) in A
+  add relation ts : S key id
+  add type T { id: I64 } = A | C
+  add relation tt : T key id
+  add constraint two = from x in tt.C from y in tt.A where x.id == y.id select x.id
+  define fn cs () -> Set I64 = from x in ss.C select x.id
+  add check small on ss.C (n < 50)
+  add constraint low = from x in ss.C where x.n > 10 select x.id
+  add constraint far = from i in cs() where i > 10 select i
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> I64 = 1
+
+migrate
+  module app
+  deprecate ss.C
+  deprecate ts.C
+  deprecate tt.C
+  drop constraint two
+  drop unique (n) in ss.C
+  drop unique (m) in ss.A
+  drop constraint low
+  drop constraint far
+  drop check small
+
+query rowsort
+  from d in sys::pending_drops select d.object
+----
+"app::far"
+"app::low"
+"app::small"
+"app::ss unique (m) in A"
+"app::ss unique (n) in C"
+"app::two"
+
+migrate
+  module app
+  drop fn cs
+  remove constructor S.C
+
+query rowsort
+  from d in sys::pending_drops select d.object
+----
+"app::ss unique (m) in A"
+"app::two"
+
+reopen
+
+query rowsort
+  from d in sys::pending_drops select d.object
+----
+"app::ss unique (m) in A"
+"app::two"
+
+run
+  insert ss.A { id: 1, m: 1 }
+
+error Violated { constraint: "app::ss.unique(m) in A", report: 2 rows, redacted: 0 }
+  insert ss.A { id: 2, m: 1 }
+
+command
+  verify
+----
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "remove constructor T.C", detail: "pending-dropped app::two, held by web-1.0, has no image: `C` is neither a constructor of `T` nor a named set of `tt`" } } }
+  module app
+  remove constructor T.C
+
+reopen
+
+command
+  retire bundle web-1.0
+----
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0xbd2aac9c3ecbee80d54f1b6577abd908890c5ff4bb244ba338cb911a35d7f00e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014697Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:01.481885Z } }
+
+reopen
+
+migrate
+  module app
+  remove constructor T.C
+
+command
+  verify
+----

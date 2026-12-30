@@ -82,14 +82,6 @@ impl Indexes {
         ids.iter().map(|id| &self.by_id[id])
     }
 
-    /// Drop the indexes whose ids `gone` holds and add `built`.
-    pub(super) fn replace(&mut self, gone: &[CatIndexId], built: Vec<(CatIndexId, HeldIndex)>) {
-        *self = (std::mem::take(&mut self.by_id).into_iter())
-            .filter(|(id, _)| !gone.contains(id))
-            .chain(built)
-            .collect();
-    }
-
     /// Bind the host function bodies of `hosts` to the keys of every index.
     pub(super) fn set_hosts(&mut self, hosts: &Arc<exec::Hosts>) {
         for HeldIndex { keys, .. } in self.by_id.values_mut() {
