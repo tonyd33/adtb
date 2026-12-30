@@ -109,7 +109,7 @@ impl CallRow {
         let t = Tables::new(e.schema(), id, grant);
         let mut changes = Changes::default();
         changes.insert(t.audit_relation(), t.call_row(e, seq, self, None)?);
-        (changes.apply(e, tx, grant)).map_err(|error| e.write_error(id, error))
+        (changes.apply(e, tx, grant, e.waited())).map_err(|error| e.write_error(id, error))
     }
 }
 

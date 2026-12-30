@@ -213,6 +213,7 @@ impl Sums {
             ),
             CallOrigin::Function { name } => ctor!(k::ORIGIN_FUNCTION, "name": Part::Text(name)),
             CallOrigin::AdHoc(text) => ctor!(k::ORIGIN_AD_HOC, "text": Part::Bytes(text)),
+            CallOrigin::Textless => ctor!(k::ORIGIN_AD_HOC, "text": Part::Bytes(&[])),
             CallOrigin::Interactive => ctor!(k::ORIGIN_INTERACTIVE),
             CallOrigin::Migration { version } => {
                 ctor!(k::ORIGIN_MIGRATION, "version": Part::Int(*version))

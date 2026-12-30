@@ -690,7 +690,7 @@ impl<R: Runtime> Sealer<R> {
     fn seal_one(&self) -> Result<bool, write::Error> {
         let tx = self.db.begin()?;
         match self.seal_in(&tx) {
-            Ok(Sealing::Sealed) => self.db.commit(tx, Recorded::EngineOnly).map(|_| true),
+            Ok(Sealing::Sealed) => self.db.commit(tx, Recorded::NoStatement).map(|_| true),
             Ok(Sealing::Open) => self.db.abort_returning(tx, Ok(false)),
             Err(e) => Err(self.db.abandoned(tx, e)),
         }

@@ -12,7 +12,7 @@ use crate::catalog::{
 };
 use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
-use crate::write::{self, Broken, Recorded, Txn};
+use crate::write::{self, Broken, Recorded, Txn, Waited};
 use adtb_store::storage::Position;
 
 use super::super::bundle::BundleWriter;
@@ -20,10 +20,10 @@ use super::super::door::OwnEntrance;
 use super::super::error_value::Sums;
 use super::super::stop::Stops;
 use super::super::wire::{change_set, from_wire, migration_change_set, structure};
-use super::super::{Entered, Error, TxnId};
+use super::super::{Engine, Entered, Error, OWNER_ROLE, TxnId};
 use super::activity::Live;
 use super::store::{self, Changes};
-use super::tables::{Actor, CallOrigin, CommitBy, RoleId, Tables, service};
+use super::tables::{CallOrigin, CommitBy, RoleId, Stated, Tables, owner_principal, service};
 use super::{Capability, RoleAuthority, require};
 
 #[derive(Clone, Debug)]
@@ -153,7 +153,7 @@ impl<R: Runtime> BundleWriter<'_, R> {
         bundles: RelId,
         old: Val,
         new: Val,
-        who: Actor<'_>,
+        who: CommitBy<'_>,
         bundle: &str,
         grant: &Arc<Grant>,
     ) -> Result<(), Error> {
@@ -171,6 +171,39 @@ pub(super) fn text_hash(text: &str) -> [u8; 32] {
     *blake3::hash(text.as_bytes()).as_bytes()
 }
 
+impl<R: Runtime> Engine<R> {
+    /// Returns the insert of the `Commit` row `by` states, or for `None` that of a change the
+    /// engine makes by itself, by a statement of the transaction `id` of a call that waited
+    /// `waited`, charged to `grant`.
+    pub(in super::super) fn commit_insert<'a>(
+        &'a self,
+        id: TxnId,
+        by: Option<Stated>,
+        grant: Option<&'a Arc<Grant>>,
+        waited: Waited,
+    ) -> impl FnMut(&Txn) -> Result<(), write::Error> + 'a {
+        move |tx: &Txn| {
+            let unstated = |e: Error| Broken::CommitChanges(e.to_string());
+            let t = Tables::new(self.schema(), id, grant);
+            let audit = t.audit_relation();
+            let by = match by.clone() {
+                Some(by) => by,
+                None => Stated {
+                    role: OWNER_ROLE.to_owned(),
+                    principal: owner_principal(self.schema()).map_err(unstated)?,
+                    origin: CallOrigin::Textless,
+                },
+            };
+            let set = change_set(self.schema(), &tx.change_rows()).map_err(unstated)?;
+            let seq = self.db.deployment_id(audit, 1)?;
+            let mut changes = Changes::default();
+            let digest = *blake3::hash(&set).as_bytes();
+            changes.insert(audit, t.commit_row(self, seq, &by, digest));
+            changes.apply(self, tx, grant, waited.clone())
+        }
+    }
+}
+
 impl<R: Runtime> Entered<'_, R> {
     /// Commit `tx`, the transaction `id`, its `Commit` row stating `by` charged to `grant`.
     /// Returns its commit position.
@@ -184,35 +217,14 @@ impl<R: Runtime> Entered<'_, R> {
         by: &CommitBy<'_>,
         grant: Option<&Arc<Grant>>,
     ) -> Result<Position, Result<Error, Error>> {
-        let mut insert = match self.commit_insert(id, by, grant) {
-            Ok(insert) => insert,
+        let by = match Tables::new(self.schema(), id, grant).stated(by) {
+            Ok(by) => by,
             Err(err) => return Err(self.abandon(id, tx, || err)),
         };
+        let mut insert = self.commit_insert(id, Some(by), grant, self.waited());
         (self.db.commit_ending(tx, Recorded::By(&mut insert))).map_err(|ended| match ended {
             Ok(err) => Ok(self.write_error(id, err)),
             Err(record) => Err(self.write_error(id, record)),
-        })
-    }
-
-    /// Returns the insert of the `Commit` row `by` states, by a statement of the transaction
-    /// `id`, charged to `grant`.
-    fn commit_insert<'a>(
-        &'a self,
-        id: TxnId,
-        by: &'a CommitBy<'_>,
-        grant: Option<&'a Arc<Grant>>,
-    ) -> Result<impl FnMut(&Txn) -> Result<(), write::Error> + 'a, Error> {
-        let t = Tables::new(self.schema(), id, grant);
-        let principal = t.printed(by.caller, self.schema().principal)?;
-        let audit = t.audit_relation();
-        Ok(move |tx: &Txn| {
-            let set = change_set(self.schema(), &tx.change_rows())
-                .map_err(|e| Broken::CommitChanges(e.to_string()))?;
-            let seq = self.db.deployment_id(audit, 1)?;
-            let mut changes = Changes::default();
-            let digest = *blake3::hash(&set).as_bytes();
-            changes.insert(audit, t.commit_row(self, seq, by, &principal, digest));
-            changes.apply(self, tx, grant)
         })
     }
 

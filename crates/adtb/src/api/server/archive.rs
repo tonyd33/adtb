@@ -20,7 +20,7 @@ use super::super::statements::Refusal;
 use super::super::text::{DynRows, rows};
 use super::super::{Entered, Error, OWNER_ROLE, TxnId};
 use super::store::Changes;
-use super::tables::{Actor, Tables};
+use super::tables::{CommitBy, Tables};
 
 /// What `archive audit through n` removes: the `seq` of each row, the descriptor of each entry
 /// those rows make up, the seals of the blocks numbered below the first that keeps a row with the
@@ -182,9 +182,10 @@ impl<R: Runtime> Entered<'_, R> {
         bounds: &Bounds,
     ) -> Option<Result<DynRows, Refusal>> {
         let role = (run.p.issuer.as_ref()).map_or(OWNER_ROLE, |i| i.role.as_str());
-        let by = Actor {
+        let by = CommitBy {
             role,
             caller: run.p.caller(),
+            origin: &run.p.audit,
         };
         let (through, path) = match c {
             Command::ArchiveAudit { through, path } => (through, path),
@@ -218,7 +219,7 @@ impl<R: Runtime> Entered<'_, R> {
         &self,
         n: i64,
         path: &str,
-        by: Actor<'_>,
+        by: CommitBy<'_>,
         grant: &Arc<exec::Grant>,
         confined: bool,
     ) -> Result<DynRows, Error> {
@@ -273,23 +274,26 @@ impl<R: Runtime> Entered<'_, R> {
                 &digest,
                 self.db.reached(&tx).into(),
             )?;
-            changes.apply(self, &tx, Some(grant)).map_err(failed)?;
+            changes
+                .apply(self, &tx, Some(grant), self.waited())
+                .map_err(failed)?;
             let gone = LedgerRead {
                 descriptors: cut.counted,
                 seals: cut.closed,
             };
             self.db.remove_ledger(&tx, &gone).map_err(failed)?;
-            Ok((digest, text))
+            Ok((digest, text, changes.by))
         })();
-        let (digest, text) = match done {
+        let (digest, text, by) = match done {
             Ok(done) => done,
             Err(e) => return Err(either(self.abandon(id, tx, || e))),
         };
+        let mut insert = self.commit_insert(id, by, Some(grant), self.waited());
         let mut held = Some(tx);
         let placed = (self.db.files()).write_after(path, text.as_bytes(), confined, || {
             let tx = held.take().expect("a write runs its commit at most once");
             self.db
-                .commit(tx, Recorded::EngineOnly)
+                .commit(tx, Recorded::By(&mut insert))
                 .map(drop)
                 .map_err(failed)
         });
@@ -314,7 +318,7 @@ impl<R: Runtime> Entered<'_, R> {
     ///
     /// Fail, before anything is written, with `Storage` naming the entry and the row when an
     /// entry past the head cannot be sealed, and with `Invalid` when there is no head.
-    fn export_digest(&self, by: Actor<'_>, grant: &Arc<exec::Grant>) -> Result<DynRows, Error> {
+    fn export_digest(&self, by: CommitBy<'_>, grant: &Arc<exec::Grant>) -> Result<DynRows, Error> {
         if let Some(stopped) = self.audit_unwritable() {
             return Err(stopped);
         }
@@ -343,14 +347,18 @@ impl<R: Runtime> Entered<'_, R> {
             let digest = head.bytes();
             let mut changes = Changes::default();
             t.audit_export(self, &mut changes, by, &digest)?;
-            changes.apply(self, &tx, Some(grant)).map_err(failed)?;
-            Ok(digest)
+            changes
+                .apply(self, &tx, Some(grant), self.waited())
+                .map_err(failed)?;
+            Ok((digest, changes.by))
         })();
-        let digest = match done {
+        let (digest, by) = match done {
             Ok(digest) => digest,
             Err(e) => return Err(either(self.abandon(id, tx, || e))),
         };
-        self.db.commit(tx, Recorded::EngineOnly).map_err(failed)?;
+        let mut insert = self.commit_insert(id, by, Some(grant), self.waited());
+        let recorded = Recorded::By(&mut insert);
+        self.db.commit(tx, recorded).map_err(failed)?;
         let ty = Ty::Record(Fields::new([("digest".into(), Ty::Base(Base::Bytes))]));
         let row = Val::record(vec![Val::Bytes(digest.into())]);
         Ok(rows(self.schema(), ty, vec![row]))

@@ -783,7 +783,7 @@ impl<R: Runtime> Call<R> {
                     let applied = m
                         .apply(e, &tx, id, &mut changes, &issued.by)
                         .and_then(|()| {
-                            (changes.apply(e, &tx, self.owed.grant.as_ref()))
+                            (changes.apply(e, &tx, self.owed.grant.as_ref(), e.waited()))
                                 .map_err(|err| e.write_error(id, err))
                         });
                     match applied {

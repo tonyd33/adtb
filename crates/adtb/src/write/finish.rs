@@ -11,9 +11,8 @@ pub(crate) enum Recorded<'a> {
     /// A commit whose statements stored a row of a user relation first inserts its `Commit` row
     /// through this, by a statement of the transaction given, the row's position all ones.
     By(&'a mut dyn FnMut(&Txn) -> Result<(), Error>),
-    /// A commit whose statements store rows of the engine's relations alone, or none. Rows a
-    /// heap stores outside any statement count as none.
-    EngineOnly,
+    /// A commit whose rows, if any, a heap of the engine stores outside any statement.
+    NoStatement,
     /// A restore, writing the rows a dump holds, its audit rows as dumped.
     Restore,
     /// A compaction, copying the rows of the file it compacts.
@@ -58,7 +57,7 @@ impl<R: Runtime> Database<R> {
         tx: &Txn,
         recorded: Recorded<'_>,
     ) -> Result<(Option<Placed>, Option<Stamp>), Error> {
-        let ledgered = matches!(recorded, Recorded::By(_) | Recorded::EngineOnly);
+        let ledgered = matches!(recorded, Recorded::By(_) | Recorded::NoStatement);
         let placed = self.commit_row(tx, recorded)?;
         let described = if ledgered { self.described(tx)? } else { None };
         Ok((placed, described))

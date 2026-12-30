@@ -901,7 +901,11 @@ impl<R: Runtime> Engine<R> {
     ) -> Result<(), write::Error> {
         let tx = self.db.begin()?;
         match self.swap_rows_in(&tx, grant, schema, rel, old, rows) {
-            Ok(()) => self.db.commit(tx, write::Recorded::EngineOnly).map(drop),
+            Ok(()) => {
+                let waited = write::Waited::here();
+                let mut insert = self.commit_insert(super::TxnId::NONE, None, Some(grant), waited);
+                (self.db.commit(tx, write::Recorded::By(&mut insert))).map(drop)
+            }
             Err(e) => Err(self.db.abandoned(tx, e)),
         }
     }

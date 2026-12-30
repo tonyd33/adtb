@@ -6,9 +6,12 @@ use std::sync::Arc;
 
 use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
-use crate::write::{Bounds, Holding, Items, Leave, Local, Recorded, Replan, Text, Txn, either};
+use crate::write::{
+    Bounds, Holding, Items, Leave, Local, Recorded, Replan, Text, Txn, Waited, either,
+};
 
-use super::super::{Entered, Error, Position, TxnId};
+use super::super::{Engine, Entered, Error, Position, TxnId};
+use super::tables::Stated;
 
 /// A row to insert, or to delete.
 #[derive(Clone, Debug)]
@@ -21,6 +24,8 @@ struct Change {
 #[derive(Default)]
 pub(super) struct Changes {
     rows: Vec<Change>,
+    /// Whom and what the last audit event among the rows states.
+    pub(super) by: Option<Stated>,
 }
 
 impl Changes {
@@ -40,14 +45,15 @@ impl Changes {
         });
     }
 
-    /// Apply the rows in `tx`, charging the statement to `grant`, or when `None` to one of the
+    /// Apply the rows in `tx`, for a call that has waited `waited`, charging the statement to `grant`, or when `None` to one of the
     /// per-query bound outside the query memory budget. On a worker, fail with `Blocked` at a
     /// wait.
     pub(super) fn apply<R: Runtime>(
         &self,
-        e: &Entered<'_, R>,
+        e: &Engine<R>,
         tx: &Txn,
         grant: Option<&Arc<Grant>>,
+        waited: Waited,
     ) -> Result<(), crate::write::Error> {
         if self.rows.is_empty() {
             return Ok(());
@@ -81,7 +87,7 @@ impl Changes {
             caller: None,
         };
         let bounds = Bounds {
-            waited: e.waited(),
+            waited,
             ..Bounds::here(grant.cloned().unwrap_or_else(|| e.db.engine_grant()))
         };
         e.db.statements(Leave::system(), tx, text, &mut Local::default(), bounds)
@@ -113,8 +119,8 @@ pub(super) fn run_under<R: Runtime, T>(
         };
         Ok((tx, ()))
     };
-    run_committing(e, grant, body, begin, &mut |e, (tx, ()), _| {
-        e.db.commit(tx, Recorded::EngineOnly).map(drop)
+    run_committing(e, grant, body, begin, &mut |e, (tx, ()), _, recorded| {
+        e.db.commit(tx, recorded).map(drop)
     })
 }
 
@@ -139,8 +145,8 @@ pub(super) fn run_committed<R: Runtime, T>(
         Ok((e.begin(id)?, ()))
     };
     let mut at = None;
-    let value = run_committing(e, None, body, begin, &mut |e, (tx, ()), _| {
-        at = Some(e.db.commit(tx, Recorded::EngineOnly)?);
+    let value = run_committing(e, None, body, begin, &mut |e, (tx, ()), _, recorded| {
+        at = Some(e.db.commit(tx, recorded)?);
         Ok(())
     })?;
     let at = at.expect("a run that returns has committed");
@@ -162,14 +168,13 @@ pub(super) fn run_holding<R: Runtime, T>(
     install: &mut impl FnMut(&T, &Holding<'_, R>, Replan),
 ) -> Result<T, Error> {
     let begin = &mut |e: &Entered<'_, R>, id| e.db.begin_ordered(|| e.begin(id));
-    run_committing(e, grant, body, begin, &mut |e, (tx, since), value| {
-        (e.db).commit_holding(tx, since, Recorded::EngineOnly, |h, at| {
-            install(value, h, at);
-        })
+    run_committing(e, grant, body, begin, &mut |e, (tx, since), value, by| {
+        (e.db).commit_holding(tx, since, by, |h, at| install(value, h, at))
     })
 }
 
-/// Run `body` as [`run_under`] does in a transaction `begin` begins, committing with `commit`.
+/// Run `body` as [`run_under`] does in a transaction `begin` begins, committing with `commit`,
+/// which it passes how to record the commit.
 fn run_committing<R: Runtime, T, B, C>(
     e: &Entered<'_, R>,
     grant: Option<&Arc<Grant>>,
@@ -178,7 +183,7 @@ fn run_committing<R: Runtime, T, B, C>(
     commit: &mut C,
 ) -> Result<T, Error>
 where
-    C: FnMut(&Entered<'_, R>, (Txn, B), &T) -> Result<(), crate::write::Error>,
+    C: FnMut(&Entered<'_, R>, (Txn, B), &T, Recorded<'_>) -> Result<(), crate::write::Error>,
 {
     let retries = e.settings.lock(&e.rt).retries;
     let mut attempt = 0;
@@ -188,14 +193,17 @@ where
         let mut changes = Changes::default();
         let result = body(e, &tx, id, &mut changes).and_then(|value| {
             changes
-                .apply(e, &tx, grant)
+                .apply(e, &tx, grant, e.waited())
                 .map_err(|error| e.write_error(id, error))?;
             Ok(value)
         });
         let result = match result {
-            Ok(value) => commit(e, (tx, begun), &value)
-                .map(|()| value)
-                .map_err(|error| e.write_error(id, error)),
+            Ok(value) => {
+                let mut insert = e.commit_insert(id, changes.by.take(), grant, e.waited());
+                commit(e, (tx, begun), &value, Recorded::By(&mut insert))
+                    .map(|()| value)
+                    .map_err(|error| e.write_error(id, error))
+            }
             Err(error) => Err(either(e.abandon(id, tx, || error))),
         };
         match result {

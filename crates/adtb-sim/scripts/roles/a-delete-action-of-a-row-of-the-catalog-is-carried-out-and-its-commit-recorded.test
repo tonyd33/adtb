@@ -1,0 +1,94 @@
+# The delete actions of user rows that reference rows of the catalog are carried out by whatever
+# removes the row referenced: a revoke, a drop of a role and the purge of old request records. Each
+# such commit has its Commit row, stating the role that made the change and the BLAKE3-256 hash of
+# the statement it ran, computed apart from the engine, or no bytes for the purge, which runs no
+# text.
+migrate
+  module test
+  add module test
+  add type G = { g: Key catalog::grants on delete cascade, n: I64 }
+  add relation gs : G key n
+  add type O = { o: Option (Key catalog::roles) on delete clear, n: I64 }
+  add relation os : O key n
+  add type C = { c: Key catalog::roles on delete cascade, n: I64 }
+  add relation cs : C key n
+  add type R = { r: Key catalog::requests on delete cascade, n: I64 }
+  add relation rs : R key n
+  define fn latest () -> Set ({ role: Text, principal: Text, origin: Origin }) =
+    from c in catalog::audit.Commit
+    where not exists d in catalog::audit.Commit where d.at > c.at
+    select { role: c.role, principal: c.principal, origin: c.origin }
+
+role bob
+role amy
+
+grant
+  grant adhoc to amy with grant option
+
+as amy grant
+  grant adhoc to bob
+
+run
+  insert gs from (from r in catalog::grants where r.grantee == "bob" select { g: key r, n: 1 })
+  insert gs from (from r in catalog::grants where r.grantee == "amy" select { g: key r, n: 2 })
+
+as amy revoke
+  revoke adhoc from bob
+
+query
+  from x in gs select x.n
+----
+2
+
+query
+  latest()
+----
+{ role: "amy", principal: "Service { name: \"amy\" }", origin: AdHoc { text: 0x381216820237640a01bbcdcbcd5928c42d8a8257672dad9a7021b21ca53ee707 } }
+
+run
+  insert os from (from r in catalog::roles where r.name == "bob" select { o: Some { value: key r }, n: 1 })
+  insert cs from (from r in catalog::roles where r.name == "bob" select { c: key r, n: 1 })
+
+drop role bob
+
+query
+  from x in os select x
+----
+O { o: None, n: 1 }
+
+query
+  from x in cs select x
+----
+
+query
+  latest()
+----
+{ role: "owner", principal: "Service { name: \"owner\" }", origin: AdHoc { text: 0x28476dbe0ac27fb7b873ff00fa24cf2e5c3cdd8706f2e6f4e55c6fa0250d9366 } }
+
+as owner request 1 run
+  insert os { o: None, n: 2 }
+
+as owner request 2 run
+  insert os { o: None, n: 3 }
+
+run
+  insert rs from (from r in catalog::requests select { r: key r, n: r.number })
+
+run
+  set setting RequestWindow = { keep: 1h }
+
+advance 3h
+
+query
+  from x in rs select x.n
+----
+2
+
+query
+  latest()
+----
+{ role: "owner", principal: "Service { name: \"owner\" }", origin: AdHoc { text: 0x } }
+
+command
+  verify
+----

@@ -158,8 +158,7 @@ impl<R: Runtime> Database<R> {
     /// of a user relation. Returns where the row keeps its position, `None` when no row is due.
     ///
     /// Fail with the failure of the insert, and with `Broken` when it inserted no `Commit` row or
-    /// `recorded` says the commit stores rows of the engine's relations alone and it stored a
-    /// user relation's.
+    /// `recorded` says no statement of `tx` stored a row and one did.
     pub(super) fn commit_row(
         &self,
         tx: &Txn,
@@ -171,9 +170,8 @@ impl<R: Runtime> Database<R> {
         let stored = tx.written.borrow().wrote_any(user);
         let insert = match recorded {
             Recorded::By(insert) if stored => insert,
-            Recorded::EngineOnly if stored => {
-                let holds =
-                    "a commit of the engine's relations alone stores no user relation's row";
+            Recorded::NoStatement if tx.written.borrow().wrote_any(|_| true) => {
+                let holds = "a commit recorded as of no statement holds no row a statement stored";
                 return Err(Broken::CommitRow(holds).into());
             }
             _ => return Ok(None),

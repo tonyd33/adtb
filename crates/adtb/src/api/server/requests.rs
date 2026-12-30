@@ -286,6 +286,9 @@ fn call_hash(role: RoleId, origin: &CallOrigin, args: &[u8; 32]) -> [u8; 32] {
         CallOrigin::Interactive => {
             h.update(b"commit");
         }
+        CallOrigin::Textless => {
+            h.update(b"textless");
+        }
         CallOrigin::Migration { version } => {
             h.update(b"migration");
             h.update(&version.to_le_bytes());
@@ -484,7 +487,7 @@ impl<R: Runtime> Runs<R> {
         let (ctor, at) = codec.place(POSITION);
         (e.db)
             .insert_stamped(tx, codec.relation(), ctor, at, || {
-                changes.apply(e, tx, grant)
+                changes.apply(e, tx, grant, e.waited())
             })
             .map_err(|error| e.write_error(id, error))?;
         self.recorded = Some(row);

@@ -841,7 +841,9 @@ row's `role` is the role the Hello names, `source` the mechanism and
 `listener` the name of the listener that accepted the connection.
 
 Every commit that stores a row of a user relation writes one `Commit`
-row, in process included and a migration that rewrites rows included. A
+row, in process included, a migration that rewrites rows included and a
+change of a catalog relation whose delete actions reach user rows
+([writes.md](writes.md#72-when-an-action-runs)) included. A
 commit that changes only catalog and engine relations writes none: its
 own event row, if any, describes it. Neither does a restore or a
 compaction copying the rows of its source.
@@ -890,7 +892,10 @@ registered query or transaction, `AdHoc` only for the commit of one ad
 hoc text, `Interactive` for the commit of a transaction its client
 began and committed, its statements sent one at a time, in process or
 over a session, and `Migration` for the commit of a migration, `version`
-the schema version it produces. `args`
+the schema version it produces. The `Commit` row of a role, grant or peer
+mapping statement or of a command is `AdHoc` with the hash of its text, and that of a
+change no text states, a registration or one the engine makes by itself, is
+`AdHoc` with `text` of no bytes. `args`
 is the BLAKE3-256 hash of the call's arguments in the wire encoding at
 the bundle's pinned version ([wire.md](wire.md#4-value-encoding)). For
 ad hoc text, `args` hashes one line `name=value` per parameter, the

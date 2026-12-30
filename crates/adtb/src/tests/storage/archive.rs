@@ -389,7 +389,7 @@ fn an_entry_that_cannot_be_sealed_stops_the_digest_and_the_close_naming_it() {
         };
         w.write_ledger(&tx, &read)
             .expect("the descriptor is written");
-        w.commit(tx, Recorded::EngineOnly)
+        w.commit(tx, Recorded::NoStatement)
             .expect("the descriptor commits");
         insert(&db, 2);
         sleep(&rt, Duration::from_millis(2200));
@@ -438,5 +438,38 @@ fn an_entry_that_cannot_be_sealed_stops_the_digest_and_the_close_naming_it() {
             &storage,
             &format!("fatal: storage failure: {closed}"),
         );
+    });
+}
+
+#[test]
+fn an_archive_carries_out_the_delete_action_of_a_row_that_names_one_it_removes() {
+    let dir = Scratch::new("archive", "cascade");
+    let options = OpenOptions {
+        file_root: Some(dir.path().to_owned()),
+        ..open::options(2)
+    };
+    let mut sim = Sim::new(72, Config::default());
+    finished(&mut sim, move |rt| {
+        let schema = r"module app
+add module app
+add type Note = { on: Key catalog::audit on delete cascade, n: I64 }
+add relation notes : Note key n
+";
+        let db = open::opened(&rt, open::FILE, &Log::new([schema]), &options);
+        let run = |text: &str| api::results(&db, text);
+        run("insert notes from (from n in [1, 2, 3] select { on: catalog::audit.key(n), n: n })");
+        run("insert notes from (from a in catalog::audit.Commit select { on: key a, n: 4 })");
+        sleep(&rt, Duration::from_millis(1100));
+        run("ledger digest");
+        run(r#"archive audit through 3 to "a.txt""#);
+        assert_eq!(
+            vec!["4"],
+            api::query(&db, "from n in notes select n.n"),
+            "the notes on the rows archived go with them"
+        );
+        let commits = "from c in catalog::audit.Commit, t in catalog::audit.Truncate
+            where c.seq > t.seq select c.role";
+        assert_eq!(vec![r#""owner""#], api::query(&db, commits));
+        drop(db.close());
     });
 }

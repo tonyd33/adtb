@@ -27,7 +27,7 @@ use adtb_store::storage::Pager;
 
 use super::cause::Corruption;
 use super::error::{Error, RejectReason};
-use super::server::Actor;
+use super::server::CommitBy;
 use super::settings::Settings;
 use super::statements::Refusal;
 use super::text::{DynRows, Prepared, rows};
@@ -1390,9 +1390,10 @@ impl<R: Runtime> Entered<'_, R> {
                 t.bundles,
                 t.bundle_value(&row),
                 t.bundle_value(&next),
-                Actor {
+                CommitBy {
                     role,
                     caller: p.caller(),
+                    origin: &p.audit,
                 },
                 name,
                 grant,
@@ -1441,7 +1442,7 @@ impl<'a, R: Runtime> BundleWriter<'a, R> {
         if let Err(err) = e.deployment.insert(&e.pager, e.db.txns(), w, &facts) {
             return Err(e.db.abandoned(tx, err.into()));
         }
-        e.db.commit(tx, write::Recorded::EngineOnly)?;
+        e.db.commit(tx, write::Recorded::NoStatement)?;
         self.change(|s| s.deployed.record(&facts));
         for mut row in due {
             row.latched = true;

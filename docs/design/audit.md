@@ -147,6 +147,10 @@ Enforcers:
   through the engine's commit of a statement's transaction or the
   catalog transaction's commit. The type alone does not hold this: the
   store and the heap mint a `Stamp` for any TID.
+- Type: a commit is recorded as `By` the insert of its `Commit` row or as of
+  `NoStatement`, which fails when a statement of it stored any row, of the
+  engine's relations included. So a delete action that reaches a user row from
+  a row of the catalog has its `Commit` row whichever writer deletes that row.
 - Two gates: the write path's commit builds the `Commit` row and calls
   `commit_stamped` in one function, and a migration that rewrites rows
   of a user relation inserts its `Commit` row in its catalog

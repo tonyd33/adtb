@@ -22,8 +22,9 @@ use crate::write::{self, Txn};
 use adtb_wire::scram::Verifier;
 
 use super::super::cause::Broken;
-use super::super::{Entered, Error, OWNER_ROLE, Position, TxnId};
+use super::super::{Engine, Entered, Error, OWNER_ROLE, Position, TxnId};
 use super::ending::CallRow;
+use super::session::text_hash;
 use super::store::Changes;
 use super::{Capability, denied};
 
@@ -566,9 +567,10 @@ impl<'s> Tables<'s> {
             changes,
             k::AUDIT_GRANT,
             GRANT_HEAD,
-            Actor {
+            CommitBy {
                 role,
                 caller: &principal,
+                origin: &CallOrigin::AdHoc(text_hash(&statement)),
             },
             event,
         )
@@ -623,9 +625,10 @@ impl<'s> Tables<'s> {
             changes,
             k::AUDIT_DENIED,
             DENIED_HEAD,
-            Actor {
+            CommitBy {
                 role: &call.role,
                 caller: &call.caller,
+                origin: &call.origin,
             },
             event,
         )
@@ -636,7 +639,7 @@ impl<'s> Tables<'s> {
         &self,
         e: &Entered<'_, R>,
         changes: &mut Changes,
-        by: Actor<'_>,
+        by: CommitBy<'_>,
         bundle: &str,
     ) -> Result<(), Error> {
         let event = vec![(RETIRE_BUNDLE, Val::text(bundle))];
@@ -650,7 +653,7 @@ impl<'s> Tables<'s> {
         &self,
         e: &Entered<'_, R>,
         changes: &mut Changes,
-        by: Actor<'_>,
+        by: CommitBy<'_>,
         through: i64,
         digest: &[u8],
         reached: Position,
@@ -669,7 +672,7 @@ impl<'s> Tables<'s> {
         &self,
         e: &Entered<'_, R>,
         changes: &mut Changes,
-        by: Actor<'_>,
+        by: CommitBy<'_>,
         digest: &[u8],
     ) -> Result<(), Error> {
         let event = vec![(EXPORT_DIGEST, Val::Bytes(Arc::from(digest)))];
@@ -697,9 +700,10 @@ impl<'s> Tables<'s> {
             changes,
             k::AUDIT_REGISTER,
             REGISTER_HEAD,
-            Actor {
+            CommitBy {
                 role,
                 caller: &principal,
+                origin: &CallOrigin::Textless,
             },
             event,
         )
@@ -731,19 +735,18 @@ impl<'s> Tables<'s> {
         ))
     }
 
-    /// Returns the `Commit` row numbered `seq` of `by`, whose caller prints as `principal`, of the
-    /// change set whose encoding hashes to `digest`, its position all ones.
+    /// Returns the `Commit` row numbered `seq` of `by`, of the change set whose encoding hashes to
+    /// `digest`, its position all ones.
     pub(super) fn commit_row<R: Runtime>(
         &self,
-        e: &Entered<'_, R>,
+        e: &Engine<R>,
         seq: i64,
-        by: &CommitBy<'_>,
-        principal: &str,
+        by: &Stated,
         digest: [u8; 32],
     ) -> Val {
         let fields = vec![
             (COMMIT_POSITION, Val::ctor(0, vec![Val::Int(-1); 3])),
-            (COMMIT_ORIGIN, e.sums.origin(by.origin)),
+            (COMMIT_ORIGIN, e.sums.origin(&by.origin)),
             (COMMIT_CHANGES, Val::Bytes(Arc::from(&digest[..]))),
         ];
         self.event_row(
@@ -751,8 +754,8 @@ impl<'s> Tables<'s> {
             seq,
             k::AUDIT_COMMIT,
             COMMIT_HEAD,
-            by.role,
-            principal,
+            &by.role,
+            &by.principal,
             fields,
         )
     }
@@ -763,19 +766,29 @@ impl<'s> Tables<'s> {
         changes: &mut Changes,
         ctor: CatCtorId,
         head: Head,
-        by: Actor<'_>,
+        by: CommitBy<'_>,
         event: Vec<(Field, Val)>,
     ) -> Result<(), Error> {
-        let principal = self.printed(by.caller, self.schema.principal)?;
+        let by = self.stated(&by)?;
         let seq = e.audit_seq()?;
-        let row = self.event_row(e, seq, ctor, head, by.role, &principal, event);
+        let row = self.event_row(e, seq, ctor, head, &by.role, &by.principal, event);
         changes.insert(self.audit, row);
+        changes.by = Some(by);
         Ok(())
+    }
+
+    /// Returns what the audit rows of `by` state of it.
+    pub(super) fn stated(&self, by: &CommitBy<'_>) -> Result<Stated, Error> {
+        Ok(Stated {
+            role: by.role.to_owned(),
+            principal: self.printed(by.caller, self.schema.principal)?,
+            origin: by.origin.clone(),
+        })
     }
 
     fn event_row<R: Runtime>(
         &self,
-        e: &Entered<'_, R>,
+        e: &Engine<R>,
         seq: i64,
         ctor: CatCtorId,
         head: Head,
@@ -810,13 +823,6 @@ impl<'s> Tables<'s> {
     }
 }
 
-/// The role an audit row states, and the caller it ran for.
-#[derive(Clone, Copy)]
-pub(in super::super) struct Actor<'a> {
-    pub(in super::super) role: &'a str,
-    pub(in super::super) caller: &'a Val,
-}
-
 /// What a call runs, as the `origin` of its audit rows states it.
 #[derive(Clone, Debug)]
 pub(in super::super) enum CallOrigin {
@@ -831,6 +837,8 @@ pub(in super::super) enum CallOrigin {
     Interactive,
     /// The commit of a migration producing schema version `version`.
     Migration { version: i64 },
+    /// A change no text states: a registration, or one the engine makes by itself.
+    Textless,
 }
 
 /// An authentication attempt as its `Login` audit row states it: the role the Hello names, the
@@ -844,7 +852,15 @@ pub struct Login<'l> {
     pub failed: Option<&'l Error>,
 }
 
-/// A commit as its `Commit` audit row states it: the role and caller it ran for and what ran.
+/// What an audit row states: the role, the caller it ran for as it prints, and what ran.
+#[derive(Clone)]
+pub(in super::super) struct Stated {
+    pub(in super::super) role: String,
+    pub(in super::super) principal: String,
+    pub(in super::super) origin: CallOrigin,
+}
+
+/// The role and the caller an audit row states, and what ran.
 #[derive(Clone, Copy)]
 pub(in super::super) struct CommitBy<'c> {
     pub(in super::super) role: &'c str,

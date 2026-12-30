@@ -55,7 +55,7 @@ use grant::Calls;
 use manage::Manage;
 pub(super) use session::migration_commit_row;
 use store::Changes;
-pub(super) use tables::{Actor, CallOrigin, CommitBy};
+pub(super) use tables::{CallOrigin, CommitBy};
 use tables::{Given, Grant, Tables};
 
 #[cfg(any(test, feature = "testing"))]

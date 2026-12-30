@@ -525,7 +525,7 @@ fn forge_descriptor(db: &Database<SimRuntime>) {
     };
     w.write_ledger(&tx, &forged)
         .expect("the descriptor is written");
-    w.commit(tx, crate::write::Recorded::EngineOnly)
+    w.commit(tx, crate::write::Recorded::NoStatement)
         .expect("the descriptor commits");
 }
 

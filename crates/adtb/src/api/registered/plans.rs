@@ -407,22 +407,20 @@ impl<R: Runtime> Engine<R> {
         let rel = engine_relation(schema, engine_rel::PLANS);
         let layout = EngineRow::new(schema, k::PLAN, PLAN)?;
         let tx = self.db.begin()?;
+        let grant = self.db.engine_grant();
         let done = self.stored_plans(&tx).and_then(|(stored, _)| {
             let old = stored.values().map(|s| s.row.clone()).collect();
             let new = (stored.values())
                 .map(|s| layout.with(&s.row, 2, Val::text(release)))
                 .collect();
-            self.swap_rows_in(
-                &tx,
-                &self.db.engine_grant(),
-                schema,
-                rel,
-                Old::Rows(old),
-                new,
-            )
+            self.swap_rows_in(&tx, &grant, schema, rel, Old::Rows(old), new)
         });
         match done {
-            Ok(()) => self.db.commit(tx, write::Recorded::EngineOnly).map(drop),
+            Ok(()) => {
+                let waited = write::Waited::here();
+                let mut insert = self.commit_insert(TxnId::NONE, None, Some(&grant), waited);
+                (self.db.commit(tx, write::Recorded::By(&mut insert))).map(drop)
+            }
             Err(e) => Err(self.db.abandoned(tx, e)),
         }
     }
@@ -527,7 +525,9 @@ impl<R: Runtime> Engine<R> {
         });
         match done {
             Ok(planned) => {
-                let recorded = write::Recorded::EngineOnly;
+                let waited = write::Waited::here();
+                let mut insert = self.commit_insert(TxnId::NONE, None, Some(&grant), waited);
+                let recorded = write::Recorded::By(&mut insert);
                 (self.db).commit_holding(tx, since, recorded, |h, at| {
                     planned.install(served, h, at);
                 })
