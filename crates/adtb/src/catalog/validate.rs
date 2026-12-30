@@ -77,10 +77,10 @@ impl Catalog {
             }
             Denier::Domain { of, .. } => domains.contains(of),
         };
-        let store = self.store(&Snapshot::writing(m));
+        let store = || self.store(&Snapshot::writing(m));
         let mut why: Vec<(Option<CatConstraintId>, String)> = Vec::new();
         let mut listing = None;
-        self.deny(&store, normal, &Within::QueryMemory, keep, |d| {
+        self.deny(store, normal, &Within::QueryMemory, keep, |d| {
             let (of, found, rows) = match d.verdict(schema)? {
                 Verdict::Violated { of, why, rows } => (of, why.join(", "), rows),
                 Verdict::Unrun { of, why } => (of, why, false),
@@ -180,22 +180,31 @@ impl Catalog {
         keep: impl Fn(&Denier, &BTreeSet<RelId>) -> bool,
         found: impl FnMut(Denial) -> Result<(), E>,
     ) -> Result<(), E> {
-        let store = Judged::verifying(store.clone());
-        self.deny(&store, normal, within, keep, found)
+        let store = || Judged::verifying(store.clone());
+        self.deny(store, normal, within, keep, found)
     }
 
     fn deny<R: Runtime, E: From<Error>>(
         &self,
-        store: &Judged<R>,
+        store: impl FnOnce() -> Judged<R>,
         normal: &NormalProgram,
         within: &Within,
         keep: impl Fn(&Denier, &BTreeSet<RelId>) -> bool,
         mut found: impl FnMut(Denial) -> Result<(), E>,
     ) -> Result<(), E> {
         let schema = self.checking().committed();
-        let catalog = self.plan();
+        let (terms, mut held) = unchanged(schema, normal)?;
+        held.retain(|Held { of, t }| {
+            let mut reads = BTreeSet::new();
+            relations(terms.valid().terms(), *t, &mut reads);
+            keep(of, &reads)
+        });
+        let domains = kept_domains(schema, normal, &keep);
+        if held.is_empty() && domains.is_empty() {
+            return Ok(());
+        }
+        let (store, catalog) = (&store(), self.plan());
         let budget = Budget::new(self.query_memory);
-        let (terms, held) = unchanged(schema, normal)?;
         let q = Query {
             schema,
             catalog: &catalog,
@@ -206,28 +215,52 @@ impl Catalog {
             hosts: &self.hosts,
         };
         for Held { of, t } in held {
-            let mut reads = BTreeSet::new();
-            relations(terms.valid().terms(), t, &mut reads);
-            if !keep(&of, &reads) {
-                continue;
-            }
             match q.run(t, &format!("constraint {}", of.name()))? {
                 Ok((rows, _)) if rows.is_empty() => {}
                 Ok((rows, ty)) => found(Denial::Violated { of, rows, ty })?,
                 Err(error) => found(Denial::Failed { of, error })?,
             }
         }
-        denied_domains(&q, &keep, &mut found)
+        denied_domains(&q, domains, &keep, &mut found)
     }
+}
+
+/// Returns each domain of `schema` that `keep` accepts for some relation, with what names it.
+fn kept_domains(
+    schema: &Schema,
+    normal: &NormalProgram,
+    keep: &impl Fn(&Denier, &BTreeSet<RelId>) -> bool,
+) -> Vec<(TypeId, Denier)> {
+    let ids = schema.ids();
+    let mut kept = Vec::new();
+    for (rule, id) in ids.rule_ids() {
+        let Rule::Domain(t) = rule else {
+            continue;
+        };
+        if !normal.domains().contains_key(&t) {
+            continue;
+        }
+        let def = schema.ty(t);
+        let name = format!("{}::{}.domain", schema.module(def.module).name, def.name);
+        let of = Denier::Domain { of: t, id, name };
+        if (ids.relation_ids()).any(|(r, _)| keep(&of, &BTreeSet::from([r]))) {
+            kept.push((t, of));
+        }
+    }
+    kept
 }
 
 /// Run a scan for the domains `keep` accepts of each relation of the schema of `q` whose rows
 /// can hold them, and pass `found` what they found.
 fn denied_domains<R: Runtime, E: From<Error>>(
     q: &Query<'_, R>,
+    domains: Vec<(TypeId, Denier)>,
     keep: &impl Fn(&Denier, &BTreeSet<RelId>) -> bool,
     found: &mut impl FnMut(Denial) -> Result<(), E>,
 ) -> Result<(), E> {
+    if domains.is_empty() {
+        return Ok(());
+    }
     let schema = q.schema;
     let ids = schema.ids();
     let mut terms = q.normal.terms().clone();
@@ -236,26 +269,12 @@ fn denied_domains<R: Runtime, E: From<Error>>(
         .map(|(r, _)| (r, Build::new(schema, &mut terms).rel(r, None)))
         .collect();
     let mut checks = BTreeMap::new();
-    for (rule, id) in ids.rule_ids() {
-        let Rule::Domain(t) = rule else {
-            continue;
-        };
-        let Some(&(v, body)) = q.normal.domains().get(&t) else {
-            continue;
-        };
-        let def = schema.ty(t);
-        let name = format!("{}::{}.domain", schema.module(def.module).name, def.name);
-        let of = Denier::Domain { of: t, id, name };
-        if !rels.iter().any(|(r, _)| keep(&of, &BTreeSet::from([*r]))) {
-            continue;
-        }
+    for (t, of) in domains {
+        let (v, body) = q.normal.domains()[&t];
         let object = format!("constraint {}", of.name());
         let valid = q.normal.valid();
         let scalar = hosts::scalar(&object, schema, valid, v, body, q.hosts, Broken::Validation)?;
         checks.insert(t, (of, scalar));
-    }
-    if checks.is_empty() {
-        return Ok(());
     }
     let roots: Vec<(Tm, Vec<Var>)> = rels.iter().map(|(_, t)| (*t, Vec::new())).collect();
     let terms = kernel::ValidTerms::new(schema, terms, &roots)
