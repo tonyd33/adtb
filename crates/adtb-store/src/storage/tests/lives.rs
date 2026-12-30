@@ -1,12 +1,14 @@
 use std::collections::BTreeSet;
 
-use adtb_sim::{Action, Config, Match, Plan, Sim};
+use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 use adtb_testkit::process;
 use adtb_testkit::seeds::assert_reached;
 
 use super::{Lived, PAGES};
 use crate::runtime::{IoError, OpKind};
-use crate::storage::{Damage, Finding, Holder, Life, Lsn, Options, Pager, Position};
+use crate::storage::{
+    Damage, Finding, Holder, Life, Lsn, Options, PageKind, Pager, Pid, Position, page,
+};
 
 fn life(n: u64) -> Life {
     Life::from_le_bytes(n.to_le_bytes())
@@ -174,7 +176,6 @@ fn a_damaged_page_of_the_list_forgets_its_lives_and_marks_nothing() {
 /// opens running.
 #[test]
 fn a_list_goes_on_past_a_page_refused_and_is_whole_once_the_page_reads_again() {
-    const PAGE: u64 = 4096;
     let options = |name| Options {
         page_size: 4096,
         ..Options::new(name)
@@ -213,9 +214,7 @@ fn a_list_goes_on_past_a_page_refused_and_is_whole_once_the_page_reads_again() {
             for open in 0..=refused {
                 process::run(&mut sim, |rt| {
                     if open < refused {
-                        let read = Match::kind(OpKind::Read).path("f");
-                        let read = read.covers(page.get() * PAGE);
-                        rt.plan(Plan::new().rule(read, Action::Fail(IoError::Failed)));
+                        refuse(&rt, page);
                     }
                     let (pager, _) = Pager::open(rt, &options("f")).unwrap();
                     let unread = pager.unread_lives().map(|(e, _)| (e.pid, e.damage));
@@ -239,6 +238,174 @@ fn a_list_goes_on_past_a_page_refused_and_is_whole_once_the_page_reads_again() {
                     own.push(pager.position(pager.durable()));
                 });
             }
+        }
+    }
+}
+
+/// Refuse every read of `page` of the file `f`.
+fn refuse(rt: &SimRuntime, page: Pid) {
+    let read = Match::kind(OpKind::Read)
+        .path("f")
+        .covers(page.get() * 4096);
+    rt.plan(Plan::new().rule(read, Action::Fail(IoError::Failed)));
+}
+
+/// Contract: a list whose pages all read again knows each life the file ever had, also where one
+/// open began a life it was cut off from listing and the next could not read the list.
+///
+/// Space: a list of four lives, and lists that fill their page within four lives more, x a crash at
+/// every sixth event of a fifth open x 1 or 2 opens refused the newest page, then one that reads it.
+#[test]
+fn a_life_an_open_was_cut_off_from_listing_ends_where_the_next_says() {
+    let options = |name| Options {
+        page_size: 4096,
+        ..Options::new(name)
+    };
+    let room = (4096 - 24 - 24) / 32;
+    let mut unlisted = 0;
+    for older in [0, room - 5, room - 4, room - 3] {
+        let mut sim = Sim::new(1, Config::default());
+        process::run(&mut sim, |rt| {
+            let pager = Pager::create(rt, &options("f")).unwrap();
+            if older > 0 {
+                let source = Pager::create(pager.rt().clone(), &options("source")).unwrap();
+                let entry = |n: u64| Lived {
+                    life: life(n),
+                    epoch: 0,
+                    start: Lsn::from_raw(n * 10),
+                    end: Lsn::from_raw(n * 10 + 10),
+                };
+                source.lives().lock(source.rt()).lived = (1..=older as u64).map(entry).collect();
+                pager.continue_lives(&source).unwrap();
+                source.close();
+            }
+            pager.close();
+        });
+        let (mut known, mut newest) = (Vec::new(), Pid::NONE);
+        for open in 1..=4 {
+            if open == 4 {
+                sim.record();
+            }
+            process::run(&mut sim, |rt| {
+                let (pager, _) = Pager::open(rt, &options("f")).unwrap();
+                if open < 4 {
+                    known.push(pager.position(pager.durable()));
+                    newest = pager.lives_page();
+                }
+                pager.close();
+            });
+        }
+        let recording = sim.recording();
+        for at in (older % 6..=recording.len()).step_by(6) {
+            for image in recording.images(at, 1, at as u64) {
+                let refused = 1 + at / 6 % 2;
+                let what = format!("{older} lives, event {at}, {refused} opens refused");
+                let mut sim = Sim::with_files(2, Config::default(), image.clone());
+                let mut own = known.clone();
+                for open in 0..=refused {
+                    process::run(&mut sim, |rt| {
+                        if open < refused {
+                            refuse(&rt, newest);
+                        }
+                        let (pager, _) = Pager::open(rt, &options("f")).unwrap();
+                        if open < refused {
+                            let first = pager.lives().lock(pager.rt()).lived[0].life;
+                            unlisted += usize::from(first == known[2].life);
+                        } else {
+                            for at in &own {
+                                assert_eq!(Some(true), pager.on_history(*at), "{what}: {at:?}");
+                            }
+                            let alien = Position {
+                                life: life(1 << 40),
+                                ..known[0]
+                            };
+                            assert_eq!(Some(false), pager.on_history(alien), "{what}");
+                        }
+                        own.push(pager.position(pager.durable()));
+                        pager.close();
+                    });
+                }
+            }
+        }
+    }
+    assert_reached("a crash before the open listed its life", unlisted, 4);
+}
+
+/// Contract: a list that opens refused its newest page made longer than its bound forgets the
+/// lives past the bound, says so, and leaves none of its pages allocated beside it.
+///
+/// Space: a full list, three opens each refused the page then the newest, then one that reads every
+/// page x a crash at every 48th event of it.
+#[test]
+fn a_list_grown_past_its_bound_forgets_and_frees_the_pages_past_it() {
+    let options = |name| Options {
+        page_size: 4096,
+        ..Options::new(name)
+    };
+    let room = (4096 - 24 - 24) / 32;
+    let entry = |n: u64| Lived {
+        life: life(n),
+        epoch: 0,
+        start: Lsn::from_raw(n * 10),
+        end: Lsn::from_raw(n * 10 + 10),
+    };
+    let known = |pager: &Pager<SimRuntime>, n: usize| {
+        pager.on_history(Position {
+            epoch: 0,
+            lsn: Lsn::from_raw(n as u64 * 10 + 5),
+            life: life(n as u64),
+        })
+    };
+    let lives = PAGES * room - 1;
+    let mut sim = Sim::new(1, Config::default());
+    let mut page = process::run(&mut sim, |rt| {
+        let pager = Pager::create(rt, &options("f")).unwrap();
+        let source = Pager::create(pager.rt().clone(), &options("source")).unwrap();
+        source.lives().lock(source.rt()).lived = (1..=lives as u64).map(entry).collect();
+        pager.continue_lives(&source).unwrap();
+        source.close();
+        pager.close();
+        pager.lives_page()
+    });
+    for _ in 0..3 {
+        page = process::run(&mut sim, |rt| {
+            refuse(&rt, page);
+            let (pager, _) = Pager::open(rt, &options("f")).unwrap();
+            pager.close();
+            assert_ne!(page, pager.lives_page());
+            pager.lives_page()
+        });
+    }
+    let sound = |sim: &mut Sim, at: &str| {
+        process::run(sim, |rt| {
+            let (pager, _) = Pager::open(rt, &options("f")).unwrap();
+            assert_eq!(None, known(&pager, 1), "{at}");
+            assert_eq!(None, known(&pager, 3 * room), "{at}");
+            for n in (3 * room + 1..lives).step_by(97) {
+                assert_eq!(Some(true), known(&pager, n), "{at}: life {n}");
+            }
+            let pages = pager.lives().lock(pager.rt()).pages.len();
+            assert_eq!(PAGES, pages, "{at}");
+            assert_eq!(Vec::<Finding>::new(), pager.verify().findings, "{at}");
+            let held = pager.allocated().unwrap().into_iter().filter(|&pid| {
+                let kind = pager.read(pid).map(|page| page::kind(&page));
+                kind == Ok(PageKind::Lives as u16)
+            });
+            assert_eq!(
+                0,
+                held.count(),
+                "{at}: pages of the list it no longer names"
+            );
+            pager.close();
+        });
+    };
+    sim.record();
+    sound(&mut sim, "no crash");
+    let recording = sim.recording();
+    for at in (0..=recording.len()).step_by(48) {
+        for image in recording.images(at, 1, at as u64) {
+            let mut sim = Sim::with_files(3, Config::default(), image);
+            sound(&mut sim, &format!("event {at}"));
         }
     }
 }

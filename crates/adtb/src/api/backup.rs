@@ -119,9 +119,9 @@ pub(super) fn refused(e: BackupError) -> Error {
              different histories: restore to a position before they part, or without the archive"
         )),
         BackupError::Superseded { end } => Error::invalid(format!(
-            "the run of the log archive that holds the log of the backup ends at {end}, and a \
-             later run goes on: restore to position {end} for the end of that run, or a backup \
-             the later run holds"
+            "the run of the log archive that holds the log of the backup ends at {end}, and \
+             the log goes on past it, in a later run or after a compaction in the archive of the \
+             new file: restore to position {end} for the end of that run, or a later backup"
         )),
         BackupError::OtherLife(at) => Error::off_history(at, false),
         BackupError::Unreachable { oldest, newest } => {

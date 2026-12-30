@@ -34,7 +34,10 @@ struct Lived {
 pub(super) struct Lives {
     /// The pages of the list, the oldest first.
     pages: Vec<Pid>,
-    /// How many of `pages`, from the oldest, are known to be full.
+    /// The pages older than `pages`, past the bound, whose lives are forgotten: the next write of
+    /// the list frees them.
+    past: Vec<Pid>,
+    /// How many of `pages`, from the oldest, are known to be full, each life of them ended.
     full: usize,
     /// The read refused of the page that the oldest of `pages` goes on naming. Nothing writes that
     /// page.
@@ -94,7 +97,16 @@ impl Lives {
         if opened.prev != Life::NONE {
             match self.lived.last_mut().filter(|l| l.life == opened.prev) {
                 Some(last) => last.end = opened.ended,
-                None => self.forgot = true,
+                None => {
+                    self.forgot = true;
+                    // It holds no LSN here, and says where that life ended to the page that lists it.
+                    self.lived.push(Lived {
+                        life: opened.prev,
+                        epoch: opened.epoch,
+                        start: opened.ended,
+                        end: opened.ended,
+                    });
+                }
             }
         }
         self.lived.push(Lived {
@@ -108,6 +120,12 @@ impl Lives {
     /// Returns whether a life older than some listed is not listed.
     fn forgets(&self) -> bool {
         self.forgot || self.lost.is_some()
+    }
+
+    /// Returns which life listed is the first of the file's epoch.
+    fn of_epoch(&self) -> Option<usize> {
+        let epoch = self.lived.last()?.epoch;
+        self.lived.iter().position(|l| l.epoch == epoch)
     }
 
     /// Returns the finding of the first life of `held`, each with the LSN of a block of it, that is
@@ -124,8 +142,8 @@ impl Lives {
 /// Read the list whose newest page is `next` up to the first page `read` refuses, and list after it
 /// the lives of `begun`, each with where it starts and the one before the next, that began after the
 /// last listed. `room` is how many a page takes. A life two pages list, as an open refused the read
-/// of the older leaves it, is the newer page's, which then goes on from the older one and forgets
-/// nothing between them.
+/// of the older leaves it, started where the older says and ended where the newer does, which then
+/// goes on from the older one and forgets nothing between them.
 fn list(
     mut next: Pid,
     room: usize,
@@ -136,19 +154,32 @@ fn list(
         forgot: next == Pid::NONE,
         ..Lives::default()
     };
-    while next != Pid::NONE && lives.pages.len() < PAGES {
+    while next != Pid::NONE && !lives.pages.contains(&next) && !lives.past.contains(&next) {
         let (older, forgot, mut lived) = match read(next) {
             Ok(page) => page,
             Err(e) => {
                 lives.lost = Some(e);
+                lives.past.clear();
                 break;
             }
         };
-        let first = lives.lived.first().map(|l| l.life);
-        let goes_on = lived.iter().position(|l| Some(l.life) == first);
+        if lives.pages.len() == PAGES {
+            lives.forgot = true;
+            lives.past.push(next);
+            next = older;
+            continue;
+        }
+        // The newer page may list the life before those it shares, which a page older still ends in.
+        let goes_on = lived.iter().position(|l| {
+            let twice = lives.lived.iter_mut().take(2).find(|n| n.life == l.life);
+            twice
+                .map(|n| (n.epoch, n.start) = (l.epoch, l.start))
+                .is_some()
+        });
         lived.truncate(goes_on.unwrap_or(lived.len()));
         lives.forgot = forgot || lives.forgot && goes_on.is_none();
-        lives.full = if lived.len() == room {
+        let ended = lived.last().is_some_and(|l| l.end != Lsn::MIN);
+        lives.full = if ended && lived.len() == room {
             lives.full + 1
         } else {
             0
@@ -232,8 +263,8 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Write what changed of the list in memory to its pages, from the first page not full on. Past
-    /// the bound the lives of the oldest page are forgotten and every page is written. A failure
-    /// leaves the list in memory, and the next open finds that its pages lack a life.
+    /// the bound the lives of the oldest page are forgotten and every page is written, the pages past
+    /// it freed with the write that stops naming them. A failure leaves the list in memory, and the next open finds that its pages lack a life.
     ///
     /// Precondition: no other thread reads or writes the list.
     pub(super) fn write_lives(&self) -> Result<(), PageError> {
@@ -242,7 +273,7 @@ impl<R: Runtime> Pager<R> {
         let mut first = lives.full.min(lives.pages.len().saturating_sub(1));
         let most = (PAGES - usize::from(lives.lost.is_some())) * room;
         let past = lives.lived.len().saturating_sub(most);
-        if past > 0 {
+        if past > 0 || !lives.past.is_empty() {
             lives.lived.drain(..past.next_multiple_of(room));
             (first, lives.forgot) = (0, true);
         }
@@ -251,6 +282,9 @@ impl<R: Runtime> Pager<R> {
         for at in first..pages {
             let lived = held.next().unwrap_or_default();
             let mut new = self.reserve();
+            if at == 0 {
+                lives.past.drain(..).for_each(|pid| new.free(pid));
+            }
             if at == lives.pages.len() {
                 lives.pages.push(new.page(FORMAT, PageKind::Lives, 0)?);
             }
@@ -340,16 +374,42 @@ impl<R: Runtime> Pager<R> {
             return (!forgot).then_some(false);
         };
         let l = lives.lived[i];
-        let end = lives.lived.get(i + 1).map_or(end, |_| l.end);
+        let end = match lives.lived.get(i + 1) {
+            None => end,
+            Some(_) if l.start == l.end && lives.forgets() => return None,
+            Some(_) => l.end,
+        };
         Some(l.epoch == at.epoch && l.start <= at.lsn && at.lsn <= end)
     }
 
-    /// Returns where the first life listed of the file's epoch starts.
+    /// Returns whether the block of `life` that ends at `end` is of the file's own log, `None` when
+    /// the list has forgotten the life that held it.
+    pub(super) fn held(&self, life: Life, end: Lsn) -> Option<bool> {
+        let at = self.position(end).life;
+        let lives = self.lives().lock(self.rt());
+        let first = lives.lived.first();
+        let held = at == life || first.is_some_and(|l| l.life == life && end <= l.end);
+        (held || at != Life::NONE).then_some(held)
+    }
+
+    /// Returns an LSN at or before the start of the log of the file's epoch: where its first life
+    /// starts, or 0 when the list may have forgotten that life.
     pub(super) fn epoch_start(&self) -> Lsn {
         let lives = self.lives().lock(self.rt());
-        let epoch = lives.lived.last().map(|l| l.epoch);
-        let first = lives.lived.iter().find(|l| Some(l.epoch) == epoch);
-        first.map_or(Lsn::MIN, |l| l.start)
+        match lives.of_epoch() {
+            Some(0) if lives.forgets() => Lsn::MIN,
+            first => first.map_or(Lsn::MIN, |at| lives.lived[at].start),
+        }
+    }
+
+    /// Returns whether the file goes on, in a log of its own, from the file a compaction replaced.
+    pub(super) fn compacted(&self) -> bool {
+        let lives = self.lives().lock(self.rt());
+        let Some((at, older)) = lives.of_epoch().map(|at| (at, &lives.lived[..at])) else {
+            return false;
+        };
+        let restored = matches!(older, [.., dumped, _] if dumped.life == Life::NONE);
+        at > 0 && lives.lived[at].start == Lsn::MIN && !restored
     }
 }
 

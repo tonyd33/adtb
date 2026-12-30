@@ -546,7 +546,9 @@ impl<R: Runtime> Engine<R> {
             return Err(Ended::before(e));
         }
         self.db.untrack_writes();
-        if let Err(e) = self.close_for_switch() {
+        let left = || self.archiver.iter().try_for_each(|a| a.leave());
+        let closed = self.close_for_switch();
+        if let Err(e) = closed.and_then(|()| left().map_err(refused)) {
             let detail = format!("{e}; the database stays the old file");
             #[cfg(target_os = "linux")]
             {

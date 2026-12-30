@@ -64,7 +64,8 @@ fn damaged() -> BackupError {
 /// - A run that is damaged or does not reach `to` is passed over. When no other serves, the restore
 ///   fails naming the damaged file or missing segment, else as unreachable, and as uncovered when
 ///   no run covers the backup.
-/// - The latest state fails as superseded when a later run holds a segment.
+/// - The latest state fails as superseded when a later run holds a segment, or the archive says
+///   that the file went on past the epoch.
 /// - When two runs hold the backup's last byte and go on in different histories below `to`, the
 ///   restore fails as forked.
 pub(super) fn replay<R: Runtime>(
@@ -77,7 +78,7 @@ pub(super) fn replay<R: Runtime>(
     let Some(dest) = archive else {
         return cut(fs, m, log_dir, to, false);
     };
-    let runs = runs(fs, &epoch_dir(dest, &m.header.file_id, m.end.epoch))?;
+    let (runs, left) = runs(fs, &epoch_dir(dest, &m.header.file_id, m.end.epoch))?;
     let byte = m.end.lsn.get() - 1;
     let last = byte - byte % m.header.segment_size;
     let mut failed = BackupError::Uncovered {
@@ -86,7 +87,7 @@ pub(super) fn replay<R: Runtime>(
     };
     refuse_forked(fs, &runs, m, last, to)?;
     for holds in [true, false] {
-        let mut later = false;
+        let mut later = left;
         for dir in runs.iter().rev() {
             let mut serve = || {
                 let held = published(fs, dir)?;

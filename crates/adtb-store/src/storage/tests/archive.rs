@@ -6,10 +6,12 @@ use std::time::Duration;
 use adtb_sim::{Action, Config, Crash, Match, Outcome, Plan, Sim, SimRuntime};
 use adtb_testkit::process;
 use adtb_testkit::search::{self, Files};
+use adtb_testkit::seeds::assert_reached;
 
 use crate::runtime::{IoError, OpKind, Runtime};
 use crate::storage::{
-    self, ArchiveStatus, Archiver, BackupError, Life, Lsn, Options, PageKind, Pager, Pid, Position,
+    self, ArchiveStatus, Archiver, BackupError, Life, Lsn, Options, PageKind, Pager, Pid, Point,
+    Position,
 };
 use crate::test_world::{backup_with, rooted, segments};
 
@@ -452,6 +454,94 @@ fn a_restored_epoch_archives_from_its_branch_to_its_own_directory() {
         source.1, restored.1,
         "the two epochs wrote that segment differently"
     );
+}
+
+/// Contract: the end of an archive left for another file is no latest state, until its own file
+/// archives again.
+#[test]
+fn an_archive_left_for_another_file_restores_to_its_end_only_once_taken_up_again() {
+    let mut sim = rooted(22, DEST);
+    process::run(&mut sim, |rt| {
+        let pager = Pager::create(rt.clone(), &options(FILE)).unwrap();
+        fill(&pager, 2);
+        backup_with(&pager, "bk", &mut |_, _| true).unwrap();
+        fill(&pager, 4);
+        let archiver = Archiver::new(pager.clone(), DEST);
+        archiver.archive();
+        let end = pager.position(Lsn::from_raw(4 * SEGMENT));
+        let restored = |to: &str, point| {
+            let log = format!("{to}-log");
+            let done = storage::restore_to(&rt, "bk", to, &log, Some(DEST), point);
+            done.map(|(_, reached)| reached.end)
+        };
+        archiver.leave().unwrap();
+        let refused = restored("a", Point::Latest);
+        assert!(
+            matches!(refused, Err(BackupError::Superseded { end: at }) if at == end),
+            "{refused:?}"
+        );
+        restored("b", Point::Position(end)).unwrap();
+        archiver.archive();
+        assert_eq!(ok(4 * SEGMENT), archiver.status());
+        assert_eq!(end, restored("c", Point::Latest).unwrap());
+        pager.close();
+    });
+}
+
+/// Contract: an archive goes on with its run while an open cannot read the page of the list of
+/// lives, when the file still shows the run is its own, and otherwise says what its new run lacks.
+///
+/// Space: 0 to 3 opens that fill no segment between the last archived segment and the open refused
+/// the page x the log before that segment's end recycled or kept.
+#[test]
+fn an_archive_beside_an_unread_page_of_lives_goes_on_or_says_what_it_lacks() {
+    let mut split = 0;
+    for short in 0..=3 {
+        for recycled in [false, true] {
+            let what = format!("{short} opens between, the log recycled: {recycled}");
+            let mut sim = rooted(21, DEST);
+            let page = process::run(&mut sim, |rt| {
+                let pager = Pager::create(rt, &options(FILE)).unwrap();
+                fill(&pager, 3);
+                Archiver::new(pager.clone(), DEST).archive();
+                pager.close();
+                pager.lives_page()
+            });
+            for open in 0..=short {
+                process::run(&mut sim, |rt| {
+                    let last = open == short;
+                    if last {
+                        let read = Match::kind(OpKind::Read).path(FILE);
+                        let read = read.covers(page.get() * 4096);
+                        rt.plan(Plan::new().rule(read, Action::Fail(IoError::Failed)));
+                    }
+                    let (pager, _) = Pager::open(rt, &options(FILE)).unwrap();
+                    pager.release_session_log();
+                    if recycled {
+                        pager.flush_pages(usize::MAX);
+                        pager.checkpoint();
+                        pager.recycle_log();
+                    }
+                    if last {
+                        assert!(pager.unread_lives().is_some(), "{what}");
+                        fill(&pager, 5);
+                        let archiver = Archiver::new(pager.clone(), DEST);
+                        archiver.archive();
+                        let status = archiver.status();
+                        assert_eq!(Some(Lsn::from_raw(5 * SEGMENT)), status.through, "{what}");
+                        let runs = epochs(&pager.rt().files()).len();
+                        assert_eq!(runs > 1, status.gap.is_some(), "{what}: {status:?}");
+                        split += usize::from(runs > 1);
+                        if !recycled {
+                            assert_eq!(1, runs, "{what}");
+                        }
+                    }
+                    pager.close();
+                });
+            }
+        }
+    }
+    assert_reached("a run begun beside the last", split, 1);
 }
 
 /// A file made after a dumped position starts its own log at 0: it archives from there.

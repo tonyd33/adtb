@@ -49,7 +49,7 @@ pub struct Archiver<R: Runtime> {
     dest: String,
     /// The directory of the first run of this file's id and epoch.
     dir: String,
-    /// The base of the segment holding the start of the epoch's log.
+    /// The base of the segment holding the start of the epoch's log, 0 when that is not known.
     first: u64,
     segment: u64,
     block: usize,
@@ -135,12 +135,16 @@ impl<R: Runtime> Archiver<R> {
     /// - A segment is published only after the one before it, unless it is the run's first.
     /// - A published name is never replaced.
     /// - `through` moves only past a segment whose name a forced directory holds.
+    /// - The archive says of this epoch no more that the file went on without it.
     fn pass(&self, log_dir: &str) -> Io<()> {
         let rt = self.pager.rt();
         let mut going = self.pass.lock(rt);
         let mut fs = Fs::new(rt.clone());
         self.make_dir(&mut fs, parent(&self.dir))?;
-        let runs = runs(&mut fs, &self.dir)?;
+        let (runs, left) = runs(&mut fs, &self.dir)?;
+        if left {
+            fs.discard(&left_dir(&self.dir))?;
+        }
         let new = match runs.last().and_then(|last| run_number(&self.dir, last)) {
             Some(last) => format!("{}.{}", self.dir, last + 1),
             None => self.dir.clone(),
@@ -160,12 +164,23 @@ impl<R: Runtime> Archiver<R> {
                 through(next);
             }
             let backed_up = self.pager.read_header(|h| h.backed_up);
-            let whole = first <= self.first || backed_up.get() > first;
+            let whole = first <= self.first && !self.pager.compacted() || backed_up.get() > first;
             let first = self.pager.position(Lsn::from_raw(first));
             self.status.lock(rt).gap = (!whole).then_some(first);
             break;
         }
         Ok(())
+    }
+
+    /// Say in the archive that the file goes on past this epoch without this archiver, as one a
+    /// compaction replaces does, so that no restore takes the end of its last run for the latest
+    /// state. The next pass over this epoch takes it back.
+    ///
+    /// Precondition: no pass runs after.
+    pub fn leave(&self) -> Io<()> {
+        let mut fs = Fs::new(self.pager.rt().clone());
+        self.make_dir(&mut fs, parent(&self.dir))?;
+        self.make_dir(&mut fs, &left_dir(&self.dir))
     }
 
     fn make_dir(&self, fs: &mut Fs<R>, dir: &str) -> Io<()> {
@@ -205,8 +220,15 @@ impl<R: Runtime> Archiver<R> {
         };
         let end = durable.minus(past);
         let life = life_before(fs, &path, *last, end, self.block)?;
-        let goes_on = oldest <= next && life == Some(self.pager.position(end).life);
-        Ok(goes_on.then_some((first, next)))
+        let ours = match life.map(|life| self.pager.held(life, end)) {
+            Some(Some(ours)) => ours,
+            Some(None) if log.iter().any(|p| parse_segment(p) == Some(*last)) => {
+                let path = inside(log_dir, &segment_name(*last));
+                life == life_before(fs, &path, *last, end, self.block)?
+            }
+            _ => false,
+        };
+        Ok((ours && oldest <= next).then_some((first, next)))
     }
 
     /// Copy the segment at `path` aside in `dir` and force it, then rename it to `stem-HASH` and
@@ -339,12 +361,19 @@ fn run_number(first: &str, dir: &str) -> Option<u64> {
     }
 }
 
-/// Returns the directory of each run of the epoch whose first run is at `first`, in order.
-pub(super) fn runs<R: Runtime>(fs: &mut Fs<R>, first: &str) -> Io<Vec<String>> {
+/// Returns the name that says the file of the epoch whose first run is at `first` went on past it.
+fn left_dir(first: &str) -> String {
+    format!("{first}.left")
+}
+
+/// Returns the directory of each run of the epoch whose first run is at `first`, in order, and
+/// whether the file went on past the epoch, as [`Archiver::leave`] says it.
+pub(super) fn runs<R: Runtime>(fs: &mut Fs<R>, first: &str) -> Io<(Vec<String>, bool)> {
     let mut runs = fs.list(parent(first))?;
+    let left = runs.contains(&left_dir(first));
     runs.retain(|dir| run_number(first, dir).is_some());
     runs.sort_unstable_by_key(|dir| run_number(first, dir));
-    Ok(runs)
+    Ok((runs, left))
 }
 
 /// Returns the directory of the first run of the archive at `dest` of the log of file `file_id`
