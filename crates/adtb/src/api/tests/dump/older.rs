@@ -13,7 +13,9 @@ use crate::{
 use super::{COPY, DUMP, Files, no_create, outcome, rows, run};
 
 /// The dump, as the build of catalog version 8 wrote it encrypted under [`PHRASE`]: each entry by a
-/// line of its name and its length, then its bytes.
+/// line of its name and its length, then its bytes. A test in that build made it: it opened a
+/// database with each longer part of [`LOG`], wrote the rows, grants and bundles the test below
+/// reads, and ran `dump to "d"`.
 const DUMPED: &[u8] = include_bytes!("older-8.dump");
 const PHRASE: &str = "open sesame";
 /// The archive of the first rows of its audit, and the digest it exported after, as it wrote them.

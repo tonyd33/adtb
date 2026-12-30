@@ -567,7 +567,10 @@ impl<R: Runtime> Wire<R> {
                 proto_max: max,
                 ..
             } = hello;
-            let versions = format!("{PROTO}..{PROTO}, and the client offers {min}..{max}");
+            let older = if *max < PROTO { "client" } else { "server" };
+            let versions = format!(
+                "{PROTO}..{PROTO}, and the client offers {min}..{max}: upgrade the {older}"
+            );
             return Err((Refusal::UnsupportedProtocol, versions));
         }
         if !(hello.database.is_empty() || hello.database == self.config.database) {

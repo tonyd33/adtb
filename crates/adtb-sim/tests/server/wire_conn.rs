@@ -638,7 +638,16 @@ fn refusals() -> Vec<(Hello, Refusal, Option<&'static str>)> {
                 ..hello(bound(), "peer", "web")
             },
             Refusal::UnsupportedProtocol,
-            Some("2.0..2.0, and the client offers 1.0..1.3"),
+            Some("2.0..2.0, and the client offers 1.0..1.3: upgrade the client"),
+        ),
+        (
+            Hello {
+                proto_min: Proto { major: 2, minor: 1 },
+                proto_max: Proto { major: 3, minor: 0 },
+                ..hello(bound(), "peer", "web")
+            },
+            Refusal::UnsupportedProtocol,
+            Some("2.0..2.0, and the client offers 2.1..3.0: upgrade the server"),
         ),
         (
             hello(bound(), "SCRAM-SHA-256", "web"),

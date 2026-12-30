@@ -81,15 +81,19 @@ test("a refusal of the handshake states its code and reason, and another edition
     },
     refused,
   );
-  await against(
-    () => NONE,
-    (client) =>
-      assert.rejects(client(), {
-        name: "RefusedError",
-        message: "UnsupportedProtocol: 1.0..1.0, and this client speaks 2.0",
-      }),
-    frame(Got.Error, 0, hex("01 00 08 31 2e 30 2e 2e 31 2e 30")),
-  );
+  const newer = "3.0..3.0, and the client offers 2.0..2.0: upgrade the client";
+  for (const [range, shown] of [
+    ["1.0..1.0", "1.0..1.0, and this client speaks 2.0: upgrade the server"],
+    [newer, newer],
+  ] as const) {
+    const text = new TextEncoder().encode(range);
+    await against(
+      () => NONE,
+      (client) =>
+        assert.rejects(client(), { name: "RefusedError", message: `UnsupportedProtocol: ${shown}` }),
+      frame(Got.Error, 0, concat([Uint8Array.of(1, 0, text.length), text])),
+    );
+  }
   await against(
     () => NONE,
     (client) => assert.rejects(client(), { name: "ConnectError", reason: "edition" }),

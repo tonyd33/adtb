@@ -14,9 +14,14 @@ _PROTOCOL = (2, 0)
 """The one protocol version this client speaks, its major and its minor number."""
 
 _VERSIONS = re.compile(
-    r"\d+\.\d+\.\.\d+\.\d+(, and the client offers \d+\.\d+\.\.\d+\.\d+)?", re.ASCII
+    r"\d+\.\d+\.\.\d+\.\d+"
+    r"(, and the client offers \d+\.\d+\.\.\d+\.\d+: upgrade the (client|server))?",
+    re.ASCII,
 )
-"""What a refusal of the protocol states: the range of the server and the one it was offered."""
+"""
+What a refusal of the protocol states: the range of the server and, but from one of protocol 1.0, the
+one it was offered and the side to upgrade.
+"""
 
 HANDSHAKE_FRAME = 16384
 """The largest frame body before Ready, and the least a peer may state it accepts."""
@@ -211,9 +216,13 @@ def read_refusal(body: bytes) -> RefusedError:
     shown = ""
     if reason == "UnsupportedProtocol":
         versions = _VERSIONS.fullmatch(detail)
-        shown = "{}this client speaks {}.{}".format(
-            f"{versions[0]}, and " if versions else "", *_PROTOCOL
-        )
+        own = "this client speaks {}.{}".format(*_PROTOCOL)
+        if versions is None:
+            shown = own
+        elif versions[1]:
+            shown = versions[0]
+        else:
+            shown = f"{versions[0]}, and {own}: upgrade the server"
     return RefusedError(code, reason, detail, shown)
 
 

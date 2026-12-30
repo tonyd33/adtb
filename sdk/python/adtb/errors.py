@@ -78,7 +78,7 @@ class ConnectError(AdtbError):
 class RefusedError(AdtbError):
     """
     The server refused the handshake. `detail` is the text it sent, which the error does not show
-    but for the versions of a refusal of the protocol, beside the one this client speaks.
+    but for the versions of a refusal of the protocol and the side to upgrade.
     """
 
     unsettled = False

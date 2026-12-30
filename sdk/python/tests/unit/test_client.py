@@ -96,18 +96,20 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(fake.asked, [Asked(Sent.HELLO, 0, bytes.fromhex(bound))])
 
     def test_a_refusal_states_its_code_and_reason_and_another_edition_is_refused(self) -> None:
-        with Fake(hello=frame(Got.ERROR, 0, b"\1\0\x081.0..1.0")) as fake:
-            with self.assertRaises(adtb.RefusedError) as caught:
-                fake.connect()
-        error = caught.exception
-        self.assertEqual(
-            (error.code, error.reason, str(error)),
-            (
-                1,
-                "UnsupportedProtocol",
-                "UnsupportedProtocol: 1.0..1.0, and this client speaks 2.0",
-            ),
-        )
+        newer = "3.0..3.0, and the client offers 2.0..2.0: upgrade the client"
+        for text, shown in (
+            ("1.0..1.0", "1.0..1.0, and this client speaks 2.0: upgrade the server"),
+            (newer, newer),
+        ):
+            refusal = bytes([1, 0, len(text)]) + text.encode()
+            with Fake(hello=frame(Got.ERROR, 0, refusal)) as fake:
+                with self.assertRaises(adtb.RefusedError) as caught:
+                    fake.connect()
+            error = caught.exception
+            self.assertEqual(
+                (error.code, error.reason, str(error)),
+                (1, "UnsupportedProtocol", f"UnsupportedProtocol: {shown}"),
+            )
         with Fake(hello=frame(Got.READY, 0, ready("2027-04"))) as fake:
             with self.assertRaises(adtb.ConnectError) as other:
                 fake.connect()

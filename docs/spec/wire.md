@@ -231,7 +231,7 @@ not depend on any version:
 
 | Code | Reason |
 | --- | --- |
-| 1 | `UnsupportedProtocol`; the message states the server's range and the one the client offered: `2.0..2.0, and the client offers 1.0..1.0` |
+| 1 | `UnsupportedProtocol`; the message states the server's range, the one the client offered and the side to upgrade: `2.0..2.0, and the client offers 1.0..1.0: upgrade the client` |
 | 2 | `AuthFailed` |
 | 3 | `Overloaded` |
 | 4 | `Malformed` |
@@ -1450,9 +1450,11 @@ A protocol version is a major and a minor number. This edition defines
 protocol 2.0. The client offers the range `proto_min` to `proto_max` in
 Hello. The server chooses the highest version in that range it
 supports and names it in Ready, or, if there is none, answers Error
-`UnsupportedProtocol` with both ranges and closes, before it reads a
-statement. A client tells its user the version it speaks beside what the
-server says. Within a major version a later minor version only adds message
+`UnsupportedProtocol` with both ranges and the older side, the one to upgrade,
+and closes, before it reads a
+statement. A client tells its user what the server says and, where that is
+its own range alone, as from a server of protocol 1.0, the version the
+client speaks and that the server is the side to upgrade. Within a major version a later minor version only adds message
 kinds, options, features or flag bits; it never changes the bytes or the
 meaning of what an earlier minor version defined. The major version rises
 when any of these change: the bytes or the meaning of a message, an option, a

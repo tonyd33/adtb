@@ -231,8 +231,13 @@ impl<R: Runtime> Client<R> {
                     }
                     (Kind::Error, _) => {
                         let mut refused = Refused::read(&m.body)?;
-                        if refused.reason == Refusal::UnsupportedProtocol {
-                            refused.message += &format!(", and this client speaks {PROTO}");
+                        // A server of protocol 1.0 names no version but its own.
+                        if refused.reason == Refusal::UnsupportedProtocol
+                            && !refused.message.contains("the client offers")
+                        {
+                            let own =
+                                format!(", and this client speaks {PROTO}: upgrade the server");
+                            refused.message += &own;
                         }
                         return Err(Error::Handshake(refused));
                     }

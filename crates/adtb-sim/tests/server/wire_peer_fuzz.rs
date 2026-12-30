@@ -545,8 +545,10 @@ fn judge_refusal(c: &Case<'_>, connected: Result<(), client::Error>) -> bool {
     }
     if c.of == Decoded::Refusal {
         let mut refused = Refused::read(c.body).expect("the refusal reads");
-        if refused.reason == Refusal::UnsupportedProtocol {
-            refused.message += ", and this client speaks 2.0";
+        if refused.reason == Refusal::UnsupportedProtocol
+            && !refused.message.contains("the client offers")
+        {
+            refused.message += ", and this client speaks 2.0: upgrade the server";
         }
         let want = Err(client::Error::Handshake(refused));
         assert_eq!(want, connected, "{name}");

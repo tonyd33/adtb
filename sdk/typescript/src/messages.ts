@@ -139,8 +139,11 @@ export function readRefusal(body: Uint8Array): RefusedError {
     const code = r.u16();
     const reason = REFUSALS[code - 1];
     if (reason === undefined) throw new MalformedError(`the refusal code ${code} is unknown`);
-    const own = `, and this client speaks ${PROTOCOL.major}.${PROTOCOL.minor}`;
-    return new RefusedError(code, reason, r.text() + (code === 1 ? own : ""));
+    const text = r.text();
+    // A server of protocol 1.0 names no version but its own.
+    const alone = code === 1 && !text.includes("the client offers");
+    const own = `, and this client speaks ${PROTOCOL.major}.${PROTOCOL.minor}: upgrade the server`;
+    return new RefusedError(code, reason, text + (alone ? own : ""));
   });
 }
 

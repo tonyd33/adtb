@@ -224,19 +224,27 @@ fn committing(stream: Option<u32>, value: Vec<u8>) -> impl FnMut(&Message) -> Ve
 }
 
 /// Contract: a client and a server of other major versions part at the greeting, and the client's error
-/// names the versions of both.
+/// names the versions of both and the side to upgrade, once.
 #[test]
 fn a_server_of_another_major_version_is_left_at_the_greeting_naming_both() {
-    let range = b"1.0..1.0";
-    let refusal = [&[1, 0, range.len() as u8][..], range].concat();
-    let refused = sent(0, ERROR, false, &refusal);
-    let (got, asked) = greeted(refused, |_| Vec::new(), |connected| connected.map(drop));
-    let want = Refused {
-        reason: Refusal::UnsupportedProtocol,
-        message: "1.0..1.0, and this client speaks 2.0".to_owned(),
-    };
-    assert_eq!(Err(client::Error::Handshake(want)), got);
-    assert_eq!(Vec::<Kind>::new(), asked);
+    let newer = "3.0..3.0, and the client offers 2.0..2.0: upgrade the client";
+    for (range, message) in [
+        (
+            "1.0..1.0",
+            "1.0..1.0, and this client speaks 2.0: upgrade the server",
+        ),
+        (newer, newer),
+    ] {
+        let refusal = [&[1, 0, range.len() as u8][..], range.as_bytes()].concat();
+        let refused = sent(0, ERROR, false, &refusal);
+        let (got, asked) = greeted(refused, |_| Vec::new(), |connected| connected.map(drop));
+        let want = Refused {
+            reason: Refusal::UnsupportedProtocol,
+            message: message.to_owned(),
+        };
+        assert_eq!(Err(client::Error::Handshake(want)), got);
+        assert_eq!(Vec::<Kind>::new(), asked);
+    }
 }
 
 #[test]
