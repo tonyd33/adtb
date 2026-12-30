@@ -21,7 +21,7 @@ use adtb_reference::Limit as ReferenceLimit;
 use adtb_reference::{Abort, Rejection, Value};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_testkit::cases::{Case, Forms, Operator, Query, Walk, case, walk, walk_of};
-use adtb_testkit::corpus::Corpus;
+use adtb_testkit::corpus::{Corpus, Script};
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::fuzz::{self, Kind};
 use adtb_testkit::{Rng, profile};
@@ -29,6 +29,8 @@ use pinned::{LETS, Pinned, REPLACED, law_bundles};
 
 #[path = "differential/calls.rs"]
 mod calls;
+#[path = "differential/constraints/mod.rs"]
+mod constraints;
 #[path = "differential/indexed.rs"]
 mod indexed;
 #[path = "differential/inserts.rs"]
@@ -967,7 +969,13 @@ fn corpus_mutants_equal_reference() {
         all.len()
     );
     sweep_cases("corpus mutation", differential, |seed| {
-        let s = &all[Rng::new(seed).below(all.len() as u64) as usize];
+        // By name and not by place, so that a script added moves the draw of few seeds.
+        let drawn = |s: &&Script| {
+            let mut hasher = DefaultHasher::new();
+            (seed, &s.name).hash(&mut hasher);
+            hasher.finish()
+        };
+        let s = all.iter().min_by_key(drawn).expect("a script");
         (format!("{}: ", s.name), s.case(seed, QUERIES))
     });
 }
