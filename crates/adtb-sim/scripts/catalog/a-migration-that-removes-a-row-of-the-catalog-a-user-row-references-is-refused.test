@@ -1,0 +1,54 @@
+# A migration deletes no user row and clears no field its text does not name, whatever the delete
+# action of a reference, so a revoke of a grant a user row references is refused. The rows of what
+# a migration drops stay in the catalog, and a reference to one holds.
+migrate
+  module test
+  add module test
+  add type S = { id: I64 }
+  add relation ss : S key id
+  define fn one () -> I64 = 1
+  add type G = { g: Key catalog::grants on delete cascade, n: I64 }
+  add relation gs : G key n
+  add type C = { c: Option (Key catalog::grants) on delete clear, n: I64 }
+  add relation cs : C key n
+  add type F = { f: Key catalog::functions, n: I64 }
+  add relation fs : F key n
+
+role bob
+
+migrate
+  module test
+  grant read ss to bob
+  grant insert ss to bob
+
+run
+  insert gs from (from r in catalog::grants where r.privilege == "read" select { g: key r, n: 1 })
+  insert cs from (from r in catalog::grants where r.privilege == "insert" select { c: Some { value: key r }, n: 1 })
+  insert fs from (from r in catalog::functions where r.name == "one" select { f: key r, n: 1 })
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke read ss from bob", detail: "a row of `test::gs` references by `g` a row of the catalog the migration removes" } } }
+  module test
+  revoke read ss from bob
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke insert ss from bob", detail: "a row of `test::cs` references by `c` a row of the catalog the migration removes" } } }
+  module test
+  revoke insert ss from bob
+
+reopen
+
+run
+  delete g in gs
+
+migrate
+  module test
+  revoke read ss from bob
+  drop fn one
+
+query
+  from f in fs select f.f.name
+----
+"one"
+
+command
+  verify
+----

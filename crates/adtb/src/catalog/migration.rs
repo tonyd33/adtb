@@ -549,7 +549,8 @@ impl Catalog {
         let count = file.operators.len();
         let stamps = built.record_migration(m, self, rewritten, author, count)?;
         let old = self.checking().committed();
-        let why = built.violations(m, old, rewritten, &changed, &normal)?;
+        let mut why = built.violations(m, old, rewritten, &changed, &normal)?;
+        why.extend(built.dangling(m)?.into_iter().map(|w| (None, w)));
         if !why.is_empty() {
             let at = |id: Option<_>| id.and_then(|id| added.constraints.get(&id).copied());
             let why = why

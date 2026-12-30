@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use adtb_lang::capability::RootKind;
@@ -8,16 +8,19 @@ use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::{DenialIdx, RelId, RelRef, Ty, TypeId};
 
-use crate::delta::NamedDenial;
+use crate::delta::{self, NamedDenial};
 use crate::exec::ctors;
 use crate::exec::{self, Budget, Call, Store, Val};
+use crate::key::Value;
 use crate::plan;
 use crate::runtime::Runtime;
 use adtb_store::storage::PageError;
 
 use super::hosts::{self, classify};
 use super::ids::{CatConstraintId, CatRelId};
+use super::migration::key_fields;
 use super::read::Judged;
+use super::values;
 use super::{Broken, Catalog, Error, Migrating, Rot, Snapshot, not_normal};
 
 impl Catalog {
@@ -102,6 +105,50 @@ impl Catalog {
             listing = rows.then_some(of.id());
             Ok(())
         })?;
+        Ok(why)
+    }
+
+    /// Returns why no transaction may leave the rows `m.x` sees: each field by which a row of a
+    /// user relation references a row of an engine relation that `m.x` deleted.
+    pub(super) fn dangling<R: Runtime>(&self, m: &Migrating<'_, R>) -> Result<Vec<String>, Error> {
+        let schema = self.schema();
+        let now = Snapshot::writing(m);
+        let mut why = Vec::new();
+        for (r, _) in schema.ids().relation_ids() {
+            for f in schema.reference_fields(r) {
+                let target = schema.declared(f.target);
+                if schema.is_engine(r) || !schema.is_engine(target) {
+                    continue;
+                }
+                let named = |at| -> Result<HashSet<Value>, Error> {
+                    let mut rows = self.rows(at, target)?;
+                    rows.retain(|(c, _)| f.target_ctors.as_ref().is_none_or(|s| s.contains(c)));
+                    let key = |(c, row): (u32, Vec<Value>)| {
+                        let of = key_fields(schema, target, c);
+                        let key = match of[..] {
+                            [k] => row[k].clone(),
+                            _ => Value::Record(of.iter().map(|&k| row[k].clone()).collect()),
+                        };
+                        match f.optional {
+                            true => values::some(key),
+                            false => key,
+                        }
+                    };
+                    Ok(rows.into_iter().map(key).collect())
+                };
+                let (held, kept) = (named(&Snapshot::of(m))?, named(&now)?);
+                let gone = |(c, row): &(u32, Vec<Value>)| {
+                    f.ctors.contains(c) && held.contains(&row[f.at]) && !kept.contains(&row[f.at])
+                };
+                if self.rows(&now, r)?.iter().any(gone) {
+                    why.push(format!(
+                        "a row of `{}` references by `{}` a row of the catalog the migration removes",
+                        delta::scope_name(schema, r, &f.ctors),
+                        f.field
+                    ));
+                }
+            }
+        }
         Ok(why)
     }
 }
@@ -385,7 +432,7 @@ struct Held {
 /// [`Broken::ConstraintId`] when one has no catalog id.
 fn held(schema: &Schema, normal: &NormalProgram) -> Result<Vec<Held>, Error> {
     let ids = schema.ids();
-    let denials = crate::delta::denials(schema, normal).map_err(Broken::Admission)?;
+    let denials = delta::denials(schema, normal).map_err(Broken::Admission)?;
     denials
         .into_iter()
         .map(|NamedDenial { of, name, body: t }| {
@@ -413,7 +460,7 @@ fn unchanged(
     let mut terms = normal.terms().clone();
     let mut held = held(schema, normal)?;
     for h in &mut held {
-        h.t = crate::delta::unchanged(schema, &mut terms, h.t);
+        h.t = delta::unchanged(schema, &mut terms, h.t);
     }
     let roots: Vec<(Tm, Vec<Var>)> = held.iter().map(|h| (h.t, Vec::new())).collect();
     let terms = kernel::ValidTerms::new(schema, terms, &roots)

@@ -295,6 +295,7 @@ every failure, not only the first:
 | Recheck of schema objects | a schema function, constraint, stored view, default or computed field no longer type checks or is no longer exhaustive at the new version |
 | Constraint carrying | a constraint touched by a structural operator, including one whose drop is pending, has no image under it (§6.2, §6.4) |
 | Constraint validation | an added constraint, or one that reads rows the migration writes, those of the catalog included, has violating rows in the migration's final state (§6.3) |
+| References to the catalog | a row of a user relation references a row of a relation of the catalog the migration removes, as a `revoke` removes the row of a grant; whatever the action of the reference, a migration deletes and clears no row its text does not name |
 | Admission | a constraint or stored view at the new version has no index-bounded incremental check ([constraints.md](constraints.md#5-admission), [derived.md §2.2](derived.md#22-admission)) |
 | Grants | a merge needs grants it does not state, or a bundle owner no longer holds the grants a live bundle uses (§6.5) |
 | Live bundles | a query or transaction of a live bundle cannot be served at its pinned version across the migration (§7.2) |
