@@ -263,7 +263,13 @@ pub struct RangeBound {
 pub struct Route {
     pub ctor: u32,
     pub heap: HeapId,
-    pub chain: Chain,
+    /// The same one for each constructor whose rows continue alike.
+    pub chain: Arc<Chain>,
+}
+
+/// Returns each chain `routes` continue with, one that routes in a row share once.
+fn continued(routes: &[Route]) -> impl Iterator<Item = &Chain> {
+    (routes.chunk_by(|a, b| Arc::ptr_eq(&a.chain, &b.chain))).map(|alike| &*alike[0].chain)
 }
 
 /// What a query forms from the set of values its pipelines emit.

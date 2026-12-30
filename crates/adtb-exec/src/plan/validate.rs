@@ -11,7 +11,7 @@ use super::lower::erase;
 use super::terms::Facts;
 use super::{
     Broken, Build, BuildId, Chain, End, Eval, Fix, HeapId, IndexId, Pipeline, Plan, Query,
-    RangeBound, Route, Sink, Source, Spine, Step,
+    RangeBound, Route, Sink, Source, Spine, Step, continued,
 };
 
 /// What [`validate`] judges a plan against.
@@ -461,9 +461,7 @@ impl<'a> Walk<'a, '_> {
         }
         let covers = |c| desc.ctors.contains(&c);
         self.routes(index, rel, &covers, routes.iter().map(|r| (r.ctor, r.heap)))?;
-        self.under(&[var], |w| {
-            routes.iter().try_for_each(|r| w.chain(&r.chain))
-        })
+        self.under(&[var], |w| continued(routes).try_for_each(|c| w.chain(c)))
     }
 
     /// Check that each of `bounds` on the field after the first `prefix` of index `index`, a

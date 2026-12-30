@@ -237,7 +237,7 @@ add relation steps : Step key id
 ";
 
 /// An allowance within which [`PLANNED`] checks and its last query plans.
-const LOW: usize = 1 << 10;
+const LOW: usize = 800;
 
 /// A registration of two queries, the first of which plans past [`LOW`].
 const PLANNED: &str = "import app

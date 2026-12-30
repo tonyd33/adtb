@@ -2,7 +2,7 @@ use adtb_lang::analysis::{Totality, literal_count};
 use adtb_lang::kernel::{Agg, CaseArm, Terms, Tm};
 use adtb_lang::types::{Base, Ty};
 
-use super::{Build, Chain, End, Eval, Pipeline, Query, Sink, Spine, Step};
+use super::{Build, Chain, End, Eval, Pipeline, Query, Sink, Spine, Step, continued};
 
 /// How evaluating part of a plan may abort, ordered by what `try` leaves of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -216,9 +216,8 @@ impl<'a, 's> Aborts<'a, 's> {
             }
             End::Index { key, routes, .. } => {
                 let reads = self.all(key);
-                routes
-                    .iter()
-                    .map(|r| self.chain(&r.chain))
+                continued(routes)
+                    .map(|c| self.chain(c))
                     .fold(reads, Abort::max)
             }
             End::Range {
@@ -230,9 +229,8 @@ impl<'a, 's> Aborts<'a, 's> {
             } => {
                 let bounds: Vec<Tm> = lo.iter().chain(hi).map(|b| b.value).collect();
                 let reads = self.all(key).max(self.all(&bounds));
-                routes
-                    .iter()
-                    .map(|r| self.chain(&r.chain))
+                continued(routes)
+                    .map(|c| self.chain(c))
                     .fold(reads, Abort::max)
             }
         }

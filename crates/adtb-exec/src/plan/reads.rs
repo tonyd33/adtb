@@ -1,4 +1,6 @@
-use crate::plan::{Catalog, Chain, End, Eval, HeapId, Pipeline, Reads, Sink, Source, Spine, Step};
+use crate::plan::{
+    Catalog, Chain, End, Eval, HeapId, Pipeline, Reads, Sink, Source, Spine, Step, continued,
+};
 use adtb_lang::kernel::CaseArm;
 
 /// Add `heaps`, those one read routes to, and the heap of every constructor of their relation to
@@ -114,7 +116,7 @@ fn collect_chain(c: &Catalog, ch: &Chain, out: &mut Reads) {
         End::Index { index, routes, .. } | End::Range { index, routes, .. } => {
             out.indexes.insert(*index);
             fetched(c, routes.iter().map(|r| r.heap), out);
-            routes.iter().for_each(|r| collect_chain(c, &r.chain, out));
+            continued(routes).for_each(|x| collect_chain(c, x, out));
         }
     }
 }
