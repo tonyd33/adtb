@@ -358,7 +358,7 @@ Postconditions:
 - A failed write or force, including one that grows the file, crashes
   the process ([README.md §4](README.md#4-errors)); no call returns it.
 - `wait_durable(lsn)` returns once the record at `lsn` is durable, with
-  its commit position: the primary epoch and `lsn`. A commit is
+  its commit position: the primary epoch, `lsn` and the life of the log. A commit is
   acknowledged at durability level local only after it returns.
   Records appended by other threads while a batch is forced are forced
   together in the next batch, by one of the waiters.
@@ -778,14 +778,16 @@ start and end. The open that begins a life adds it, and the end of the one
 before it, in the batches between its `opened` record and its checkpoint, so
 a header never names a checkpoint whose log or file lacks them. The list
 takes at most 64 pages: past them the lives of the oldest page are forgotten
-and every page is written, each with those of the page after it. An open that cannot write the list goes on, and the next
+and every page is written, each with those of the page after it. Pages past the 64th, which opens
+refused a page may leave once every page reads again, are forgotten too and freed with the write
+that stops naming them. An open that cannot write the list goes on, and the next
 one adds the life it lacks from the header or the log. An open refused the read of
 a page of it goes on without the lives of that page and of every older one: it
 reports the page and the LSN the lives left start at, judges as forgotten what it
 is asked of the others, and gives an LSN before them a position of life 0. It
 writes nothing over that page. A new page, naming it as the one before, takes the
-lives from then on when it was the newest, so an open that reads it again knows
-every life, and fills it before the pages after it. Until then its damage stays a
+lives from then on when it was the newest, after the one before them with where it ended, so an open
+that reads it again knows every life and its end, and fills it before the pages after it. Until then its damage stays a
 finding that marks nothing (§8). The list judges no log. It
 answers whether the log of a life held an LSN: held, not held, or not known
 once lives are forgotten and the number is not listed.
@@ -950,19 +952,28 @@ With a log archive set, the archiver publishes each complete segment, one
 whose every block is durable, in a run of the file's id and epoch, a
 directory `ID/EPOCH` for the first and `ID/EPOCH.N` for the Nth after it, in
 order. An epoch's first segment is the one holding the LSN where
-the file's own log starts: 0 for a new file, including one loaded from a
+the first life of the epoch starts: 0 for a new file, including one loaded from a
 dump, and the backup's end for a file restored from a backup, whose log
-continues the backup's epoch. It archives only segments from there. A pass
+continues the backup's epoch. It archives only segments from there, or from the oldest the log
+keeps once the list has forgotten that life. A pass
 goes on with the run of the pass before, or else the last, when the run is
 empty, or the last block of its last segment is of a life of this file that held
-it (§5.4) and the log keeps the segment after it. Otherwise it begins the next run at the oldest segment
-the log keeps. Its `archived_through()` is the end of the run it goes on with.
+it (§5.4) and the log keeps the segment after it. When the list has forgotten the life that held
+it, the block must be of the life the log's own copy of that segment ends in there, or of the life
+before the first listed: else nothing shows that the run is the file's. Otherwise it begins the
+next run at the oldest segment the log keeps. A run is whole when it starts where the epoch does,
+unless a compaction made the file, or when a backup of the file ends past its start. Its `archived_through()` is the end of the run it goes on with.
 It is set only after the directory holding the last segment is forced; it is
 the run's start while the run holds none, and `None` until its first pass since
 open has found or begun a run.
 
 Invariant: with an archive set, a recycler keeps every segment while
 `archived_through()` is `None` or below the segment's end.
+
+Before an online compaction switches, the old file makes the directory `ID/EPOCH.left` in the
+archive, and fails the compaction when it cannot. A restore of a backup of that epoch to the end
+is then refused as superseded. The next pass over the epoch removes the directory: the switch did
+not happen, or a copy of the old file was put back.
 
 Before removing segments, a recycle folds the last LSN of each page
 their batches name into the page LSN map, then takes a checkpoint. A

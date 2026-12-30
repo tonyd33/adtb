@@ -368,7 +368,9 @@ $ adtb shelter.db -c 'compact into "shelter.next.db"'
 ```
 
 An incremental backup continues a chain only of the file it started
-on: after a compaction, start a new chain with a full backup.
+on: after a compaction, start a new chain with a full backup. A restore through
+the log archive needs that backup too: one of a backup taken before the compaction
+reaches at most the end of the old file's log.
 
 ## Serving a database
 

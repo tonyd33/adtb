@@ -88,7 +88,7 @@ placeholder and hands the store a stamp target naming that field. A
 while in-page compaction moves the tuple
 ([mvcc.md §2](mvcc.md#2-tids)). Under the append lock the pager logs the
 commit's other page records, then for each target any full-page image
-its page owes, unstamped, then one page change record of one 16-byte
+its page owes, unstamped, then one page change record of one 24-byte
 edit per target, whose length is fixed, then the commit record, at the
 LSN it computed before writing the targets.
 
@@ -98,11 +98,11 @@ LSN it computed before writing the targets.
 | Commit log truncation | Not read: the position is a stored value. |
 | Vacuum freeze | None exists; if one were added, not read. |
 | Dump and restore | The row is dumped and restored as a value, position included, so the row and the ledger's hashes are unchanged. |
-| Compaction | Copied as a value; the new file's header names the old epochs, so the position lies on its history ([storage.md §10.5](storage.md#105-compaction)). |
+| Compaction | Copied as a value; the new file's list of lives names those of the old file, so the position lies on its history ([storage.md §10.5](storage.md#105-compaction)). |
 | Replica | Physical replay carries the stamp with the page. |
 | Point-in-time restore | The stamp precedes its commit record, so a cut after a commit record keeps it. |
 | Ledger hash | The entry hashes the row as stored, position included. |
-| Commit path cost | Under the serializer and append locks: one more latch, one 16-byte change record per target (two per commit with §3.2), and at most one full-page image per target, only when a checkpoint wrote the page out since the row's insert. |
+| Commit path cost | Under the serializer and append locks: one more latch, one 24-byte change record per target (two per commit with §3.2), and at most one full-page image per target, only when a checkpoint wrote the page out since the row's insert. |
 | Owner | The store owns the stamp and its equality with the commit record's LSN; the heap owns locating the field; the engine owns asking for it. |
 
 ### 2.3 Option B: the row holds its xid and a read resolves the position

@@ -1335,8 +1335,9 @@ gives the first ten of the constraint's violation rows and how many more there a
 10,000. A constraint is a query, held to the query memory
 ([catalog.md §8.1](catalog.md#81-admission)): where it needs more, the migration is refused, not
 as violated but as not judged for want of memory, naming the constraint and the open setting
-`query_memory_bytes`. A domain, a reference, a check, a unique and a key are judged whatever the
-query memory. An added constraint must be admitted
+`query_memory_bytes`. A check that reads a relation is held to it alike. A domain, a reference, a
+check over its row alone, a unique and a key are judged whatever the query memory. A domain whose
+predicate faults over a value is violated by it. An added constraint must be admitted
 ([constraints.md](constraints.md#5-admission)). Validation that runs
 as a staged job and finds a violation fails the change (§3.4).
 

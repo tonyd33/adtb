@@ -293,7 +293,8 @@ record. A transaction, read-only included, is acknowledged only once
 the log is durable past its own commit record and past the commit
 record of every commit its snapshot reads; `Taken::reached` gives a
 position at or past the last of those and before every other commit, and
-is the only position a snapshot states. Every commit, a catalog transaction's
+is the only position a snapshot states; its life is the one before the open's while no commit
+of this open is read. Every commit, a catalog transaction's
 included, goes through `Transactions::commit_with`, or
 `Transactions::commit_changing`, which logs a change of one more page
 in the batch of the commit record, on the same path: under the
@@ -1139,7 +1140,9 @@ The record of the window lives beside the commit log: the commit time
 of every transaction committed within the window, and the safe
 snapshot markers taken within it, each with the position its snapshot
 stands at and the time of the latest commit it reads, or of the open
-when it reads no commit since. Commit times never decrease
+when it reads no commit since. Each commit and marker is kept with the life of its position
+([storage.md §5.4](storage.md#54-lives)), and `Transactions::markers` lists only those on the
+file's history. Commit times never decrease
 along positions, across restarts too: a commit records the later of
 the clock and the latest commit time the record holds. At most one
 marker is kept per position, and none whose snapshot is too long for
@@ -1196,7 +1199,9 @@ other index. It is refused with `HistoryUnavailable { oldest }` when
 no marker within the window is at or before its position, the position
 is after the reader's snapshot, or a heap it reads was made by a
 migration the marker does not see and its block is typed at a version
-before that migration; `oldest` is then the oldest position a read may
+before that migration. Before that a position whose life the file does not list, or that lies
+past that life's end, is refused as `PositionNotOnHistory`, or as `HistoryForgotten` when the
+file has forgotten lives, whatever its numbers. `oldest` is then the oldest position a read may
 name, or the reader's own when none is kept. It is refused with
 `WrongVersion { version }`, naming the version at the marker, when a
 heap it reads was made by a migration after the version at the marker
@@ -1230,7 +1235,7 @@ Postconditions:
 
 - A read at a marker returns each row the marker's snapshot saw when
   the marker was taken, once, however vacuum moves versions meanwhile.
-- A read naming a position after the reader's snapshot, or before the
+- A read naming a position of the file's history after the reader's snapshot, or before the
   oldest marker within the window, is refused with the oldest position
   a read may name.
 - A crash while vacuum moves versions leaves each version in its

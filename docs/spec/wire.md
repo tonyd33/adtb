@@ -696,7 +696,7 @@ An End whose `rows` is not the number of result elements of the whole
 messages sent before it on its stream, or whose `attempts` is 0, is
 malformed.
 
-Positions are shown in examples as `epoch/lsn`, as `3/7741`.
+Positions are shown in examples as `epoch/lsn@history`, as `3/7741@5531`.
 
 ### 5.7 Cancel
 
@@ -830,7 +830,7 @@ a failure such as a serialization failure, is answered with End too.
 -> 5 Begin { assert: EndUser { user: k } }  <- 5 TxnOpened 0x1a1f...
 -> 6 Call find_user { txn: 0x1a1f... }      <- 6 Rows ... <- 6 End
 -> 7 Call add_identity { txn: 0x1a1f... }   <- 7 End
--> 8 Commit 0x1a1f... { request: 812 }      <- 8 End { commit: 3/7741 }
+-> 8 Commit 0x1a1f... { request: 812 }      <- 8 End { commit: 3/7741@5531 }
 ```
 
 ### 6.4 Server retry
@@ -1090,7 +1090,7 @@ the rows and sends failures `rejects into` a rejects relation
 -> 2 CallText { txn: t } temp relation raw : { kind: Text, user: I64, email: Text, gid: Text }
 -> 3 Append raw { txn: t } ... AppendEnd                         <- 3 End
 -> 4 CallText { txn: t } insert identities from (from x in raw select ...) rejects into identity_rejects
--> 5 Commit t                                                     <- 5 End { commit: 3/7802 }
+-> 5 Commit t                                                     <- 5 End { commit: 3/7802@5531 }
 ```
 
 | Field | Encoding | Meaning |

@@ -443,7 +443,8 @@ Rulings: repl/commit-ack/local, repl/commit-ack/quorum, repl/commit-ack/rpo/stat
 
 Every acknowledged commit of a read-write transaction returns its
 commit position, a value of the prelude type `Position = { epoch: I64,
-lsn: I64, history: I64 }` ([prelude.md](prelude.md)): its place in the primary's log, where the epoch rises at each promotion (§7.2) and restore and the log sequence
+lsn: I64, history: I64 }` ([prelude.md](prelude.md)): its place in the primary's log, where the epoch rises at each promotion (§7.2), restore and
+compaction ([catalog.md §11.3](catalog.md#113-compaction)) and the log sequence
 number is the place within the history of that epoch. `history` is a random
 number each open of the file to write gives the log it goes on with, so
 the numbers of a file and of a copy of it differ from the first open of

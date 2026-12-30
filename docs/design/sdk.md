@@ -144,7 +144,7 @@ prelude sum in its source; each comes from a descriptor.
 
 ### 2.1 Client
 
-Each SDK's client implements, for protocol 1.0:
+Each SDK's client implements, for protocol 2.0:
 
 - Unix socket and TCP with TLS 1.3 and ALPN `adt`, the preface, Hello,
   the one round of AuthChallenge and Ready, refusing a Ready whose version is

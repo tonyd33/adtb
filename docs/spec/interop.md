@@ -887,9 +887,11 @@ A restore reproduces the dumped database exactly as clients see it:
   request id gets its recorded reply and is not run twice.
 
 No dump holds `catalog::plans`, whose rows a restore makes anew. A `dump`
-of a database with a constraint that reads it beside another relation is
-refused with `Rejected { reason: Invalid {..} }` naming the constraint, and writes nothing: no
-restore could check that constraint as the database keeps it.
+of a database with a constraint that reads it, or with a row of a relation of
+a module that references a row of it, is
+refused with `Rejected { reason: Invalid {..} }` naming the constraint, or the relation and
+the field, and writes nothing: no
+restore could check that constraint or that reference as the database keeps it.
 
 A restore needs an engine release that reads the dump's format and
 whose catalog log extends the dump's catalog version; any other
@@ -1033,7 +1035,8 @@ A database is its file and its log directory together. A copy is put
 back by removing both and writing both. When a copy is written over standing
 files, or one of the two is put back alone, an open serves the copy or the
 standing file whole, or it is refused as `Corrupt` and changes no file but the
-header copies and the log's discarded tail. A file so served may lack a segment
+header copies, the log's discarded tail and, once a crash tore a page of the list of
+its histories, pages its own log holds. A file so served may lack a segment
 of its log below where the open began, and then takes no write. The refusal names the two histories
 that met and the log position, or how far the log goes and how far it was
 forced, and what to remove or put back. One case has no refusal: when a
@@ -1072,7 +1075,9 @@ naming a segment that is missing or whose bytes are not those it was archived
 with. An archive with no such run
 refuses the restore, whatever its point, with `Invalid` naming the archive
 and the backup's end. A restore with no point is refused with `Invalid` too
-when a later run holds a segment, naming the position the run it uses ends at:
+when a later run holds a segment, or when an online compaction replaced the file
+([catalog.md §11.3](catalog.md#113-compaction)), whose log since is archived under the new
+file's id, naming the position the run it uses ends at:
 a restore to that position yields the end of that run, and one of a backup the
 later run covers goes on through it. `adtb restore` with an archive prints the
 position the restored log ends at and the instant of its last commit. A position, an instant or a

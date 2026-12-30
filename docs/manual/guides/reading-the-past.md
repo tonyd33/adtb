@@ -47,9 +47,9 @@ migration is not listed either.
 
 A position is a value of the prelude type `Position = { epoch: I64,
 lsn: I64, history: I64 }`, the commit's place in the database's log. `lsn`, the log
-sequence number, grows with every commit. `epoch` counts the times a
-replica was promoted to take over the log, so on an embedded database
-it stays at 1. A position is later than another when its epoch is
+sequence number, grows with every commit. `epoch` rises when a
+replica is promoted to take over the log, and when a restore or a compaction
+makes the file anew, by any amount. A position is later than another when its epoch is
 greater, or the epochs are equal and its `lsn` is greater. `history` is a
 random number each opening of the file to write draws: it tells a commit of
 this file from one of a copy. `Position`

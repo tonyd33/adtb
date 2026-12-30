@@ -2255,7 +2255,10 @@ begins a new run at the oldest segment the log keeps: when archiving is
 turned on for a file whose log was recycled before, when opens without the
 setting recycled what the archive lacks, after an online compaction, for a
 new destination, and for a file put back from a copy the archive went on
-without. While the last run lacks the start of the epoch's log and no
+without. A pass that cannot read the page that lists the file's histories goes on with the last
+run where the file still shows that the run is its own, and else begins a new one.
+While the last run lacks the start of the epoch's log, or the file is one a compaction
+made, and no
 backup of the file ends past the run's start, `failure` names the position
 it starts at and says that a restore through the archive needs a new
 backup that ends past there. A full `verify` reports a failure
@@ -2599,7 +2602,10 @@ live data. It holds the ledger
 exported or an archive taken before the compaction verifies with the new
 file. Online compaction runs as a job in `sys::jobs`. Physical
 replicas and incremental backups start from a new base after a
-compaction ([replication.md](replication.md#11-physical-replicas)).
+compaction ([replication.md](replication.md#11-physical-replicas)), and so does
+the log archive ([interop.md §7.2](interop.md#72-point-in-time-restore)): a compaction that cannot
+tell the archive that the file goes on elsewhere fails before the switch, and
+`sys::archive` asks for a new full backup until one is taken.
 
 ### 11.4 Reindex
 
