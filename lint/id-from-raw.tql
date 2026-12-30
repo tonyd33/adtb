@@ -1,5 +1,5 @@
 -- id_from_raw: an identifier newtype's `from_raw` or `from_le_bytes` (`Xid`, `Pid`, `Lsn`,
--- `CtorId`, `HeapNo`, `ThreadId`, `FileId`, `HeapId`, `IndexId`, `BuildId`, `TxnId`), named by a
+-- `CtorId`, `HeapNo`, `ThreadId`, `FileId`, `HeapId`, `IndexId`, `BuildId`, `TxnId`, `Life`), named by a
 -- path with or without a qualified `<..>` type, a raw identifier or spaces around `::`, called or
 -- passed as a value, or written in a macro's arguments; a `plus` or `minus` called on a constant of
 -- one of those types named by such a path, as `Lsn::MIN.plus(n)` or `(Lsn::MIN).plus(n)`, or
@@ -16,13 +16,13 @@ import TestGate (tested);
 
 paths = do {
   p <- descendants_of_kind :scoped_identifier;
-  guard $ text p ~ r"(^|::|<)\s*(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*(from_raw|from_le_bytes)$";
+  guard $ text p ~ r"(^|::|<)\s*(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId|Life)\s*>?\s*::\s*(from_raw|from_le_bytes)$";
   guard $ not (tested p);
   return p;
 };
 
 -- A constant of an id type named by a path, inside any parentheses.
-constant = r"^(\(\s*)*([\w\s:<>#]*(::|<)\s*)?(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*[A-Z][A-Z0-9_]*(\s*\))*$";
+constant = r"^(\(\s*)*([\w\s:<>#]*(::|<)\s*)?(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId|Life)\s*>?\s*::\s*[A-Z][A-Z0-9_]*(\s*\))*$";
 
 offsets = do {
   c <- descendants_of_kind :call_expression;
@@ -35,15 +35,15 @@ offsets = do {
 
 path_offsets = do {
   c <- descendants_of_kind :call_expression;
-  guard $ has (#function | keep (\f -> text f ~ r"(^|::|<)\s*(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*(plus|minus)$")) c;
-  guard $ has (#arguments | keep (\a -> text a ~ r"^\(\s*(\(\s*)*([\w\s:<>#]*(::|<)\s*)?(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*[A-Z][A-Z0-9_]*(\s*\))*\s*,")) c;
+  guard $ has (#function | keep (\f -> text f ~ r"(^|::|<)\s*(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId|Life)\s*>?\s*::\s*(plus|minus)$")) c;
+  guard $ has (#arguments | keep (\a -> text a ~ r"^\(\s*(\(\s*)*([\w\s:<>#]*(::|<)\s*)?(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId|Life)\s*>?\s*::\s*[A-Z][A-Z0-9_]*(\s*\))*\s*,")) c;
   guard $ not (tested c);
   return c;
 };
 
 macro_args = do {
   m <- descendants_of_kind :macro_invocation;
-  guard $ text m ~ r"\b(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*(from_raw\b|from_le_bytes\b|[A-Z][A-Z0-9_]*[\s)]*\.\s*(plus|minus)\b|(plus|minus)\s*\(\s*(\(\s*)*([\w\s:<>#]*(::|<)\s*)?(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s*>?\s*::\s*[A-Z][A-Z0-9_]*(\s*\))*\s*,)";
+  guard $ text m ~ r"\b(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId|Life)\s*>?\s*::\s*(from_raw\b|from_le_bytes\b|[A-Z][A-Z0-9_]*[\s)]*\.\s*(plus|minus)\b|(plus|minus)\s*\(\s*(\(\s*)*([\w\s:<>#]*(::|<)\s*)?(r#)?(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId|Life)\s*>?\s*::\s*[A-Z][A-Z0-9_]*(\s*\))*\s*,)";
   guard $ not (tested m);
   return m;
 };
@@ -57,14 +57,14 @@ generic_macros = do {
 
 renames = do {
   u <- descendants_of_kind :use_as_clause;
-  guard $ text u ~ r"(^|::)(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\s+as\s";
+  guard $ text u ~ r"(^|::)(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId|Life)\s+as\s";
   return u;
 };
 
 aliases = do {
   t <- descendants_of_kind :type_item;
   v <- pure t | #type;
-  guard $ text v ~ r"^((\w+::)*)(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId)\b";
+  guard $ text v ~ r"^((\w+::)*)(Xid|Pid|Lsn|CtorId|HeapNo|ThreadId|FileId|HeapId|IndexId|BuildId|TxnId|Life)\b";
   return t;
 };
 
