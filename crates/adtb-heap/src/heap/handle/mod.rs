@@ -337,8 +337,8 @@ impl Heap {
     }
 
     /// Returns the field types of the heap's rows.
-    pub fn row_type(&self) -> Vec<FieldType> {
-        self.layout.fields().to_vec()
+    pub fn row_type(&self) -> &[FieldType] {
+        self.layout.fields()
     }
 
     /// Returns every page of the heap, in directory order.
@@ -451,8 +451,8 @@ impl Heap {
     }
 
     /// Call `f` on each version whose row's first field holds one of `ctors`, or is no sum with a
-    /// payload, as [`Heap::scan`] does on every one. A row of another constructor is not decoded, so one that
-    /// does not decode is not refused.
+    /// payload, as [`Heap::scan`] does on every one. A row of another constructor is not decoded,
+    /// so one that does not decode is not refused.
     pub fn scan_ctors<R: Runtime>(
         &self,
         pager: &Pager<R>,

@@ -1225,7 +1225,6 @@ impl Catalog {
             .iter()
             .map(|(&(r, _), heap)| {
                 let stored = StoredHeap {
-                    row: heap.row_type(),
                     heap: heap.clone(),
                     sum: sum_of(&self.heaps, r),
                 };

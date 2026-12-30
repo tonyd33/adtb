@@ -117,7 +117,7 @@ impl<R: Runtime> Stmt<'_, R> {
     /// Returns `row` as `heap` stores it. Fail as internal when `row` has another number of
     /// fields than the heap's rows.
     pub(super) fn stored(&self, heap: HeapId, row: &Val) -> Result<Vec<Value>, Error> {
-        let types = &self.db.bindings.heaps()[&heap].row;
+        let types = self.db.bindings.heaps()[&heap].heap.row_type();
         let fields = row.fields()?;
         if fields.len() != types.len() {
             let arity = Unencodable::Arity {

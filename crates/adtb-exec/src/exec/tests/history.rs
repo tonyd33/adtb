@@ -47,7 +47,6 @@ fn scan_beside_a_move(grant: usize) {
         let stored = |heap: Arc<Heap>| crate::exec::StoredHeap {
             sum: vec![heap.clone()],
             heap,
-            row: row_type(),
         };
         let id = crate::plan::HeapId::from_raw(u64::from(HEAP));
         let bindings = crate::exec::Bindings::new(
@@ -267,7 +266,7 @@ fn fetch_beside_vacuum(
             db.pager(),
             PAST_HEAP,
             db.past_heap().root(),
-            fields.clone(),
+            fields,
             db.past_heap().large(),
         )
         .expect("history heap"),
@@ -284,7 +283,6 @@ fn fetch_beside_vacuum(
     let stored = |heap: Arc<Heap>| crate::exec::StoredHeap {
         sum: vec![heap.clone()],
         heap,
-        row: fields.clone(),
     };
     let id = crate::plan::HeapId::from_raw(u64::from(HEAP));
     let ix = crate::plan::IndexId::from_raw(u64::from(INDEX));

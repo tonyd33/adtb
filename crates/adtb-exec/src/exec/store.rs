@@ -58,11 +58,10 @@ pub(super) type Edge = Option<(Value, bool)>;
 /// The heap of each constructor position an index probe reads, by position.
 pub type Routes = BTreeMap<u32, HeapId>;
 
-/// A heap a plan names, with the field types of its rows.
+/// A heap a plan names.
 #[derive(Clone, Debug)]
 pub struct StoredHeap {
     pub heap: Arc<Heap>,
-    pub row: Vec<FieldType>,
     /// The heap of every constructor of its relation, its own among them.
     pub sum: Vec<Arc<Heap>>,
 }
@@ -625,7 +624,7 @@ impl<R: Runtime> Store<R> {
         mut each: impl FnMut(Batch) -> Result<ControlFlow<StopsEarly>, Error>,
     ) -> Result<(), Error> {
         let h = self.heap(id)?;
-        let mut b = Filling::new(&h.row, rows, grant);
+        let mut b = Filling::new(h.heap.row_type(), rows, grant);
         let mut deleted = Passed::new(grant);
         let mut pass = |row: &[Value]| {
             if let Some((full, _held)) = b.push(row)?
@@ -820,7 +819,7 @@ impl<R: Runtime> Store<R> {
         mut each: impl FnMut(Batch) -> Result<ControlFlow<StopsEarly>, Error>,
     ) -> Result<ControlFlow<(StopsEarly, usize)>, Error> {
         let h = self.heap(id)?;
-        let mut b = Filling::new(&h.row, rows, grant);
+        let mut b = Filling::new(h.heap.row_type(), rows, grant);
         for (read, &pid) in (1..).zip(pages) {
             let flow = self.each_seen(&h.heap, pid, |v| {
                 if let Some((full, _held)) = b.push(&v.row)?

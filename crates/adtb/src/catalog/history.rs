@@ -145,7 +145,7 @@ impl Kept {
                     "history heap of {name} constructor {c}"
                 )));
             };
-            let heap = Heap::open(pager, id, at, heaps[&(r, c)].row_type(), large)?;
+            let heap = Heap::open(pager, id, at, heaps[&(r, c)].row_type().to_vec(), large)?;
             out.heaps
                 .insert((r, c), (Arc::new(heap), heaps[&(r, c)].id().get()));
         }
@@ -189,7 +189,7 @@ impl Kept {
                     .insert((r, c), (self.heap_of(b.old, rid, cid), of));
                 continue;
             }
-            let heap = b.m.create_heap(current.row_type())?;
+            let heap = b.m.create_heap(current.row_type().to_vec())?;
             named.push(heap_row(rid, cid, &heap));
             out.heaps.insert((r, c), (heap, of));
         }
@@ -332,7 +332,6 @@ impl Catalog {
             .map(|(&(r, _), (past, of))| {
                 let id = HeapId::from_raw(u64::from(*of));
                 let stored = StoredHeap {
-                    row: past.row_type(),
                     heap: past.clone(),
                     sum: super::sum_of(&pasts, r),
                 };
