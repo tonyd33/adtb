@@ -32,7 +32,7 @@ ends = [
   (r"adtb-lang/src/evolve/model/structural/split\.rs$", "without_dependents"),
   (r"adtb-exec/src/plan/lower/group\.rs$", "fused_group"),
   (r"adtb/src/delta/mod\.rs$", "chain"),
-  (r"adtb/src/delta/mod\.rs$", "ordered"),
+  (r"adtb/src/delta/reads\.rs$", "nested_chain"),
   (r"adtb-lang/src/analysis/aggregate\.rs$", "resolve"),
   (r"adtb-lang/src/elab/pat\.rs$", "witness"),
   (r"adtb-lang/src/elab/query\.rs$", "binder_record"),

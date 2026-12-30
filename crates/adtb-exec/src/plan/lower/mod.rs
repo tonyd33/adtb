@@ -101,6 +101,27 @@ pub fn plan_bounded(
     plan_in(&input, Options::default(), true)
 }
 
+/// Returns whether [`plan_bounded`] plans `root`, a set term or a scalar of `terms`.
+pub fn probes(
+    schema: &Schema,
+    normal: &NormalProgram,
+    catalog: &Catalog,
+    terms: &Arc<Terms>,
+    root: Tm,
+) -> bool {
+    let input = Input {
+        schema,
+        normal,
+        pasts: Pasts::default(),
+        catalog,
+        terms,
+        roots: &[root],
+        kind: RootKind::Constraint,
+        past: false,
+    };
+    plan_in(&input, Options::default(), true)[0].is_ok()
+}
+
 /// What [`plan`] plans: `roots`, normal forms in `terms`.
 struct Input<'a> {
     schema: &'a Schema,
@@ -149,6 +170,7 @@ fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Pla
         specialised: specialise::Specialised::default(),
         decided: HashSet::new(),
         steps: 0,
+        turned: 0,
     };
     let mut planned: Vec<Result<(Eval, BTreeSet<Var>), Error>> = Vec::with_capacity(roots.len());
     for &root in roots {
@@ -233,6 +255,8 @@ struct Planner<'a> {
     specialised: specialise::Specialised,
     /// The variables whose fixed constructor decided part of a plan.
     decided: HashSet<Var>,
+    /// The generators bound later in a row since an index probe read one.
+    turned: usize,
     /// The steps the plan took so far, those that planned a chain it copied counted again for each
     /// copy.
     steps: usize,
@@ -553,13 +577,22 @@ impl Planner<'_> {
     }
 
     /// Split a set term into the conditions guarding it, in evaluation order, and the term they guard.
+    /// Under a bound, those that are scalar come first among the ones before any that may fault,
+    /// and an empty set is guarded by one that never holds.
     fn peel(&mut self, mut t: Tm) -> (Vec<Tm>, Tm) {
-        let mut conds = Vec::new();
+        let mut conds: Vec<Tm> = Vec::new();
         while let &Kind::If(c, a, b) = self.t.kind(t)
             && self.is_empty_set(b)
         {
             self.conjuncts(c, &mut conds);
             t = a;
+        }
+        if self.bounded {
+            if self.is_empty_set(t) {
+                conds.push(self.falsity());
+            }
+            let total = conds.iter().take_while(|c| self.total(**c)).count();
+            conds[..total].sort_by_key(|c| !self.scalar(*c));
         }
         (conds, t)
     }
@@ -616,7 +649,10 @@ impl Planner<'_> {
         if self.rel_source(src).is_none() {
             return (conds, rest);
         }
-        let (ic, ir) = self.peel(inner);
+        let (ic, ir) = match self.bounded {
+            true => self.pulled(inner),
+            false => self.peel(inner),
+        };
         let prefix = self.total_prefix(&ic);
         let mut kept = Vec::new();
         let before = conds.len();
@@ -1214,7 +1250,9 @@ impl Planner<'_> {
                 Ok(Spine::Let(x, e, Box::new(self.spine(b, q, &sc.bind(x))?)))
             }
             Form::For(x, src, body) => {
-                if let Some((r, ctors)) = self.rel_source(src) {
+                if !self.bounded
+                    && let Some((r, ctors)) = self.rel_source(src)
+                {
                     if self.is_empty_set(body) {
                         return Ok(Spine::Union(Vec::new()));
                     }
@@ -1408,6 +1446,11 @@ impl Planner<'_> {
                 ctors: &ctors,
                 var: y,
             };
+            if self.bounded
+                && let Some(later) = self.later(rows, src, body)
+            {
+                return self.chain(later, q, sc);
+            }
             return self.join(rows, body, q, sc);
         }
         if self.rw.group_agg

@@ -526,7 +526,7 @@ impl Planner<'_> {
         } = rows;
         let (conds, rest) = self.pulled(body);
         let prefix = self.total_prefix(&conds);
-        if (self.rw.index_scan || self.bounded)
+        if self.rw.index_scan
             && let Some(probe) = self.index_for(rows, &prefix, rest)
         {
             let n = if probe.unique() { 1.0 } else { PROBE_ROWS };
@@ -551,9 +551,6 @@ impl Planner<'_> {
                     })
                     .collect(),
             ));
-        }
-        if self.bounded {
-            return Err(self.unbounded(rows, &prefix));
         }
         let heaps = if self.rw.prune {
             ctors.clone()

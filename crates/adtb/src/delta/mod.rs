@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use adtb_lang::analysis::Totality;
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{Agg, Build, CaseArm, Form, Kind, Prim, Terms, Tm, Transition, Var};
-use adtb_lang::limit::{Pass, Spent};
+use adtb_lang::limit::{self, Pass, Spent};
 use adtb_lang::norm::{NormalProgram, Written};
 use adtb_lang::schema::{Committed, IndexDef, Schema};
 use adtb_lang::types::{CtorSet, DenialIdx, RelId, RelRef, Ty};
@@ -236,6 +237,10 @@ pub(super) fn compile(
         transitions,
         inputs: BTreeMap::new(),
         written,
+        normal,
+        catalog,
+        side: Tm(0),
+        binders: HashMap::new(),
     };
     let mut built = Vec::new();
     for (of, name, t, reads, whole) in found {
@@ -461,29 +466,6 @@ enum Link {
     Cond(Tm),
 }
 
-/// A variable the query's top level binds, with the node binding it and its position.
-#[derive(Clone, Copy, Debug)]
-struct Binder {
-    node: BinderTm,
-    order: usize,
-}
-
-/// A node of the query's top level that binds a variable, with the child giving its values and
-/// its body.
-#[derive(Clone, Copy, Debug)]
-enum BinderTm {
-    For { node: Tm, src: Tm, body: Tm },
-    Let { node: Tm, value: Tm, body: Tm },
-}
-
-impl BinderTm {
-    fn node(self) -> Tm {
-        match self {
-            BinderTm::For { node, .. } | BinderTm::Let { node, .. } => node,
-        }
-    }
-}
-
 /// A constructor set a source reads, the state it reads and the type of a row of it.
 struct Source {
     rel: RelId,
@@ -519,6 +501,12 @@ struct Compiler<'a> {
     inputs: BTreeMap<InputKey, Var>,
     /// The written out size of each term of `terms`, which each delta query charges.
     written: Written,
+    normal: &'a NormalProgram,
+    catalog: &'a Catalog,
+    /// The side of a constraint being compiled.
+    side: Tm,
+    /// The position of each variable the side's top level binds.
+    binders: HashMap<Var, usize>,
 }
 
 impl Compiler<'_> {
@@ -671,16 +659,17 @@ impl Compiler<'_> {
     fn constraint(&mut self, q: Tm) -> Result<Vec<Query>, Spent> {
         self.inputs.clear();
         let q = self.arm_queries(q);
-        let q = self.inner_ordered(q, &mut HashMap::new());
-        let mut binders = HashMap::new();
+        self.side = q;
+        self.binders.clear();
         let mut occurrences = Vec::new();
-        self.top(q, &mut binders, &mut Vec::new(), &mut occurrences);
+        limit::afresh(|| self.top(q, &mut Vec::new(), &mut occurrences));
         let mut terms: Vec<(Tm, Option<Var>, String)> = Vec::new();
         let whole = occurrences.iter().any(|o| {
             matches!(o.at, At::Top(..)) && matches!(o.origin, Origin::Inserted | Origin::Deleted)
         });
         if whole {
-            let t = self.reordered(q);
+            let (links, tail) = self.chain(q);
+            let t = self.ordered(links, tail, self.ty(q), 0);
             self.charge(t)?;
             terms.push((t, None, "the change".to_string()));
         } else {
@@ -689,9 +678,7 @@ impl Compiler<'_> {
                 let (t, trigger) = match (&o.at, o.origin) {
                     (_, Origin::Prior) => continue,
                     (At::Top(f, choices), _) => self.top_delta(q, *f, choices, o),
-                    (At::Nested { row, within }, _) => {
-                        self.nested_delta(q, o, row, within, &binders)
-                    }
+                    (At::Nested { .. }, _) => self.nested_delta(o),
                 };
                 self.charge(t)?;
                 terms.push((t, Some(trigger), what));
@@ -893,16 +880,12 @@ impl Compiler<'_> {
         self.b().rebuild_kept(t, &children)
     }
 
-    /// Returns `q` restricted to the bindings of its top level that a changed row of the nested
-    /// read `o` can affect, and the input of those rows.
-    fn nested_delta(
-        &mut self,
-        q: Tm,
-        o: &Occurrence,
-        row: &Row,
-        within: &Within,
-        binders: &HashMap<Var, Binder>,
-    ) -> (Tm, Var) {
+    /// Returns the side being compiled restricted to the bindings of its top level that a changed
+    /// row of the nested read `o` can affect, and the input of those rows.
+    fn nested_delta(&mut self, o: &Occurrence) -> (Tm, Var) {
+        let At::Nested { row, within } = &o.at else {
+            unreachable!("a read inside an expression")
+        };
         let elem = match row {
             Row::Gen(y) => self.terms.var_info(*y).ty.clone(),
             Row::Deref(_) | Row::Bare => o.elem.clone(),
@@ -945,7 +928,7 @@ impl Compiler<'_> {
         }
         allowed.extend(sub.keys().copied());
         allowed.insert(d);
-        allowed.extend(binders.keys().copied());
+        allowed.extend(self.binders.keys().copied());
         let mut kept = Vec::new();
         for c in candidates {
             let c = self.within_arms(c, &within.arms);
@@ -968,15 +951,7 @@ impl Compiler<'_> {
             })
             .collect();
         prefix.retain(|(v, src)| src.is_none() || used.contains(v));
-        let q = self.chosen(q, &within.choices, None);
-        let (top, _) = self.chain(q);
-        let chained: BTreeSet<Var> = top
-            .iter()
-            .filter_map(|l| match l {
-                Link::Gen(v, _) => Some(*v),
-                Link::Cond(_) => None,
-            })
-            .collect();
+        let q = self.chosen(self.side, &within.choices, None);
         let mut links: Vec<Link> = Vec::new();
         for (v, src) in &prefix {
             let src = match src {
@@ -985,35 +960,30 @@ impl Compiler<'_> {
             };
             links.push(Link::Gen(*v, src));
         }
-        let mut at_top: HashMap<Tm, (BinderTm, Vec<Tm>)> = HashMap::new();
+        let mut at_top: HashMap<Var, Vec<Tm>> = HashMap::new();
         for c in kept {
             let free = self.facts.free(self.terms, c);
-            let deepest = free
-                .iter()
-                .filter_map(|v| binders.get(v).map(|b| (*v, b)))
-                .max_by_key(|(_, b)| b.order);
-            match deepest {
-                Some((v, b)) if !chained.contains(&v) => {
-                    at_top
-                        .entry(b.node.node())
-                        .or_insert_with(|| (b.node, Vec::new()))
-                        .1
-                        .push(c);
-                }
-                _ => links.push(Link::Cond(c)),
+            let bound = free.iter().filter(|v| self.binders.contains_key(v));
+            match bound.max_by_key(|v| self.binders[v]) {
+                Some(v) => at_top.entry(*v).or_default().push(c),
+                None => links.push(Link::Cond(c)),
             }
         }
         let ty = self.ty(q);
-        let mut map = HashMap::new();
-        for (node, (binder, conds)) in at_top {
-            let children = match binder {
-                BinderTm::For { src, body, .. } => [src, self.guard(&conds, body, &ty)],
-                BinderTm::Let { value, body, .. } => [value, self.guard(&conds, body, &ty)],
+        let schema = self.schema;
+        let injected = self.terms.substitute(schema, q, |terms, s, new| {
+            let &(Kind::For(v, ..) | Kind::Let(v, ..)) = terms.kind(s) else {
+                return None;
             };
-            let n = self.b().rebuild_kept(node, &children);
-            map.insert(node, n);
-        }
-        let injected = self.replace(q, &map);
+            let mut new = new.to_vec();
+            let mut b = Build::new(schema, terms);
+            for c in at_top.get(&v)?.iter().rev() {
+                let e = b.empty_set(ty.clone());
+                let body = new.last_mut()?;
+                *body = b.if_(*c, *body, e, ty.clone());
+            }
+            Some(b.rebuild_kept(s, &new))
+        });
         let (rest, tail) = self.chain(injected);
         let from = links.len();
         links.extend(rest);
@@ -1131,81 +1101,49 @@ impl Compiler<'_> {
         }
     }
 
-    /// Returns the chain `links` over `tail`, a set term of type `ty`, its generators ordered so
-    /// that each reads a constructor set through an equality with the rows bound before it
-    /// where one exists, those over a change set first.
+    /// Returns the chain `links` over `tail`, a set term of type `ty`, those over a change set
+    /// first: the plan orders the other generators.
     ///
     /// The change can affect what `links` from `from` on give: none is put before a condition
     /// among them written before it that may fault, so each fault a changed row causes is met. A
-    /// generator whose source reads a row bound before it or may fault keeps the order of the
-    /// whole chain. A condition comes after every row it reads; one not scalar or not total also
-    /// after everything written before it.
-    fn ordered(&mut self, links: Vec<Link>, tail: Tm, ty: Ty, from: usize) -> Tm {
-        let n = links.len();
-        let (mut vars, mut fixed) = (Vec::new(), false);
-        let (mut late, mut faults) = (vec![false; n], vec![false; n]);
-        for (i, l) in links.iter().enumerate() {
+    /// source that may fault keeps the order of the whole chain. A condition comes before the
+    /// generators it does not read, one that may fault only before those that have a row then. One
+    /// that may not fault comes before each that may whose faults the change cannot cause.
+    fn ordered(&mut self, mut links: Vec<Link>, tail: Tm, ty: Ty, from: usize) -> Tm {
+        let mut stop = links.len();
+        for (at, l) in links.iter().enumerate().rev() {
             match *l {
-                Link::Gen(v, s) => {
-                    let read = self.facts.free(self.terms, s);
-                    fixed |=
-                        read.iter().any(|v| vars.contains(v)) || !self.total.total(self.terms, s);
-                    vars.push(v);
+                Link::Gen(_, s) if !self.total.total(self.terms, s) => {
+                    stop = 0;
+                    break;
                 }
-                Link::Cond(c) => {
-                    let total = self.total.total(self.terms, c);
-                    late[i] = !total || !self.facts.scalar(self.terms, c);
-                    faults[i] = !total && i >= from;
-                }
+                Link::Cond(c) if at >= from && !self.total.total(self.terms, c) => stop = at,
+                Link::Gen(..) | Link::Cond(_) => {}
             }
         }
-        let mut placed: BTreeSet<Var> = BTreeSet::new();
-        let mut steps: Vec<usize> = Vec::new();
-        while steps.len() < n {
-            let left = |i: &usize| !steps.contains(i);
-            let stop = (0..n).find(|i| faults[*i] && left(i)).unwrap_or(n - 1);
-            let open = Vec::from_iter((0..=stop).filter(left));
-            let joined = |c: &mut Self, v: Var| {
-                let by = links[..=stop].iter().filter_map(|l| match *l {
-                    Link::Cond(t) => c.connects(t, v, &vars, &placed),
-                    Link::Gen(..) => None,
-                });
-                by.min().unwrap_or(3)
-            };
-            let mut best = (8, open[0]);
-            for &i in &open {
-                let rank = match links[i] {
-                    Link::Cond(c) => {
-                        let free = self.facts.free(self.terms, c);
-                        let ready = |v: &Var| !vars.contains(v) || placed.contains(v);
-                        let filled = |j: &usize| {
-                            matches!(links[*j], Link::Gen(_, all) if steps.iter().any(
-                                |k| matches!(links[*k], Link::Gen(_, s) if self.filled(s, all)),
-                            ))
-                        };
-                        let under = !late[i] || open.iter().take_while(|j| **j < i).all(filled);
-                        // One before it may still read a row bound only after it.
-                        match (free.iter().all(ready), under) {
-                            (true, true) => u8::from(late[i]),
-                            (true, false) => 7,
-                            (false, _) => 8,
-                        }
-                    }
-                    Link::Gen(_, s) if fixed || self.is_input(s) => 2,
-                    Link::Gen(v, _) => 3 + joined(self, v),
-                };
-                if rank < best.0 {
-                    best = (rank, i);
+        links[..stop].sort_by_key(|l| !matches!(*l, Link::Gen(_, s) if self.is_input(s)));
+        for i in 1..links.len() {
+            let Link::Cond(c) = links[i] else { continue };
+            let total = self.total.total(self.terms, c);
+            for at in (0..i).rev() {
+                let passes =
+                    match links[at] {
+                        Link::Gen(y, all) => !self.facts.mentions(self.terms, c, &[y])
+                            && (total
+                                || links[..at].iter().any(
+                                    |l| matches!(*l, Link::Gen(_, some) if self.filled(some, all)),
+                                )),
+                        Link::Cond(c) => total && i < stop && !self.total.total(self.terms, c),
+                    };
+                if !passes {
+                    break;
                 }
+                links.swap(at, at + 1);
             }
-            if let Link::Gen(v, _) = links[best.1] {
-                placed.insert(v);
-            }
-            steps.push(best.1);
         }
         let mut out = tail;
-        for i in steps.into_iter().rev() {
-            out = match links[i] {
+        for l in links.into_iter().rev() {
+            out = match l {
                 Link::Gen(v, s) => self.b().for_(v, s, out, ty.clone()),
                 Link::Cond(c) => self.guard(&[c], out, &ty),
             };
@@ -1213,46 +1151,14 @@ impl Compiler<'_> {
         out
     }
 
-    /// Returns `t` with the generators of each comprehension an `exists`, an aggregate or another
-    /// reduction ranges over ordered as [`Compiler::ordered`] orders those of a top level, so the
-    /// first is one the rows outside connect to: the check of a change to its rows reads none of
-    /// those after it, which the same statement may have changed too. `done` holds the terms
-    /// ordered already.
-    fn inner_ordered(&mut self, t: Tm, done: &mut HashMap<Tm, Tm>) -> Tm {
-        if let Some(new) = done.get(&t) {
-            return *new;
-        }
-        let children = self.terms.children(t);
-        let kind = self.terms.kind(t);
-        let reduces = kind.is_reduction() || !matches!(self.terms.ty(t), Ty::Set(_));
-        let mut new = children.clone();
-        for c in &mut new {
-            *c = self.inner_ordered(*c, done);
-            if reduces {
-                *c = self.reordered(*c);
-            }
-        }
-        let out = match new == children {
-            true => t,
-            false => self.b().rebuild_kept(t, &new),
-        };
-        done.insert(t, out);
-        out
-    }
-
-    /// Returns set term `t` with its generators ordered as [`Compiler::ordered`] orders them, those
-    /// inside each side of a union they range over with them.
-    fn reordered(&mut self, t: Tm) -> Tm {
-        let (links, tail) = self.chain(t);
-        let ty = self.ty(t);
-        let Kind::Union(a, b) = *self.terms.kind(tail) else {
-            return self.ordered(links, tail, ty, 0);
-        };
-        let [a, b] = [a, b].map(|side| {
-            let one = self.ordered(links.clone(), side, ty.clone(), 0);
-            self.reordered(one)
-        });
-        self.b().union(a, b, ty)
+    /// Returns whether the planner reads every relation `t`, a delta query, reads through index
+    /// probes, and false once the allowance of the text this thread compiles is spent.
+    fn bounded(&mut self, t: Tm) -> bool {
+        let t = self.priors(t);
+        let terms = Arc::new(std::mem::take(self.terms));
+        let bounded = plan::probes(self.schema, self.normal, self.catalog, &terms, t);
+        *self.terms = Arc::into_inner(terms).expect("a plan made is dropped with its arena");
+        bounded
     }
 
     /// Returns whether `all` has a row wherever `some` does, each the source of a generator: both
@@ -1277,42 +1183,6 @@ impl Compiler<'_> {
         let changed = |s: Source| matches!(s.origin, Origin::Inserted | Origin::Deleted);
         var.is_some_and(|v| self.inputs.values().any(|i| *i == v))
             || self.source(src).is_some_and(changed)
-    }
-
-    /// Returns how `c` fixes a field or the key of row `y` to a value over the rows of `placed`
-    /// among `vars`, `None` when it does not: 0 by an equality, of it or of a constructor of it
-    /// alone, 1 when a case holds one, which may be of another row, and 2 by one with a constant.
-    fn connects(&mut self, c: Tm, y: Var, vars: &[Var], placed: &BTreeSet<Var>) -> Option<u8> {
-        let given = |v: &Var| !vars.contains(v) || placed.contains(v);
-        if let Kind::Prim(Prim::Eq, args) = self.kind(c) {
-            let [a, b] = args[..] else { return None };
-            let by = [(a, b), (b, a)].into_iter().filter_map(|(this, other)| {
-                let this = match self.terms.kind(this).built_fields() {
-                    Some([(_, one)]) => *one,
-                    _ => this,
-                };
-                let k = self.terms.kind(this);
-                let row = k.as_field().map(|(row, _)| row).or(k.as_key())?;
-                let free = self.facts.free(self.terms, other);
-                let fixed = self.terms.kind(row).as_var() == Some(y) && free.iter().all(given);
-                fixed.then(|| if free.iter().count() == 0 { 2 } else { 0 })
-            });
-            return by.min();
-        }
-        let Kind::Case { arms, .. } = self.kind(c) else {
-            return None;
-        };
-        let free = self.facts.free(self.terms, c);
-        if !free.contains(&y)
-            || free.iter().count() == 1
-            || !free.iter().all(|v| *v == y || given(v))
-        {
-            return None;
-        }
-        let mut needs = Vec::new();
-        (arms.iter()).for_each(|a| self.conjuncts(a.body, &mut needs));
-        let equal = |c: &Tm| matches!(self.terms.kind(*c).as_prim(), Some((Prim::Eq, _)));
-        needs.iter().any(equal).then_some(1)
     }
 
     /// Returns `body` guarded by each of `conds`, a set term of type `ty`.

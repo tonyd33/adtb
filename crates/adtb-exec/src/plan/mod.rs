@@ -24,7 +24,7 @@ pub use broken::Broken;
 pub use catalog::{Catalog, Element, IndexDesc, RelationDesc, declared_elements};
 pub use explain::{Actual, Arm, Node, Pruned, Unnamed, ctor_of, json_text};
 pub use ids::{BuildId, HeapId, IndexId};
-pub use lower::{plan, plan_bounded};
+pub use lower::{plan, plan_bounded, probes};
 pub use programs::{Pasts, Programs};
 pub use terms::Facts;
 #[cfg(any(test, feature = "testing"))]

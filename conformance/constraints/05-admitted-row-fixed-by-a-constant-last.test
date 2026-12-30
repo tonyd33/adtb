@@ -1,0 +1,39 @@
+# A chain is admitted when some order of its rows is indexed: from a changed `b` the row a constant
+# names comes first, then the `a` it leads to, though `b` names a field of `a` without an index.
+schema
+  module test
+  type Setting = { id: I64, floor: I64 }
+  relation settings : Setting key id
+  type A = { id: I64, g: I64, m: I64 }
+  relation xs : A key id index (g)
+  type B = { id: I64, n: I64 }
+  relation ys : B key id
+  constraint above_the_floor =
+    from s in settings, a in xs, b in ys
+    where s.id == 1 and a.g == s.floor and b.id == a.m and b.n < 0
+    select a
+  constraint above_the_floor_flipped =
+    from b in ys, a in xs, s in settings
+    where b.id == a.m and b.n < 0 and s.id == 1 and a.g == s.floor
+    select a
+run
+  transact
+    insert settings { id: 1, floor: 3 }
+    insert ys from [B { id: 1, n: 5 }, B { id: 2, n: -5 }]
+    insert xs from [A { id: 1, g: 3, m: 1 }, A { id: 2, g: 4, m: 2 }]
+error Violated
+  update b in ys where b.id == 1 set B { b with n: -1 }
+
+error Violated
+  update s in settings set Setting { s with floor: 4 }
+
+error Violated
+  update a in xs where a.id == 1 set A { a with m: 2 }
+
+run
+  update b in ys where b.id == 2 set B { b with n: -1 }
+query
+  from b in ys select b.n
+----
+-1
+5

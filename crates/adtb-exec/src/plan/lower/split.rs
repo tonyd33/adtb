@@ -2,7 +2,7 @@ use adtb_lang::kernel::{Build, CaseArm, Kind, PathStep, Prim, Tm, Var};
 use adtb_lang::schema::{CtorRef, join};
 use adtb_lang::types::{CtorSet, Ty};
 
-use super::{Fixed, Fixes, Moved, Planner};
+use super::{Fixed, Fixes, Moved, Planner, Rows};
 use crate::plan::Broken;
 
 impl Planner<'_> {
@@ -15,7 +15,7 @@ impl Planner<'_> {
     ///   constructor, and the arm's variable binds the rows.
     pub(super) fn split_join(&mut self, y: Var, src: Tm, body: Tm) -> Result<Option<Tm>, Broken> {
         let ty = self.ty(body);
-        let (conds, rest) = self.peel(body);
+        let (conds, rest) = self.pulled(body);
         let prefix = self.total_prefix(&conds);
         for (slot, moved) in prefix.iter() {
             let c = match self.ctor_equality(&moved, y) {
@@ -82,6 +82,73 @@ impl Planner<'_> {
             return Ok(Some(self.b().case(scrutinee.place(), out, ty)));
         }
         Ok(None)
+    }
+
+    /// Returns `for y in src do body` of a bounded plan, `rows` those of `src`, with `y` bound
+    /// after the other generators up to what may fault, apart in each side of a union they range
+    /// over, when no value of a row bound before keys a probe of `rows`. `None` when each of them
+    /// was tried first here, twice unless a constant keys a probe: a generator probed stays so as
+    /// more rows are bound, so no order of them has an index probe for each. Kept out of its caller,
+    /// whose frame bounds the depth planned.
+    #[inline(never)]
+    pub(super) fn later(&mut self, rows: Rows<'_>, src: Tm, body: Tm) -> Option<Tm> {
+        let (conds, rest) = self.pulled(body);
+        let prefix = self.total_prefix(&conds);
+        if (prefix.iter()).any(|(_, c)| self.literal(c.place()) == Some(false)) {
+            return Some(self.empty(self.ty(body)));
+        }
+        let (mut keyed, mut reached) = (true, true);
+        for c in rows.ctors {
+            let one = CtorSet::from([*c]);
+            let probe = self.index_for(
+                Rows {
+                    ctors: &one,
+                    ..rows
+                },
+                &prefix,
+                rest,
+            );
+            keyed &= probe.is_some();
+            let mut key = probe.into_iter().flat_map(|p| p.key);
+            reached &= key.any(|k| self.free_of(&k).iter().next().is_some());
+        }
+        if reached {
+            self.turned = 0;
+            return None;
+        }
+        self.turned += 1;
+        let (later, among) = self.sunk(rows.var, src, body);
+        if among < 2 || self.turned > among * (2 - usize::from(keyed)) {
+            self.turned = 0;
+            return None;
+        }
+        Some(later)
+    }
+
+    /// Returns `for y in src do body` with `y` bound after the generators that follow it up to what
+    /// may fault, apart in each side of a union they range over, and how many they are with it.
+    fn sunk(&mut self, y: Var, src: Tm, body: Tm) -> (Tm, usize) {
+        let (conds, rest) = self.peel(body);
+        let ty = self.ty(body);
+        if conds.iter().all(|c| self.total(*c)) {
+            if let Kind::For(z, of, inner) = self.kind(rest)
+                && self.total(of)
+                && !self.mentions(of, &[y])
+            {
+                let inner = self.guarded(&conds, inner, &ty);
+                let (inner, among) = self.sunk(y, src, inner);
+                return (self.b().for_(z, of, inner, ty), among + 1);
+            }
+            if let Kind::Union(a, b) = self.kind(rest) {
+                self.turned = 0;
+                let [a, b] = [a, b].map(|side| {
+                    let side = self.guarded(&conds, side, &ty);
+                    self.b().for_(y, src, side, ty.clone())
+                });
+                return (self.b().union(a, b, ty), 2);
+            }
+        }
+        (self.b().for_(y, src, body, ty), 1)
     }
 
     /// Returns equality `c` of a value that does not read `y` with a constructor value that does,
@@ -220,7 +287,7 @@ impl Planner<'_> {
         }
     }
 
-    fn falsity(&mut self) -> Tm {
+    pub(super) fn falsity(&mut self) -> Tm {
         self.boolean(self.schema.engine_ctors().bool_false())
     }
 

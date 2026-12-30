@@ -1,0 +1,34 @@
+# Two generators of an `exists` are admitted in either order when one order is indexed: a changed
+# `j` reaches `u` only through `i`, since `u.m` has no index.
+schema
+  module test
+  type U = { id: I64, a: I64, m: I64 }
+  relation us : U key id index (a)
+  type I = { id: I64, g: I64 }
+  relation is : I key id index (g)
+  type J = { id: I64, g: I64, m: I64 }
+  relation js : J key id index (g) index (m)
+  constraint apart =
+    from u in us where exists i in is, j in js where j.m == u.m and j.g == i.g and i.id == u.a select u
+  constraint apart_flipped =
+    from u in us where exists j in js, i in is where j.m == u.m and j.g == i.g and i.id == u.a select u
+run
+  transact
+    insert us { id: 1, a: 1, m: 7 }
+    insert is from [I { id: 1, g: 5 }, I { id: 2, g: 6 }]
+    insert js from [J { id: 1, g: 5, m: 8 }, J { id: 2, g: 6, m: 7 }]
+error Violated
+  update j in js where j.id == 1 set J { j with m: 7 }
+
+error Violated
+  update i in is where i.id == 1 set I { i with g: 6 }
+
+error Violated
+  update u in us set U { u with a: 2 }
+
+run
+  delete j in js where j.id == 2
+query
+  count(j for j in js)
+----
+1
