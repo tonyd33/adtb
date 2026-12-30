@@ -137,16 +137,17 @@ impl<R: Runtime> Stmt<'_, R> {
                 }
             }
         }
-        let mut gone: Held<BTreeSet<(RelId, Val)>> = self.rows_in().held();
+        let mut last: Held<BTreeSet<(RelId, Val)>> = self.rows_in().held();
         for k in removed {
             if !kept_keys.contains(&k) {
-                gone.insert(k)?;
+                last.insert(k)?;
             }
         }
+        let mut gone: Held<BTreeSet<(RelId, Val)>> = self.rows_in().held();
         let mut pre_rows: Held<BTreeMap<(RelId, Val), Val>> = self.rows_in().held();
-        loop {
-            let targets: BTreeSet<RelId> = gone.iter().map(|(r, _)| *r).collect();
-            let mut more: Held<Vec<(RelId, Val)>> = self.rows_in().held();
+        while !last.is_empty() {
+            let targets: BTreeSet<RelId> = last.iter().map(|(r, _)| *r).collect();
+            let mut more: Held<BTreeSet<(RelId, Val)>> = self.rows_in().held();
             for (r, fields) in self.referrers(&targets) {
                 if !fields
                     .iter()
@@ -155,29 +156,27 @@ impl<R: Runtime> Stmt<'_, R> {
                 {
                     continue;
                 }
-                for (_, (c, u)) in self.referring(r, &fields, &gone)? {
+                for (_, (c, u)) in self.referring(r, &fields, &last)? {
                     let k = (r, self.key_of(r, &u)?);
                     if minus_written.contains(&(r, u.clone())) || pre_rows.contains_key(&k) {
                         continue;
                     }
                     let mut hit = false;
                     for f in &fields[c as usize] {
-                        hit |= f.action == OnDelete::Cascade && Self::names_gone(f, &u, &gone)?;
+                        hit |= f.action == OnDelete::Cascade && Self::names_gone(f, &u, &last)?;
                     }
                     if hit {
                         pre_rows.insert(k.clone(), u.clone())?;
                         if !kept_keys.contains(&k) {
-                            more.push(k)?;
+                            more.insert(k)?;
                         }
                     }
                 }
             }
-            if more.is_empty() {
-                break;
-            }
-            for k in more {
+            for k in last {
                 gone.insert(k)?;
             }
+            last = more;
         }
         Ok(Deleted {
             minus_written,
