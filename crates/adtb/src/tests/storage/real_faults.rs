@@ -137,9 +137,10 @@ enum Kind {
 
 const KINDS: [Kind; 3] = [Kind::Latent, Kind::Corrupt, Kind::Misdirected];
 
-/// The kinds of damage to the data file a reopened database reads every name beside. Rotted bits
-/// and misdirected writes a crash leaves quarantine what the read of the names needs.
-const READ_BESIDE: [Kind; 1] = [Kind::Latent];
+/// The damage to the data file a reopened database reads every name beside. [`plant`] damages pages
+/// that hold no name. Drawn damage may reach one that does, and rotted bits and misdirected writes a
+/// crash leaves quarantine what the read of the names needs, so that the read is refused.
+const READ_BESIDE: (Cause, Kind) = (Cause::Planted, Kind::Latent);
 
 impl Kind {
     fn of(damage: &Damage) -> Kind {
@@ -239,8 +240,8 @@ struct Tally {
     caused: usize,
     /// The pages holding lasting damage that a check found, counted at each check.
     found: usize,
-    /// The runs that caused it judged after the reopen with the log undamaged, where only the
-    /// pages damage reached may be blamed.
+    /// The runs that caused it judged with the log undamaged, whether the reopen answered or was
+    /// refused, where only the pages damage reached may be blamed.
     strict: usize,
     /// The acknowledged commits read back after a crash of a run that caused damage of this kind
     /// to the data file, with the log undamaged.
@@ -283,9 +284,10 @@ impl Reached {
     }
 
     /// Fail unless the runs reached, on every kind of damage they drew and on the damage planted,
-    /// damage caused, a check finding it, a run judged with the log undamaged and an acknowledged
-    /// commit read back after a crash with the log undamaged; and a run with its log damaged, a
-    /// fatal failure drawn, one forced within an insert's commit and a crash's losses.
+    /// damage caused, a check finding it and a run judged with the log undamaged; beside
+    /// [`READ_BESIDE`], an acknowledged commit read back after a crash with the log undamaged; and a
+    /// run with its log damaged, a fatal failure drawn, one forced within an insert's commit and a
+    /// crash's losses.
     fn assert_floors(&self) {
         let floor = |n| deep(n) as usize;
         let drawn = KINDS.map(|kind| (Cause::Drawn, kind));
@@ -295,7 +297,7 @@ impl Reached {
             assert_reached(&format!("{of:?} damage a check found"), t.found, floor(3));
             let strict = format!("a run causing {of:?} damage judged with the log undamaged");
             assert_reached(&strict, t.strict, floor(1) + 1);
-            if READ_BESIDE.contains(&of.1) {
+            if of == READ_BESIDE {
                 let acked = format!("an acknowledged commit read back beside {of:?} damage");
                 assert_reached(&acked, t.acked, floor(1));
             }
@@ -703,10 +705,11 @@ fn insert(
 }
 
 /// Insert one customer per commit, reading every name back every fifth commit, then, when `plan`
-/// says, insert one more whose force fails, and end. Else read every name once more under `plan`'s burst, then, whether that read failed or not, verify the
-/// database under `plan`'s faults of verify when it states them. Stop at the first other call
-/// that fails. Judge each failure and each verify's findings with only `calm` faults, which
-/// stay until the next call sets its own.
+/// says, insert one more whose force fails, and end. Else read every name once more under `plan`'s
+/// burst, again with each read twice as likely damaged until one damaged the data file, then,
+/// whether the last read failed or not, verify the database under `plan`'s faults of verify when it
+/// states them. Stop at the first other call that fails. Judge each failure and each verify's
+/// findings with only `calm` faults, which stay until the next call sets its own.
 fn workload(
     seed: u64,
     db: &Database<OsRuntime>,
@@ -752,15 +755,23 @@ fn workload(
         commits.forced += 1;
         return;
     }
-    rt.set_faults(plan.burst);
-    let what = "the read under the burst";
-    match call(seed, db, what, || answers(db, NAMES)) {
-        Some(Ok(got)) => only_written(seed, what, commits, &got),
-        Some(Err(e)) => commits.storage += failed(what, &e),
-        None => commits.storage += 1,
-    }
-    if commits.storage > 0 {
-        return;
+    let mut burst = plan.burst;
+    loop {
+        rt.set_faults(burst);
+        let what = "the read under the burst";
+        match call(seed, db, what, || answers(db, NAMES)) {
+            Some(Ok(got)) => only_written(seed, what, commits, &got),
+            Some(Err(e)) => commits.storage += failed(what, &e),
+            None => commits.storage += 1,
+        }
+        if commits.storage > 0 {
+            return;
+        }
+        if plan.kind == Kind::Misdirected || rt.damage().iter().any(|d| d.path() == DATA) {
+            break;
+        }
+        burst.latent_p = (2.0 * burst.latent_p).min(1.0);
+        burst.corrupt_p = (2.0 * burst.corrupt_p).min(1.0);
     }
     let Some(faults) = plan.verify else {
         return;
@@ -1020,6 +1031,10 @@ fn judge(
     blame.marked.clone_from(&commits.marked);
     if blame.log.is_some() {
         reached.log_damaged += 1;
+    } else {
+        for &kind in &kinds {
+            reached.of(kind).strict += 1;
+        }
     }
     let judge = Judge {
         seed,
@@ -1071,10 +1086,5 @@ fn judge(
         "the verify of the reopened database",
         db.verify(None),
     );
-    let blame = judge_pages(seed, "the reopened database", &db, rt, commits, reached);
-    if blame.log.is_none() {
-        for kind in kinds {
-            reached.of(kind).strict += 1;
-        }
-    }
+    judge_pages(seed, "the reopened database", &db, rt, commits, reached);
 }
