@@ -372,6 +372,19 @@ index probes on the fields that connect them. The cost of checking a
 change set is then bounded by the size of the change set times the cost
 of the probes, independent of the size of the database.
 
+A probe may be fixed by a constant in place of a field of the change, as in
+a limit on the rows of one group:
+
+```adt
+constraint few_unzoned =
+  from p in places.US
+  where p.zip == "00000" and count(q for q in places.US where q.zip == "00000") > 10
+  select p
+```
+
+Such a check reads the whole group the constant names, whatever the change,
+so its cost grows with that group.
+
 A constraint without such a check is refused when declared. The
 refusal names, for each relation whose changes cannot be checked so,
 the missing index or the operator that is outside the bound. Dropping
@@ -393,7 +406,9 @@ constraint has_identity =
 Within the bound, a constraint may use:
 
 - joins, filters and `exists`/`not exists` whose correlations are
-  covered by indexes;
+  covered by indexes, over one generator or several and whatever the order
+  the generators are written in; a `match` that takes an optional reference
+  apart correlates rows as `==` does;
 - the transition relations of §6, except `inserted` and `deleted`
   under negation or inside an aggregate (§6.2);
 - `count`, `sum`, `min` and `max` of a field over the rows that share a
@@ -407,6 +422,11 @@ value-level sum, as `index (n, status.Paid.ref)`, holds only the rows
 with that constructor. It covers a correlation on `n` only where the
 constraint keeps no row of another constructor, by a match or a
 condition on `status`; otherwise the constraint needs `index (n)`.
+
+A `group` over a relation reads every row of it, so a limit on the rows of
+each group is written over the rows: not `group x by x.g into h where
+count(y for y in h) > 2` but `from x in r where count(y for y in r where
+y.g == x.g) > 2`.
 
 A condition that may fault is evaluated for every row the conditions
 before it leave, as a query evaluates it

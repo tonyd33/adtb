@@ -87,6 +87,7 @@ impl Kind {
         is_agg is Kind::Agg { .. },
         /// Returns whether this reduces the set it ranges over: an aggregate, a group or a top.
         is_reduction is Kind::Agg { .. } | Kind::Group { .. } | Kind::Top { .. },
+        is_group is Kind::Group { .. },
         /// Returns whether this is an `at` whose body is in this arena.
         is_at is Kind::At { .. },
         is_fresh is Kind::Fresh(..),

@@ -123,10 +123,7 @@ impl Compiler<'_> {
                         elem,
                     }) => {
                         let mut own = within.guards.clone();
-                        // One written after a condition that may fault does not keep a changed row
-                        // from causing the fault.
-                        let conds = self.peel(body).0.into_iter();
-                        own.extend(conds.take_while(|c| self.total.total(self.terms, *c)));
+                        self.needed(body, &mut own);
                         out.push(Occurrence {
                             rel,
                             ctors,
@@ -175,6 +172,24 @@ impl Compiler<'_> {
             | Form::Whole => {
                 self.nested_whole(t, &kind, within, out);
             }
+        }
+    }
+
+    /// Add to `out` each condition every result of `t` needs: those guarding `t`, then those of the
+    /// body of a generator over a constructor set. Stop at what may fault, since one written after
+    /// it does not keep a changed row from causing the fault.
+    fn needed(&mut self, t: Tm, out: &mut Vec<Tm>) {
+        let (conds, rest) = self.peel(t);
+        for c in conds {
+            if !self.total.total(self.terms, c) {
+                return;
+            }
+            out.push(c);
+        }
+        if let Kind::For(_, src, body) = *self.terms.kind(rest)
+            && self.source(src).is_some()
+        {
+            self.needed(body, out);
         }
     }
 

@@ -1,0 +1,49 @@
+# Two generators in one `exists` or `count` are admitted when an index covers each correlation,
+# whatever the order of the generators and of the conditions, and every change to each relation is
+# judged.
+schema
+  module test
+  type User = { id: I64 }
+  relation users : User key id
+  type Grp = { id: I64, open: Bool }
+  relation groups : Grp key id
+  type Member = { id: I64, user: I64, group: I64 }
+  relation members : Member key id index (user) index (group)
+  constraint in_open_group =
+    from u in users
+    where not exists m in members, g in groups where m.user == u.id and g.id == m.group and g.open
+    select u
+  constraint in_open_group_flipped =
+    from u in users
+    where not exists g in groups, m in members where g.open and g.id == m.group and m.user == u.id
+    select u
+  constraint two_open =
+    from u in users
+    where count(m for m in members, g in groups where m.user == u.id and g.id == m.group and g.open) > 2
+    select u
+run
+  transact
+    insert users { id: 1 }
+    insert groups from [Grp { id: 1, open: True }, Grp { id: 2, open: True }, Grp { id: 3, open: True }, Grp { id: 4, open: False }]
+    insert members from [Member { id: 1, user: 1, group: 1 }, Member { id: 2, user: 1, group: 2 }, Member { id: 4, user: 1, group: 4 }]
+error Violated
+  insert members { id: 3, user: 1, group: 3 }
+
+error Violated
+  update g in groups where g.id == 4 set Grp { g with open: True }
+
+error Violated
+  update m in members set Member { m with group: 4 }
+
+error Violated
+  update g in groups where g.id <= 2 set Grp { g with open: False }
+
+run
+  update g in groups where g.id == 1 set Grp { g with open: False }
+error Violated
+  delete m in members where m.id == 2
+
+query
+  count(m for m in members)
+----
+3

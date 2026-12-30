@@ -1215,6 +1215,9 @@ impl Planner<'_> {
             }
             Form::For(x, src, body) => {
                 if let Some((r, ctors)) = self.rel_source(src) {
+                    if self.is_empty_set(body) {
+                        return Ok(Spine::Union(Vec::new()));
+                    }
                     if self.rw.unswitch
                         && let Some(u) = self.unswitch(t, x, src, body)?
                     {

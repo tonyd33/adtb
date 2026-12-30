@@ -1,0 +1,36 @@
+# A `match` that takes an optional reference apart connects rows as an equality does, in either
+# order of the generators, and inside `exists` where the reference is the outer row's.
+schema
+  module test
+  type T = { id: I64, n: I64 }
+  relation ts : T key id
+  type A = { id: I64, g: I64 }
+  relation xs : A key id index (g)
+  type B = { id: I64, g: I64, f: Option (Key ts) }
+  relation ys : B key id index (g)
+  constraint first = from a in xs, b in ys where b.g == a.g and (match b.f | Some { value: k } -> k.n == 0 | None -> false) select a.id
+  constraint last = from b in ys, a in xs where b.g == a.g and (match b.f | Some { value: k } -> k.n == 0 | None -> false) select a.id
+  constraint outer = from b in ys where exists t in ts where (match b.f | Some { value: k } -> key t == k | None -> false) and t.n == 1 select b.id
+run
+  insert ts from [T { id: 1, n: 5 }, T { id: 2, n: 5 }]
+  insert xs { id: 1, g: 1 }
+  insert ys from [B { id: 1, g: 1, f: Some { value: ts.key(1) } }, B { id: 2, g: 2, f: Some { value: ts.key(2) } }, B { id: 3, g: 1, f: None }]
+error Violated
+  update t in ts where t.id == 1 set T { t with n: 0 }
+
+run
+  update t in ts where t.id == 2 set T { t with n: 0 }
+error Violated
+  insert xs { id: 2, g: 2 }
+
+error Violated
+  update b in ys where b.id == 3 set B { b with f: Some { value: ts.key(2) } }
+
+error Violated
+  update t in ts where t.id == 1 set T { t with n: 1 }
+
+query rowsort
+  from t in ts select t.n
+----
+0
+5

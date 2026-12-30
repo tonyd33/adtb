@@ -671,6 +671,7 @@ impl Compiler<'_> {
     fn constraint(&mut self, q: Tm) -> Result<Vec<Query>, Spent> {
         self.inputs.clear();
         let q = self.arm_queries(q);
+        let q = self.inner_ordered(q, &mut HashMap::new());
         let mut binders = HashMap::new();
         let mut occurrences = Vec::new();
         self.top(q, &mut binders, &mut Vec::new(), &mut occurrences);
@@ -679,8 +680,7 @@ impl Compiler<'_> {
             matches!(o.at, At::Top(..)) && matches!(o.origin, Origin::Inserted | Origin::Deleted)
         });
         if whole {
-            let (links, tail) = self.chain(q);
-            let t = self.ordered(links, tail, self.ty(q), 0);
+            let t = self.reordered(q);
             self.charge(t)?;
             terms.push((t, None, "the change".to_string()));
         } else {
@@ -753,11 +753,16 @@ impl Compiler<'_> {
         match e.broken() {
             Ok(b) => Err(Broken::BoundedPlan(b)),
             Err(e) => {
-                let hint = match self.joined_late(q.term, false) {
-                    false => "",
-                    true => {
-                        ": a condition written after one that may fault does not connect them, so write the joining condition first"
-                    }
+                let (links, _) = self.chain(q.term);
+                let of_group =
+                    |l: &Link| matches!(*l, Link::Gen(_, s) if self.terms.kind(s).is_group());
+                let grouped = links.iter().any(of_group);
+                let hint = if self.joined_late(q.term, false) {
+                    ": a condition written after one that may fault does not connect them, so write the joining condition first"
+                } else if grouped {
+                    ": a grouping reads every row, so aggregate the rows that share the key of one, as in `from x in r where count(y for y in r where y.g == x.g) > 2`"
+                } else {
+                    ""
                 };
                 Ok(format!("{}: {}", q.what, self.refusal(&e, hint)))
             }
@@ -838,72 +843,38 @@ impl Compiler<'_> {
         let set = self.b().var(d);
         let ty = self.ty(f);
         let new = self.b().for_(x, set, body, ty);
-        let t = self.chosen(q, choices, f, new);
+        let t = self.chosen(q, choices, Some((f, new)));
         let (links, tail) = self.chain(t);
         let changed = |l: &Link| matches!(l, Link::Gen(_, s) if *s == set);
         let from = links.iter().position(changed).unwrap_or(0);
         (self.ordered(links, tail, self.ty(q), from), d)
     }
 
-    /// Returns `t` of the query's top level with `f` replaced by `new` and each alternative off
-    /// `choices` empty: the rows of `t` a change read at `f` can affect.
+    /// Returns `t` of the query's top level with each alternative off `choices` empty, and the
+    /// first term of `by` replaced by its second: the rows of `t` a change read there can affect.
     ///
-    /// Precondition: `top` reached `f` from `t` through `choices`.
-    fn chosen(&mut self, t: Tm, choices: &[(Tm, usize)], f: Tm, new: Tm) -> Tm {
-        if t == f {
+    /// Precondition: `top` reached the read from `t` through `choices`.
+    fn chosen(&mut self, t: Tm, choices: &[(Tm, usize)], by: Option<(Tm, Tm)>) -> Tm {
+        if let Some((f, new)) = by
+            && t == f
+        {
             return new;
         }
-        if let Kind::Union(a, b) = self.kind(t) {
-            let chosen = if choices[0].1 == 0 { a } else { b };
-            return self.chosen(chosen, &choices[1..], f, new);
+        if by.is_none() && choices.is_empty() {
+            return t;
         }
         let mut children = self.terms.children(t);
         match self.terms.kind(t).form() {
             Form::For(..) | Form::Let(..) => {
                 let body = children.len() - 1;
-                children[body] = self.chosen(children[body], choices, f, new);
+                children[body] = self.chosen(children[body], choices, by);
+            }
+            Form::Union(a, b) => {
+                let chosen = if choices[0].1 == 0 { a } else { b };
+                return self.chosen(chosen, &choices[1..], by);
             }
             Form::Empty
             | Form::One(_)
-            | Form::Union(..)
-            | Form::If(..)
-            | Form::Case(..)
-            | Form::LetBang(..)
-            | Form::Block(..)
-            | Form::Whole => {
-                let (at, rest) = (choices[0].1, &choices[1..]);
-                let ty = self.ty(t);
-                for (i, c) in children.iter_mut().enumerate().skip(1) {
-                    *c = if i == at {
-                        self.chosen(*c, rest, f, new)
-                    } else {
-                        self.b().empty_set(ty.clone())
-                    };
-                }
-            }
-        }
-        self.b().rebuild_kept(t, &children)
-    }
-
-    /// Returns `t` of the query's top level with each alternative off `choices` empty.
-    fn pruned(&mut self, t: Tm, choices: &[(Tm, usize)]) -> Tm {
-        let Some(&(at_node, at)) = choices.first() else {
-            return t;
-        };
-        let mut children = self.terms.children(t);
-        match self.terms.kind(t).form() {
-            Form::For(..) | Form::Let(..) if t != at_node => {
-                let body = children.len() - 1;
-                children[body] = self.pruned(children[body], choices);
-            }
-            Form::Union(a, b) => {
-                let chosen = if at == 0 { a } else { b };
-                return self.pruned(chosen, &choices[1..]);
-            }
-            Form::For(..)
-            | Form::Let(..)
-            | Form::Empty
-            | Form::One(_)
             | Form::If(..)
             | Form::Case(..)
             | Form::LetBang(..)
@@ -911,8 +882,8 @@ impl Compiler<'_> {
             | Form::Whole => {
                 let ty = self.ty(t);
                 for (i, c) in children.iter_mut().enumerate().skip(1) {
-                    *c = if i == at {
-                        self.pruned(*c, &choices[1..])
+                    *c = if i == choices[0].1 {
+                        self.chosen(*c, &choices[1..], by)
                     } else {
                         self.b().empty_set(ty.clone())
                     };
@@ -997,7 +968,7 @@ impl Compiler<'_> {
             })
             .collect();
         prefix.retain(|(v, src)| src.is_none() || used.contains(v));
-        let q = self.pruned(q, &within.choices);
+        let q = self.chosen(q, &within.choices, None);
         let (top, _) = self.chain(q);
         let chained: BTreeSet<Var> = top
             .iter()
@@ -1166,7 +1137,7 @@ impl Compiler<'_> {
     ///
     /// The change can affect what `links` from `from` on give: none is put before a condition
     /// among them written before it that may fault, so each fault a changed row causes is met. A
-    /// generator whose source is not a constructor set or a change set keeps the order of the
+    /// generator whose source reads a row bound before it or may fault keeps the order of the
     /// whole chain. A condition comes after every row it reads; one not scalar or not total also
     /// after everything written before it.
     fn ordered(&mut self, links: Vec<Link>, tail: Tm, ty: Ty, from: usize) -> Tm {
@@ -1176,8 +1147,10 @@ impl Compiler<'_> {
         for (i, l) in links.iter().enumerate() {
             match *l {
                 Link::Gen(v, s) => {
+                    let read = self.facts.free(self.terms, s);
+                    fixed |=
+                        read.iter().any(|v| vars.contains(v)) || !self.total.total(self.terms, s);
                     vars.push(v);
-                    fixed |= self.source(s).is_none() && !self.is_input(s);
                 }
                 Link::Cond(c) => {
                     let total = self.total.total(self.terms, c);
@@ -1193,10 +1166,13 @@ impl Compiler<'_> {
             let stop = (0..n).find(|i| faults[*i] && left(i)).unwrap_or(n - 1);
             let open = Vec::from_iter((0..=stop).filter(left));
             let joined = |c: &mut Self, v: Var| {
-                (links[..=stop].iter())
-                    .any(|l| matches!(*l, Link::Cond(t) if c.connects(t, v, &vars, &placed)))
+                let by = links[..=stop].iter().filter_map(|l| match *l {
+                    Link::Cond(t) => c.connects(t, v, &vars, &placed),
+                    Link::Gen(..) => None,
+                });
+                by.min().unwrap_or(3)
             };
-            let mut best = (6, open[0]);
+            let mut best = (8, open[0]);
             for &i in &open {
                 let rank = match links[i] {
                     Link::Cond(c) => {
@@ -1211,13 +1187,12 @@ impl Compiler<'_> {
                         // One before it may still read a row bound only after it.
                         match (free.iter().all(ready), under) {
                             (true, true) => u8::from(late[i]),
-                            (true, false) => 5,
-                            (false, _) => 6,
+                            (true, false) => 7,
+                            (false, _) => 8,
                         }
                     }
                     Link::Gen(_, s) if fixed || self.is_input(s) => 2,
-                    Link::Gen(v, _) if joined(self, v) => 3,
-                    Link::Gen(..) => 4,
+                    Link::Gen(v, _) => 3 + joined(self, v),
                 };
                 if rank < best.0 {
                     best = (rank, i);
@@ -1238,6 +1213,48 @@ impl Compiler<'_> {
         out
     }
 
+    /// Returns `t` with the generators of each comprehension an `exists`, an aggregate or another
+    /// reduction ranges over ordered as [`Compiler::ordered`] orders those of a top level, so the
+    /// first is one the rows outside connect to: the check of a change to its rows reads none of
+    /// those after it, which the same statement may have changed too. `done` holds the terms
+    /// ordered already.
+    fn inner_ordered(&mut self, t: Tm, done: &mut HashMap<Tm, Tm>) -> Tm {
+        if let Some(new) = done.get(&t) {
+            return *new;
+        }
+        let children = self.terms.children(t);
+        let kind = self.terms.kind(t);
+        let reduces = kind.is_reduction() || !matches!(self.terms.ty(t), Ty::Set(_));
+        let mut new = children.clone();
+        for c in &mut new {
+            *c = self.inner_ordered(*c, done);
+            if reduces {
+                *c = self.reordered(*c);
+            }
+        }
+        let out = match new == children {
+            true => t,
+            false => self.b().rebuild_kept(t, &new),
+        };
+        done.insert(t, out);
+        out
+    }
+
+    /// Returns set term `t` with its generators ordered as [`Compiler::ordered`] orders them, those
+    /// inside each side of a union they range over with them.
+    fn reordered(&mut self, t: Tm) -> Tm {
+        let (links, tail) = self.chain(t);
+        let ty = self.ty(t);
+        let Kind::Union(a, b) = *self.terms.kind(tail) else {
+            return self.ordered(links, tail, ty, 0);
+        };
+        let [a, b] = [a, b].map(|side| {
+            let one = self.ordered(links.clone(), side, ty.clone(), 0);
+            self.reordered(one)
+        });
+        self.b().union(a, b, ty)
+    }
+
     /// Returns whether `all` has a row wherever `some` does, each the source of a generator: both
     /// read one state, or rows inserted now stand in the state, or rows deleted stood in the one
     /// before.
@@ -1254,30 +1271,48 @@ impl Compiler<'_> {
             && some.ctors.iter().all(|c| all.ctors.contains(c))
     }
 
-    /// Returns whether `src` is a set parameter of the change set.
+    /// Returns whether `src` is a set parameter of the change set, or some constructors of one.
     fn is_input(&self, src: Tm) -> bool {
-        self.terms.kind(src).as_var().is_some_and(|v| {
-            self.inputs.values().any(|i| *i == v) || self.transition_input(v).is_some()
-        })
+        let var = self.terms.kind(src).as_var();
+        let changed = |s: Source| matches!(s.origin, Origin::Inserted | Origin::Deleted);
+        var.is_some_and(|v| self.inputs.values().any(|i| *i == v))
+            || self.source(src).is_some_and(changed)
     }
 
-    /// Returns whether `c` is an equality fixing a field or the key of row `y` to a value over
-    /// the rows of `placed` among `vars`.
-    fn connects(&mut self, c: Tm, y: Var, vars: &[Var], placed: &BTreeSet<Var>) -> bool {
-        let Kind::Prim(Prim::Eq, args) = self.kind(c) else {
-            return false;
+    /// Returns how `c` fixes a field or the key of row `y` to a value over the rows of `placed`
+    /// among `vars`, `None` when it does not: 0 by an equality, of it or of a constructor of it
+    /// alone, 1 when a case holds one, which may be of another row, and 2 by one with a constant.
+    fn connects(&mut self, c: Tm, y: Var, vars: &[Var], placed: &BTreeSet<Var>) -> Option<u8> {
+        let given = |v: &Var| !vars.contains(v) || placed.contains(v);
+        if let Kind::Prim(Prim::Eq, args) = self.kind(c) {
+            let [a, b] = args[..] else { return None };
+            let by = [(a, b), (b, a)].into_iter().filter_map(|(this, other)| {
+                let this = match self.terms.kind(this).built_fields() {
+                    Some([(_, one)]) => *one,
+                    _ => this,
+                };
+                let k = self.terms.kind(this);
+                let row = k.as_field().map(|(row, _)| row).or(k.as_key())?;
+                let free = self.facts.free(self.terms, other);
+                let fixed = self.terms.kind(row).as_var() == Some(y) && free.iter().all(given);
+                fixed.then(|| if free.iter().count() == 0 { 2 } else { 0 })
+            });
+            return by.min();
+        }
+        let Kind::Case { arms, .. } = self.kind(c) else {
+            return None;
         };
-        let [a, b] = args[..] else { return false };
-        [(a, b), (b, a)].into_iter().any(|(this, other)| {
-            let k = self.terms.kind(this);
-            let row = k.as_field().map(|(row, _)| row).or(k.as_key());
-            let on_y = row.is_some_and(|row| self.terms.kind(row).as_var() == Some(y));
-            on_y && self
-                .facts
-                .free(self.terms, other)
-                .iter()
-                .all(|v| *v != y && (!vars.contains(v) || placed.contains(v)))
-        })
+        let free = self.facts.free(self.terms, c);
+        if !free.contains(&y)
+            || free.iter().count() == 1
+            || !free.iter().all(|v| *v == y || given(v))
+        {
+            return None;
+        }
+        let mut needs = Vec::new();
+        (arms.iter()).for_each(|a| self.conjuncts(a.body, &mut needs));
+        let equal = |c: &Tm| matches!(self.terms.kind(*c).as_prim(), Some((Prim::Eq, _)));
+        needs.iter().any(equal).then_some(1)
     }
 
     /// Returns `body` guarded by each of `conds`, a set term of type `ty`.
