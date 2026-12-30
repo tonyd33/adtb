@@ -1,0 +1,32 @@
+# A constraint that joins a field `Option (Key ps.A)` to the whole of `ps`, by a match or by a
+# backlink, is admitted by the index the reference implies, and holds of each statement that
+# changes either relation.
+schema
+  module test
+  type P { id: I64 } = A | B
+  relation ps : P key id
+  type C = { id: I64, p: Option (Key ps.A) }
+  relation cs : C key id
+  constraint few = from x in ps where count(c for c in x.<cs.p) > 2 select x.id
+  constraint low = from x in ps where exists c in cs where (match c.p | Some { value: k } -> k == key x | None -> false) and c.id > 100 select x.id
+run
+  insert ps from [A { id: 1 }, A { id: 2 }, B { id: 3 }]
+  insert cs from (from a in ps.A, n in [10, 20] select { id: a.id + n, p: Some { value: key a } })
+  insert cs { id: 500, p: None }
+error Violated
+  insert cs from (from a in ps.A where a.id == 1 select { id: 31, p: Some { value: key a } })
+
+error Violated
+  insert cs from (from a in ps.A where a.id == 2 select { id: 101, p: Some { value: key a } })
+
+run
+  delete c in cs where c.id == 11
+  insert cs from (from a in ps.A where a.id == 1 select { id: 31, p: Some { value: key a } })
+query rowsort
+  from c in cs select c.id
+----
+12
+21
+22
+31
+500

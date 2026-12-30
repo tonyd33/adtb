@@ -1,5 +1,5 @@
 use adtb_lang::kernel::{Build, CaseArm, Kind, PathStep, Prim, Tm, Var};
-use adtb_lang::schema::CtorRef;
+use adtb_lang::schema::{CtorRef, join};
 use adtb_lang::types::{CtorSet, Ty};
 
 use super::{Fixed, Fixes, Moved, Planner};
@@ -141,7 +141,8 @@ impl Planner<'_> {
 
     /// Add to `out`, after `from`, the constructor value the path `path` holds when the
     /// equalities from `from` on fix every field of constructor `ctor` at that path, with
-    /// `scrutinee` the term reading the path.
+    /// `scrutinee` the term reading the path. Its type is the scrutinee's
+    /// with each type argument widened to hold the values.
     pub(super) fn whole_ctor(
         &mut self,
         of: &Moved,
@@ -151,18 +152,19 @@ impl Planner<'_> {
         from: usize,
         out: &mut Fixes,
     ) {
-        let Ty::Data { def, .. } = self.ty(scrutinee) else {
+        let Ty::Data {
+            def,
+            mut args,
+            ctors,
+        } = self.ty(scrutinee)
+        else {
             return;
         };
         let d = self.schema.ty(def);
-        let names: Vec<String> = d
-            .header()
-            .iter()
-            .chain(&d.ctors()[ctor as usize].fields)
-            .map(|f| f.name.clone())
-            .collect();
+        let declared = d.header().iter().chain(&d.ctors()[ctor as usize].fields);
         let mut fields = Vec::new();
-        for name in names {
+        for f in declared {
+            let name = f.name.clone();
             let found = out[from..].iter().find(|(f, _)| {
                 f.path.as_deref().is_some_and(|p| {
                     p.len() == path.len() + 2
@@ -172,12 +174,22 @@ impl Planner<'_> {
                 })
             });
             match found {
-                Some((_, v)) => fields.push((name, v.clone().place())),
+                Some((_, v)) => {
+                    let v = v.clone().place();
+                    let of = self.ty(v);
+                    if let Ty::Param(i) = f.ty
+                        && let Some(arg) = args.get_mut(i as usize)
+                        && let Some(wide) = join(self.schema, arg, &of)
+                    {
+                        *arg = wide;
+                    }
+                    fields.push((name, v));
+                }
                 None => return,
             }
         }
         fields.sort_by(|a, b| a.0.cmp(&b.0));
-        let ty = self.ty(scrutinee);
+        let ty = Ty::Data { def, args, ctors };
         let value = self.b().ctor(ctor, fields, ty);
         let Some(value) = self.part(of, value) else {
             return;

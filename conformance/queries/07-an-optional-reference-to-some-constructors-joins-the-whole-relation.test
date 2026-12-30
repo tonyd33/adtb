@@ -1,0 +1,46 @@
+# A field `Option (Key ps.A)` compares with the key of any row of `ps`: the join, in either order of
+# its generators, and the backlink hold the rows whose reference is the row's key, and no row of
+# another constructor has one.
+schema
+  module test
+  type P { id: I64 } = A | B
+  relation ps : P key id
+  type C = { id: I64, p: Option (Key ps.A) }
+  relation cs : C key id index (p)
+run
+  insert ps from [A { id: 1 }, A { id: 2 }, B { id: 3 }]
+  insert cs from (from a in ps.A select { id: a.id, p: Some { value: key a } })
+  insert cs from (from a in ps.A where a.id == 1 select { id: 10, p: Some { value: key a } })
+  insert cs { id: 20, p: None }
+query rowsort
+  from x in ps, c in cs where (match c.p | Some { value: k } -> k == key x | None -> false) select { x: x.id, c: c.id }
+----
+{ x: 1, c: 1 }
+{ x: 1, c: 10 }
+{ x: 2, c: 2 }
+
+query rowsort
+  from c in cs, x in ps where (match c.p | Some { value: k } -> k == key x | None -> false) select { x: x.id, c: c.id }
+----
+{ x: 1, c: 1 }
+{ x: 1, c: 10 }
+{ x: 2, c: 2 }
+
+query rowsort
+  from x in ps, c in x.<cs.p select { x: x.id, c: c.id }
+----
+{ x: 1, c: 1 }
+{ x: 1, c: 10 }
+{ x: 2, c: 2 }
+
+query rowsort
+  from x in ps select { x: x.id, n: count(c for c in x.<cs.p) }
+----
+{ x: 1, n: 2 }
+{ x: 2, n: 1 }
+{ x: 3, n: 0 }
+
+query rowsort
+  from x in ps.B where exists c in x.<cs.p select x.id
+----
+

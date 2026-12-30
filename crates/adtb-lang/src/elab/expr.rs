@@ -1294,12 +1294,14 @@ impl Checker<'_> {
         let xt = self.var_tm(xi);
         let field = self.b().field(xt, f.text.clone());
         let rhs = if optional {
-            let Ty::Data { args, .. } = &fty else {
-                unreachable!("an optional field is an `Option`")
+            let some = Ty::Data {
+                def: self.schema.prelude().option(),
+                args: vec![kappa.ty.clone()],
+                ctors: None,
             };
-            let value = self.placed_checked(kappa.tm, &args[0]);
+            let value = self.placed_checked(kappa.tm, &kappa.ty);
             self.b()
-                .ctor(ctor::SOME, vec![("value".into(), value)], fty)
+                .ctor(ctor::SOME, vec![("value".into(), value)], some)
         } else {
             kappa.tm
         };
