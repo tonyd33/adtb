@@ -52,13 +52,13 @@ struct IndexShape {
 }
 
 /// How a relation is stored: each constructor's id and fields, each index's id, whether it is
-/// unique and its constructor ids, and the key field ids, in stored order, of each relation its
-/// fields reach through `Key`.
+/// unique and its constructor ids, and the field ids, in stored order, of each value its fields
+/// hold at any depth.
 #[derive(Debug, PartialEq, Eq)]
 struct Shape {
     ctors: Vec<(CatCtorId, Vec<Field>)>,
     indexes: Vec<IndexShape>,
-    keys: KeyIds,
+    held: HeldIds,
 }
 
 /// Returns the key field ids of `rel`, in the order a value of `Key rel` holds them.
@@ -69,10 +69,18 @@ fn key_ids(schema: &Schema, rel: RelId) -> Vec<Option<CatFieldId>> {
         .collect()
 }
 
-type KeyIds = BTreeMap<CatRelId, Vec<Option<CatFieldId>>>;
+/// What a row holds as a value: the key of a relation, or a value of a constructor of a declared
+/// type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Holding {
+    Key(CatRelId),
+    Ctor(CtorId),
+}
 
-/// Add to `keys` the key field ids of each relation a value of type `ty` reaches through `Key`.
-fn reached_keys(schema: &Schema, ty: &Ty, seen: &mut Vec<Ty>, keys: &mut KeyIds) {
+type HeldIds = BTreeMap<Holding, Vec<Option<CatFieldId>>>;
+
+/// Add to `held` the field ids of each key and each constructor's value a value of type `ty` holds.
+fn reached_ids(schema: &Schema, ty: &Ty, seen: &mut Vec<Ty>, held: &mut HeldIds) {
     let t = repr(schema, ty);
     if seen.contains(&t) {
         return;
@@ -83,17 +91,18 @@ fn reached_keys(schema: &Schema, ty: &Ty, seen: &mut Vec<Ty>, keys: &mut KeyIds)
             rel: RelRef::Declared(rel),
             ..
         } => {
-            keys.insert(rel_id(schema, *rel), key_ids(schema, *rel));
+            held.insert(Holding::Key(rel_id(schema, *rel)), key_ids(schema, *rel));
             for n in key_names(schema, *rel) {
-                reached_keys(schema, &key_field_ty(schema, *rel, &n), seen, keys);
+                reached_ids(schema, &key_field_ty(schema, *rel, &n), seen, held);
             }
         }
-        Ty::Data { .. } => {
-            for (_, f) in exec::stored_ctors(schema, &t)
-                .into_iter()
-                .flat_map(|(_, fs)| fs)
-            {
-                reached_keys(schema, &f, seen, keys);
+        Ty::Data { def, .. } => {
+            for (c, (id, fs)) in (0..).zip(exec::stored_ctors(schema, &t)) {
+                let ids = fs.iter().map(|(n, _)| field_id(schema, *def, c, n));
+                held.insert(Holding::Ctor(id), ids.collect());
+                for (_, f) in &fs {
+                    reached_ids(schema, f, seen, held);
+                }
             }
         }
         _ => {}
@@ -112,11 +121,11 @@ fn shapes(schema: &Schema) -> BTreeMap<CatRelId, Shape> {
         let shape = out.entry(rid).or_insert(Shape {
             ctors: Vec::new(),
             indexes: Vec::new(),
-            keys: BTreeMap::new(),
+            held: BTreeMap::new(),
         });
         let mut seen = Vec::new();
         for (_, t) in exec::row(schema, r, c) {
-            reached_keys(schema, &t, &mut seen, &mut shape.keys);
+            reached_ids(schema, &t, &mut seen, &mut shape.held);
         }
         shape
             .ctors
@@ -140,7 +149,7 @@ fn shapes(schema: &Schema) -> BTreeMap<CatRelId, Shape> {
 }
 
 /// Returns the ids of the relations that `old` and `new` store otherwise: those only one of them
-/// has, those whose constructors, fields, indexes or reached keys differ, and those with an index
+/// has, those whose constructors, fields, indexes or held values' fields differ, and those with an index
 /// element in `changed`, the roots [`adtb_lang::depends::changed`] finds changed from `old` to
 /// `new`.
 pub(super) fn rewritten(

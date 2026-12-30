@@ -1,0 +1,37 @@
+# A row holds a value of a type one of whose fields a migration drops, adding another of the same
+# type in its place. The added field holds its fill, not what the dropped one held: in a record, a
+# constructor, a value within another and a type behind a newtype.
+migrate
+  module app
+  add module app
+  add type P = new I64
+  add type V = { x: I64 }
+  add type S = C { x: I64 } | D
+  add type O = { v: V, n: I64 }
+  add type T = { id: I64, v: V, s: S, o: Option O }
+  add relation rs : T key id
+
+run
+  insert rs { id: 1, v: V { x: 5 }, s: C { x: 6 }, o: Some { value: O { v: V { x: 7 }, n: 8 } } }
+
+migrate
+  module app
+  drop field V.x
+  add field V.y: I64 fill 1
+  drop field S.C.x
+  add field S.C.y: P fill P(2)
+  drop field O.n
+  add field O.m: I64 fill 3
+
+query
+  from r in rs select r
+----
+T { id: 1, v: V { y: 1 }, s: C { y: P(2) }, o: Some { value: O { v: V { y: 1 }, m: 3 } } }
+
+query
+  from r in rs where r.v.y == 5 select r.id
+----
+
+command
+  verify
+----
