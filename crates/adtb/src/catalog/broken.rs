@@ -7,7 +7,7 @@ use adtb_lang::norm;
 use adtb_lang::span::{Diag, FileDiag};
 use adtb_lang::types::Ty;
 
-use crate::exec::{self, Val};
+use crate::exec;
 use crate::key::Value;
 use crate::{delta, plan};
 use adtb_store::storage::Quarantine;
@@ -53,8 +53,6 @@ pub enum Broken {
     IndexKey(exec::Broken),
     /// Validating a constraint breaks a guarantee of the executor.
     Validation(exec::Broken),
-    /// A constraint's query returns this value, not a set.
-    NotASet(Val),
     /// A constraint's query has this type, not a set's.
     NotSetTyped(Ty),
     /// Compiling the incremental checks of a schema breaks a guarantee of the checker.
@@ -193,7 +191,6 @@ impl fmt::Display for Broken {
             Broken::MigrationCommit(why) => write!(f, "a migration's `Commit` row: {why}"),
             Broken::Ledger(holds) => write!(f, "the ledger: {holds}"),
             Broken::Map(b) => write!(f, "a data map fails: {b}"),
-            Broken::NotASet(v) => write!(f, "a constraint returns a set, found {v:?}"),
             Broken::NotSetTyped(t) => write!(f, "a constraint is typed as a set, found {t:?}"),
             Broken::Admission(b) => write!(f, "{b}"),
             Broken::ChangeMoved(c) => {

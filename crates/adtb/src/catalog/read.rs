@@ -2,6 +2,7 @@
 //! hold, each heap judged against the pager's marks before it is read.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use adtb_lang::ids::engine_rel;
@@ -16,10 +17,17 @@ use crate::plan;
 use crate::runtime::Runtime;
 use adtb_store::storage::{PageError, Pager, Quarantine};
 
+use super::hosts::classify;
 use super::ids::engine_relation;
 use super::oplog::StoredHashes;
 use super::structures::{Structures, ctor_named, relation_holder};
-use super::{Abandoning, Catalog, Codec, Error, Hash, Migrating, MigrationRow, Rot, VersionHash};
+use super::validate::unbounded;
+use super::{
+    Abandoning, Broken, Catalog, Codec, Error, Hash, Migrating, MigrationRow, Rot, VersionHash,
+};
+
+/// The rows a scan holds at once.
+pub(super) const MORSEL: usize = 64;
 
 /// What a catalog transaction reads: the rows the snapshot of a hold sees, with the writes of a
 /// transaction when it names one.
@@ -118,7 +126,7 @@ impl Structures {
     ) -> Result<super::LedgerRead, Error> {
         let ledger = self
             .book()
-            .ok_or(super::Broken::Ledger("the catalog holds a ledger"))?;
+            .ok_or(Broken::Ledger("the catalog holds a ledger"))?;
         let at = Snapshot::new(pager, txns, hold, own);
         let [descriptors, seals] = ledger.heaps().map(|heap| {
             let id = heap.id().get();
@@ -145,7 +153,7 @@ impl Structures {
     ) -> Result<(), Error> {
         let ledger = self
             .book()
-            .ok_or(super::Broken::Ledger("the catalog holds a ledger"))?;
+            .ok_or(Broken::Ledger("the catalog holds a ledger"))?;
         let rot = |detail: &str| Rot::CatalogRow {
             row: "the ledger".to_owned(),
             detail: detail.to_owned(),
@@ -210,6 +218,38 @@ impl Catalog {
             out.extend(at.visible(heap)?.into_iter().map(|row| (c, row)));
         }
         Ok(out)
+    }
+
+    /// Pass each row of relation `r` that `store` reads to `each`, with its constructor, a page's at a
+    /// time and outside the query memory. A failure of the read names `object`.
+    ///
+    /// Fail as [`Judged::admit`] does for a heap of `r`.
+    pub(super) fn each_row<R: Runtime>(
+        &self,
+        store: &Judged<R>,
+        r: RelId,
+        object: &str,
+        mut each: impl FnMut(u32, Vec<Value>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let grant = unbounded();
+        for (&(_, c), heap) in self.heaps.range((r, 0)..=(r, u32::MAX)) {
+            let id = plan::HeapId::of(heap.id());
+            store.admit(&plan::Reads {
+                heaps: BTreeSet::from([id]),
+                indexes: BTreeSet::new(),
+            })?;
+            let (store, failed) = (store.store(), |e| classify(object, e, Broken::Validation));
+            for page in store.pages(id).map_err(failed)?.pages().chunks(1) {
+                let mut rows = Vec::new();
+                let read = store.scan_pages(id, page, MORSEL, &grant, |b| {
+                    rows.extend((0..b.len()).map(|i| b.row(i)));
+                    Ok(ControlFlow::Continue(()))
+                });
+                read.map(drop).map_err(failed)?;
+                rows.into_iter().try_for_each(|row| each(c, row))?;
+            }
+        }
+        Ok(())
     }
 
     /// Returns whether the heap of constructor `c` of relation `r` holds a row `at` sees.

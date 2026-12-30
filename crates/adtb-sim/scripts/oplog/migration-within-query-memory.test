@@ -1,15 +1,20 @@
+# A constraint is a query, held to the query memory: a migration says that one that needs more is
+# not judged, and not that rows break it. A check is judged a few rows at a time,
+# whatever the query memory.
 seed 77
 use shop
 use customers
 
 option query_memory_bytes 1
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constraint named = from c in customers where c.name == \"\" select c", detail: "constraint shop::named is violated by its validation needs more than the query memory of 1 bytes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constraint named = from c in customers where c.name == \"\" select c", detail: "constraint shop::named is not judged for want of memory: its query needs more than the query memory of 1 bytes, which the open setting `query_memory_bytes` raises" } } }
   module shop
   add constraint named = from c in customers where c.name == "" select c
 
-option query_memory_bytes default
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add check unnamed on customers (name == \"\")", detail: "constraint shop::unnamed is violated by Customer { id: customers.key(1), name: \"ann\" }, Customer { id: customers.key(2), name: \"bob\" }" } } }
+  module shop
+  add check unnamed on customers (name == "")
 
 migrate
   module shop
-  add constraint named = from c in customers where c.name == "" select c
+  add check named on customers (name != "")

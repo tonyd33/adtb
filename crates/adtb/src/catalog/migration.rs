@@ -1087,7 +1087,7 @@ fn duplicates(b: &Built) -> Result<Vec<Shared>, Error> {
                 why: format!(
                     "rows of {} share the key {} of `{}`",
                     schema.relation(spec.relation).name,
-                    shared.join(", "),
+                    validate::listed(&shared, shared.len()),
                     spec.clause
                 ),
             });

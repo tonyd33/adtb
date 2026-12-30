@@ -240,12 +240,12 @@ impl<R: Runtime> Restoring<'_, R> {
         let within = Within::Grant(stmt.grant().clone(), db.options);
         let denials = |of: &Denier, _: &BTreeSet<RelId>| matches!(of, Denier::Denial { .. });
         catalog.denied(&stmt.store, &db.normal, &within, denials, |d| match d {
-            Denial::Violated { of, rows, ty } => {
+            Denial::Violated { of, rows } => {
                 let violator = match &of {
                     Denier::Denial { of, .. } => Violator::Denial(*of),
                     Denier::Domain { of, .. } => Violator::Domain(*of),
                 };
-                violate(viol, violator, of.name(), &ty, rows)
+                violate(viol, violator, of.name(), &rows.ty, rows.rows)
             }
             Denial::Failed { error, .. } => Err(Error::Exec(error)),
             Denial::Damaged(e) => Err(e.into()),

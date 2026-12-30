@@ -784,7 +784,8 @@ default another 25% of physical memory, and the per-query bound, the
 most one call's grant may hold of it, by default a quarter of the
 budget and never more than the budget
 ([catalog.md §8.1](catalog.md#81-admission)); `QueryMemory::default()`
-gives neither. An open that must derive
+gives neither. A constraint a migration or `verify` judges takes at most the budget
+([evolution.md §6.3](evolution.md#63-adding-a-constraint)). An open that must derive
 a size from the host and cannot read the host's memory or core count
 fails with `Io` naming which.
 

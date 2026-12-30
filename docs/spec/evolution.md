@@ -1331,8 +1331,12 @@ rewrites the constraint first, in the same or an earlier migration.
 
 An added constraint, check or unique is validated against the state
 the migration produces (§3.1). The migration is refused while any row violates it; the report
-is the constraint's violation rows, as at a statement boundary. An
-added constraint must be admitted
+gives the first ten of the constraint's violation rows and how many more there are, counted up to
+10,000. A constraint is a query, held to the query memory
+([catalog.md §8.1](catalog.md#81-admission)): where it needs more, the migration is refused, not
+as violated but as not judged for want of memory, naming the constraint and the open setting
+`query_memory_bytes`. A domain, a reference, a check, a unique and a key are judged whatever the
+query memory. An added constraint must be admitted
 ([constraints.md](constraints.md#5-admission)). Validation that runs
 as a staged job and finds a violation fails the change (§3.4).
 

@@ -1,9 +1,10 @@
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use adtb_lang::capability::RootKind;
 use adtb_lang::ids::Rule;
-use adtb_lang::kernel::{self, Build, Terms, Tm, Valid, Var};
+use adtb_lang::kernel::{self, Terms, Tm, Valid, Var};
 use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::{DenialIdx, RelId, RelRef, Ty, TypeId};
@@ -20,9 +21,33 @@ use super::hosts::{self, classify};
 use super::ids::{CatConstraintId, CatRelId};
 use super::migration::key_fields;
 use super::moved::row_convs;
-use super::read::Judged;
+use super::read::{Judged, MORSEL};
 use super::values;
 use super::{Broken, Catalog, Error, Migrating, Rot, Snapshot, not_normal};
+
+/// The rows a refusal lists of those that break one constraint.
+const LISTED: usize = 10;
+
+/// The rows a validation counts of those that break one constraint or check, before it stops.
+const COUNTED: usize = 10_000;
+
+/// Returns the first [`LISTED`] of `shown`, the first of `count` rows or keys, and how many more
+/// there are, up to [`COUNTED`].
+pub(super) fn listed(shown: &[String], count: usize) -> String {
+    let first = shown[..shown.len().min(LISTED)].join(", ");
+    let over = if count > COUNTED { "over " } else { "" };
+    match count.min(COUNTED).saturating_sub(LISTED) {
+        0 => first,
+        more => format!("{first} and {over}{more} more"),
+    }
+}
+
+/// Returns a grant of no limit.
+pub(super) fn unbounded() -> Arc<exec::Grant> {
+    Budget::new(usize::MAX)
+        .admit(usize::MAX)
+        .expect("a budget admits its whole limit")
+}
 
 impl Catalog {
     /// Returns, for each constraint and check of this catalog that `old` lacks, whose root is in
@@ -32,7 +57,8 @@ impl Catalog {
     /// why they violate each domain of `roots`, and why the rows of a user relation of `written`
     /// violate any. `normal` is the normal program of this catalog.
     ///
-    /// A constraint that reads a transition is validated over the empty change.
+    /// A constraint that reads a transition is validated over the empty change. One that needs more
+    /// than the query memory is not judged, and told as that.
     ///
     /// Fail with [`Broken::ConstraintId`] when a constraint or check has no catalog id, and with
     /// [`Broken::Admission`] when it has no normal form.
@@ -81,8 +107,17 @@ impl Catalog {
         let mut listing = None;
         self.deny(store, normal, &Within::QueryMemory, keep, |d| {
             let (of, found, rows) = match d.verdict(schema)? {
-                Verdict::Violated { of, why, rows } => (of, why.join(", "), rows),
-                Verdict::Unrun { of, why } => (of, why, false),
+                Verdict::Violated {
+                    of,
+                    why,
+                    count,
+                    rows,
+                } => (of, listed(&why, count), rows),
+                Verdict::Unrun { of, why: unrun } => {
+                    let told = format!("constraint {} is {unrun}", of.name());
+                    why.push((of.id(), told));
+                    return Ok(());
+                }
                 Verdict::Rotten { rot, .. } => return Err(Rot::Exec(rot).into()),
                 Verdict::Orphaned { index, .. } => return Err(Rot::Orphaned(index).into()),
                 Verdict::Damaged(e) => return Err(Error::Page(e)),
@@ -112,7 +147,8 @@ impl Catalog {
         rewritten: &BTreeSet<CatRelId>,
     ) -> Result<Vec<(CatConstraintId, String)>, Error> {
         let schema = self.schema();
-        let now = Snapshot::writing(m);
+        let before = LazyCell::new(|| self.store(&Snapshot::of(m)));
+        let now = LazyCell::new(|| self.store(&Snapshot::writing(m)));
         let mut why = Vec::new();
         for (r, rid) in schema.ids().relation_ids() {
             let written = rewritten.contains(&rid);
@@ -121,51 +157,51 @@ impl Catalog {
                 if schema.is_engine(r) || !written && !schema.is_engine(target) {
                     continue;
                 }
-                let mut rows = self.rows(&now, r)?;
-                rows.retain(|(c, row)| {
-                    f.ctors.contains(c) && !(f.optional && row[f.at] == values::none())
-                });
-                if rows.is_empty() {
-                    continue;
-                }
-                let named = |at| -> Result<HashSet<Value>, Error> {
-                    let mut rows = self.rows(at, target)?;
-                    rows.retain(|(c, _)| f.target_ctors.as_ref().is_none_or(|s| s.contains(c)));
-                    let key = |(c, row): (u32, Vec<Value>)| {
-                        let of = key_fields(schema, target, c);
-                        let key = match of[..] {
-                            [k] => row[k].clone(),
-                            _ => Value::Record(of.iter().map(|&k| row[k].clone()).collect()),
-                        };
-                        match f.optional {
-                            true => values::some(key),
-                            false => key,
-                        }
-                    };
-                    Ok(rows.into_iter().map(key).collect())
-                };
-                let kept = named(&now)?;
-                rows.retain(|(_, row)| !kept.contains(&row[f.at]));
-                if !written {
-                    let held = named(&Snapshot::of(m))?;
-                    rows.retain(|(_, row)| held.contains(&row[f.at]));
-                }
-                if rows.is_empty() {
-                    continue;
-                }
                 let rule = Rule::Reference(r, f.field_ref());
-                let id = schema.ids().rule_id(rule).ok_or_else(|| {
-                    Error::from(Broken::ConstraintId(schema.rule_name(rule).name))
-                })?;
                 let name = schema.rule_name(rule);
                 let object = format!("constraint {}::{}", name.module, name.name);
-                let shown = |(c, row): &(u32, Vec<Value>)| {
-                    let row = from_stored_row(&row_convs(schema, r, *c), row)?;
-                    exec::print(schema, &schema.relation(r).elem, &Val::ctor(*c, row))
+                let named = |at: &Judged<R>| -> Result<HashSet<Value>, Error> {
+                    let mut keys = HashSet::new();
+                    self.each_row(at, target, &object, |c, row| {
+                        if f.target_ctors.as_ref().is_none_or(|s| s.contains(&c)) {
+                            let of = key_fields(schema, target, c);
+                            let key = match of[..] {
+                                [k] => row[k].clone(),
+                                _ => Value::Record(of.iter().map(|&k| row[k].clone()).collect()),
+                            };
+                            keys.insert(match f.optional {
+                                true => values::some(key),
+                                false => key,
+                            });
+                        }
+                        Ok(())
+                    })?;
+                    Ok(keys)
                 };
-                let shown = rows.iter().map(shown).collect::<Result<Vec<_>, _>>();
-                let shown = shown.map_err(|e| failed(&object, e))?.join(", ");
-                why.push((id, format!("{object} is violated by {shown}")));
+                let mut keys = None;
+                let mut found = Found::none(&schema.relation(r).elem);
+                self.each_row(&now, r, &object, |c, row| {
+                    let referring = f.ctors.contains(&c);
+                    if !referring || f.optional && row[f.at] == values::none() {
+                        return Ok(());
+                    }
+                    if keys.is_none() {
+                        let held = if written { None } else { Some(named(&before)?) };
+                        keys = Some((named(&now)?, held));
+                    }
+                    let (kept, held) = keys.as_ref().expect("the keys are read");
+                    let key = &row[f.at];
+                    if !kept.contains(key) && held.as_ref().is_none_or(|h| h.contains(key)) {
+                        found.add(&loaded(schema, r, c, &row, &object)?);
+                    }
+                    Ok(())
+                })?;
+                if found.count > 0 {
+                    let id = schema.ids().rule_id(rule);
+                    let id = id.ok_or_else(|| Error::from(Broken::ConstraintId(name.name)))?;
+                    let found = listed(&found.shown(schema, &object)?, found.count);
+                    why.push((id, format!("{object} is violated by {found}")));
+                }
             }
         }
         Ok(why)
@@ -187,8 +223,8 @@ impl Catalog {
     /// `found` what each found. `normal` is the normal program of this catalog.
     ///
     /// Run only what `keep` accepts by the relations it reads, a scan for a domain reading one
-    /// relation. Pass the failures of the scans for domains, in scan order, before the rows they
-    /// found; once a scan reads a damaged page, pass only that damage of them.
+    /// relation outside the query memory. Once a scan reads a damaged page, pass only that damage of
+    /// them.
     ///
     /// Fail with the first failure of `found`, running nothing after it.
     pub(crate) fn denied<R: Runtime, E: From<Error>>(
@@ -234,13 +270,81 @@ impl Catalog {
             hosts: &self.hosts,
         };
         for Held { of, t } in held {
-            match q.run(t, &format!("constraint {}", of.name()))? {
-                Ok((rows, _)) if rows.is_empty() => {}
-                Ok((rows, ty)) => found(Denial::Violated { of, rows, ty })?,
+            let check = matches!(
+                of,
+                Denier::Denial {
+                    of: DenialIdx::Check(_),
+                    ..
+                }
+            );
+            match q.run(t, &format!("constraint {}", of.name()), check)? {
+                Ok(Found { count: 0, .. }) => {}
+                Ok(rows) => found(Denial::Violated { of, rows })?,
                 Err(error) => found(Denial::Failed { of, error })?,
             }
         }
-        denied_domains(&q, domains, &keep, &mut found)
+        self.denied_domains(&q, domains, &keep, &mut found)
+    }
+
+    /// Scan each relation whose rows can hold a domain of `domains` that `keep` accepts for it, and
+    /// pass `found` the rows that break each.
+    fn denied_domains<R: Runtime, E: From<Error>>(
+        &self,
+        q: &Query<'_, R>,
+        domains: Vec<(TypeId, Denier)>,
+        keep: &impl Fn(&Denier, &BTreeSet<RelId>) -> bool,
+        found: &mut impl FnMut(Denial) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let schema = q.schema;
+        let mut checks = BTreeMap::new();
+        for (t, of) in domains {
+            let (v, body) = q.normal.domains()[&t];
+            let object = format!("constraint {}", of.name());
+            let valid = q.normal.valid();
+            let scalar =
+                hosts::scalar(&object, schema, valid, v, body, q.hosts, Broken::Validation)?;
+            checks.insert(t, (of, scalar));
+        }
+        let mut violated: BTreeMap<TypeId, Vec<Found>> = BTreeMap::new();
+        for (r, _) in schema.ids().relation_ids() {
+            let e = &schema.relation(r).elem;
+            let held: BTreeMap<TypeId, &exec::Scalar> = (checks.iter())
+                .filter(|(d, (of, _))| {
+                    keep(of, &BTreeSet::from([r])) && holds(schema, e, **d, &mut BTreeSet::new())
+                })
+                .map(|(d, (_, scalar))| (*d, scalar))
+                .collect();
+            if held.is_empty() {
+                continue;
+            }
+            let names: Vec<&str> = held.keys().map(|d| checks[d].0.name()).collect();
+            let object = format!("constraint {}", names.join(", "));
+            let mut rows: BTreeMap<TypeId, Found> = BTreeMap::new();
+            let scanned = self.each_row(q.store, r, &object, |c, row| {
+                let mut broken = BTreeSet::new();
+                let row = loaded(schema, r, c, &row, &object)?;
+                breaks(schema, &held, &row, e, &mut broken).map_err(|e| failed(&object, e))?;
+                for d in broken {
+                    rows.entry(d).or_insert_with(|| Found::none(e)).add(&row);
+                }
+                Ok(())
+            });
+            match scanned {
+                Ok(()) => {}
+                Err(Error::Page(e)) => return found(Denial::Damaged(e)),
+                Err(e) => return Err(e.into()),
+            }
+            for (d, rows) in rows {
+                violated.entry(d).or_default().push(rows);
+            }
+        }
+        for (d, scans) in violated {
+            for rows in scans {
+                let of = checks[&d].0.clone();
+                found(Denial::Violated { of, rows })?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -267,104 +371,6 @@ fn kept_domains(
         }
     }
     kept
-}
-
-/// Run a scan for the domains `keep` accepts of each relation of the schema of `q` whose rows
-/// can hold them, and pass `found` what they found.
-fn denied_domains<R: Runtime, E: From<Error>>(
-    q: &Query<'_, R>,
-    domains: Vec<(TypeId, Denier)>,
-    keep: &impl Fn(&Denier, &BTreeSet<RelId>) -> bool,
-    found: &mut impl FnMut(Denial) -> Result<(), E>,
-) -> Result<(), E> {
-    if domains.is_empty() {
-        return Ok(());
-    }
-    let schema = q.schema;
-    let ids = schema.ids();
-    let mut terms = q.normal.terms().clone();
-    let rels: Vec<(RelId, Tm)> = ids
-        .relation_ids()
-        .map(|(r, _)| (r, Build::new(schema, &mut terms).rel(r, None)))
-        .collect();
-    let mut checks = BTreeMap::new();
-    for (t, of) in domains {
-        let (v, body) = q.normal.domains()[&t];
-        let object = format!("constraint {}", of.name());
-        let valid = q.normal.valid();
-        let scalar = hosts::scalar(&object, schema, valid, v, body, q.hosts, Broken::Validation)?;
-        checks.insert(t, (of, scalar));
-    }
-    let roots: Vec<(Tm, Vec<Var>)> = rels.iter().map(|(_, t)| (*t, Vec::new())).collect();
-    let terms = kernel::ValidTerms::new(schema, terms, &roots)
-        .map_err(|e| Error::from(Broken::IllTyped(e)))?;
-    let q = Query {
-        terms: terms.valid(),
-        ..*q
-    };
-    let mut faults = Vec::new();
-    let mut violated: BTreeMap<TypeId, Vec<(Vec<Val>, Ty)>> = BTreeMap::new();
-    for (r, t) in rels {
-        let Ty::Set(e) = q.terms.terms().ty(t) else {
-            continue;
-        };
-        let held: BTreeMap<TypeId, &exec::Scalar> = (checks.iter())
-            .filter(|(d, (of, _))| {
-                keep(of, &BTreeSet::from([r])) && holds(schema, e, **d, &mut BTreeSet::new())
-            })
-            .map(|(d, (_, scalar))| (*d, scalar))
-            .collect();
-        if held.is_empty() {
-            continue;
-        }
-        let names: Vec<&str> = held.keys().map(|d| checks[d].0.name()).collect();
-        let object = format!("constraint {}", names.join(", "));
-        let (rows, elem) = match q.run(t, &object)? {
-            Ok(found) => found,
-            Err(error) => {
-                for d in held.keys() {
-                    let of = checks[d].0.clone();
-                    match judged(&object, of.clone(), error.clone())? {
-                        Verdict::Violated { .. } | Verdict::Unrun { .. } => {
-                            faults.push(Denial::Failed {
-                                of,
-                                error: error.clone(),
-                            });
-                        }
-                        Verdict::Rotten { rot, .. } => {
-                            return Err(Error::from(Rot::Exec(rot)).into());
-                        }
-                        Verdict::Orphaned { index, .. } => {
-                            return Err(Error::from(Rot::Orphaned(index)).into());
-                        }
-                        Verdict::Damaged(e) => return found(Denial::Damaged(e)),
-                    }
-                }
-                continue;
-            }
-        };
-        let mut broken_rows: BTreeMap<TypeId, Vec<Val>> = BTreeMap::new();
-        for row in rows {
-            let mut broken = BTreeSet::new();
-            breaks(schema, &held, &row, &elem, &mut broken).map_err(|e| failed(&object, e))?;
-            for d in broken {
-                broken_rows.entry(d).or_default().push(row.clone());
-            }
-        }
-        for (d, rows) in broken_rows {
-            violated.entry(d).or_default().push((rows, elem.clone()));
-        }
-    }
-    for f in faults {
-        found(f)?;
-    }
-    for (d, scans) in violated {
-        for (rows, ty) in scans {
-            let of = checks[&d].0.clone();
-            found(Denial::Violated { of, rows, ty })?;
-        }
-    }
-    Ok(())
 }
 
 /// A constraint, check or domain a check of a whole database runs, with its catalog id and its
@@ -402,15 +408,56 @@ impl Denier {
 pub(crate) enum Within {
     /// A grant of the catalog's query memory, one query at a time.
     QueryMemory,
-    /// This grant, under these options.
+    /// This grant, under these options, for every row found.
     Grant(Arc<exec::Grant>, exec::Options),
+}
+
+/// The rows found to violate a constraint, check or domain.
+#[derive(Debug)]
+pub(crate) struct Found {
+    /// The first of them, or each of a check within a grant.
+    pub(crate) rows: Vec<Val>,
+    /// How many there are, the count ending past [`COUNTED`] where a query finds them.
+    count: usize,
+    /// The type of each.
+    pub(crate) ty: Ty,
+}
+
+impl Found {
+    fn none(ty: &Ty) -> Found {
+        Found {
+            rows: Vec::new(),
+            count: 0,
+            ty: ty.clone(),
+        }
+    }
+
+    fn add(&mut self, row: &Val) {
+        self.count += 1;
+        if self.count <= LISTED {
+            self.rows.push(row.clone());
+        }
+    }
+
+    /// Returns the first [`LISTED`] rows printed.
+    fn shown(&self, schema: &Schema, object: &str) -> Result<Vec<String>, Error> {
+        let print = |row| exec::print(schema, &self.ty, row).map_err(|e| failed(object, e));
+        self.rows.iter().take(LISTED).map(print).collect()
+    }
+}
+
+/// Returns the stored `row` of constructor `c` of relation `r`, read for `object`.
+fn loaded(schema: &Schema, r: RelId, c: u32, row: &[Value], object: &str) -> Result<Val, Error> {
+    let row = from_stored_row(&row_convs(schema, r, c), row);
+    row.map(|row| Val::ctor(c, row))
+        .map_err(|e| failed(object, e))
 }
 
 /// What a check of a whole database found of one constraint, check or domain.
 #[derive(Debug)]
 pub(crate) enum Denial {
-    /// `rows`, each of type `ty`, violate `of`: for a domain, the rows of one relation.
-    Violated { of: Denier, rows: Vec<Val>, ty: Ty },
+    /// `rows` violate `of`: for a domain, those of one relation.
+    Violated { of: Denier, rows: Found },
     /// The query of `of` failed with `error`.
     Failed { of: Denier, error: exec::Error },
     /// A scan for domains read a damaged page.
@@ -419,11 +466,12 @@ pub(crate) enum Denial {
 
 /// What a caller reporting text makes of what a check of a whole database found.
 pub(crate) enum Verdict {
-    /// `of` is violated by each of `why`: its rows printed, or why its query could not run.
-    /// `rows` says which.
+    /// `of` is violated by each of `why`, the first of `count`: its rows
+    /// printed, or why its query could not run. `rows` says which.
     Violated {
         of: Denier,
         why: Vec<String>,
+        count: usize,
         rows: bool,
     },
     /// The query of constraint or check `of` needs more than its memory, for `why`.
@@ -440,14 +488,12 @@ impl Denial {
     /// Returns what a caller reporting text makes of this.
     pub(crate) fn verdict(self, schema: &Schema) -> Result<Verdict, Error> {
         let (of, error) = match self {
-            Denial::Violated { of, rows, ty } => {
+            Denial::Violated { of, rows } => {
                 let object = format!("constraint {}", of.name());
-                let why = (rows.iter())
-                    .map(|row| exec::print(schema, &ty, row).map_err(|e| failed(&object, e)))
-                    .collect::<Result<_, _>>()?;
                 return Ok(Verdict::Violated {
                     of,
-                    why,
+                    why: rows.shown(schema, &object)?,
+                    count: rows.count,
                     rows: true,
                 });
             }
@@ -529,8 +575,7 @@ fn relations(terms: &Terms, t: Tm, reads: &mut BTreeSet<RelId>) {
 }
 
 /// Returns what the query of `of` failing with `e` means to a caller that reports it, or the
-/// failure as the catalog's error naming `object`, what the query checks. Of a domain, a query
-/// needing more than its memory is a violation.
+/// failure as the catalog's error naming `object`, what the query checks.
 fn judged(object: &str, of: Denier, e: exec::Error) -> Result<Verdict, Error> {
     let why = match e {
         exec::Error::Fault(f) => format!("its query faults with {}", f.name()),
@@ -538,11 +583,11 @@ fn judged(object: &str, of: Denier, e: exec::Error) -> Result<Verdict, Error> {
         exec::Error::StatementLimit(
             exec::Exceeded::Memory { limit } | exec::Exceeded::Spill { grant: limit, .. },
         ) => {
-            let why = format!("its validation needs more than the query memory of {limit} bytes");
-            if matches!(of, Denier::Denial { .. }) {
-                return Ok(Verdict::Unrun { of, why });
-            }
-            why
+            let why = format!(
+                "not judged for want of memory: its query needs more than the query memory of \
+                 {limit} bytes, which the open setting `query_memory_bytes` raises"
+            );
+            return Ok(Verdict::Unrun { of, why });
         }
         exec::Error::Corrupt(rot) => return Ok(Verdict::Rotten { of, rot }),
         exec::Error::OrphanEntry(index) => return Ok(Verdict::Orphaned { of, index }),
@@ -552,6 +597,7 @@ fn judged(object: &str, of: Denier, e: exec::Error) -> Result<Verdict, Error> {
     Ok(Verdict::Violated {
         of,
         why: vec![why],
+        count: 1,
         rows: false,
     })
 }
@@ -569,10 +615,10 @@ struct Query<'a, R: Runtime> {
 }
 
 impl<R: Runtime> Query<'_, R> {
-    /// Returns each row set query `t` of `self.terms` returns over the store, with the type of
-    /// a row, or what its execution failed with; a failure to plan or compile it names `object`,
-    /// what the query checks.
-    fn run(&self, t: Tm, object: &str) -> Result<Result<(Vec<Val>, Ty), exec::Error>, Error> {
+    /// Returns the rows set query `t` of `self.terms` returns over the store, or what its execution
+    /// failed with; a failure to plan or compile it names `object`, what the query checks. A check,
+    /// whose query reads each row alone, takes a few rows at a time outside the query memory.
+    fn run(&self, t: Tm, object: &str, check: bool) -> Result<Result<Found, exec::Error>, Error> {
         let (schema, catalog, normal, terms) = (self.schema, self.catalog, self.normal, self.terms);
         let options = plan::Options::default();
         let p = plan::plan(
@@ -591,35 +637,55 @@ impl<R: Runtime> Query<'_, R> {
         let program = hosts::program(object, schema, catalog, &p, self.hosts, Broken::Validation)?;
         self.store.admit(program.reads())?;
         let store = self.store.store();
-        let program = Arc::new(program);
-        let (grant, options) = match self.within {
-            (Within::QueryMemory, budget) => (
-                budget
-                    .admit(budget.limit())
-                    .expect("one validation runs at a time"),
-                exec::Options::default(),
-            ),
-            (Within::Grant(grant, options), _) => (grant.clone(), *options),
+        let plain = exec::Options::default();
+        let (grant, options, most) = match self.within {
+            (Within::Grant(grant, options), _) => (grant.clone(), *options, usize::MAX),
+            (Within::QueryMemory, _) if check => {
+                let morsel_rows = MORSEL;
+                let options = exec::Options {
+                    morsel_rows,
+                    ..plain
+                };
+                (unbounded(), options, COUNTED)
+            }
+            (Within::QueryMemory, budget) => {
+                let grant = budget.admit(budget.limit());
+                (
+                    grant.expect("one validation runs at a time"),
+                    plain,
+                    COUNTED,
+                )
+            }
         };
         let call = Call::new(store.clone(), grant, options, Arc::default(), None);
-        let run = program
-            .bind(None, |_| None)
-            .and_then(|bound| exec::execute(store.pager().rt().clone(), bound, call))
-            .map(exec::Held::into_inner);
-        let v = match run {
-            Ok(v) => v,
+        let run = || {
+            let bound = Arc::new(program).bind(None, |_| None)?;
+            let mut rows = BTreeSet::new();
+            match exec::produce(store.pager().rt().clone(), bound, call)? {
+                exec::Produced::Stream(mut units) => {
+                    let (mut more, mut made) = (true, Vec::new());
+                    while more && rows.len() <= most {
+                        more = units.next(None, &mut made)?;
+                        rows.append(&mut made.drain(..).collect());
+                    }
+                }
+                exec::Produced::Whole(v) => rows.extend(v.as_set()?.iter().cloned()),
+            }
+            Ok(rows)
+        };
+        let rows = match run() {
+            Ok(rows) => rows,
             Err(e) => return Ok(Err(e)),
         };
-        let Val::Set(rows) = &v else {
-            return Err(Error::from(Broken::NotASet(v)));
-        };
-        let elem = match terms.terms().ty(t) {
+        let ty = match terms.terms().ty(t) {
             Ty::Set(e) => e.as_ref().clone(),
             other => {
                 return Err(Error::from(Broken::NotSetTyped(other.clone())));
             }
         };
-        Ok(Ok((rows.iter().cloned().collect(), elem)))
+        let count = rows.len();
+        let rows = rows.into_iter().collect();
+        Ok(Ok(Found { rows, count, ty }))
     }
 }
 

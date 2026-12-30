@@ -1,0 +1,55 @@
+# A migration rewrites a relation whose rows take more than the memory of a query, and a domain, a
+# reference, a check, a unique and the key over them are judged all the same. A constraint that reads
+# them is not judged where it needs more, and `verify` says so too. A refusal lists the first ten
+# rows that break a rule and says how many more do.
+use long
+migrate
+  module app
+  add module app
+  add type Pos = new I64 where self > 0
+  add type U = { id: Key us }
+  add relation us : U key id generate sequence
+  add type N = { id: I64 }
+  add relation ns : N key id
+  add type X = { id: I64, d: Pos, u: Key us, t: Text }
+  add relation xs : X key id
+    unique (d)
+  add check named on xs (t != "")
+  define fn t () -> Text = long::x20000()
+
+run
+  insert us { id: us.key(1) }
+  insert ns from [N { id: 1 }, N { id: 2 }, N { id: 3 }, N { id: 4 }, N { id: 5 }, N { id: 6 }, N { id: 7 }, N { id: 8 }, N { id: 9 }, N { id: 10 }, N { id: 11 }, N { id: 12 }, N { id: 13 }, N { id: 14 }, N { id: 15 }, N { id: 16 }, N { id: 17 }, N { id: 18 }, N { id: 19 }, N { id: 20 }, N { id: 21 }, N { id: 22 }, N { id: 23 }, N { id: 24 }, N { id: 25 }, N { id: 26 }, N { id: 27 }, N { id: 28 }, N { id: 29 }, N { id: 30 }]
+  insert xs from (from n in ns select X { id: n.id, d: Pos(n.id), u: us.key(1), t: t() })
+
+option query_memory_bytes 524288
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add constraint long = from x in xs where x.t == \"\" select x.id", detail: "constraint app::long is not judged for want of memory: its query needs more than the query memory of 524288 bytes, which the open setting `query_memory_bytes` raises\nconstraint app::none is violated by 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 20 more\nconstraint app::over is violated by N { id: 1, d: Pos(0), u: us.key(2) }, N { id: 2, d: Pos(0), u: us.key(2) }, N { id: 3, d: Pos(0), u: us.key(2) }, N { id: 4, d: Pos(0), u: us.key(2) }, N { id: 5, d: Pos(0), u: us.key(2) }, N { id: 6, d: Pos(0), u: us.key(2) }, N { id: 7, d: Pos(0), u: us.key(2) }, N { id: 8, d: Pos(0), u: us.key(2) }, N { id: 9, d: Pos(0), u: us.key(2) }, N { id: 10, d: Pos(0), u: us.key(2) } and 20 more\nconstraint app::Pos.domain is violated by N { id: 1, d: Pos(0), u: us.key(2) }, N { id: 2, d: Pos(0), u: us.key(2) }, N { id: 3, d: Pos(0), u: us.key(2) }, N { id: 4, d: Pos(0), u: us.key(2) }, N { id: 5, d: Pos(0), u: us.key(2) }, N { id: 6, d: Pos(0), u: us.key(2) }, N { id: 7, d: Pos(0), u: us.key(2) }, N { id: 8, d: Pos(0), u: us.key(2) }, N { id: 9, d: Pos(0), u: us.key(2) }, N { id: 10, d: Pos(0), u: us.key(2) } and 20 more\nconstraint app::ns.N.u is violated by N { id: 1, d: Pos(0), u: us.key(2) }, N { id: 2, d: Pos(0), u: us.key(2) }, N { id: 3, d: Pos(0), u: us.key(2) }, N { id: 4, d: Pos(0), u: us.key(2) }, N { id: 5, d: Pos(0), u: us.key(2) }, N { id: 6, d: Pos(0), u: us.key(2) }, N { id: 7, d: Pos(0), u: us.key(2) }, N { id: 8, d: Pos(0), u: us.key(2) }, N { id: 9, d: Pos(0), u: us.key(2) }, N { id: 10, d: Pos(0), u: us.key(2) } and 20 more" } } }
+  module app
+  add field X.n: I64 fill 1
+  add constraint long = from x in xs where x.t == "" select x.id
+  add constraint none = from x in xs where x.id > 0 select x.id
+  add field N.d: Pos fill Pos(0)
+  add field N.u: Key us fill us.key(2)
+  add check over on ns (id > 100)
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add unique (n) in ns", detail: "rows of ns share the key 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 and 19 more of `unique (n)`" } } }
+  module app
+  add field N.n: I64 fill 1
+  add unique (n) in ns
+
+option query_memory_bytes default
+
+migrate
+  module app
+  add field X.n: I64 fill 1
+  add constraint long = from x in xs where x.t == "" select x.id
+
+option query_memory_bytes 524288
+
+reopen
+
+command
+  verify
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:01.334850Z, where: "constraint 1031: not judged for want of memory: its query needs more than the query memory of 524288 bytes, which the open setting `query_memory_bytes` raises" }

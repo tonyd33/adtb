@@ -1,6 +1,6 @@
 # A redefinition of a function to the body it has rewrites no relation that reaches it and
-# validates nothing, under a query memory any validation exceeds; a changed body rewrites the
-# relation.
+# validates nothing: it applies while the relation is quarantined, reading none of its rows. A
+# changed body rewrites the relation, and so meets the quarantine.
 migrate
   module app
   add module app
@@ -29,8 +29,6 @@ app::items index (app::f ( n )) over Item
 app::items key id over Item
 app::items unique (app::f ( n )) over Item
 
-option query_memory_bytes 1
-
 migrate
   module app
   redefine fn f (x: I64) -> I64 = x * 2
@@ -46,12 +44,6 @@ app::items index (app::f ( n )) over Item
 app::items key id over Item
 app::items unique (app::f ( n )) over Item
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "redefine fn f (x: I64) -> I64 = x + 10", detail: "constraint app::capped is violated by its validation needs more than the query memory of 1 bytes\nconstraint app::bounded is violated by its validation needs more than the query memory of 1 bytes\nconstraint app::Small.domain is violated by its validation needs more than the query memory of 1 bytes" } } }
-  module app
-  redefine fn f (x: I64) -> I64 = x + 10
-
-option query_memory_bytes default
-
 migrate
   module app
   redefine fn f (x: I64) -> I64 = x + 10
@@ -59,10 +51,20 @@ migrate
 probe catalog
 ----
 change None
-next heap 15
-app::items.Item heap 10
-app::items.Item history heap 12
-app::items history key index 14
+next heap 10
+app::items.Item heap 5
+app::items.Item history heap 7
+app::items history key index 9
 app::items index (app::f ( n )) over Item
 app::items key id over Item
 app::items unique (app::f ( n )) over Item
+
+mark heap app::items Item
+
+migrate
+  module app
+  redefine fn f (x: I64) -> I64 = x + 10
+
+migrate refused MigrationRefused { version: 5, reason: Fatal { reason: Quarantined { what: "app::items.Item" } } }
+  module app
+  redefine fn f (x: I64) -> I64 = x + 11
