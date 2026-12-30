@@ -717,21 +717,28 @@ impl Checker<'_> {
         }
     }
 
-    /// Check `e` against the whole sum of `other`, a type argument that is a key against the key of
-    /// any row of its relation; in ad hoc text, synthesize it beside an anonymous sum, which the
-    /// two operands join.
+    /// Check `e` against the whole sum of `other`, and where it refuses that, with each type
+    /// argument that is a key the key of any row of its relation; in ad hoc text, synthesize it
+    /// beside an anonymous sum, which the two operands join.
     fn against(&mut self, e: &Expr, other: &Ty) -> R<Out> {
         match other {
             Ty::Sum { .. } if self.adhoc() => self.synth(e),
             t => {
                 let mut whole = every_ctor(t);
-                if let Ty::Data { args, .. } = &mut whole {
-                    for arg in args {
-                        if let Ty::Key { ctors, .. } = arg {
-                            *ctors = KeyCtors::All;
-                        }
+                let scopes = self.scope.depth();
+                let out = self.beside(e, &whole);
+                let Ty::Data { args, .. } = &mut whole else {
+                    return out;
+                };
+                if out.is_ok() {
+                    return out;
+                }
+                for arg in args {
+                    if let Ty::Key { ctors, .. } = arg {
+                        *ctors = KeyCtors::All;
                     }
                 }
+                self.scope.close_to(scopes);
                 self.beside(e, &whole)
             }
         }
@@ -1311,7 +1318,11 @@ impl Checker<'_> {
                 args: vec![kappa.ty.clone()],
                 ctors: None,
             };
-            let value = self.placed_checked(kappa.tm, &kappa.ty);
+            let some = if self.subtype(&some, &fty) { fty } else { some };
+            let Ty::Data { args, .. } = &some else {
+                unreachable!("an optional field is an `Option`")
+            };
+            let value = self.placed_checked(kappa.tm, &args[0]);
             self.b()
                 .ctor(ctor::SOME, vec![("value".into(), value)], some)
         } else {
