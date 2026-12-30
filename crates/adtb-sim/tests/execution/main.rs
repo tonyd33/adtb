@@ -6,6 +6,7 @@ mod constraints;
 mod create;
 mod derived_index;
 mod executor;
+mod explain_memory;
 mod filled;
 mod host_calls;
 mod host_fns;

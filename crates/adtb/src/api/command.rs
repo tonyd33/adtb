@@ -994,7 +994,7 @@ impl<R: Runtime> Entered<'_, R> {
                     if *analyze {
                         self.analyzed(tx, one, t, local, bounds.clone())
                     } else {
-                        Ok((self.db.explain(tx, one, t)?, None))
+                        Ok((self.db.explain(tx, one, t, &bounds)?, None))
                     }
                 };
                 let (mut node, change) = match target {

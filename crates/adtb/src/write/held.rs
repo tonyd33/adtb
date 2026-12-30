@@ -220,6 +220,10 @@ pub(crate) fn unserved(registration: &str, call: &str) -> Error {
     Broken::Unserved(format!("{registration}::{call}")).into()
 }
 
+/// The most bytes of the operators of a plan the engine stores, a part of a call's memory: beside
+/// them it makes the two texts of its row and reads those of the row before.
+const SHOWN: usize = 8 << 20;
+
 /// How a statement comes by the program of a term of its own.
 pub(super) enum Planning<'a> {
     /// It plans the term.
@@ -231,8 +235,9 @@ pub(super) enum Planning<'a> {
 }
 
 impl<R: Runtime> Database<R> {
-    /// Returns the operators of term `t` of `text` as a statement of `tx` would run it, and the
-    /// plan and program of each term of the statement, or the error planning it fails with.
+    /// Returns the operators of term `t` of `text` as a statement of `tx` would run it, one that
+    /// says so in place of those that take more than [`SHOWN`], and the plan and program of each
+    /// term of the statement, or the error planning it fails with.
     pub(crate) fn hold(&self, tx: &Txn, text: Text<'_>, t: Tm) -> Result<(Node, HeldTerms), Error> {
         let mut s = self.stmt(
             tx,
@@ -244,7 +249,17 @@ impl<R: Runtime> Database<R> {
             self.rt.now(),
         )?;
         s.hold_plans();
-        let node = tx.noted(s.explain())?;
+        let shown = exec::Budget::new(SHOWN)
+            .admit(SHOWN)
+            .ok_or(Broken::Unreachable)?;
+        let node = tx.noted(s.explain(&shown)).or_else(|e| match e {
+            Error::Exec(exec::Error::StatementLimit(_)) => Ok(Node::new(
+                "Unshown",
+                "past the memory of a stored plan",
+                Vec::new(),
+            )),
+            e => Err(e),
+        })?;
         let mut terms: Vec<Tm> = s.sources().collect();
         let mut seen = BTreeSet::new();
         while let Some(t) = terms.pop() {

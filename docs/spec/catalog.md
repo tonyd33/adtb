@@ -1797,6 +1797,11 @@ implementation-defined threshold, as when a constructor grows from
 empty. Each replan adds a row and marks the previous one
 `Superseded`.
 
+The operators of a stored plan that take more memory than an
+implementation-defined bound are not stored: its `text` and `document` hold
+one operator, `Unshown`, and its calls run as any other's. `explain` holds what it
+prints in its call's grant, and past it fails with `StatementLimit`.
+
 ### 7.4 The plan document
 
 `document` is a JSON text whose shape is versioned for tools:

@@ -1145,7 +1145,7 @@ impl<R: Runtime> Database<R> {
         }
         local.restore_temps(before);
         let item = text.items.len();
-        let explained = ran.first().map(eval::Stmt::explain);
+        let explained = ran.first().map(|s| s.explain(s.grant()));
         self.take_back(tx, &ran, false)
             .map_err(|error| Failed::undone(item, error))?;
         let node = explained
@@ -1154,20 +1154,17 @@ impl<R: Runtime> Database<R> {
         Ok((out.into_iter().map(Done::outcome).collect(), node))
     }
 
-    /// Returns the operators of term `t` of `text` as a statement of `tx` would run it.
-    pub(crate) fn explain(&self, tx: &Txn, text: Text<'_>, t: Tm) -> Result<Node, Error> {
-        let explained = self
-            .stmt(
-                tx,
-                text,
-                t,
-                0,
-                &Bounds::suspending(grant::unbounded()),
-                None,
-                self.rt.now(),
-            )?
-            .explain();
-        tx.noted(explained)
+    /// Returns the operators of term `t` of `text` as a statement of `tx` would run it, taken
+    /// from the grant of `bounds` as they are made.
+    pub(crate) fn explain(
+        &self,
+        tx: &Txn,
+        text: Text<'_>,
+        t: Tm,
+        bounds: &Bounds,
+    ) -> Result<Node, Error> {
+        let s = self.stmt(tx, text, t, 0, bounds, None, self.rt.now())?;
+        tx.noted(s.explain(s.grant()))
     }
 
     /// Vacuum the constructor relations of `rel` together, within the budget of

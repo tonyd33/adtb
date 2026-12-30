@@ -13,6 +13,9 @@ use super::{HeapId, IndexId};
 /// The version of the shape of [`Node::document`].
 const FORMAT: u32 = 1;
 
+/// About the bytes an operator, or a name listed with it, takes in both the document and the text.
+const WRITTEN: usize = 200;
+
 /// One operator of a plan.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {
@@ -64,6 +67,13 @@ impl Node {
             children,
             ..Node::default()
         }
+    }
+
+    /// Returns about the bytes this node takes with its part of the document and of the text, the
+    /// nodes under it left out.
+    pub fn size(&self) -> usize {
+        let listed = 1 + self.arms.len() + self.pruned.len() + self.reads.len();
+        size_of::<Node>() + 3 * self.detail.len() + listed * WRITTEN
     }
 
     /// Remove from the tree what a run did unless `figures`, and the constructors a read leaves
@@ -350,7 +360,7 @@ pub fn ctor_of(schema: &Schema, ty: &Ty, c: u32) -> Result<(Option<CatCtorId>, S
     })
 }
 
-/// What of a plan explain cannot name.
+/// Why explain does not show a plan: what of it it cannot name, or its size.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unnamed {
     /// Constructor `ctor` of a value of type `ty`, which has no constructor at that position.
@@ -359,6 +369,8 @@ pub enum Unnamed {
     Heap(HeapId),
     /// An index no relation of the catalog has.
     Index(IndexId),
+    /// Its operators take more than the grant they are made under.
+    Unheld,
 }
 
 impl std::fmt::Display for Unnamed {
@@ -367,6 +379,7 @@ impl std::fmt::Display for Unnamed {
             Unnamed::Ctor { ty, ctor } => write!(f, "type {ty} has no constructor {ctor}"),
             Unnamed::Heap(h) => write!(f, "heap {} is no heap of a relation", h.get()),
             Unnamed::Index(i) => write!(f, "index {} is no index of a relation", i.get()),
+            Unnamed::Unheld => write!(f, "its operators pass their grant"),
         }
     }
 }

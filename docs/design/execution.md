@@ -892,4 +892,17 @@ spill: an arena request for one past the grant, or a spill past
 `spill_bytes`, rejects the statement with `StatementLimit`, which `try`
 does not catch.
 
+Text the engine makes for a caller:
+
+- `explain` and `explain analyze` take each operator from the call's grant
+  as they make it, with an estimate of its part of the document and the
+  text. The operators of a stored plan come from a grant of 8 MiB of their
+  own, and past it one operator, `Unshown`, stands for them.
+- The rows a violation reports are held in the statement's grant.
+- `print schema` and a refusal's message are not charged: each is as long
+  as what the log or the text states. Nor are the checks of a constraint
+  as `Database::explain_checks` shows them.
+- A plan and its program are charged to the allowance of the text and not
+  to the grant, so they take the memory that allowance bounds.
+
 Rulings: buffer/memory/split, project/arch/alloc/budgeted

@@ -1,10 +1,13 @@
 //! The operators of a statement for `explain`: one per write form, over the plan of each query
 //! the statement evaluates.
 
+use std::cell::RefCell;
+use std::sync::Arc;
+
 use adtb_lang::kernel::{CaseArm, Form, Kind, Tm};
 use adtb_lang::types::{RelId, Ty};
 
-use crate::exec::Describe;
+use crate::exec::{self, Describe, Exceeded};
 use crate::plan::{Actual, Arm, Node, Unnamed, ctor_of};
 use crate::runtime::Runtime;
 
@@ -33,13 +36,12 @@ fn unexplained(e: Unnamed) -> Error {
 
 impl<R: Runtime> Stmt<'_, R> {
     /// Returns the operators of the statement, each with what it did when the statement is
-    /// metered.
-    pub(super) fn explain(&self) -> Result<Node, Error> {
-        let d = Describe::new(
-            self.schema(),
-            &self.db.catalog,
-            self.db.quarantined_indexes(),
-        );
+    /// metered, taken from `grant` as they are made.
+    pub(super) fn explain(&self, grant: &Arc<exec::Grant>) -> Result<Node, Error> {
+        let held = RefCell::new(grant.arena());
+        let from_heaps = self.db.quarantined_indexes();
+        let mut d = Describe::new(self.schema(), &self.db.catalog, from_heaps);
+        d.held = Some(&held);
         let root = self.root();
         match self.terms().kind(root).as_transact() {
             Some((b, _)) => {
@@ -64,7 +66,13 @@ impl<R: Runtime> Stmt<'_, R> {
         let estimates = self.db.estimates(&program.reads().heaps);
         (d.clone().estimating(&estimates))
             .program(&program, ran.flatten().as_ref())
-            .map_err(unexplained)
+            .map_err(|e| match e {
+                Unnamed::Unheld => {
+                    let bytes = self.grant().limit();
+                    exec::Error::StatementLimit(Exceeded::Memory { limit: bytes }).into()
+                }
+                e => unexplained(e),
+            })
     }
 
     fn block_node(&self, d: &Describe<'_>, t: Tm) -> Result<Node, Error> {

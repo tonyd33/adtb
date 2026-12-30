@@ -1,5 +1,6 @@
 //! The operators of a compiled program as `explain` shows them.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::ids::CatCtorId;
@@ -10,9 +11,9 @@ use crate::plan::{Actual, Arm, Node, Pruned, Unnamed, ctor_of};
 use crate::plan::{Catalog, Element, HeapId, IndexId, Reads};
 
 use super::ir::{
-    AggOp, Arms, Build, Chain, End, Eval, Fetch, Pipeline, Program, Query, Sink, Source, Spine,
-    Step,
+    AggOp, Arms, Build, Chain, End, Eval, Pipeline, Program, Query, Sink, Source, Spine, Step,
 };
+use super::memory::Arena;
 use super::meter::{Tallies, Tally};
 use super::sketch::{Estimates, Sketch};
 
@@ -25,9 +26,11 @@ pub struct Describe<'a> {
     catalog: &'a Catalog,
     from_heaps: BTreeSet<IndexId>,
     estimates: Option<&'a Estimates>,
+    /// What the bytes of each operator are taken from as it is made, if anything.
+    pub held: Option<&'a RefCell<Arena>>,
 }
 
-/// The operators of a program, or what of it explain cannot name.
+/// The operators of a program, or why they are not shown.
 type Described = Result<Node, Unnamed>;
 
 /// What one program's operators did, when `explain analyze` ran it.
@@ -44,11 +47,6 @@ impl Ran<'_> {
             all.actual()
         })
     }
-}
-
-fn with(mut n: Node, actual: Option<Actual>) -> Node {
-    n.actual = actual;
-    n
 }
 
 impl<'a> Describe<'a> {
@@ -76,7 +74,16 @@ impl<'a> Describe<'a> {
             catalog,
             from_heaps,
             estimates: None,
+            held: None,
         }
+    }
+
+    /// Returns `n` with `actual`, what it did, once its bytes are held.
+    fn with(&self, mut n: Node, actual: Option<Actual>) -> Described {
+        n.actual = actual;
+        let size = n.size();
+        let held = self.held.is_none_or(|h| h.borrow_mut().grow(size).is_ok());
+        held.then_some(n).ok_or(Unnamed::Unheld)
     }
 
     /// Returns the builder estimating the rows of each read from `estimates`.
@@ -237,13 +244,13 @@ impl<'a> Describe<'a> {
                 for (f, e) in l.routes.iter().zip(each) {
                     let fetch = Node::new("Fetch", self.heap(f.heap)?, Vec::new()).estimated(e);
                     let (ctor, name) = self.heap_ctor(f.heap, f.ctor)?;
-                    let child = with(fetch, ran.of(f));
+                    let child = self.with(fetch, ran.of(f))?;
                     n.arms.push(Arm { ctor, name, child });
                 }
                 n.pruned = self.pruned(l.index, l.routes.iter().map(|f| f.ctor))?;
                 n
             }
-            Eval::Query(q) => return Ok(with(self.query(ran, q)?, ran.of(&**q))),
+            Eval::Query(q) => return self.with(self.query(ran, q)?, ran.of(&**q)),
             Eval::GroupRows(..) => Node::new("Rows of a group", "", Vec::new()),
             Eval::At(a) => {
                 let point = if a.instant { "at instant" } else { "at commit" };
@@ -258,6 +265,7 @@ impl<'a> Describe<'a> {
                 let (schema, catalog) = t.over();
                 let apart = Describe {
                     estimates: self.estimates,
+                    held: self.held,
                     ..Describe::new(schema, catalog, self.from_heaps.clone())
                 };
                 return apart.eval(&Ran(None), t.program().root());
@@ -266,25 +274,25 @@ impl<'a> Describe<'a> {
                 let mut children = Vec::new();
                 for b in &f.binds {
                     children.push(match &b.step {
-                        Some(step) => with(
+                        Some(step) => self.with(
                             Node::new(
                                 "Step",
                                 "delta",
                                 vec![self.eval(ran, &b.body)?, self.eval(ran, step)?],
                             ),
                             ran.sum(&[&b.body, step]),
-                        ),
-                        None => with(
+                        )?,
+                        None => self.with(
                             Node::new("Step", "", vec![self.eval(ran, &b.body)?]),
                             ran.of(&b.body),
-                        ),
+                        )?,
                     });
                 }
                 children.push(self.eval(ran, &f.body)?);
                 Node::new("Fixpoint", "", children)
             }
         };
-        Ok(with(n, ran.of(e)))
+        self.with(n, ran.of(e))
     }
 
     /// Returns the constructors of the relation of index `i` that no route of `routed` reads,
@@ -313,10 +321,7 @@ impl<'a> Describe<'a> {
     fn build(&self, ran: &Ran<'_>, i: usize, b: &Build) -> Described {
         let pipelines = b.pipelines.iter().map(|p| self.pipeline(ran, p));
         let pipelines = pipelines.collect::<Result<_, _>>()?;
-        Ok(with(
-            Node::new("Build", format!("#{i}"), pipelines),
-            ran.of(b),
-        ))
+        self.with(Node::new("Build", format!("#{i}"), pipelines), ran.of(b))
     }
 
     fn query(&self, ran: &Ran<'_>, q: &Query) -> Described {
@@ -326,10 +331,7 @@ impl<'a> Describe<'a> {
         }
         children.push(self.spine(ran, &q.spine)?);
         let role = |kind: &str, detail: &str, e: &Eval| -> Described {
-            Ok(with(
-                Node::new(kind, detail, vec![self.eval(ran, e)?]),
-                ran.of(e),
-            ))
+            self.with(Node::new(kind, detail, vec![self.eval(ran, e)?]), ran.of(e))
         };
         let order = |(e, descending): &(Eval, bool)| {
             let detail = if *descending {
@@ -356,7 +358,8 @@ impl<'a> Describe<'a> {
                     parts.push(role("Element", "", &a.element)?);
                     parts.push(role("Body", "", &a.body)?);
                     let detail = format!("{} {field}", aggregate(a.op));
-                    children.push(with(Node::new("Aggregate", detail, parts), ran.of(&a.body)));
+                    children
+                        .push(self.with(Node::new("Aggregate", detail, parts), ran.of(&a.body))?);
                 }
             }
             Sink::Top { count, keys, .. } => {
@@ -422,7 +425,7 @@ impl<'a> Describe<'a> {
                 Node::new("Let", "", vec![self.eval(ran, e)?, self.spine(ran, rest)?])
             }
         };
-        Ok(with(n, ran.of(s)))
+        self.with(n, ran.of(s))
     }
 
     fn pipeline(&self, ran: &Ran<'_>, p: &Pipeline) -> Described {
@@ -433,8 +436,8 @@ impl<'a> Describe<'a> {
             }
         };
         let mut chain = self.chain(ran, &p.chain)?;
-        chain.insert(0, with(source, ran.of(&p.source)));
-        Ok(with(Node::new("Pipeline", "", chain), ran.of(p)))
+        chain.insert(0, self.with(source, ran.of(&p.source))?);
+        self.with(Node::new("Pipeline", "", chain), ran.of(p))
     }
 
     /// Returns the operators of `c`, its steps in order and then its end.
@@ -451,14 +454,14 @@ impl<'a> Describe<'a> {
                     Vec::new(),
                 ),
             };
-            out.push(with(n, ran.of(s)));
+            out.push(self.with(n, ran.of(s))?);
         }
-        out.push(with(self.end(ran, &c.end)?, ran.of(&c.end)));
+        out.push(self.with(self.end(ran, &c.end)?, ran.of(&c.end))?);
         Ok(out)
     }
 
     fn chained(&self, ran: &Ran<'_>, c: &Chain) -> Described {
-        Ok(with(Node::new("Chain", "", self.chain(ran, c)?), ran.of(c)))
+        self.with(Node::new("Chain", "", self.chain(ran, c)?), ran.of(c))
     }
 
     fn end(&self, ran: &Ran<'_>, e: &End) -> Described {
@@ -502,7 +505,7 @@ impl<'a> Describe<'a> {
                 let mut n = Node::new(kind, detail, Vec::new()).estimated(sum);
                 for ((f, c), e) in routes.iter().zip(each) {
                     let chain = self.chained(ran, c)?.estimated(e);
-                    let (ctor, name) = self.fetched(f)?;
+                    let (ctor, name) = self.heap_ctor(f.heap, f.ctor)?;
                     n.arms.push(Arm {
                         ctor,
                         name,
@@ -513,10 +516,6 @@ impl<'a> Describe<'a> {
                 n
             }
         })
-    }
-
-    fn fetched(&self, f: &Fetch) -> Result<(Option<CatCtorId>, String), Unnamed> {
-        self.heap_ctor(f.heap, f.ctor)
     }
 }
 
