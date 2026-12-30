@@ -733,10 +733,15 @@ impl Checker<'_> {
                 if out.is_ok() {
                     return out;
                 }
+                let mut narrow = false;
                 for arg in args {
                     if let Ty::Key { ctors, .. } = arg {
+                        narrow |= !matches!(ctors, KeyCtors::All);
                         *ctors = KeyCtors::All;
                     }
+                }
+                if !narrow {
+                    return out;
                 }
                 self.scope.close_to(scopes);
                 self.beside(e, &whole)
