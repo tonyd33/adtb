@@ -886,7 +886,7 @@ impl Catalog {
         let (source, compiled) = fold(&named.migrations, &named.dormant)?;
         let schema = compiled.committed();
         check_order_keys(schema, &named.keys)?;
-        let readers = Readers::reopened(&source, named.pending)?;
+        let mut readers = Readers::reopened(&source, named.pending)?;
         let mut heaps = BTreeMap::new();
         for (r, c) in ctor_relations(schema) {
             let rid = rel_id(schema, r);
@@ -904,16 +904,22 @@ impl Catalog {
             heaps.insert((r, c), Arc::new(heap));
         }
         let texts = ElementTexts::of(&source, schema)?;
-        let Judged {
-            compiled: held_compiled,
-            texts: held_texts,
-        } = readers.checking(Judged {
+        let version = Judged {
             compiled: &compiled,
             texts: &texts,
-        });
+        };
+        let kept = |readers: &Readers| {
+            let Judged { compiled, texts } = readers.checking(version);
+            pending::kept_indexes(compiled.committed(), texts, &readers.pending)
+                .map_err(Error::Internal)
+        };
+        let mut specs = kept(&readers)?;
+        if !specs.keys().all(|id| named.indexes.contains_key(id)) {
+            readers = readers.rooted(&source, &named.indexes)?;
+            specs = kept(&readers)?;
+        }
+        let held_compiled = readers.checking(version).compiled;
         let held = held_compiled.committed();
-        let specs =
-            pending::kept_indexes(held, held_texts, &readers.pending).map_err(Error::Internal)?;
         let normal = index_program(held_compiled, specs.values())?;
         let mut stored = Vec::new();
         for (id, spec) in specs {

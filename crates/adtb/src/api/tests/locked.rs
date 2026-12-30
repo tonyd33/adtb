@@ -309,3 +309,53 @@ split constructor S.A into A1 { m: I64 }
         run(&db, "insert ss.A1 { id: 2, m: 1 }").unwrap();
     });
 }
+
+/// Contract: a file that an earlier build locked by a second drop of a unique, whose first a live
+/// bundle holds and a `revert` took back, opens and holds the unique, its index built anew. The first
+/// drop is named once, and nothing is left of it once the bundle is retired.
+#[test]
+fn a_file_whose_held_unique_lost_its_index_to_a_second_drop_opens_and_holds_it() {
+    const FIRST: &str = "module app
+add module app
+add type X = { id: I64, h: I64 }
+add relation xs : X key id
+  unique (h)
+";
+    const DROP: &str = "module app\ndrop unique (h) in xs\n";
+    let mut sim = Sim::new(5, Config::default());
+    process::run(&mut sim, |rt| {
+        let log = || Log::new([FIRST, DROP, "module app\nrevert 0002\n", DROP]);
+        let db = open::opened(&rt, FILE, &Log::new([FIRST]), &open::options(2));
+        let owner = db.role_authority().session("owner").unwrap();
+        db.role_authority()
+            .register(&owner, &bundle(FIRST))
+            .unwrap();
+        run(&db, "insert xs { id: 1, h: 1 }").unwrap();
+        db.close().unwrap();
+        open::opened(&rt, FILE, &log(), &open::options(2))
+            .close()
+            .unwrap();
+        let options = storage::Options::new(FILE);
+        let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
+        let (catalog, txns, _) = Catalog::open(rt.clone(), &pager).unwrap();
+        catalog.unroot(&pager, &txns).unwrap();
+        drop((catalog, txns));
+        pager.close();
+        for _ in 0..2 {
+            let db = open::opened(&rt, FILE, &log(), &open::options(2));
+            assert_eq!(["\"app::xs unique (h)\""], *pending(&db));
+            assert_eq!(
+                "app::xs.unique(h)",
+                breaks(&db, "insert xs { id: 2, h: 1 }")
+            );
+            assert_eq!(Vec::<String>::new(), api::query(&db, "verify"));
+            db.close().unwrap();
+        }
+        let db = open::opened(&rt, FILE, &log(), &open::options(2));
+        run(&db, "retire bundle api-1.0").unwrap();
+        db.close().unwrap();
+        let db = open::opened(&rt, FILE, &log(), &open::options(2));
+        assert_eq!(Vec::<String>::new(), pending(&db));
+        run(&db, "insert xs { id: 2, h: 1 }").unwrap();
+    });
+}

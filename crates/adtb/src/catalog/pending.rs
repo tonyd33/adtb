@@ -14,7 +14,7 @@ use adtb_lang::types::RelId;
 use crate::key::Entry;
 use crate::mvcc::{Scope, Transactions};
 use crate::runtime::Runtime;
-use adtb_store::storage::Pager;
+use adtb_store::storage::{Pager, Pid};
 
 use super::Rot;
 use super::admit::Indexing;
@@ -214,6 +214,29 @@ impl Readers {
         let enforced = enforcing(source, &pending)?.map(Arc::new);
         Ok(Readers::new(BTreeMap::new(), pending, enforced))
     }
+
+    /// Returns these readers of a catalog at `source` as it opens, holding no drop of a unique or
+    /// an old key whose index `roots` does not name.
+    ///
+    /// Fail as [`enforcing`] does.
+    pub(super) fn rooted(
+        self,
+        source: &Source,
+        roots: &BTreeMap<CatIndexId, Pid>,
+    ) -> Result<Readers, Error> {
+        let (pending, rootless) = self.pending.into_iter().partition(|p| match &p.kind {
+            Kind::Unique(index) | Kind::Key { index, .. } => roots.contains_key(index),
+            Kind::Constraint(_) | Kind::Check(_) => true,
+        });
+        let mut readers = Readers::reopened(source, pending)?;
+        readers.rootless = rootless;
+        Ok(readers)
+    }
+
+    /// Returns the drops the file holds pending.
+    pub(super) fn stored(&self) -> Vec<Pending> {
+        self.pending.iter().chain(&self.rootless).cloned().collect()
+    }
 }
 
 impl Catalog {
@@ -251,7 +274,7 @@ impl Catalog {
         replayed: bool,
     ) -> Result<(), Error> {
         pending.retain(|p| !p.blocking.is_empty());
-        if pending == self.readers.pending {
+        if pending == self.readers.pending && self.readers.rootless.is_empty() {
             return Ok(());
         }
         let kinds = |of: &[Pending]| of.iter().map(|p| p.kind.clone()).collect::<Vec<_>>();
@@ -319,7 +342,7 @@ impl Catalog {
             named.push(held.root());
             indexes.push((id, held));
         }
-        rewrite(m, &self.roots, &before.pending, &self.readers.pending)?;
+        rewrite(m, &self.roots, &before.stored(), &self.readers.pending)?;
         self.roots.delete(m, &gone)?;
         (self.roots).insert(m.pager, m.txns, m.x, self.roots.admit(named)?)?;
         let (rules, old) = (rule_ids(indexing.held()), before.checking(self.version()));

@@ -479,6 +479,9 @@ pub(super) struct Readers {
     pub(super) pending: Vec<Pending>,
     /// The source with every pending-dropped object kept, while one is pending.
     enforced: Option<Arc<Checked>>,
+    /// The drops the file holds pending of a unique or old key whose index has no root, which
+    /// nothing enforces.
+    pub(super) rootless: Vec<Pending>,
 }
 
 impl Readers {
@@ -493,6 +496,7 @@ impl Readers {
             live,
             pending,
             enforced,
+            rootless: Vec::new(),
         }
     }
 
@@ -662,6 +666,7 @@ impl Catalog {
             live: was.live.clone(),
             pending,
             enforced: None,
+            rootless: Vec::new(),
         };
         if readers.pending.is_empty() {
             return Ok(readers);

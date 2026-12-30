@@ -1,5 +1,8 @@
-//! A test's rewrite of the rows of `catalog::migrations`, as damage that keeps every page whole
-//! leaves them.
+//! A test's rewrite of the rows of `catalog::migrations` and of the roots, as damage that keeps
+//! every page whole or an earlier build leaves them.
+
+#[cfg(test)]
+use std::collections::BTreeSet;
 
 use crate::key::Value;
 use crate::mvcc::{Scope, Transactions};
@@ -7,6 +10,13 @@ use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
 
 use super::codec::{Codec, MigrationRow, SettingRow};
+#[cfg(test)]
+use super::{
+    ROOTS,
+    indexed::HeldIndex,
+    readers::{Kind, Pending},
+    roots::RootsRow,
+};
 use super::{Catalog, Change, Error, Hash, Migrating, Snapshot, delete_rows, read};
 use crate::exec;
 
@@ -62,6 +72,26 @@ impl Catalog {
             }
             Err(e) => Err(change.abandon(e)),
         }
+    }
+
+    /// Delete the root of each index a pending drop keeps, as one committed transaction.
+    #[cfg(test)]
+    pub(crate) fn unroot<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        txns: &Transactions<R>,
+    ) -> Result<(), Error> {
+        let of = |p: &Pending| match &p.kind {
+            Kind::Unique(index) | Kind::Key { index, .. } => self.indexes.get(index),
+            Kind::Constraint(_) | Kind::Check(_) => None,
+        };
+        let kept = self.readers.pending.iter().filter_map(of);
+        let gone: Vec<RootsRow> = kept.map(HeldIndex::root).collect();
+        let change = Change::begin(pager, txns, Scope::Heaps(BTreeSet::from([ROOTS])))?;
+        self.roots.delete(change.writes(), &gone)?;
+        let landed = change.commit()?;
+        self.end_landed(pager, txns, landed);
+        Ok(())
     }
 
     fn restamp_in<R: Runtime>(

@@ -546,7 +546,7 @@ impl Catalog {
             refused.and_then(|()| self.write_grants(m, &built, &mut grants, &named, grantees));
         built.source.grants = grants;
         let dormant = dormant?;
-        pending::rewrite(m, &self.roots, &self.readers.pending, &readers.pending)?;
+        pending::rewrite(m, &self.roots, &self.readers.stored(), &readers.pending)?;
         built.readers = readers;
         let count = file.operators.len();
         let stamps = built.record_migration(m, self, rewritten, author, count)?;
