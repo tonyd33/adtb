@@ -23,6 +23,7 @@ use crate::catalog::{Read, Reader, ctor_count};
 pub(super) struct Reads {
     source: ReadSet,
     writes: BTreeSet<(RelId, u32)>,
+    deletes: BTreeSet<RelId>,
 }
 
 impl Reads {
@@ -67,6 +68,9 @@ impl Reads {
                 self.written(schema, *r, out);
             }
             Kind::Rejects { into, .. } => self.written(schema, *into, None),
+            Kind::Delete(r, _) => {
+                self.deletes.insert(*r);
+            }
             Kind::Var(..)
             | Kind::Const(..)
             | Kind::Prim(..)
@@ -107,7 +111,6 @@ impl Reads {
             | Kind::Reject(..)
             | Kind::Unreachable
             | Kind::Skip
-            | Kind::Delete(..)
             | Kind::Par(..)
             | Kind::Fail(..)
             | Kind::LetBang(..)
@@ -185,7 +188,10 @@ impl Reads {
                 (rel(r), held_id(ctor.and_then(|c| ids.ctor_id(c))))
             })
             .collect();
+        let written = self.writes.iter().map(|(r, _)| r).chain(&self.deletes);
+        let uses = self.source.reached().iter().chain(written);
         Reader {
+            uses: uses.map(|&r| rel(r)).collect(),
             bundle: bundle.to_owned(),
             version,
             hides_new,

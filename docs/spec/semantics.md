@@ -113,18 +113,11 @@ refs(Σ)         reference fields: a field f of a constructor C of T_r'
                 restrict | cascade | retag D { … } | clear
                 (clear only on Option (Key r.S))
 cons(Σ)         named constraints, each a closed kernel query (§7): the
-                constraints of Σ, the domains of its newtypes (§7.2),
-                and every dropped constraint, unique or check, and every
-                key replaced by a relaxing rekey, whose drop is still
-                pending
+                constraints of Σ and the domains of its newtypes (§7.2)
 fns(Σ)          schema functions, each a closed kernel term (§5.11)
 stage(Σ)        for each constructor, of a relation-level or a
                 value-level sum, its lifecycle stage
 ```
-
-A pending drop is a constraint of `cons(Σ)` like any other: every
-later operator carries it and rechecks it (§9.2), and an operator that
-leaves one without an image is refused.
 
 A constructor set `S` of `r` is a nonempty subset of `ctors(T_r)`,
 written by listing or by a declared name; a declared name is replaced
@@ -1340,9 +1333,9 @@ parametric sum maps every instantiation by the same `φ`.
 | drop a field | drop `f` | `f` from the fill the inverse states | the values of `f` |
 | move a field up to the header with fill `e` | constructors lacking `f` get `f = e(v)` | drop `f` where it was absent | none |
 | move a header field down to constructors `S` | `f` becomes a field of the constructors of `S` | the inverse | the values of `f` in the constructors outside `S` |
-| rekey `r` with `carry` fields | rows of `r` unchanged; every carried reference rewritten from the old key of its target to the new key; a relaxing rekey keeps the old key enforced as a unique while its drop is pending | the converse | none while the old key's fields remain |
+| rekey `r` with `carry` fields | rows of `r` unchanged; every carried reference rewritten from the old key of its target to the new key | the converse | none while the old key's fields remain |
 | add, drop or change a named set | identity | identity; a reader pinned earlier reads the set's membership at its version | none |
-| add or drop a unique, an index, a constraint, a check, a computed field | identity; adding a unique, constraint or check requires the migration's final state to satisfy it; a dropped unique, constraint or check stays enforced while its drop is pending | identity | none |
+| add or drop a unique, an index, a constraint, a check, a computed field | identity; adding a unique, constraint or check requires the migration's final state to satisfy it | identity | none |
 | define, redefine or drop a function | identity | identity | none |
 | enable, disable, deprecate | identity; changes `stage(Σ)` of `r.C`, or of a value-level `T.C` for every field; `disable r.C` requires `r.C` empty, and `disable T.C` that no stored value holds `C` | identity | none |
 | install an extension, adopt zone rules | identity on stored values; zoned values keep their civil time and zone | identity | none |
@@ -1429,7 +1422,7 @@ D_m'' = P_{n←m}(D_m, D_n')
 (res, Δ_m, D_m') ⇐ the actions and checks of §6.6 at Σ_m on (D_m, D_m'')
 ```
 
-Delete actions, constraints (with pending drops, §2.1), indexes and
+Delete actions, constraints, indexes and
 stored views are those of `Σ_m`: a translated write that violates a constraint added after `n`
 fails as an ordinary constraint violation. A stored view redefined
 after `n` is read by evaluating its body at `Σ_n`, not from its stored

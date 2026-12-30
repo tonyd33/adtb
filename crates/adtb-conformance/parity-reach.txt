@@ -44,8 +44,6 @@ scripts/authority/call-grants/an-absent-grantee-is-invalid-for-a-role-that-may-g
 scripts/authority/call-grants/the-bundle-owner-the-family-owner-and-an-option-holder-grant.test: in process only: no step has a wire form
 scripts/authority/operator-grant-as-deployment-revoke.test: in process only: no step has a wire form
 scripts/authority/operator-log-mentions-prevent-dropping-the-role-even-after-revoke.test: in process only: no step has a wire form
-scripts/bundles/a-lost-write-under-a-pending-unique-is-met-by-a-migration-and-freed-at-the-settling-open.test: up to line 27: after a Fault step
-scripts/bundles/a-pin-holding-a-dropped-check-or-unique-names-it-by-kind.test: in process only: no step has a wire form
 scripts/bundles/ad-hoc-priority.test: in process only: no step has a wire form
 scripts/bundles/another-lease-different-content.test: in process only: no step has a wire form
 scripts/bundles/default-folds-by-changed-aggregate-refused.test: in process only: no step has a wire form
@@ -77,14 +75,11 @@ scripts/bundles/newtype-over-declared-sum-refused.test: in process only: no step
 scripts/bundles/no-header.test: in process only: no step has a wire form
 scripts/bundles/parameter-type-gained-field-refused.test: in process only: no step has a wire form
 scripts/bundles/past-reader-registered-after-migration.test: in process only: no step has a wire form
-scripts/bundles/pending-check-drop-name-readded-as-constraint.test: in process only: no step has a wire form
-scripts/bundles/pending-drop-rechecked-against-later-operators.test: in process only: no step has a wire form
 scripts/bundles/pinned-before-drop-of-read-field.test: in process only: no step has a wire form
 scripts/bundles/pinned-before-removed-taken-constructor.test: in process only: no step has a wire form
 scripts/bundles/pinned-catalog-version.test: in process only: no step has a wire form
 scripts/bundles/pinned-hash-differs.test: in process only: no step has a wire form
 scripts/bundles/pinned-past-the-log.test: in process only: no step has a wire form
-scripts/bundles/relaxing-rekey-dropping-its-old-key-field-refused-while-a-reader-holds-it.test: in process only: no step has a wire form
 scripts/bundles/removed-constructor-cannot-write.test: in process only: no step has a wire form
 scripts/bundles/revert-disabling-refused-while-a-bundle-writes-the-constructor.test: in process only: no step has a wire form
 scripts/bundles/revert-enabling-refused-while-a-reader-pinned-before-reads-it-plain.test: in process only: no step has a wire form

@@ -17,7 +17,7 @@ use adtb_testkit::corpus::Corpus;
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, every_case};
 
-use super::dump_held::{bundle, register, version_hash};
+use super::dump_live::{bundle, register, version_hash};
 
 const FILE: &str = "app.adt";
 const DUMP: &str = "d";

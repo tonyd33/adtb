@@ -218,7 +218,7 @@ in process), interop.md §9 (host functions),
 
 - Operator log, version hashes, every schema operator with its data
   map, inverse and declared loss; revert.
-- Write states, readers-first, pending drops, staged jobs.
+- Write states, readers-first, staged jobs.
 - Bundles and families, registration checks, pinning, translation of
   pinned queries, leases, supersession at open, `hide new
   constructors`.

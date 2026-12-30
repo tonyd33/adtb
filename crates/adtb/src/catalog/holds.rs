@@ -2,11 +2,12 @@
 //! version has and the current one lacks, the last drop.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
+use adtb_lang::check::Compiled;
 use adtb_lang::evolve::Source;
+use adtb_lang::reads;
 use adtb_lang::schema::Schema;
-use adtb_lang::types::RelId;
+use adtb_lang::types::{DenialIdx, RelId};
 
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
@@ -14,9 +15,9 @@ use adtb_store::storage::Pager;
 
 use super::ids::{CatFieldId, CatRelId, ctor_id, rel_id, relation};
 use super::pending::{held_key_index, key_fields};
-use super::readers::{Kind, Pending, Pinned, Readers, enforcing, rule_ids, schema_at, unique_ids};
+use super::readers::{Kind, Pending, Pinned, Readers, rule_ids, schema_at, source_at, unique_ids};
 use super::rows::ElementTexts;
-use super::{Broken, Catalog, Checked, Error, Rot, ctor_relations};
+use super::{Broken, Catalog, Error, Rot, ctor_count};
 
 /// Returns whether the key `new` of a relation implies its key `old`.
 fn implies(new: &[CatFieldId], old: &[CatFieldId]) -> bool {
@@ -42,6 +43,24 @@ pub(super) struct Object {
 }
 
 impl Object {
+    /// Returns its kind, where its name does not state it, and its qualified name.
+    pub(super) fn shown(&self) -> String {
+        let kind = match self.kind {
+            Kind::Constraint(_) => "constraint ",
+            Kind::Check(_) => "check ",
+            Kind::Unique(_) | Kind::Key { .. } => "",
+        };
+        format!("{kind}{}::{}", self.module, self.name)
+    }
+
+    /// Returns whether `other` is this object in another version.
+    pub(super) fn is(&self, other: &Object) -> bool {
+        match (&self.kind, &other.kind) {
+            (Kind::Key { relation: a, .. }, Kind::Key { relation: b, .. }) => a == b,
+            (a, b) => a == b,
+        }
+    }
+
     /// Returns whether this is a key of relation `id` that its key `key` implies.
     fn is_key_of(&self, id: CatRelId, key: &[CatFieldId]) -> bool {
         matches!(&self.kind, Kind::Key { relation, fields, .. }
@@ -105,48 +124,139 @@ pub(super) fn objects(source: &Source, schema: &Schema) -> Result<Vec<Object>, E
     Ok(out)
 }
 
-/// Take out of `of`, what `schema`, the schema of `source`, enforces, what `now`, the schema of
-/// `later`, a later version of its log, has no row left for: an object over only relations `now`
-/// lacks and constructors a `remove constructor` up to `later` removed. Returns them.
-pub(super) fn split_ended(
-    of: &mut Vec<Object>,
+/// An object a live or registering reader relies on that a later version of its log lacks or
+/// takes to another meaning.
+pub(super) struct Lost {
+    pub(super) object: Object,
+    /// The names, in the schema it is lost from, of the relations the reader uses and it ranges over.
+    pub(super) over: Vec<String>,
+    /// The version and the position of the operator that takes it to another meaning, `None` when
+    /// the later version lacks it.
+    pub(super) redefined: Option<(u64, usize)>,
+}
+
+/// What an object ranges over at its version.
+struct Ranged {
+    /// Each relation it reads, `None` when its reads pass their limit.
+    relations: Option<BTreeSet<RelId>>,
+    /// The constructor relations its rows are of.
+    ctors: Vec<(RelId, u32)>,
+}
+
+/// Returns what `o`, an object of the version `at` is the program of, ranges over there, itself or
+/// through the functions it calls.
+fn ranged(at: &Compiled<Schema>, texts: &ElementTexts, o: &Object) -> Ranged {
+    let schema = at.schema();
+    let own = o.relation.and_then(|r| relation(schema, r));
+    let body = match &o.kind {
+        Kind::Constraint(id) | Kind::Check(id) => match schema.ids().denial_of(*id) {
+            Some(DenialIdx::Constraint(c)) => at.program().constraint_source(c),
+            Some(DenialIdx::Check(c)) => at.program().check_source(c),
+            None => None,
+        },
+        Kind::Unique(_) | Kind::Key { .. } => None,
+    };
+    let reads = body.map(|b| reads::stored(at, b));
+    let mut ctors: Vec<(RelId, u32)> = match (&reads, own) {
+        (_, Some(r)) => (0..ctor_count(schema, r)).map(|c| (r, c)).collect(),
+        (Some(Ok(reads)), None) => (reads.ranged().iter())
+            .flat_map(|(r, cs)| cs.iter().map(|c| (*r, *c)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let scope = match &o.kind {
+        Kind::Unique(id) => super::indexes(schema, texts).remove(id).map(|s| s.ctors),
+        Kind::Check(id) => (schema.ids().check_ids().find(|(_, c)| c == id))
+            .and_then(|(i, _)| schema.check(i).scope.named().cloned()),
+        Kind::Constraint(_) | Kind::Key { .. } => None,
+    };
+    if let Some(scope) = scope {
+        ctors.retain(|(_, c)| scope.contains(c));
+    }
+    let relations = match reads {
+        Some(Err(_)) => None,
+        Some(Ok(reads)) => Some(reads.reached().iter().copied().chain(own).collect()),
+        None => Some(own.into_iter().collect()),
+    };
+    Ranged { relations, ctors }
+}
+
+/// Returns each object of the version `p` pins that `now`, the schema of `source`, lacks, or that a
+/// migration past version `since` takes to another meaning. Leaves out one over no relation `p` uses,
+/// and one no row is left for: over only relations `now` lacks and constructors a
+/// `remove constructor` since removed.
+pub(super) fn lost(
     source: &Source,
-    schema: &Schema,
-    later: &Source,
     now: &Schema,
-) -> Result<Vec<Object>, Error> {
-    let removed = later.removed_ctors().map_err(super::unresolved)?;
+    p: &Pinned,
+    since: u64,
+) -> Result<Vec<Lost>, Error> {
+    let redefined = source.redefined(since).map_err(super::unresolved)?;
+    let changed = |o: &Object| {
+        let by = redefined.iter().find(|r| match &o.kind {
+            Kind::Constraint(id) | Kind::Check(id) => r.rules.contains(id),
+            Kind::Unique(id) => r.indexes.contains(id),
+            Kind::Key { .. } => false,
+        });
+        by.map(|r| (r.version, r.operator))
+    };
+    let mut out: Vec<(Object, Option<(u64, usize)>)> = lacking(&p.objects, now)
+        .into_iter()
+        .map(|o| (o, None))
+        .collect();
+    let left = p
+        .objects
+        .iter()
+        .filter_map(|o| Some((o, Some(changed(o)?))));
+    for (o, by) in left {
+        if out.iter().all(|(l, _)| l.kind != o.kind) {
+            out.push((o.clone(), by));
+        }
+    }
+    if out.is_empty() {
+        return Ok(Vec::new());
+    }
+    let unchecked = |ds| Error::from(Broken::Unchecked(format!("version {}", p.version), ds));
+    let at = source_at(source, p.version).ok_or_else(|| unchecked(Vec::new()))?;
+    let compiled = at
+        .check()
+        .map_err(|ds| unchecked(ds.into_iter().map(|d| d.diag).collect()))?;
+    let schema = compiled.schema();
+    let texts = ElementTexts::of(&at, schema)?;
+    let removed = source.removed_ctors().map_err(super::unresolved)?;
     let gone = |&(r, c): &(RelId, u32)| {
         relation(now, rel_id(schema, r)).is_none() || removed.contains(&ctor_id(schema, r, c).raw())
     };
-    let every = ctor_relations(schema);
-    if !every.iter().any(gone) {
-        return Ok(Vec::new());
-    }
-    let mut over: BTreeMap<Kind, Vec<(RelId, u32)>> = BTreeMap::new();
-    for (id, cs) in source.constrained() {
-        let cs = cs
-            .into_iter()
-            .flat_map(|(r, cs)| cs.into_iter().map(move |c| (r, c)));
-        over.insert(Kind::Constraint(id), cs.collect());
-    }
-    for (id, spec) in super::indexes(schema, &ElementTexts::of(source, schema)?) {
-        let cs = spec.ctors.iter().map(|&c| (spec.relation, c));
-        over.insert(Kind::Unique(id), cs.collect());
-    }
-    for (i, id) in schema.ids().check_ids() {
-        let check = schema.check(i);
-        let cs = every.iter().filter(|(r, c)| {
-            *r == check.relation && check.scope.named().is_none_or(|cs| cs.contains(c))
-        });
-        over.insert(Kind::Check(id), cs.copied().collect());
-    }
-    let ended = of.extract_if(.., |o| match (over.get(&o.kind), o.relation) {
-        (Some(over), _) => !over.is_empty() && over.iter().all(gone),
-        (None, Some(r)) => relation(now, r).is_none(),
-        (None, None) => false,
-    });
-    Ok(ended.collect())
+    let used = |r: &RelId| p.uses.contains(&rel_id(schema, *r));
+    let name = |r: &RelId| {
+        let r = relation(now, rel_id(schema, *r))
+            .map_or_else(|| schema.relation(*r), |r| now.relation(r));
+        r.name.clone()
+    };
+    Ok(out
+        .into_iter()
+        .filter_map(|(object, redefined)| {
+            let Ranged { relations, ctors } = ranged(&compiled, &texts, &object);
+            if !ctors.is_empty() && ctors.iter().all(gone) {
+                return None;
+            }
+            let over = match relations {
+                Some(rs) => rs.iter().filter(|r| used(r)).map(name).collect::<Vec<_>>(),
+                None => schema
+                    .ids()
+                    .relation_ids()
+                    .map(|(r, _)| r)
+                    .filter(used)
+                    .map(|r| name(&r))
+                    .collect(),
+            };
+            (!over.is_empty()).then_some(Lost {
+                object,
+                over,
+                redefined,
+            })
+        })
+        .collect())
 }
 
 /// Returns those of `of` that `now` does not enforce, though it has the relation of each unique and
@@ -164,39 +274,7 @@ pub(super) fn lacking(of: &[Object], now: &Schema) -> Vec<Object> {
     lacked.cloned().collect()
 }
 
-impl Readers {
-    /// Returns these readers after a migration of `source` to `next`, holding nothing it leaves no row
-    /// for, as [`split_ended`] tells of `held`, the schema held before it.
-    pub(super) fn left_by(
-        &self,
-        source: &Source,
-        held: &Schema,
-        next: &Checked,
-    ) -> Result<Readers, Error> {
-        if self.live.is_empty() {
-            return Ok(self.clone());
-        }
-        let base = self.checking_source(source);
-        let now = next.schema();
-        let ended = split_ended(&mut objects(base, held)?, base, held, &next.source, now)?;
-        if ended.is_empty() {
-            return Ok(self.clone());
-        }
-        let stays = |kind: &Kind| match kind {
-            Kind::Key { relation: r, .. } => relation(now, *r).is_some(),
-            kind => ended.iter().all(|o| o.kind != *kind),
-        };
-        let mut live = self.live.clone();
-        for p in live.values_mut() {
-            p.objects.retain(|o| stays(&o.kind));
-        }
-        let mut pending = self.pending.clone();
-        pending.retain(|p| stays(&p.kind));
-        let enforced = enforcing(source, &pending)?.map(Arc::new);
-        Ok(Readers::new(live, pending, enforced))
-    }
-}
-
+#[expect(dead_code, reason = "goes with the pending drops")]
 /// Returns the drops of `before`, what the version before `version` enforces, that `after`, the
 /// schema of `version`, makes, and that a live reader of `readers` holds; an old key with an index
 /// allocated beside those pending.
@@ -292,6 +370,7 @@ impl Catalog {
         Ok(None)
     }
 
+    #[expect(dead_code, reason = "goes with the pending drops")]
     /// Make every pending drop wait for the live readers whose version has its object, and hold
     /// again each such object whose drop took effect. Each drop no reader waits for takes effect,
     /// and the index of each such unique or old key is freed. Returns once this is durable, with

@@ -1,8 +1,10 @@
 use super::model::Replay;
 use super::*;
+use crate::ast::FieldOperator;
 use crate::canon;
 use crate::elab::FileRef;
-use crate::ids::CatConstraintId;
+use crate::ids::{CatConstraintId, CatIndexId};
+use crate::norm::Root;
 
 impl Source {
     /// Returns the names of each declaration, by span in its file of [`Source::files`], declaration `i`
@@ -11,20 +13,51 @@ impl Source {
         Ok(self.names_in(&self.schema()?))
     }
 
-    /// Returns the constructors of each relation each constraint of this source ranges over, itself or
-    /// through the functions it calls, leaving out one whose reads are not known.
-    pub fn constrained(&self) -> BTreeMap<CatConstraintId, BTreeMap<RelId, CtorSet>> {
-        let Ok(compiled) = self.check() else {
-            return BTreeMap::new();
-        };
-        let ranged = |c| {
-            let src = compiled.program().constraint_source(c)?;
-            let reads = crate::limit::uncharged(|| crate::reads::of(&compiled, src)).ok()?;
-            Some(reads.ranged().clone())
-        };
-        (compiled.schema().ids().constraint_ids())
-            .filter_map(|(c, id)| Some((id, ranged(c)?)))
-            .collect()
+    /// Returns each constraint, check, unique and index that a `redefine` of a function or computed
+    /// field past version `since` of the log, or a `revert` that makes one, takes to another meaning.
+    pub fn redefined(&self, since: u64) -> Replaying<Vec<Redefined>> {
+        let mut out = Vec::new();
+        for l in self.log.iter().filter(|l| l.number() > since) {
+            let ops = l.operators().iter().enumerate();
+            for (operator, _) in ops.filter(|(_, op)| self.redefines(op)) {
+                let (mut at, steps) = l.stepped(operator)?;
+                for s in steps {
+                    let after = s.after.source().clone();
+                    let redeclares = match &s.applied {
+                        Some(r) => matches!(
+                            r.op,
+                            Resolved::Body(ResolvedBody::RedefineFn { .. })
+                                | Resolved::Field(ResolvedField::RedefineComputed { .. })
+                        ),
+                        // A revert states no operator for what it declares again under its ids.
+                        None => s.maps.is_empty() && after.ids == at.ids,
+                    };
+                    if redeclares {
+                        let (rules, indexes) = differing(&at, &after)?;
+                        out.push(Redefined {
+                            version: l.number(),
+                            operator,
+                            rules,
+                            indexes,
+                        });
+                    }
+                    at = after;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Returns whether `op` redefines a function or a computed field, or reverts a migration of the log
+    /// an operator of which does.
+    fn redefines(&self, op: &Operator) -> bool {
+        match &op.kind {
+            OperatorKind::RedefineFn(_)
+            | OperatorKind::Field(FieldOperator::RedefineComputed { .. }) => true,
+            OperatorKind::Revert { migration, .. } => (self.logged_at(migration))
+                .is_some_and(|k| self.log[k].operators().iter().any(|op| self.redefines(op))),
+            _ => false,
+        }
     }
 
     /// Returns the id of every constructor a `remove constructor` of the log removed.
@@ -63,6 +96,48 @@ impl Source {
         }
         out
     }
+}
+
+/// What one operator of a log takes to another meaning without dropping it.
+#[derive(Clone, Debug)]
+pub struct Redefined {
+    pub version: u64,
+    /// The position of the operator in its migration.
+    pub operator: usize,
+    pub rules: BTreeSet<CatConstraintId>,
+    pub indexes: BTreeSet<CatIndexId>,
+}
+
+/// Returns the constraints and checks, and the uniques and indexes, of `after` whose bodies mean
+/// otherwise at `before`: every one of them where one of the two does not check.
+fn differing(
+    before: &Source,
+    after: &Source,
+) -> Replaying<(BTreeSet<CatConstraintId>, BTreeSet<CatIndexId>)> {
+    let (Ok(before), Ok(compiled)) = (before.check(), after.check()) else {
+        let schema = after.schema().map_err(|ds| {
+            let ds: Vec<Diag> = ds.into_iter().map(|d| d.diag).collect();
+            ds
+        })?;
+        let ids = schema.ids();
+        return Ok((
+            (ids.constraint_ids().map(|(_, id)| id))
+                .chain(ids.check_ids().map(|(_, id)| id))
+                .collect(),
+            ids.index_ids().map(|(_, id)| id).collect(),
+        ));
+    };
+    let ids = compiled.schema().ids();
+    let (mut rules, mut indexes) = (BTreeSet::new(), BTreeSet::new());
+    for root in crate::depends::changed(&before, &compiled) {
+        match root {
+            Root::Constraint(c) => rules.extend(ids.constraint_id(c)),
+            Root::Check(c) => rules.extend(ids.check_id(c)),
+            Root::IndexField(r, i, _) => indexes.extend(ids.index_id(r, i)),
+            _ => {}
+        }
+    }
+    Ok((rules, indexes))
 }
 
 impl Logged {

@@ -1,0 +1,49 @@
+# A unique through a constructor is declared before an index through the same constructor. In the
+# file a restore or a compaction writes, each index holds the values of its own path.
+migrate
+  module app
+  add module app
+  add type St = Draft | Paid { a: I64, b: I64 }
+  add type Y = { id: I64, st: St }
+  add relation ys : Y key id
+    unique (st.Paid.b)
+    index (st.Paid.a)
+
+run
+  insert ys from [Y { id: 1, st: Paid { a: 10, b: 20 } }, Y { id: 2, st: Paid { a: 11, b: 21 } }]
+
+run
+  dump to "d"
+
+restore d to copy.adt
+----
+
+reopen
+
+query rowsort
+  from y in ys where (match y.st | Paid p -> p.a == 10 | Draft -> False) select y.id
+----
+1
+
+command
+  verify
+----
+
+error Violated { constraint: "app::ys.unique(st.Paid.b)", report: 2 rows, redacted: 0 }
+  insert ys { id: 3, st: Paid { a: 12, b: 21 } }
+
+command
+  compact into "small.adt"
+----
+{ job: jobs.key(2) }
+
+advance 1m
+
+query rowsort
+  from y in ys where (match y.st | Paid p -> p.a == 10 | Draft -> False) select y.id
+----
+1
+
+command
+  verify
+----

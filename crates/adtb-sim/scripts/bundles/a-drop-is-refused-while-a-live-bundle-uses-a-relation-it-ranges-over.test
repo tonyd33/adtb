@@ -1,0 +1,121 @@
+# A drop of a constraint, a check, a unique or a key a rekey relaxes is refused while a live bundle
+# pinned at a version that has it reads or writes a relation it ranges over, itself or through a
+# function, and names the bundle and the object. A bundle that uses another relation holds nothing
+# back, and once the bundle is retired the same migration applies.
+migrate
+  module app
+  add module app
+  add type X = { id: I64, h: I64, k: I64 }
+  add relation xs : X key id
+    unique (h)
+  add relation ys : X key id
+  add relation zs : X key id
+  define fn high () -> Set I64 = from y in ys where y.k > 100 select y.id
+  add constraint low = high()
+  add constraint both = from x in xs from y in ys where x.id == y.id and x.k > 5 select x.id
+  add check small on xs (k < 50)
+
+register none-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from z in zs select z.id
+
+register xs-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.h
+
+register ys-1.0 pins 1 edition "2026-10"
+  import app
+  txn put (i: I64) -> I64 = transact
+    insert ys { id: i, h: i, k: i }
+    return 0
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop constraint low", detail: "`drop constraint low` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop constraint low
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop constraint both", detail: "`drop constraint both` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped constraint app::both ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it\n`drop constraint both` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::both ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop constraint both
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop check small", detail: "`drop check small` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped check app::small ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop check small
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (h) in xs", detail: "`drop unique (h) in xs` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped app::xs unique (h) ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop unique (h) in xs
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rekey relation xs key (id, h)", detail: "`rekey relation xs key (id, h)` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped app::xs key id ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  rekey relation xs key (id, h)
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (h) in xs", detail: "`drop unique (h) in xs` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped app::xs unique (h) ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it\n`drop constraint low` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  add type W = { id: I64 }
+  drop unique (h) in xs
+  add unique (h) in xs
+  drop constraint low
+
+reopen
+
+migrate
+  module app
+  add constraint other = from z in zs where z.k > 100 select z.id
+  add unique (k) in zs
+  rekey relation xs key id
+
+reopen
+
+register zs-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from z in zs select z.id
+
+migrate
+  module app
+  drop constraint other
+  drop unique (k) in zs
+
+command
+  retire bundle xs-1.0
+----
+Bundle { id: bundles.key(2), name: "xs-1.0", family: "xs", owner: "owner", pins: migrations.key(1), hash: 0x901d0913fcbbc34cc517653f4b886eb661531f0559d571e4361a8b70a063de9e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.015885Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:03.216872Z } }
+
+migrate
+  module app
+  drop unique (h) in xs
+  drop check small
+  rekey relation xs key (id, h)
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "drop constraint both", detail: "`drop constraint both` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::both ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop constraint both
+
+reopen
+
+command
+  retire bundle ys-1.0
+----
+Bundle { id: bundles.key(3), name: "ys-1.0", family: "ys", owner: "owner", pins: migrations.key(1), hash: 0x901d0913fcbbc34cc517653f4b886eb661531f0559d571e4361a8b70a063de9e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.016606Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:03.908842Z } }
+
+migrate
+  module app
+  drop constraint both
+  drop constraint low
+
+run
+  insert xs from [X { id: 1, h: 1, k: 90 }, X { id: 1, h: 2, k: 90 }, X { id: 2, h: 1, k: 90 }]
+  insert ys { id: 1, h: 1, k: 101 }
+
+command
+  verify
+----

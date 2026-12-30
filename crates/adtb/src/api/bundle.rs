@@ -192,6 +192,11 @@ impl Row {
         matches!(self.state, State::Retired(_))
     }
 
+    /// Returns the fact that latches this renewal of its lease as expired.
+    fn expiry(&self) -> Fact {
+        Fact::Expired(self.id, self.renewed)
+    }
+
     /// Returns whether the lease is latched as expired or has run out at `now` under the file
     /// settings `s`, with the primary's grace.
     fn expired(&self, now: i64, s: &Settings) -> bool {
@@ -280,8 +285,6 @@ pub(super) struct Stored {
     /// The registered calls of each bundle, by bundle id, with their row ids.
     calls: BTreeMap<i64, Vec<(i64, CallRow)>>,
     pub(super) deployed: Deployed,
-    /// Why the open latched the lease of each bundle whose version has an object it could not hold.
-    pub(super) lapsed: BTreeMap<String, String>,
 }
 
 impl Stored {
@@ -320,6 +323,13 @@ impl Stored {
         }
         let rel = catalog::engine_relation(schema, engine_rel::PENDING_DROPS);
         Ok((rel, rows))
+    }
+
+    /// Returns each active bundle whose lease and grace ran out at `now` under the file settings `s`
+    /// and is not latched as expired.
+    fn ended(&self, now: i64, s: &Settings) -> Vec<Row> {
+        let ended = |r: &&Row| r.state == State::Active && !r.latched && r.expired(now, s);
+        self.bundles.values().filter(ended).cloned().collect()
     }
 
     /// Returns the name of each bundle live at `now` under the file settings `s`.
@@ -832,6 +842,7 @@ pub(super) fn record<R: Runtime>(
     stored: &mut Stored,
     headers: &[&Header],
     now: i64,
+    ending: Option<&Settings>,
 ) -> Result<(), OpenError> {
     let mut writes = Writes::default();
     let mut next = stored.next_bundle();
@@ -850,6 +861,8 @@ pub(super) fn record<R: Runtime>(
         }
     }
     writes.facts = legacy(stored);
+    let ended = ending.map_or_else(Vec::new, |s| stored.ended(now, s));
+    writes.facts.extend(ended.iter().map(Row::expiry));
     for row in stored.bundles.values() {
         let opened = stored
             .deployed
@@ -870,6 +883,10 @@ pub(super) fn record<R: Runtime>(
     writes.commit(catalog, pager, txns)?;
     for row in changed {
         stored.bundles.insert(row.header.name.clone(), row);
+    }
+    for row in ended {
+        let held = stored.bundles.get_mut(&row.header.name);
+        held.expect("a bundle of the rows").latched = true;
     }
     stored.deployed.record(&facts);
     Ok(())
@@ -1425,18 +1442,11 @@ impl<'a, R: Runtime> BundleWriter<'a, R> {
         let e = self.engine;
         let now = e.clock();
         let s = *e.settings.lock(&e.rt);
-        let due: Vec<Row> = e
-            .deployed
-            .read(&e.rt)
-            .bundles
-            .values()
-            .filter(|r| r.state == State::Active && !r.latched && r.expired(now, &s))
-            .cloned()
-            .collect();
+        let due: Vec<Row> = e.deployed.read(&e.rt).ended(now, &s);
         if due.is_empty() {
             return Ok(());
         }
-        let facts: Vec<Fact> = due.iter().map(|r| Fact::Expired(r.id, r.renewed)).collect();
+        let facts: Vec<Fact> = due.iter().map(Row::expiry).collect();
         let tx = e.db.begin()?;
         let w = tx
             .catalog_writer()

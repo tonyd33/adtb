@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::catalog::{Catalog, Fact, Reader};
+use crate::catalog::{Catalog, Reader};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
@@ -33,8 +33,7 @@ fn readers(
             bundle: r.name.clone(),
             reason,
         };
-        let held = catalog.held_drops();
-        let now = Over::new(catalog.source(), &compiled, hash, &held);
+        let now = Over::new(catalog.source(), &compiled, hash);
         let payer = payer(r, stored).map_err(refused)?;
         let (c, source) = match pinned(&now, h, *at, &r.text, &mut pins).map_err(refused)? {
             Some(pin) => (
@@ -61,40 +60,24 @@ fn readers(
     Ok(out)
 }
 
-/// Register as a reader of `catalog` each bundle of `live`, as [`readers`] does where `pager` writes,
-/// and settle the drops they hold. Latch as expired, durably where `pager` writes, the lease of each
-/// that relies on an object not held again, and keep in `stored` why. Returns the others.
-pub(in crate::api) fn settled<R: Runtime>(
+/// Register as a reader of `catalog` each bundle of `live`, as [`readers`] does where `pager` writes.
+/// Returns those bundles.
+pub(in crate::api) fn live<R: Runtime>(
     catalog: &mut Catalog,
     pager: &Pager<R>,
     txns: &Transactions<R>,
     hash: &Hashes,
     regs: &[Registration],
     live: &BTreeSet<String>,
-    stored: &mut Stored,
+    stored: &Stored,
 ) -> Result<Vec<Live>, OpenError> {
-    let mut out = Vec::new();
-    if pager.opens_unwritten() {
-        for name in live {
-            let pins = stored.bundles[name].header.pins;
-            (catalog.register(Reader::pinned(name.clone(), pins))).map_err(corrupt)?;
-        }
-    } else {
+    if !pager.opens_unwritten() {
         let roles = catalog.committed_roles(pager, txns).map_err(corrupt)?;
-        out = readers(catalog, hash, regs, live, stored, &roles)?;
+        return readers(catalog, hash, regs, live, stored, &roles);
     }
-    stored.lapsed = catalog.settle(pager, txns, false).map_err(corrupt)?;
-    out.retain(|l| !stored.lapsed.contains_key(&l.checked.name));
-    let mut facts = Vec::new();
-    for name in stored.lapsed.keys() {
-        if let Some(row) = stored.bundles.get_mut(name) {
-            row.latched = true;
-            facts.push(Fact::Expired(row.id, row.renewed));
-        }
+    for name in live {
+        let pins = stored.bundles[name].header.pins;
+        (catalog.register(Reader::pinned(name.clone(), pins))).map_err(corrupt)?;
     }
-    stored.deployed.record(&facts);
-    if !facts.is_empty() && !pager.opens_unwritten() {
-        (catalog.deploy_with(pager, txns, &[], &facts)).map_err(corrupt)?;
-    }
-    Ok(out)
+    Ok(Vec::new())
 }

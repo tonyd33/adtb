@@ -1,0 +1,42 @@
+# An open whose log drops a constraint supersedes the bundles it does not ship first, so they hold
+# nothing back. It is refused while it ships a bundle live before it that uses the relation, and
+# leaves the file at the version before, which opens. The superseded bundle shipped again is expired.
+log
+  module app
+  add module app
+  add type X = { id: I64, k: I64 }
+  add relation xs : X key id
+  add constraint low = from x in xs where x.k > 100 select x.id
+bundle web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.k
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.k
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop constraint low", detail: "`drop constraint low` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop constraint low
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.k
+reopen
+
+error Violated { constraint: "app::low", report: 1 rows, redacted: 0 }
+  insert xs { id: 1, k: 101 }
+
+migrate
+  module app
+  drop constraint low
+
+run
+  insert xs { id: 1, k: 101 }
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.k
+reopen refused RegistrationRefused { bundle: "web-1.0", reason: Rejected { reason: BundleExpired { bundle: "web-1.0", query: "" } } }
+
+reopen

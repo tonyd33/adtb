@@ -245,6 +245,11 @@ pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> Result<ReadSet
     read(compiled, src, true)
 }
 
+/// Returns what [`of`] does of a body a database holds, which charges no text.
+pub fn stored(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> Result<ReadSet, Spent> {
+    limit::uncharged(|| of(compiled, src))
+}
+
 /// Returns what [`of`] does, leaving out what the body of each read of the past reads.
 pub fn present(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> Result<ReadSet, Spent> {
     read(compiled, src, false)

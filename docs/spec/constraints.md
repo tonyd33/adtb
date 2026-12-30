@@ -688,10 +688,8 @@ or `Google { uid: Text } | Facebook` with the Facebook route writing
 no `uid`, `sub_present` has no image and the split is refused, naming
 it.
 
-A constraint whose drop is pending (§9.3) is still a schema object:
-structural operators carry it and it is rechecked as any other. An
-operator that has no image for some constraint, a pending one
-included, is refused, naming each such constraint. The schema change
+An operator that has no image for some constraint is refused, naming
+each such constraint. The schema change
 proceeds only after the constraint is rewritten or dropped by its own operator.
 
 ### 9.2 Adding a constraint
@@ -714,19 +712,13 @@ add constraint balanced = ...
 ### 9.3 Dropping a constraint
 
 A `drop constraint`, a `drop unique`, a `drop check` and a `rekey`
-that relaxes a key each take effect only once no live bundle is pinned
-to a version that has the constraint it removes, for a `rekey` the
-stricter key
-([applications.md](applications.md#6-what-a-schema-change-does-to-bundles)). Until then the
-engine keeps checking it, so every reader sees only data that
-satisfies every constraint of the version it reads. The report of the
-migration that drops it names the drop as pending and each bundle
-holding it back, and every pending drop with its blocking bundles is a
-row of `sys::pending_drops`
+that relaxes a key are each refused while a live bundle that uses a
+relation the constraint ranges over is pinned to a version that has it,
+for a `rekey` the stricter key, naming the bundles
 ([evolution.md §6.4](evolution.md#64-dropping-a-constraint),
-[catalog.md §6.6](catalog.md#66-pending-drops-and-request-marks)), so a write
-refused by a dropped constraint can be traced to the bundle that keeps
-it alive. The inverse of a drop is the matching add, and of a relaxing
+[applications.md](applications.md#6-what-a-schema-change-does-to-bundles)).
+So every reader sees only data that satisfies every constraint, of the
+version it reads, over the relations it uses. The inverse of a drop is the matching add, and of a relaxing
 `rekey` the `rekey` back, validated against the data as in §9.2.
 
 A constraint is always checked with the current definitions of the

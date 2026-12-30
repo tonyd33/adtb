@@ -11,7 +11,7 @@ use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 
 use super::Rot;
-use super::holds::{Object, drops, lacking, objects, split_ended};
+use super::holds::{Object, lacking, lost, objects};
 use super::ids::{
     CatConstraintId, CatCtorId, CatFieldId, CatIndexId, CatRelId, CatSetId, ctor_id, ctor_index,
     rel_id, relation, type_ctor_id,
@@ -32,6 +32,8 @@ pub(crate) struct Reader {
     /// The constructor relations its queries and transactions can write into, each a relation
     /// and a constructor of it.
     pub writes: Vec<(CatRelId, CatCtorId)>,
+    /// Each relation its queries and transactions read, follow a reference to, write or delete from.
+    pub uses: BTreeSet<CatRelId>,
 }
 
 /// One thing a reader reads.
@@ -84,6 +86,8 @@ pub(super) struct Pinned {
     writes: BTreeSet<(CatRelId, CatCtorId)>,
     /// The constructors that exist at `version`.
     ctors: BTreeSet<CatCtorId>,
+    /// The relations it reads or writes at all.
+    pub(super) uses: BTreeSet<CatRelId>,
     /// What `version` enforces.
     pub(super) objects: Vec<Object>,
 }
@@ -111,6 +115,7 @@ impl Reader {
             hides_new: true,
             reads: Vec::new(),
             writes: Vec::new(),
+            uses: BTreeSet::new(),
         }
     }
 }
@@ -217,10 +222,6 @@ struct Changes {
     value_enabled: BTreeMap<CatCtorId, usize>,
     /// The constructor relations a step stops writes into, with the verb that does so.
     stopped: BTreeMap<StoppedBy, usize>,
-    /// The uniques each `drop unique` drops, with its position.
-    uniques: Vec<(usize, CatIndexId)>,
-    /// The uniques a step removes.
-    lost_uniques: BTreeMap<CatIndexId, usize>,
     /// The constraints and checks a step adds, by module and name.
     added: BTreeMap<RuleKey, usize>,
 }
@@ -272,10 +273,6 @@ impl Changes {
                 self.value_enabled.entry(id).or_insert(op);
             }
         }
-        let kept_uniques = unique_ids(b);
-        for id in unique_ids(a).difference(&kept_uniques) {
-            self.lost_uniques.entry(*id).or_insert(op);
-        }
         let names = |s: &Schema| -> BTreeSet<RuleKey> {
             let constraints = s.constraints.iter().map(|c| (c.module, c.name.clone()));
             let checks = s.checks.iter().map(|c| (c.module, c.name.clone()));
@@ -294,20 +291,13 @@ impl Changes {
 }
 
 /// Returns what `stepped`, the steps of a migration's operators applied to `source`, whose
-/// schema is `schema`, do to write states, constraints and uniques.
+/// schema is `schema`, do to write states and constraints.
 fn changes(schema: &Schema, stepped: &Stepped) -> Changes {
     let mut before = schema;
     let mut changes = Changes::default();
-    for (i, (op, steps)) in stepped.ops().enumerate() {
+    for (i, (_, steps)) in stepped.ops().enumerate() {
         for (_, schema) in steps {
             changes.add(i, before, schema);
-            if matches!(op.kind, OperatorKind::DropUnique(..)) {
-                let kept = unique_ids(schema);
-                let gone = unique_ids(before)
-                    .into_iter()
-                    .filter(|id| !kept.contains(id));
-                changes.uniques.extend(gone.map(|id| (i, id)));
-            }
             before = schema;
         }
     }
@@ -544,45 +534,16 @@ impl Catalog {
             let why = format!("bundle {} is already live", reader.bundle);
             return Err(Error::Refused(vec![why]));
         }
-        let pinned = self.pinned(&reader)?;
+        let pinned = pinned(&self.source, &reader)?;
         self.readers.live.insert(reader.bundle, pinned);
         Ok(())
     }
 
-    /// Returns `reader` with what its version enforces, failing as [`Catalog::register`] does.
-    fn pinned(&self, reader: &Reader) -> Result<Pinned, Error> {
-        let refused = |why: String| Err(Error::Refused(vec![why]));
-        let Some(schema) = schema_at(&self.source, reader.version) else {
-            return refused(format!(
-                "bundle {} is pinned at version {}, which the log does not hold",
-                reader.bundle, reader.version
-            ));
-        };
-        let mut pinned =
-            pinned(&self.source, &schema, reader).map_err(|why| Error::Refused(vec![why]))?;
-        if let Some(source) = source_at(&self.source, reader.version) {
-            pinned.objects = objects(&source, &schema)?;
-            split_ended(
-                &mut pinned.objects,
-                &source,
-                &schema,
-                &self.source,
-                self.schema(),
-            )?;
-        }
-        Ok(pinned)
-    }
-
-    /// Returns the pending drops that bundle `bundle`, pinned at `version`, holds.
-    pub(crate) fn drops_held(&self, bundle: &str, version: u64) -> Result<Vec<PendingDrop>, Error> {
-        if self.readers.pending.is_empty() {
-            return Ok(Vec::new());
-        }
-        let bundle = bundle.to_owned();
-        let pinned = self.pinned(&Reader::pinned(bundle.clone(), version))?;
-        let (mut pending, _) = self.waiting(BTreeMap::from([(bundle, pinned)]));
-        pending.retain(|p| !p.blocking.is_empty());
-        Ok(shown(&pending))
+    /// Take the reader of `bundle` out of the live ones.
+    #[cfg(test)]
+    pub(crate) fn release(&mut self, bundle: &str) {
+        let held = self.readers.live.remove(bundle);
+        assert!(held.is_some(), "bundle {bundle} is live");
     }
 
     /// Returns the pending drops with the bundles holding each, in the order they applied,
@@ -640,23 +601,16 @@ impl Catalog {
                 refused.extend(self.writing(now, r, c, verb).into_iter().map(at(op)));
             }
         }
-        refused.extend(self.uniques_held(now, &changes));
-        let before = objects(&self.source, self.schema())?;
-        let version = next.source.version();
-        let was = self
-            .readers
-            .left_by(&self.source, self.checking().committed(), next)?;
-        let dropped = drops(&was, &before, now, version);
-        let held = was.pending.iter().chain(&dropped);
-        refused.extend(names_held(now, &changes.added, held));
+        refused.extend(self.losing(next, text, stepped)?);
+        let was = &self.readers;
+        refused.extend(names_held(now, &changes.added, was.pending.iter()));
         if let Some(first) = refused.iter().map(|(op, _)| *op).min() {
             return Err(refused_by(
                 first,
                 refused.into_iter().map(|(_, why)| why).collect(),
             ));
         }
-        let mut pending = was.pending.clone();
-        pending.extend(dropped);
+        let pending = was.pending.clone();
         let lost = super::pending::imageless_keys(now, &pending);
         if !lost.is_empty() {
             let at = imaging(self.schema(), stepped, &pending);
@@ -773,39 +727,60 @@ impl Catalog {
             .collect()
     }
 
-    /// Returns why the live readers refuse a migration whose result is `next` for each unique
-    /// a reader's version holds that a step of `changes` drops otherwise than by a
-    /// `drop unique`, with the position of the operator whose step drops it.
-    fn uniques_held(&self, next: &Schema, changes: &Changes) -> Vec<(usize, String)> {
-        let kept = unique_ids(next);
-        let mut why = Vec::new();
-        for (id, (r, clause)) in uniques(self.schema(), &self.texts) {
-            let Some(&op) = changes.lost_uniques.get(&id) else {
-                continue;
-            };
-            if relation(next, rel_id(self.schema(), r)).is_none() {
-                continue;
-            }
-            if kept.contains(&id) || changes.uniques.iter().any(|(_, u)| *u == id) {
-                continue;
-            }
-            for (bundle, p) in self
-                .readers
-                .live
-                .iter()
-                .filter(|(_, p)| p.objects.iter().any(|o| o.kind == Kind::Unique(id)))
-            {
-                why.push((op, format!(
-                    "the drop of `{clause}` in {} is refused: bundle {bundle}, pinned at version {}, \
-                     relies on it, and only a `drop unique` holds a unique pending; it applies \
-                     once the bundle is released",
-                    self.schema().relation(r).name,
-                    p.version
-                )));
+    /// Returns why the live readers refuse the migration of `text`, whose result is `next` and whose
+    /// operators take `stepped`: each bundle that uses a relation of a constraint, check, unique or
+    /// key of its version that the migration drops or takes to another meaning, with the position of
+    /// the operator that does.
+    fn losing(
+        &self,
+        next: &Checked,
+        text: &str,
+        stepped: &Stepped,
+    ) -> Result<Vec<(usize, String)>, Error> {
+        let now = next.schema();
+        let mut out = Vec::new();
+        for (bundle, p) in &self.readers.live {
+            for l in lost(&next.source, now, p, self.source.version())? {
+                let at = match l.redefined {
+                    Some((_, op)) => op,
+                    None => losing_op(self.schema(), stepped, &l.object),
+                };
+                let ops = stepped.ops().nth(at);
+                let op = ops.map_or_else(String::new, |(op, _)| operator_text(text, op));
+                let current = objects(&self.source, self.schema())?;
+                let current = current.iter().find(|o| o.is(&l.object));
+                let shown = current.unwrap_or(&l.object).shown();
+                let how = l.redefined.map_or("dropped", |_| "changed");
+                let reads = format!(
+                    "reads or writes {}, which the {how} {shown} ranges over",
+                    l.over.join(", ")
+                );
+                let why = blocked(&op, bundle, p, &reads);
+                out.push((
+                    at,
+                    format!("{why}: ship a release of it that pins a later version, or retire it"),
+                ));
             }
         }
-        why
+        Ok(out)
     }
+}
+
+/// Returns the position of the operator of `stepped`, applied to `before`, whose step last takes `o`
+/// from the schema.
+fn losing_op(before: &Schema, stepped: &Stepped, o: &Object) -> usize {
+    let of = std::slice::from_ref(o);
+    let (mut held, mut at) = (lacking(of, before).is_empty(), 0);
+    for (i, (_, steps)) in stepped.ops().enumerate() {
+        for (_, schema) in steps {
+            let holds = lacking(of, schema).is_empty();
+            if held && !holds {
+                at = i;
+            }
+            held = holds;
+        }
+    }
+    at
 }
 
 /// Returns the refusal of `op` for `bundle`, pinned as `p`, which `reads` as stated.
@@ -822,37 +797,15 @@ fn blocked(op: &str, bundle: &str, p: &Pinned, reads: &str) -> String {
 pub(crate) enum Stale {
     /// A constructor it would read, enabled since its version, as `relation.Ctor` or `Type.Ctor`.
     Enabled(String),
-    /// A constraint, check, unique or key of its version whose drop has taken effect since, as
-    /// [`dropped_since`] names it.
+    /// A constraint, check, unique or key of its version dropped or redefined since, a constraint or
+    /// check after its kind.
     Dropped(String),
 }
 
-/// The drops held pending.
-#[derive(Debug, Default)]
-pub(crate) struct Held(Vec<Kind>);
-
-impl Held {
-    pub(crate) const fn none() -> Held {
-        Held(Vec::new())
-    }
-}
-
-impl Catalog {
-    pub(crate) fn held_drops(&self) -> Held {
-        Held(
-            self.readers
-                .pending
-                .iter()
-                .map(|p| p.kind.clone())
-                .collect(),
-        )
-    }
-}
-
 /// Returns the constructor `reader` would read that is enabled now and absent at its
-/// version, under the rules by which a live reader blocks its enable, else the object of its
-/// version [`dropped_since`] returns, `source` holding the log, `now` its current schema
-/// keeping every pending drop and `held` those drops.
+/// version, under the rules by which a live reader blocks its enable, else a constraint, check, unique
+/// or key of its version that a live reader would refuse the drop or redefinition of, `source`
+/// holding the log and `now` its current schema.
 ///
 /// Fail with [`Error::Refused`] when the reader's version is not one of the log's or an id it
 /// reads or writes names nothing at its version.
@@ -860,16 +813,8 @@ pub(crate) fn stale(
     source: &Source,
     now: &Schema,
     reader: &Reader,
-    held: &Held,
 ) -> Result<Option<Stale>, Error> {
-    let refused = |why: String| Error::Refused(vec![why]);
-    let schema = schema_at(source, reader.version).ok_or_else(|| {
-        refused(format!(
-            "bundle {} is pinned at version {}, which the log does not hold",
-            reader.bundle, reader.version
-        ))
-    })?;
-    let p = pinned(source, &schema, reader).map_err(refused)?;
+    let p = pinned(source, reader)?;
     for (r, _) in now.ids().relation_ids() {
         let rel = now.relation(r);
         for (c, ctor) in now.ty(rel.elem_def).ctors().iter().enumerate() {
@@ -887,41 +832,8 @@ pub(crate) fn stale(
             return Ok(Some(Stale::Enabled(ctor)));
         }
     }
-    Ok(dropped_since(source, reader, held)?.map(Stale::Dropped))
-}
-
-/// Returns the name, after its kind, of a constraint or check of the version `reader` pins that
-/// the current version lacks, else the relation and clause of such a unique or key of a relation it
-/// has, that no drop of `held` holds: an object whose drop has taken effect since that version.
-fn dropped_since(source: &Source, reader: &Reader, held: &Held) -> Result<Option<String>, Error> {
-    let pinned = source_at(source, reader.version).ok_or_else(|| {
-        Error::Refused(vec![format!(
-            "bundle {} is pinned at version {}, which the log does not hold",
-            reader.bundle, reader.version
-        )])
-    })?;
-    let at = |source: &Source| {
-        source.schema().map_err(|ds| {
-            let ds = ds.into_iter().map(|d| d.diag).collect();
-            Error::from(Broken::Unchecked(
-                format!("version {}", source.version()),
-                ds,
-            ))
-        })
-    };
-    let (schema, now) = (at(&pinned)?, at(source)?);
-    let mut relied = objects(&pinned, &schema)?;
-    split_ended(&mut relied, &pinned, &schema, source, &now)?;
-    let lost = lacking(&relied, &now);
-    let held = |o: &Object| held.0.iter().any(|kind| o.is_held_by(kind));
-    Ok(lost.into_iter().find(|o| !held(o)).map(|o| {
-        let verb = match o.kind {
-            Kind::Constraint(_) => "constraint ",
-            Kind::Check(_) => "check ",
-            Kind::Unique(_) | Kind::Key { .. } => "",
-        };
-        format!("{verb}{}::{}", o.module, o.name)
-    }))
+    let lost = lost(source, now, &p, reader.version)?.into_iter().next();
+    Ok(lost.map(|l| Stale::Dropped(l.object.shown())))
 }
 
 /// Returns the schema of the version `v` of `source`'s log.
@@ -934,10 +846,19 @@ pub(crate) fn source_at(source: &Source, v: u64) -> Option<Source> {
     source.at_version(v)
 }
 
-/// Returns `reader` pinned in `schema`, the schema of its version in `source`'s log.
+/// Returns `reader` pinned in the schema of its version in `source`'s log.
 ///
-/// Fail when an id it reads or writes names no object of `schema`.
-fn pinned(source: &Source, schema: &Schema, reader: &Reader) -> Result<Pinned, String> {
+/// Fail with [`Error::Refused`] when the log does not hold that version, or an id the reader reads or
+/// writes names no object of it.
+fn pinned(source: &Source, reader: &Reader) -> Result<Pinned, Error> {
+    let at = source_at(source, reader.version);
+    let Some((at, schema)) = at.and_then(|at| at.schema().ok().map(|s| (at, s))) else {
+        return Err(Error::Refused(vec![format!(
+            "bundle {} is pinned at version {}, which the log does not hold",
+            reader.bundle, reader.version
+        )]));
+    };
+    let schema = &schema;
     let mut p = Pinned {
         version: reader.version,
         hides_new: reader.hides_new,
@@ -945,11 +866,12 @@ fn pinned(source: &Source, schema: &Schema, reader: &Reader) -> Result<Pinned, S
         references: Vec::new(),
         fields: BTreeSet::new(),
         writes: BTreeSet::new(),
+        uses: reader.uses.clone(),
         ctors: schema.ids().ctor_ids().map(|(_, id)| id).collect(),
-        objects: Vec::new(),
+        objects: objects(&at, schema)?,
     };
     let lacks = |verb: &str, named: &dyn Fn(&Schema) -> Option<String>| {
-        missing(source, reader, verb, named)
+        Error::Refused(vec![missing(source, reader, verb, named)])
     };
     let held =
         |r: CatRelId| relation(schema, r).ok_or_else(|| lacks("reads", &|s| relation_name(s, r)));
@@ -1102,20 +1024,6 @@ fn read_fields<'s>(schema: &'s Schema, p: &'s Pinned) -> impl Iterator<Item = &'
         .iter()
         .flat_map(|&id| schema.ids().field_of(id))
         .map(|f| &schema.ty(f.def()).field_def(f).ty)
-}
-
-/// Returns the catalog id of each declared unique of `schema`, with its relation and its clause,
-/// each index element that is not a field path as `texts` holds it.
-pub(super) fn uniques(
-    schema: &Schema,
-    texts: &ElementTexts,
-) -> BTreeMap<CatIndexId, (RelId, String)> {
-    let declared = unique_ids(schema);
-    super::indexes(schema, texts)
-        .into_values()
-        .filter(|s| declared.contains(&s.id))
-        .map(|s| (s.id, (s.relation, s.clause)))
-        .collect()
 }
 
 /// Returns the catalog id of each constraint and check of `schema`.

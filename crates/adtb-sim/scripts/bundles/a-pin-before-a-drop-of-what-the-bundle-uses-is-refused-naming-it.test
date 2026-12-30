@@ -1,0 +1,64 @@
+# A bundle pinned before a drop of a constraint, a check, a unique or a key registers unless it uses a
+# relation the object ranges over, and is refused naming the first such object, through the command
+# and at an open. An object added again under the name is another. A bundle pinned at the drop registers.
+migrate
+  module app
+  add module app
+  add type X = { id: I64, k: I64 }
+  add relation cs : X key id
+  add constraint low = from x in cs where x.k > 100 select x.id
+  add relation hs : X key id
+  add check small on hs (k < 50)
+  add relation us : X key id
+    unique (k)
+  add relation ks : X key id
+  add relation ns : X key id
+
+migrate
+  module app
+  drop constraint low
+  drop check small
+  drop unique (k) in us
+  rekey relation ks key (id, k)
+
+register c-1.0 pins 1 edition "2026-10" error BundleStale { bundle: "c-1.0", ctor: "constraint app::low" }
+  import app
+  query q () -> Set I64 = from x in cs select x.k
+
+register h-1.0 pins 1 edition "2026-10" error BundleStale { bundle: "h-1.0", ctor: "check app::small" }
+  import app
+  query q () -> Set I64 = from x in hs select x.k
+
+register u-1.0 pins 1 edition "2026-10" error BundleStale { bundle: "u-1.0", ctor: "app::us unique (k)" }
+  import app
+  query q () -> Set I64 = from x in us select x.k
+
+register k-1.0 pins 1 edition "2026-10" error BundleStale { bundle: "k-1.0", ctor: "app::ks key id" }
+  import app
+  query q () -> Set I64 = from x in ks select x.k
+
+register n-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in ns select x.k
+
+migrate
+  module app
+  add constraint low = from x in cs where x.k > 100 select x.id
+
+register c-1.1 pins 1 edition "2026-10" error BundleStale { bundle: "c-1.1", ctor: "constraint app::low" }
+  import app
+  query q () -> Set I64 = from x in cs select x.k
+
+bundle d-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in cs select x.k
+reopen refused RegistrationRefused { bundle: "d-1.0", reason: Rejected { reason: BundleStale { bundle: "d-1.0", ctor: "constraint app::low" } } }
+
+reopen
+
+register c-1.2 pins 3 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in cs select x.k
+
+run
+  insert ks from [X { id: 1, k: 1 }, X { id: 1, k: 2 }]

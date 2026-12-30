@@ -67,7 +67,7 @@ use entered::{Enters, Handle};
 use failed_open::{
     failed_create, finish_create, mark_failed_open_damage, mark_open_damage, open_damage,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::task::Waker;
@@ -171,8 +171,6 @@ impl Log {
 pub(crate) struct Replay {
     /// The grantee, privilege and target of each grant that is dormant though its role exists.
     pub(crate) grants: BTreeSet<GrantOf>,
-    /// The version each live bundle pins, by its name.
-    pub(crate) pins: BTreeMap<String, u64>,
 }
 
 /// What open creates a file with when none exists.
@@ -399,8 +397,6 @@ struct Engine<R: Runtime> {
     source: Source,
     /// The hash of each version up to the one the database is at.
     hash: stated::Hashes,
-    /// The old keys of relaxing rekeys held pending as the engine was put together.
-    held_drops: catalog::Held,
     /// The registered queries of the live bundles, which `explain B::q(args)` names.
     bundles: Lock<Arc<Bundles>>,
     registered: Lock<Vec<Arc<registered::Checked>>>,
@@ -1082,7 +1078,6 @@ impl<R: Runtime> Engine<R> {
                         engine.keep_repaired(copy);
                     }
                     engine.keep_unread_lives(pager.unread_lives());
-                    engine.keep_lapsed();
                 }
                 opened
             }
@@ -1202,7 +1197,6 @@ impl<R: Runtime> Engine<R> {
             compiled: parts.compiled,
             source: catalog.source().clone(),
             hash,
-            held_drops: catalog.held_drops(),
             bundles: Lock::new(Arc::new(parts.bundles)),
             registered: Lock::new(parts.registered.into_iter().map(Arc::new).collect()),
             deployed: bundle::StoredLock::new(parts.deployed),
@@ -1285,7 +1279,16 @@ impl<R: Runtime> Engine<R> {
         let live = stored.readers(opened, &settings);
         let headers: Vec<&bundle::Header> = regs.iter().filter_map(Registration::header).collect();
         if writable {
-            bundle::record(&catalog, &pager, &txns, &mut stored, &headers, opened)?;
+            let ending = unapplied.map(|_| &settings);
+            bundle::record(
+                &catalog,
+                &pager,
+                &txns,
+                &mut stored,
+                &headers,
+                opened,
+                ending,
+            )?;
         }
         if writable {
             let pending = host::pending(log, catalog.source().log().len());
@@ -1293,19 +1296,8 @@ impl<R: Runtime> Engine<R> {
         }
         let hosts = Arc::new(options.host_fns.hosts());
         catalog.set_hosts(hosts.clone());
-        let live = registered::settled_readers(
-            &mut catalog,
-            &pager,
-            &txns,
-            &hashes,
-            regs,
-            &live,
-            &mut stored,
-        )?;
-        // The program is told of a lapsed bundle it gives as it registers.
-        let given = |r: &Registration| options.registrations.iter().any(|g| g.name() == r.name());
-        let serves = |r: &&Registration| given(r) || !stored.lapsed.contains_key(r.name());
-        let regs = &regs.iter().filter(serves).cloned().collect::<Vec<_>>();
+        let live =
+            registered::live_readers(&mut catalog, &pager, &txns, &hashes, regs, &live, &stored)?;
         if writable {
             catalog.counters(&pager).map_err(corrupt)?;
             catalog.record_grants(&pager, &txns).map_err(corrupt)?;
@@ -1327,8 +1319,7 @@ impl<R: Runtime> Engine<R> {
         let schema = compiled.shared_schema().clone();
         let now = micros(pager.wall());
         let hashes = opened_hashes(&catalog, regs)?;
-        let held = catalog.held_drops();
-        let over = registered::Over::new(catalog.source(), &compiled, &hashes, &held);
+        let over = registered::Over::new(catalog.source(), &compiled, &hashes);
         let registered = match unapplied {
             None => registered::register(&over, regs, &stored, now, &settings)?,
             Some(_) => Vec::new(),
@@ -1364,11 +1355,7 @@ impl<R: Runtime> Engine<R> {
             options,
             (!clog_damaged).then_some(&mut reading),
         )?;
-        let replay = options.create.as_ref().and_then(|c| c.replay.as_ref());
-        // The rows of the bundles a restore replays the log under come after.
-        if replay.is_none_or(|r| r.pins.is_empty()) {
-            volatile.extend([deployed.pending_drops(&schema, catalog.pending_drops())?]);
-        }
+        volatile.extend([deployed.pending_drops(&schema, catalog.pending_drops())?]);
         let retained = if writable {
             Some(
                 catalog
@@ -1418,7 +1405,7 @@ impl<R: Runtime> Engine<R> {
 
     /// Returns the schema the database is at, with `compiled` its checked form.
     fn over<'a>(&'a self, compiled: &'a Compiled) -> registered::Over<'a> {
-        registered::Over::new(&self.source, compiled, &self.hash, &self.held_drops)
+        registered::Over::new(&self.source, compiled, &self.hash)
     }
 
     /// Returns the registered queries `explain B::q(args)` names.

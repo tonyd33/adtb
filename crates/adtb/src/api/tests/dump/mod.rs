@@ -26,7 +26,6 @@ use adtb_testkit::profile::{assert_reached, every_case, spread};
 use adtb_testkit::search::{self, Files};
 
 mod edits;
-mod older;
 
 use edits::{Restore, restored_as};
 

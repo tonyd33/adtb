@@ -1,6 +1,6 @@
 mod arrow_ipc;
 mod dump_arrow;
-mod dump_held;
+mod dump_live;
 mod dump_memory;
 mod dump_restored;
 mod dump_sealed;

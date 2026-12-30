@@ -1,0 +1,42 @@
+# A split is refused while a live bundle uses the relation, if only another constructor of it, since
+# its calls have no translation. A bundle that uses nothing of it holds nothing back, though the
+# unique the split re-scopes takes another id.
+migrate
+  module app
+  add module app
+  add type S { id: I64 } = A { m: I64 } | C
+  add relation ss : S key id
+    unique (m) in A
+  add type T = { id: I64 }
+  add relation ts : T key id
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from t in ts select t.id
+
+register api-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from s in ss.C select s.id
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor S.A into A1 { m: I64 }", detail: "bundle api-1.0 pins 1: `q` has no translation: it reaches what the operator changes, and this engine does not translate across it" } } }
+  module app
+  split constructor S.A into A1 { m: I64 }
+    by match
+      | A { m } -> A1 { m: m }
+
+reopen
+
+command
+  retire bundle api-1.0
+----
+Bundle { id: bundles.key(2), name: "api-1.0", family: "api", owner: "owner", pins: migrations.key(1), hash: 0x77cf8e2e21c7fbf45447363b58edd2d8d36e954c23ea07abfa00d6253ce6fbd2, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.015885Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:00.408879Z } }
+
+migrate
+  module app
+  split constructor S.A into A1 { m: I64 }
+    by match
+      | A { m } -> A1 { m: m }
+
+error Violated { constraint: "app::ss.unique(m) in A1", report: 2 rows, redacted: 0 }
+  insert ss.A1 { id: 1, m: 1 }
+  insert ss.A1 { id: 2, m: 1 }

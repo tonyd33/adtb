@@ -57,7 +57,7 @@ mod plans;
 mod readers;
 pub(super) use check::catalog_error;
 pub(super) use plans::{Owed, ShownPlan};
-pub(super) use readers::settled as settled_readers;
+pub(super) use readers::live as live_readers;
 
 use check::{checked, stale};
 
@@ -578,26 +578,15 @@ pub(super) struct Over<'a> {
     pub(super) compiled: &'a Compiled,
     /// The hash of each version up to the one `source` is at.
     hash: &'a Hashes,
-    held: &'a catalog::Held,
 }
 
-/// The drops a pin's own version holds pending: none.
-static NONE_HELD: catalog::Held = catalog::Held::none();
-
 impl<'a> Over<'a> {
-    /// Returns the schema `source` builds, checked as `compiled`, with the hash of each version
-    /// and the drops `held` pending.
-    pub(super) fn new(
-        source: &'a Source,
-        compiled: &'a Compiled,
-        hash: &'a Hashes,
-        held: &'a catalog::Held,
-    ) -> Over<'a> {
+    /// Returns the schema `source` builds, checked as `compiled`, with the hash of each version.
+    pub(super) fn new(source: &'a Source, compiled: &'a Compiled, hash: &'a Hashes) -> Over<'a> {
         Over {
             source,
             compiled,
             hash,
-            held,
         }
     }
 
@@ -622,7 +611,7 @@ struct Pin {
 
 impl Pin {
     fn over(&self) -> Over<'_> {
-        Over::new(&self.source, &self.compiled, &self.hash, &NONE_HELD)
+        Over::new(&self.source, &self.compiled, &self.hash)
     }
 }
 
@@ -795,8 +784,7 @@ pub(super) fn downgrade(
     regs: &[Registration],
     stored: &Stored,
 ) -> Result<(), OpenError> {
-    let held = catalog.held_drops();
-    let now = Over::new(catalog.source(), catalog.compiled(), hash, &held);
+    let now = Over::new(catalog.source(), catalog.compiled(), hash);
     let version = catalog.source().version();
     for r in regs {
         let Some((h, at)) = r.header.as_ref().filter(|(h, _)| h.pins < version) else {

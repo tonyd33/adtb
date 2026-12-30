@@ -15,7 +15,7 @@ use adtb_testkit::search::Files;
 
 use super::super::codec::testing;
 use super::super::root::{Changing, Root};
-use super::super::{Catalog, Read, Reader, Rewrite, Transactions};
+use super::super::{Catalog, Rewrite, Transactions};
 use crate::faults::Step;
 use crate::faults::armed::{self, Run, Site};
 use crate::heap::{self, Heap, Successor, Tested, Undo};
@@ -43,9 +43,6 @@ add index (title) in notes
 ";
 
 const RANKED: &str = "module app\ndrop index (title) in notes\nadd field Note.rank: I64 fill 7\n";
-
-const UNIQUE: &str = "module app\nadd unique (title) in notes\n";
-const DROP_UNIQUE: &str = "module app\ndrop unique (title) in notes\n";
 
 const ROWS: usize = 4;
 
@@ -555,60 +552,6 @@ fn deployed(fail: Option<(Site, usize)>) -> Ran {
     }
 }
 
-/// Settle at open the pending drop of a unique whose holder no open registers, failing `fail`.
-fn settled(fail: Option<(Site, usize)>) -> Ran {
-    let what = format!("pending drop {fail:?}");
-    static MADE: OnceLock<(Files, ())> = OnceLock::new();
-    let (mut sim, ()) = prepared(
-        &MADE,
-        || created_at(&[NOTES, UNIQUE]),
-        |sim| {
-            run(sim, |rt| {
-                let db = opened(&rt, FILE, &log(&[NOTES, UNIQUE]), &options(1));
-                db.close().expect("the database closes");
-                let (pager, mut catalog, txns) = catalog_at(&rt);
-                let reader = Reader {
-                    bundle: "web-2".into(),
-                    version: 2,
-                    hides_new: false,
-                    reads: vec![Read::whole(catalog.schema(), "app::notes")],
-                    writes: Vec::new(),
-                };
-                catalog.register(reader).expect("the reader registers");
-                catalog
-                    .migrate(&pager, &txns, DROP_UNIQUE)
-                    .expect("the drop applies");
-                assert_eq!(1, catalog.pending_drops().len());
-                pager.close();
-            });
-        },
-    );
-    let (runs, failed) = run(&mut sim, |rt| {
-        let (pager, mut catalog, txns) = catalog_at(&rt);
-        arm(fail);
-        let failed = catalog
-            .settle(&pager, &txns, false)
-            .err()
-            .map(|e| e.to_string());
-        let runs = armed::reached();
-        pager.close();
-        (runs, failed)
-    });
-    let (unmended, durable) = run(&mut sim, |rt| {
-        unmended(&rt, |_, catalog, _| catalog.pending_drops().is_empty())
-    });
-    let found = run(&mut sim, |rt| findings(&rt, &what));
-    Ran {
-        runs,
-        failed,
-        answered: None,
-        durable: Some(durable),
-        found,
-        unmended,
-        read: BTreeMap::new(),
-    }
-}
-
 /// Run `call` on the file of `sim` opened at `texts`, failing `fail`. Returns the runs of steps
 /// it reached and the failure it was told.
 fn called(
@@ -893,20 +836,6 @@ const DEPLOY: Case = Case {
     steps: &[Step::Reflect, Step::Write, Step::Settle],
 };
 
-const PENDING_DROP: Case = Case {
-    name: "pending drop",
-    run: settled,
-    refused: None,
-    failed: "page 0 is unreadable",
-    steps: &[
-        Step::Write,
-        Step::FreeLeaked,
-        Step::ReadLeaked,
-        Step::EndChange,
-        Step::Settle,
-    ],
-};
-
 const INSERT: Case = Case {
     name: "insert",
     run: inserted,
@@ -945,13 +874,12 @@ const WIDE_INSERT: Case = Case {
     steps: &[Step::Retain, Step::Reflect, Step::Write, Step::Settle],
 };
 
-const CASES: [&Case; 10] = [
+const CASES: [&Case; 9] = [
     &CREATE,
     &MIGRATION,
     &ABORTED,
     &MENDED,
     &DEPLOY,
-    &PENDING_DROP,
     &INSERT,
     &VACUUM,
     &UPDATE,
@@ -1146,11 +1074,6 @@ fn a_mend_at_open_tells_its_caller_success_exactly_when_it_is_durable_whatever_s
 #[test]
 fn a_deploy_tells_its_caller_success_exactly_when_it_is_durable_whatever_step_fails() {
     fails_each_step(&DEPLOY);
-}
-
-#[test]
-fn a_pending_drop_tells_its_caller_success_exactly_when_it_is_durable_whatever_step_fails() {
-    fails_each_step(&PENDING_DROP);
 }
 
 #[test]

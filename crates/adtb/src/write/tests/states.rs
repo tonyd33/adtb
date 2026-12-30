@@ -1,4 +1,4 @@
-//! Write states of constructors, readers first, pending drops and staged migrations over the
+//! Write states of constructors, readers first and staged migrations over the
 //! simulator.
 
 use crate::test_world::api;
@@ -11,7 +11,6 @@ use crate::mvcc::{Status, StatusError, Transactions, Xid};
 use crate::verify::{self, Depth};
 use crate::{CallOptions, Database, Error, Log};
 use adtb_lang::schema::Schema;
-use adtb_lang::types::RelId;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_store::storage::{self, Damage, Pager, Quarantine};
 use std::collections::BTreeSet;
@@ -248,6 +247,7 @@ fn reader_of(bundle: &str, version: u64, reads: Vec<Read>) -> Reader {
         hides_new: false,
         reads,
         writes: Vec::new(),
+        uses: BTreeSet::new(),
     }
 }
 
@@ -280,51 +280,6 @@ fn refused(got: Result<(), CatalogError>, operator: &str) -> Vec<String> {
 }
 
 const UNIQUE_NAME: &str = "module auth\nadd unique (name) in users\n";
-const DROP_UNIQUE_NAME: &str = "module auth\ndrop unique (name) in users\n";
-const LABELS: &str = "module auth\nadd type Label = { name: Text, lang: Text }\nadd relation labels : Label key name\n";
-const REKEY_LABELS: &str = "module auth\nrekey relation labels key (name, lang)\n";
-
-/// An object of relation `relation` that migration `added` adds and migration `dropped` drops.
-struct Dropping {
-    added: &'static str,
-    dropped: &'static str,
-    relation: &'static str,
-}
-
-const UNIQUE: Dropping = Dropping {
-    added: UNIQUE_NAME,
-    dropped: DROP_UNIQUE_NAME,
-    relation: "users",
-};
-
-const OLD_KEY: Dropping = Dropping {
-    added: LABELS,
-    dropped: REKEY_LABELS,
-    relation: "labels",
-};
-
-impl Dropping {
-    fn whole(&self, schema: &Schema) -> Read {
-        Read::whole(schema, &format!("auth::{}", self.relation))
-    }
-}
-
-/// Returns the number of unique indexes, the key's among them, of relation `auth::name` in the
-/// planner's description of `catalog`.
-fn unique_indexes(catalog: &Catalog, name: &str) -> usize {
-    let schema = catalog.schema();
-    let at = schema
-        .relations
-        .iter()
-        .position(|r| r.name == name && schema.module(r.module).name == "auth")
-        .unwrap_or_else(|| panic!("auth declares {name}"));
-    let r = RelId(u32::try_from(at).expect("a relation id fits 32 bits"));
-    catalog.plan().relations()[&r]
-        .indexes
-        .iter()
-        .filter(|i| i.unique)
-        .count()
-}
 
 /// What a catalog call failing on an unreadable catalog root leaves: its error, whether the
 /// database is refused whole, the transactions left running and what the commit log records of
@@ -372,97 +327,6 @@ fn a_migration_failing_on_an_unreadable_catalog_root_leaves_no_transaction_runni
     });
 }
 
-#[test]
-fn a_release_failing_on_an_unreadable_catalog_root_leaves_no_transaction_running() {
-    at_catalog(135, &[AUTH, UNIQUE_NAME], |catalog, pager, txns| {
-        let reads = vec![UNIQUE.whole(catalog.schema())];
-        catalog
-            .register(reader_of("web-2", 2, reads))
-            .expect("the reader registers");
-        catalog
-            .migrate(pager, txns, DROP_UNIQUE_NAME)
-            .expect("the drop applies");
-        let got = with_unreadable_root(catalog, pager, txns, |c| c.release(pager, txns, "web-2"));
-        assert_eq!(unreadable_root(catalog), got);
-    });
-}
-
-/// Run `body` over the catalog of a file at `[AUTH, d.added, d.dropped]` whose drop `web-2` held
-/// pending in an earlier open of the catalog.
-fn with_pending_drop<T>(
-    sim: &mut Sim,
-    d: &Dropping,
-    body: impl FnOnce(&SimRuntime, &mut Catalog, &Pager<SimRuntime>, &Transactions<SimRuntime>) -> T,
-) -> T {
-    run(sim, |rt| {
-        let db = open::opened(&rt, open::FILE, &Log::new([AUTH, d.added]), &options(4));
-        write(&db, AUTH_ROWS);
-        db.close().expect("the database closes");
-    });
-    run(sim, |rt| {
-        let (pager, mut catalog, txns) = catalog_at(&rt);
-        let reads = vec![d.whole(catalog.schema())];
-        catalog
-            .register(reader_of("web-2", 2, reads))
-            .expect("the reader registers");
-        catalog
-            .migrate(&pager, &txns, d.dropped)
-            .expect("the drop applies");
-        pager.close();
-    });
-    run(sim, |rt| {
-        let (pager, mut catalog, txns) = catalog_at(&rt);
-        let got = body(&rt, &mut catalog, &pager, &txns);
-        pager.close();
-        got
-    })
-}
-
-fn held_or_released_after_a_crash_at_every_flush(seed: u64, d: &Dropping) {
-    let mut sim = Sim::new(seed, Config::default());
-    sim.record();
-    let mut start = 0;
-    with_pending_drop(&mut sim, d, |rt, catalog, pager, txns| {
-        start = rt.recorded();
-        catalog
-            .settle(pager, txns, false)
-            .expect("the holds settle");
-    });
-    let recording = sim.recording();
-    let flushes: Vec<usize> = recording
-        .flushes()
-        .into_iter()
-        .filter(|&f| f >= start)
-        .collect();
-    assert!(!flushes.is_empty(), "the release flushes");
-    for at in flushes {
-        let at_seed = seed + at as u64;
-        let files = recording.images(at, 1, at_seed).swap_remove(0);
-        let mut sim = Sim::with_files(at_seed, Config::default(), files);
-        run(&mut sim, |rt| {
-            let (pager, catalog, txns) = catalog_at(&rt);
-            assert_clean(&pager, &catalog, &txns, at);
-            let held = catalog.pending_drops().len();
-            assert_eq!(
-                1 + held,
-                unique_indexes(&catalog, d.relation),
-                "after a crash at event {at}, seed {at_seed}"
-            );
-            pager.close();
-        });
-    }
-}
-
-#[test]
-fn a_crash_at_every_flush_of_releasing_a_pending_unique_reopens_held_or_released() {
-    held_or_released_after_a_crash_at_every_flush(129, &UNIQUE);
-}
-
-#[test]
-fn a_crash_at_every_flush_of_releasing_a_pending_old_key_reopens_held_or_released() {
-    held_or_released_after_a_crash_at_every_flush(135, &OLD_KEY);
-}
-
 /// Returns the bundles of `readers` that refuse `enable` after `add`, and those that
 /// registration finds stale once their release lets `enable` apply.
 fn blockers(seed: u64, add: &str, enable: &str, named: &[Named]) -> [Vec<String>; 2] {
@@ -484,9 +348,7 @@ fn blockers(seed: u64, add: &str, enable: &str, named: &[Named]) -> [Vec<String>
             .map(|r| r.bundle.clone())
             .collect();
         for r in &readers {
-            catalog
-                .release(pager, txns, &r.bundle)
-                .expect("the reader is released");
+            catalog.release(&r.bundle);
         }
         catalog
             .migrate(pager, txns, enable)
@@ -494,7 +356,7 @@ fn blockers(seed: u64, add: &str, enable: &str, named: &[Named]) -> [Vec<String>
         let registration = readers
             .iter()
             .filter(|r| {
-                crate::catalog::stale(catalog.source(), catalog.schema(), r, &catalog.held_drops())
+                crate::catalog::stale(catalog.source(), catalog.schema(), r)
                     .expect("the reader resolves")
                     .is_some()
             })

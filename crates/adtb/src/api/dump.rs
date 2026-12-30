@@ -32,11 +32,10 @@ use super::compact::settled;
 use super::entered::Enters;
 use super::error::{FatalReason, RejectReason};
 use super::server::DecoyRow;
-use super::settings::Settings;
 use super::statements::Refusal;
 use super::{
     CallOptions, CreateOptions, Database, Engine, Entered, Error, Log, OWNER_ID, OpenError,
-    OpenOptions, Position, Registration, Replay, micros, registered,
+    OpenOptions, Position, Registration, Replay, registered,
 };
 
 #[cfg(test)]
@@ -442,8 +441,7 @@ impl Decode for FeedMemberRow {
 }
 
 /// Returns the rows of every bundle the [`INDEX`] entry names, by relation of `schema`, the
-/// schema of a file holding no migration, and the deployment facts of the dump; `live` tells
-/// whether a bundle of no latched lease is.
+/// schema of a file holding no migration, and the deployment facts of the dump.
 ///
 /// Fail with `DumpDamaged` naming the first entry under `bundles/` that does not decode, that the
 /// index names and `entries` lacks, that the index does not name, or whose mark names a role
@@ -455,11 +453,9 @@ fn read_bundles<'t>(
     roles: &BTreeSet<i64>,
     entry: impl Fn(&str) -> Result<&'t str, Error>,
     entries: impl Iterator<Item = &'t String>,
-    live: impl Fn(&bundle::Row) -> bool,
-) -> Result<ReadBundles, Error> {
+) -> Result<(Rows, Vec<Fact>), Error> {
     let (mut rows, mut facts, mut named, mut index) =
         (Rows::new(), Vec::new(), BTreeSet::new(), Vec::new());
-    let mut pins = BTreeMap::new();
     let text = entry(INDEX)?.strip_prefix(&header_line(e));
     for line in text.ok_or_else(|| damaged(INDEX))?.lines() {
         let number = |n: &str| n.parse::<i64>().ok();
@@ -501,10 +497,6 @@ fn read_bundles<'t>(
             .filter(|r| r.mark.as_ref().is_none_or(|m| roles.contains(&m.role)))
             .ok_or_else(|| damaged(name))?;
         ids.insert(row.id);
-        let latched = index.contains(&Fact::Expired(row.id, row.renewed));
-        if mark.is_some() && live(&row) && !latched {
-            pins.insert(row.header.name, row.header.pins);
-        }
         families.insert(row.header.family);
         facts.extend(mark.map(|m| Fact::Registered(row.id, m)));
         for (r, held) in mine {
@@ -520,15 +512,7 @@ fn read_bundles<'t>(
         return Err(damaged(INDEX));
     }
     facts.extend(index);
-    Ok(ReadBundles { rows, facts, pins })
-}
-
-/// The bundles of a dump: their rows, by relation, their deployment facts and, by name, the version
-/// each live one pins.
-struct ReadBundles {
-    rows: Rows,
-    facts: Vec<Fact>,
-    pins: BTreeMap<String, u64>,
+    Ok((rows, facts))
 }
 
 /// A bundle an entry holds.
@@ -893,11 +877,8 @@ fn build_entries<R: Runtime>(
     let requests = (entries.get(REQUESTS))
         .map(|_| section(REQUESTS, &[engine_rel::REQUESTS]))
         .transpose()?;
-    let (settings, in_effect) = settings_rows(&schema, settings)?;
-    let now = micros(rt.wall());
-    let live = |row: &bundle::Row| row.live(now, &in_effect);
-    let ReadBundles { rows, facts, pins } =
-        read_bundles(&schema, e, &roles, entry, entries.keys(), live)?;
+    let settings = settings_rows(&schema, settings)?;
+    let (rows, facts) = read_bundles(&schema, e, &roles, entry, entries.keys())?;
     let deployed = (settings.into_iter()).chain(requests.into_iter().flatten());
     let (audit, ledger) =
         super::ledger::read_ledger_text(entry(AUDIT)?).ok_or_else(|| damaged(AUDIT))?;
@@ -928,7 +909,7 @@ fn build_entries<R: Runtime>(
     let opening = OpenOptions {
         create: Some(CreateOptions {
             after: Some(manifest.snapshot),
-            replay: Some(Replay { grants, pins }),
+            replay: Some(Replay { grants }),
             page_size: None,
         }),
         registrations: Vec::new(),
@@ -1037,7 +1018,7 @@ fn reregistered<R: Runtime>(e: &Engine<R>) -> Result<(), OpenError> {
     )?;
     let now = e.clock();
     let regs = super::commanded(&[], &stored, now, &s)?;
-    let over = registered::Over::new(&e.source, &e.compiled, &e.hash, &e.held_drops);
+    let over = registered::Over::new(&e.source, &e.compiled, &e.hash);
     registered::register(&over, &regs, &stored, now, &s).map(drop)
 }
 
@@ -1045,7 +1026,7 @@ fn reregistered<R: Runtime>(e: &Engine<R>) -> Result<(), OpenError> {
 ///
 /// Fail with `DumpDamaged` naming `settings` when they hold two rows of one setting, or no row of
 /// a setting.
-fn settings_rows(schema: &Schema, rows: Rows) -> Result<(Rows, Settings), Error> {
+fn settings_rows(schema: &Schema, rows: Rows) -> Result<Rows, Error> {
     let codec = Codec::<SettingRow>::new(schema);
     let read = decoded(schema, &codec, &rows).map_err(|_| damaged(SETTINGS))?;
     let ctors: BTreeSet<_> = read.iter().map(|(s, _)| s.ctor()).collect();
@@ -1058,7 +1039,7 @@ fn settings_rows(schema: &Schema, rows: Rows) -> Result<(Rows, Settings), Error>
             "setting {setting} does not take effect in this engine yet"
         )));
     }
-    Ok((rows, Settings::of(&read)))
+    Ok(rows)
 }
 
 /// Returns the rows of `text`, a `security` entry, by relation of `schema`, the schema of a file

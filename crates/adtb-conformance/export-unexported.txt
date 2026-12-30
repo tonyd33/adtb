@@ -20,7 +20,6 @@ scripts/bundles/host-fill-went-to-other-code-back-in-later-migration.test: a Hos
 scripts/bundles/host-fill-went-to-other-code-back-in-same-migration.test: a Host step in the setup
 scripts/bundles/host-live-pin-holds-only-its-code.test: a Host step in the setup
 scripts/bundles/host-redefined-back-admits.test: a Host step in the setup
-scripts/bundles/pending-unique-and-old-key-free-their-indexes-at-the-last-release.test: a Probe step in the setup
 scripts/bundles/within-grace-serves-unrenewed.test: a Advance step in the setup
 scripts/catalog/a-function-row-holds-its-signature-its-code-and-whether-it-is-deterministic-through-every-call.test: a Host step in the setup
 scripts/catalog/grants/activating-regrant-own-option-option.test: a ExportRoots step in the setup

@@ -316,7 +316,7 @@ pub(super) fn stale(now: &Over<'_>, c: &Checked) -> Result<Option<catalog::Stale
         return Ok(None);
     };
     let schema = now.compiled.committed();
-    catalog::stale(now.source, schema, &reader, now.held).map_err(|e| catalog_error(schema, e))
+    catalog::stale(now.source, schema, &reader).map_err(|e| catalog_error(schema, e))
 }
 
 /// Returns the failure of a registration over a database of `schema` whose catalog read or

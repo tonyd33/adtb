@@ -1,0 +1,67 @@
+# A constructor is removed once it holds no row, so an object over it alone speaks of no row a bundle
+# can read: its drop comes with the removal. A constraint over another constructor too holds its drop
+# back, and so does an object of another constructor.
+migrate
+  module app
+  add module app
+  add type S { id: I64 } = A { m: I64 } | C { n: I64 }
+  add relation ss : S key id
+    unique (n) in C
+    unique (m) in A
+  add relation ts : S key id
+  add check small on ss.C (n < 50)
+  add constraint low = from x in ss.C where x.n > 10 select x.id
+  add constraint two = from x in ts.C from y in ts.A where x.id == y.id select x.id
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in ss.A select x.id
+  query r () -> Set I64 = from x in ts.A select x.id
+
+migrate
+  module app
+  deprecate ss.C
+  deprecate ts.C
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop constraint low", detail: "`drop constraint low` is refused: bundle web-1.0, pinned at version 1, reads or writes ss, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop constraint low
+
+reopen
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop constraint two", detail: "`drop constraint two` is refused: bundle web-1.0, pinned at version 1, reads or writes ts, which the dropped constraint app::two ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop unique (n) in ss.C
+  drop constraint low
+  drop check small
+  drop constraint two
+  remove constructor S.C
+
+reopen
+
+command
+  retire bundle web-1.0
+----
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0x59fccbff20987532f59df9410b14a759ea37e9ba14a637731ac8c7e1e4251ed8, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014697Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:01.073988Z } }
+
+register web-1.1 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in ss.A select x.id
+
+migrate
+  module app
+  drop unique (n) in ss.C
+  drop constraint low
+  drop check small
+  drop constraint two
+  remove constructor S.C
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "drop unique (m) in ss.A", detail: "`drop unique (m) in ss.A` is refused: bundle web-1.1, pinned at version 1, reads or writes ss, which the dropped app::ss unique (m) in A ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop unique (m) in ss.A
+
+reopen
+
+register web-1.2 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in ss.A select x.id

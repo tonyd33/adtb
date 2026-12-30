@@ -354,13 +354,13 @@ The catalog holds its live readers, each a `catalog::Reader`: a
 bundle, its pinned version, whether it hides new constructors, the
 relations it ranges over whole, the references it follows, each with
 the field that holds the key, if one does, and the named sets its type
-covers, the fields it reads and the constructor relations it can write
-into, each by its catalog id at its version. Ranging over a relation reads none of its fields: a
+covers, the fields it reads, the constructor relations it can write
+into, and every relation it uses at all: one a term of it ranges over or follows a reference
+to, through the functions it calls, and one it writes or deletes from; each by its catalog id at its version. Ranging over a relation reads none of its fields: a
 reader that returns, compares or passes on whole rows states each of
 their fields as read. A delete writes into no constructor, since a
 deprecated constructor's rows can still be deleted.
-`Catalog::register` records one and `Catalog::release`
-releases it. Whoever registers bundles states their readers through
+`Catalog::register` records one. Whoever registers bundles states their readers through
 these calls; the catalog derives nothing from `catalog::bundles`.
 
 Preconditions of `Catalog::register`: the reader's version is one the
@@ -376,47 +376,23 @@ Postconditions of `Catalog::migrate` with live readers:
   is refused, changing nothing; each reason names the blocking bundle. A
   reference a field holds is judged by the type the field has after the
   migration, and by the sets where the field is gone or none holds it.
-- A migration whose operators drop a constraint or check, a `revert`
-  of its `add` included, whose object exists at a live reader's version
-  applies and produces its version, and the drop is pending:
-  `Catalog::pending_drops` lists it with the bundles holding it.
-  Validation and admission of every later migration run against the
-  schema that keeps each pending-dropped object, carried by the later
-  operators; a migration that leaves one without an image is refused,
-  naming it. After each migration of its fold that schema takes the version's log
-  and gives each index and constraint the migration made, and the version has too, the version's id
-  (`Source::numbered_as`), whatever ids its own operators took, so the structures of
-  both are one set by id and a `revert` finds what it names. A pending-dropped unique
-  stands in for one like it that a later migration adds: that one's own index is built as the
-  drop takes effect.
-- A migration that drops a unique a live reader's version holds is
-  refused, naming the bundle.
+- A migration whose result lacks a constraint, check, unique or key of a
+  live reader's version, or that redefines a function or computed field
+  the object's body reaches, is refused, naming the bundle and the
+  object, when the reader uses a relation the object ranges over. An
+  object is the same one while its catalog id is, a key while the new key
+  has no field outside it. The relations are those of `reads::stored`
+  over the body, checked at the reader's version, whose passed limit
+  counts as every relation. An object over only constructors a `remove
+  constructor` removed and relations the result lacks refuses nothing.
 
-Postcondition of `Catalog::release`: every pending drop whose last
-holder the released bundle was takes effect, durably.
+`stale` finds the pin of a registration too old by the same judgement, over
+every migration since the pin. So what a live reader's version enforces
+over a relation it uses is enforced now, in the file and in a copy of it.
 
-The pending drops are durable: a migration that makes a drop pending
-commits it with its holders, and a release commits before it returns.
-`Catalog::open` starts with no readers and with the pending drops the
-file holds. `Catalog::settle` derives the holders from the live readers,
-whatever the file holds and whenever each was registered: a reader holds
-the last drop, after its version, of each object that its version has and
-the current one lacks, though it has a relation the object is over, some constructor of its rows
-not taken out by a `remove constructor`. A drop left with no holder takes effect, durably. An object a
-reader holds whose drop took effect is held again: its index is built and
-its rows are checked by it, and by no other constraint. A reader for which that fails, as rows break the object,
-is live no more, and `settle` returns why: the open latches its lease as
-expired and keeps a finding naming it. A database that is not written
-holds nothing again and latches such a lease for the open alone. An open fails for damage or a
-refused read met as it holds an object again, and for no object it cannot hold. Whether a
-registration finds its version's objects dropped is judged by the same pending drops, by
-`Catalog::held_drops`, never by the ids the kept schema gives their images. The end of the
-migrations of an open settles too, and so does that of a restore's replay, over the
-bundles the dump pins.
-
-A replay of a log, a restore's or a compaction's, judges no constraint, at a
-migration or at an object it holds again: the rows come after the log. The restore
-judges every constraint, those held included, once every row it writes is in:
+A replay of a log, a restore's or a compaction's, has no reader and judges no
+constraint: the rows come after the log. The restore
+judges every constraint once every row it writes is in:
 those of user relations, of the bundles and the other deployment facts, and of the
 audit.
 
@@ -425,10 +401,9 @@ opens that it does not ship
 ([../spec/evolution.md §8.4](../spec/evolution.md#84-embedded-databases)),
 registers as a reader, at its pin, each bundle it ships that was live
 before it and each live bundle a role registered through a role
-session, and settles. Only those hold a migration or a drop back; a
-bundle the open records for the first time does not. The write path
-an open binds is built from `Catalog::checking`: the version's schema
-and program with every pending-dropped object kept.
+session. Only those hold a migration back; a bundle the open records for the first
+time does not. An open with migrations to apply first latches each lease that has run out,
+so a clock set back revives no bundle a drop was judged without.
 
 ### 2.2 Deployment facts
 

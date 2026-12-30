@@ -43,7 +43,7 @@ call web-1.0 2 error KeyViolation { relation: "app::ps", key: "ps.key(a: 1, b: \
 
 migrate
   module app
-  rekey relation ts key c
+  rekey relation qs key a
 
-call web-1.0 1 error KeyViolation { relation: "app::ss", key: "" }
+call web-1.0 2 error KeyViolation { relation: "app::ps", key: "" }
   1

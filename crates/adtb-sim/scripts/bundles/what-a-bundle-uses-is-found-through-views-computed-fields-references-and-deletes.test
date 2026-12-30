@@ -1,0 +1,55 @@
+# A bundle uses a relation it reaches only through a stored view, a function's computed field, a
+# reference it follows or a delete: each holds back a drop over that relation.
+migrate
+  module app
+  add module app
+  add type U = { id: Key us, n: I64 }
+  add relation us : U key id
+    unique (n)
+  add type X = { id: I64, u: Key us }
+  add relation xs : X key id
+  add computed xs.twice: I64 = self.u.n * 2
+  add type V = { id: I64, k: I64 }
+  add relation vs : V key id
+    unique (k)
+  define fn viewed () -> Set { id: I64, k: I64 } = from v in vs select { id: v.id, k: v.k }
+  store viewed key id
+  add relation ds : V key id
+    unique (k)
+
+register view-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from v in viewed() select v.k
+
+register follow-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.twice
+
+register gone-1.0 pins 1 edition "2026-10"
+  import app
+  txn q (i: I64) -> I64 = transact
+    delete d in ds where d.id == i
+    return 0
+
+run
+  insert vs { id: 1, k: 7 }
+
+call view-1.0 1
+----
+7
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (k) in vs", detail: "`drop unique (k) in vs` is refused: bundle view-1.0, pinned at version 1, reads or writes vs, which the dropped app::vs unique (k) ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop unique (k) in vs
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (n) in us", detail: "`drop unique (n) in us` is refused: bundle follow-1.0, pinned at version 1, reads or writes us, which the dropped app::us unique (n) ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop unique (n) in us
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (k) in ds", detail: "`drop unique (k) in ds` is refused: bundle gone-1.0, pinned at version 1, reads or writes ds, which the dropped app::ds unique (k) ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+  module app
+  drop unique (k) in ds

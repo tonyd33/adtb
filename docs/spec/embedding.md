@@ -169,6 +169,13 @@ applies nothing and the bundles, which pin an older version, are
 served at that version by version translation
 ([evolution.md](evolution.md#7-version-translation)).
 
+A program that ships a bundle an earlier open registered, with a log that
+goes on to drop or change what the bundle relies on, does not open:
+step 8 fails with `MigrationRefused` naming the bundle
+([evolution.md §6.4](evolution.md#64-dropping-a-constraint)). It opens
+once it ships a release of the bundle that pins a later version, or once
+the bundle is retired.
+
 ```rust
 let db = adtb::open("app.adt", &schema::LOG, &[&queries::BUNDLE], OpenOptions::default())?;
 ```
@@ -223,8 +230,8 @@ earlier build admitted and this one does not
 ([constraints.md §5](constraints.md#5-admission)). `detail` names each
 such constraint and why it is not admitted. No page is damaged by it and
 the file is left as it was, but its rows may break the constraint, which
-the earlier build may not have enforced. Once no live bundle holds such
-a constraint, an open whose log goes on, after the file's own, with
+the earlier build may not have enforced. Once no live bundle relies on
+such a constraint, an open whose log goes on, after the file's own, with
 migrations that drop or restate each applies them and succeeds, as it
 does for a new file created from that log
 ([evolution.md §3.2](evolution.md#32-checks-at-apply)). One whose log
@@ -240,8 +247,8 @@ them, fails with `NotAdmitted`.
 
 An open with `reads_unadmitted`, as `adtb verify`, `adtb dump` and an
 `adtb FILE -c` whose text only retires bundles make, opens such a file to
-read it and to retire its live bundles, which would hold a dropped
-constraint pending. Every statement that writes a row is
+read it and to retire its live bundles, for which the drop of the
+constraint would be refused. Every statement that writes a row is
 refused with `SchemaRefused`, naming the constraint and why it is not
 admitted. `verify` judges no row by that constraint, reports it by name
 as a finding, and reports what breaks every other rule. A dump of the

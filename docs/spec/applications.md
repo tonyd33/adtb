@@ -270,11 +270,12 @@ Registration is refused, as a whole, when:
    `Rejected { reason: BundleStale {..} }`, naming the constructor; a bundle
    declaring `hide new constructors` is exempt from the relation and
    reference cases, not from the field case;
-5. the pinned version holds a constraint, check or unique, or the old
-   key of a relaxing `rekey`, whose drop has since taken effect
+5. the pinned version holds a constraint, check, unique or key over a
+   relation the bundle uses that has since been dropped, or changed by a
+   redefinition of what it uses
    ([evolution.md §6.4](evolution.md#64-dropping-a-constraint)): the
    refusal is `Rejected { reason: BundleStale {..} }`, naming the
-   dropped object in `ctor` after its kind (`constraint auth::no_blank`,
+   object in `ctor` after its kind (`constraint auth::no_blank`,
    `check auth::ok`, `auth::users unique (name)`, `auth::labels key name`),
    or `BundleExpired` for an expired bundle registered again
    ([evolution.md §7.3](evolution.md#73-expired-bundles));

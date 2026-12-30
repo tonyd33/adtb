@@ -240,26 +240,6 @@ impl Readers {
 }
 
 impl Catalog {
-    /// Release the live reader of `bundle`. Every pending drop it was the last to hold takes
-    /// effect, and the index of each such unique or old key is freed. Returns once the release is
-    /// durable.
-    ///
-    /// Fail with [`Error::Refused`] when no reader of `bundle` is live, and as [`enforcing`]
-    /// does for the drops left pending.
-    #[cfg(test)]
-    pub(crate) fn release<R: Runtime>(
-        &mut self,
-        pager: &Pager<R>,
-        txns: &Transactions<R>,
-        bundle: &str,
-    ) -> Result<(), Error> {
-        if !self.readers.live.contains_key(bundle) {
-            return Err(Error::Refused(vec![format!("bundle {bundle} is not live")]));
-        }
-        self.readers.live.remove(bundle);
-        self.settle(pager, txns, false).map(drop)
-    }
-
     /// Hold `pending`, those of them a reader waits for, in place of the drops held, durably: free
     /// the index of each unique and old key held no more, and build that of each held anew. Judge
     /// the rows by each object held anew unless `replayed`.

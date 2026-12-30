@@ -1,0 +1,30 @@
+# A unique serves the reference it leads with. Two rows name one target, which the unique allows,
+# and the unique is dropped: the reference gets a plain index of its own over both rows.
+migrate
+  module app
+  add module app
+  add type U = { id: Key us, n: I64 }
+  add relation us : U key id generate sequence
+  add type X = { id: I64, u: Key us }
+  add relation xs : X key id
+    unique (u, id)
+
+run
+  insert us { id: us.key(1), n: 1 }
+  insert xs from [X { id: 1, u: us.key(1) }, X { id: 2, u: us.key(1) }]
+
+migrate
+  module app
+  drop unique (u, id) in xs
+
+reopen
+
+query rowsort
+  from x in xs where x.u == us.key(1) select x.id
+----
+1
+2
+
+command
+  verify
+----

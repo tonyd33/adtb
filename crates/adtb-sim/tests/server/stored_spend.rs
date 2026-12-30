@@ -235,6 +235,7 @@ fn steps(run: &mut Run<'_>) {
     run.text(&db, "from l in labels select l.text");
     run.text(&db, "supersede bundle later-1.0 by later-1.1");
     run.text(&db, "retire bundle later-1.0");
+    run.text(&db, "retire bundle web-1.0");
     run.note("close", db.close());
 
     run.log.push(OPENED.to_owned());
