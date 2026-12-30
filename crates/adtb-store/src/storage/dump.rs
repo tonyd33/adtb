@@ -50,14 +50,15 @@ impl std::str::FromStr for Position {
     type Err = NoPosition;
 
     fn from_str(text: &str) -> Result<Position, NoPosition> {
-        let part = |n: &str| n.parse::<u64>().map_err(|_| NoPosition);
+        let part = |n: &str| (n.parse().map(i64::cast_unsigned)).map_err(|_| NoPosition);
         let (epoch, rest) = text.split_once('/').ok_or(NoPosition)?;
         let (lsn, life) = rest.split_once('@').ok_or(NoPosition)?;
-        Ok(Position {
+        let at = Position {
             epoch: part(epoch)?,
             lsn: Lsn::from_raw(part(lsn)?),
             life: Life::from_le_bytes(part(life)?.to_le_bytes()),
-        })
+        };
+        (at.to_string() == text).then_some(at).ok_or(NoPosition)
     }
 }
 

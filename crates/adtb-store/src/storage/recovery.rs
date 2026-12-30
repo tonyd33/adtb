@@ -39,8 +39,8 @@ pub struct Recovery {
     /// Pages replay could not bring up to date.
     pub damaged: Vec<(Pid, Damage)>,
     closed: bool,
-    /// The last checkpoint record of the log.
-    checkpoint: Lsn,
+    /// Whether the log ended at a clean close that wrote a header copy after the one read.
+    lacks_copy: bool,
 }
 
 impl Recovery {
@@ -219,7 +219,6 @@ impl<R: Runtime> Pager<R> {
             return Err(e);
         }
         header.atomic_page_writes = options.atomic_page_writes;
-        let checkpoint = header.checkpoint;
         let pager = Pager::assemble(rt, options, header, copy, data, reads_only);
         let mut opening = Opening::begin(&pager);
         match pager.recover_and_mark(&opening) {
@@ -227,9 +226,9 @@ impl<R: Runtime> Pager<R> {
                 if !both && !reads_only {
                     pager.header().3.get_or_init(|| 1 - copy);
                 }
-                // A crash may tear the copy being written. The one a close wrote is whole, so when
-                // the other names an older checkpoint, that one was damaged since.
-                if recovery.closed() && checkpoint < recovery.checkpoint {
+                // A crash may tear the copy being written, and an open after a clean close writes
+                // over the older of the two first.
+                if recovery.lacks_copy {
                     pager.suspect_header();
                 }
                 opening.recovered(recovery);
@@ -362,6 +361,7 @@ impl<R: Runtime> Pager<R> {
         let (mut map, mut since) = (map, ck);
         let mut unproven = None;
         let (mut closed, mut checkpoint) = (false, ck);
+        let entered = (self.segments().lock(self.rt())).enters(header.forced, end);
         let mut broken = None;
         log.each_batch(|batch| {
             if broken.is_some() {
@@ -425,7 +425,7 @@ impl<R: Runtime> Pager<R> {
                 log: log.into_findings(),
                 damaged: self.damaged().into_iter().collect(),
                 closed,
-                checkpoint,
+                lacks_copy: closed && (ck < checkpoint || entered),
             },
         })
     }

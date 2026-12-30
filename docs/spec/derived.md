@@ -407,7 +407,8 @@ greatest one at or before `p`. The block is refused at run time with `Rejected {
 HistoryUnavailable { oldest } }`, naming the oldest retained position,
 when the position is outside the retention window or later than the
 reader's snapshot, and with `PositionNotOnHistory` or `HistoryForgotten`
-when it is no later and not on the database's history
+when it is not on the database's history, however late its numbers are, but
+for one of the current history past its end, which is later than the snapshot
 ([transactions.md §8](transactions.md#8-commit-positions)).
 
 An `at` block is an expression of set type, usable anywhere a set is,

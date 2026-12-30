@@ -95,7 +95,8 @@ impl<R: Runtime> Pasts<R> {
             (false, p) => match position(p)? {
                 Some(at) => {
                     let on = self.pager.on_history(at);
-                    if at <= self.upto && on != Some(true) {
+                    let current = self.pager.position(self.pager.durable()).life;
+                    if on != Some(true) && (at <= self.upto || at.life != current) {
                         let forgotten = on.is_none();
                         return Err(exec::Error::OffHistory { at, forgotten });
                     }
@@ -143,18 +144,12 @@ impl<R: Runtime> Pasts<R> {
     /// Returns the oldest position a read of the past may name and see the migration that made
     /// version `v`, or the reader's own when none.
     fn oldest_since(&self, v: u64) -> Result<Position, exec::Error> {
-        let (Some(record), Some(cutoff)) = (self.txns.history(), self.txns.cutoff()) else {
-            return Ok(self.upto);
-        };
         let made = self.retained.migrations.get(&v).copied();
-        let markers = record
+        let markers = (self.txns)
             .markers(&self.pager)
             .map_err(|e| exec::Error::of_tree(e, exec::Rot::Markers))?;
         let mut oldest = self.upto;
-        for m in markers
-            .iter()
-            .filter(|m| m.time >= cutoff && m.at <= self.upto)
-        {
+        for m in markers.iter().filter(|m| m.at <= self.upto) {
             match made {
                 Some((x, (at, slots))) if !self.sees_commit(m, x, at, slots)? => break,
                 _ => oldest = m.at,
@@ -292,9 +287,8 @@ impl<R: Runtime> Database<R> {
                 k::SAFE_SNAPSHOT_MARK,
                 [f::SAFE_SNAPSHOT_POSITION],
             )?;
-            past.markers(&self.pager)?
+            (self.session.txns.markers(&self.pager)?)
                 .into_iter()
-                .filter(|m| m.time >= cutoff)
                 .map(|m| Ok(row.row([position(m.at)?])))
                 .collect()
         }

@@ -2394,17 +2394,20 @@ relation sys::verify_findings : Finding volatile key id
 
 `where` locates the finding in storage, in implementation-defined
 text. `StalePage` is a lost write. `witness` is the first violating row
-in the textual syntax. Findings are kept in the file. A run replaces only the
+in the textual syntax. The `index` of a finding may name the index of a
+reference beside one with a path after that index went, and its row with it
+(§1.2), until it returns. Findings are kept in the file. A run replaces only the
 findings of the last run over its scope: the whole database, one
 relation variable, or the scrub. The engine also holds, outside the file,
 one `Structure` finding naming each object quarantined, for as long as it
 is quarantined: a quarantine set during a session has its finding from
 then on, and one lifted during a session, by a rebuild or a migration,
-loses it. An open after a clean close that finds one copy of the file header
-damaged writes over it from the other and keeps a `Structure` finding naming
-its page, 0 or 1, until a later open keeps another; a `verify` of the whole
-database in that open reports the page too. A crash may leave the copy being
-written torn, which is no finding.
+loses it. An open after a clean close that finds the copy of the file header
+written last damaged writes over it from the other and keeps a `Structure`
+finding naming its page, 0 or 1, until a later open keeps another; a `verify` of
+the whole database in that open reports the page too. The older copy damaged is
+no finding of an open, since one that crashes as it begins writes over that copy
+first and may leave it torn; `adtb verify` names either.
 
 On a quarantined database, `verify` writes no findings to the file. It
 answers at least one `Structure` row naming the quarantine. When the

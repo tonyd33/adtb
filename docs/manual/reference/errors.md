@@ -338,6 +338,22 @@ relation that a later migration rebuilt, such as by adding a field to
 its type. [Reading the past](../guides/reading-the-past.md) shows the
 blocks and the window.
 
+### PositionNotOnHistory
+
+A commit position, in an `at commit` block, in a call's `after` or in a
+restore's `--to-position`, names a commit this database does not hold: one of
+another database, one made after the copy the file was put back from, or one
+past the point it was restored to. The message is "position E/N@H is not on
+this database's history". Drop the position and read the current state.
+
+### HistoryForgotten
+
+A commit position is of a history the database no longer lists, so it cannot
+say whether it holds the commit: one from before a dump the file was restored
+from, or before some 16,000 opens. The message is "this database no longer
+lists the history of position E/N@H: read it again". Drop the position and read
+the current state.
+
 ### Internal
 
 The engine broke a promise its own checker made about the text: a bug

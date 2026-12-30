@@ -560,7 +560,7 @@ impl Segments {
     }
 
     /// Returns whether a batch from `start` to `end` holds the first byte of a segment.
-    fn enters(&self, start: Lsn, end: Lsn) -> bool {
+    pub(super) fn enters(&self, start: Lsn, end: Lsn) -> bool {
         start.get().next_multiple_of(self.segment) < end.get()
     }
 

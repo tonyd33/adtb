@@ -1115,19 +1115,22 @@ impl<R: Runtime> Transactions<R> {
         }))))
     }
 
+    /// Returns the safe snapshots a read of the past may name, those of the retention window on the
+    /// history of the file, the latest first.
+    pub fn markers(&self, pager: &Pager<R>) -> Result<Vec<Marker>, btree::Error> {
+        let (Some(past), Some(cutoff)) = (self.history(), self.cutoff()) else {
+            return Ok(Vec::new());
+        };
+        let mut markers = past.markers(pager)?;
+        markers.retain(|m| m.time >= cutoff && pager.on_history(m.at) == Some(true));
+        Ok(markers)
+    }
+
     fn unavailable(&self, pager: &Pager<R>) -> PastError {
-        let Some(past) = self.history.get() else {
-            return PastError::Unavailable { oldest: None };
-        };
-        let Some(cutoff) = self.cutoff() else {
-            return PastError::Unavailable { oldest: None };
-        };
-        match past.markers(pager) {
-            Ok(ms) => PastError::Unavailable {
-                oldest: ms.iter().rev().find(|m| m.time >= cutoff).map(|m| m.at),
-            },
-            Err(e) => PastError::Damaged(e),
-        }
+        self.markers(pager)
+            .map_or_else(PastError::Damaged, |ms| PastError::Unavailable {
+                oldest: ms.last().map(|m| m.at),
+            })
     }
 }
 

@@ -745,3 +745,79 @@ fn a_crash_or_a_full_disk_in_an_archive_pass_loses_nothing() {
     }
     assert_reached("a full disk ended the process", stopped, 4);
 }
+
+/// Returns the file `from` holds with byte 100 of its header copy `copy` flipped.
+fn copy_damaged(from: &Files, copy: u64) -> Files {
+    let mut files = from.clone();
+    files.get_mut("f").unwrap()[copy as usize * 4096 + 100] ^= 1;
+    files
+}
+
+/// Contract: an open after a clean close finds the header copy written last damaged, and leaves the
+/// older one, which an open that crashed as it began may have torn, to a check that no open runs
+/// beside.
+///
+/// Space: closes after each of 1 to 8 commits and of more until one has done so, those whose last batch enters a segment and so writes
+/// a copy past the one of the closing checkpoint among them, x each copy damaged x an open cut off at
+/// each device event, with the second copy it writes torn where it had written one.
+#[test]
+fn an_open_finds_the_newest_header_copy_damaged_wherever_the_close_before_it_ended() {
+    let (first, pages) = first(3);
+    let (mut entered, mut torn) = (0, 0);
+    let found = |files: Files| {
+        let mut sim = Sim::with_files(4, Config::default(), files);
+        process::run(&mut sim, |rt| {
+            let (pager, _) = Pager::open(rt, &options("f")).unwrap();
+            let found = pager.repaired_header();
+            pager.suspect_header();
+            let either = pager.repaired_header();
+            pager.close();
+            (found, either)
+        })
+    };
+    draw_until(1..=8, 9..200, &mut |n| {
+        let run = Run {
+            n,
+            base: 10_000,
+            links: false,
+            recycles: false,
+            quiet: true,
+            closes: true,
+        };
+        let closed = went_on(n, &first, &pages, run).files;
+        let read = |copy: u64| {
+            FileHeader::decode(copy, &closed["f"][copy as usize * 4096..]).expect("a whole copy")
+        };
+        let (newest, header) = choose(Some(read(0)), Some(read(1))).unwrap();
+        let older = 1 - newest;
+        entered += usize::from(read(older).checkpoint == header.checkpoint);
+        let got = found(copy_damaged(&closed, newest));
+        assert_eq!((Some(newest), Some(newest)), got, "{n} commits, the newest");
+        let got = found(copy_damaged(&closed, older));
+        assert_eq!((None, Some(older)), got, "{n} commits, the older");
+        assert_eq!((None, None), found(closed.clone()), "{n} commits");
+        let mut sim = Sim::with_files(5, Config::default(), closed);
+        sim.record();
+        process::run(&mut sim, |rt| {
+            Pager::open(rt, &options("f")).unwrap().0.close();
+        });
+        let recording = sim.recording();
+        for at in 0..=recording.len() {
+            for image in recording.images(at, 1, at as u64) {
+                let begun = |copy: u64| {
+                    let read = FileHeader::decode(copy, &image["f"][copy as usize * 4096..]);
+                    read.expect("a whole copy").opened.life != header.opened.life
+                };
+                if begun(older) && !begun(newest) {
+                    let got = found(copy_damaged(&image, newest));
+                    assert_eq!((None, Some(newest)), got, "{n} commits, torn at {at}");
+                    torn += 1;
+                }
+                assert_eq!((None, None), found(image), "{n} commits, a crash at {at}");
+            }
+        }
+        entered == 0
+    });
+    assert_reached("a close that wrote a copy past its checkpoint", entered, 1);
+    assert_reached("an open cut off between its two copies", torn, 8);
+}

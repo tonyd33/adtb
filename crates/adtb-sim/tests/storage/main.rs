@@ -21,6 +21,7 @@ mod migration_crash;
 mod open_damage;
 mod page_past_log_end;
 mod panics;
+mod positions;
 mod recycle_interleavings;
 mod replay;
 mod take_back;
