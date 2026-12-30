@@ -1,6 +1,6 @@
 //! The drops the live bundles of a file hold, at each open and in the file a restore builds of its dump.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -257,8 +257,8 @@ fn run(db: &Database<SimRuntime>, text: &str) -> Result<(), Error> {
     db.query_text(text, &[], &CallOptions::default()).map(drop)
 }
 
-/// Returns bundle `name` pinned at the last version of `log`.
-pub(super) fn bundle(name: &str, log: &[String], lease: &str) -> Registration {
+/// Returns the hash of the last version of `log`, in hex.
+pub(super) fn version_hash(log: &[String]) -> String {
     let mut source = Source::default();
     for text in log {
         let file = parse_migration(text, Options::default()).ok().unwrap();
@@ -268,7 +268,11 @@ pub(super) fn bundle(name: &str, log: &[String], lease: &str) -> Registration {
     for b in &adtb::version_hash(&source).unwrap() {
         write!(hash, "{b:02x}").unwrap();
     }
-    let pins = log.len();
+    hash
+}
+
+/// Returns bundle `name` pinned at version `pins`, whose hash is `hash`.
+pub(super) fn bundle(name: &str, pins: usize, hash: &str, lease: &str) -> Registration {
     let text = format!(
         "bundle {name} pins {pins} ({hash}) edition \"2026-10\"{lease}\nquery q () -> I64 = 1\n"
     );
@@ -309,6 +313,8 @@ struct World {
     rows: Vec<Vec<Row>>,
     /// The names of the bundles live as each version was made.
     then: Vec<BTreeSet<String>>,
+    /// The hash of each version a bundle has pinned.
+    hashes: BTreeMap<u64, String>,
 }
 
 impl World {
@@ -497,7 +503,9 @@ fn session(
                 let name = format!("b{step}x{act}-1.0");
                 let leased = rng.below(3) == 0;
                 let lease = if leased { " lease 5h" } else { "" };
-                let reg = bundle(&name, &w.log[..pins as usize], lease);
+                let pinned = &w.log[..pins as usize];
+                let hash = (w.hashes.entry(pins)).or_insert_with(|| version_hash(pinned));
+                let reg = bundle(&name, pinned.len(), hash, lease);
                 let new = Live {
                     name,
                     pins,
@@ -642,6 +650,7 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
         expired: Vec::new(),
         rows: vec![Vec::new(); 3],
         then: vec![BTreeSet::new()],
+        hashes: BTreeMap::new(),
     };
     let grace = "set setting LeaseGrace = { grace: 1h }";
     let db = open::opened(rt, FILE, &Log::new(&w.log), &open::options(2));

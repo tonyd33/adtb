@@ -17,7 +17,7 @@ use adtb_testkit::corpus::Corpus;
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, every_case};
 
-use super::dump_held::{bundle, register};
+use super::dump_held::{bundle, register, version_hash};
 
 const FILE: &str = "app.adt";
 const DUMP: &str = "d";
@@ -243,7 +243,7 @@ fn a_restored_dump_answers_every_relation_and_query_as_its_source() {
             for w in &case.load {
                 run(&db, w).unwrap_or_else(|e| panic!("{}: `{w}`: {e:?}", script.name));
             }
-            register(&db, &bundle("w-1.0", &log[..2], "")).unwrap();
+            register(&db, &bundle("w-1.0", 2, &version_hash(&log[..2]), "")).unwrap();
             fill(&db, &drawn);
             db.close().unwrap();
             let db = open::opened(&rt, FILE, &Log::new(&log), &open::options(2));
