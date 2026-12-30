@@ -886,6 +886,11 @@ A restore reproduces the dumped database exactly as clients see it:
 - the request marks and recorded replies, so a client resending a
   request id gets its recorded reply and is not run twice.
 
+No dump holds `catalog::plans`, whose rows a restore makes anew. A `dump`
+of a database with a constraint that reads it beside another relation is
+refused with `Rejected { reason: Invalid {..} }` naming the constraint, and writes nothing: no
+restore could check that constraint as the database keeps it.
+
 A restore needs an engine release that reads the dump's format and
 whose catalog log extends the dump's catalog version; any other
 release refuses the dump before writing anything. A position in a dump of
@@ -912,7 +917,7 @@ restore completes. It replays the log's schema operators onto empty
 relations: `script` operators are skipped, since the dumped rows are
 their result, and `install` and `adopt tzdb` take their bytes from
 `blobs/`. It then writes
-every dumped row without checking it, builds every index from sorted
+every dumped row, those of the catalog among them, without checking it, builds every index from sorted
 runs, checking uniqueness as it builds, then runs every constraint's
 query once over the whole database. If any uniqueness or constraint
 query finds a violation, the restore fails with one violation, the one

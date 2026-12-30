@@ -258,7 +258,7 @@ fn run(db: &Database<SimRuntime>, text: &str) -> Result<(), Error> {
 }
 
 /// Returns bundle `name` pinned at the last version of `log`.
-fn bundle(name: &str, log: &[String], lease: &str) -> Registration {
+pub(super) fn bundle(name: &str, log: &[String], lease: &str) -> Registration {
     let mut source = Source::default();
     for text in log {
         let file = parse_migration(text, Options::default()).ok().unwrap();
@@ -399,7 +399,7 @@ impl World {
 }
 
 /// Register `reg` on `db` as the owner.
-fn register(db: &Database<SimRuntime>, reg: &Registration) -> Result<(), Error> {
+pub(super) fn register(db: &Database<SimRuntime>, reg: &Registration) -> Result<(), Error> {
     let authority = db.role_authority();
     let owner = authority.session("owner").expect("the owner");
     authority.register(&owner, reg).map(drop)

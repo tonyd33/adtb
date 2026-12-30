@@ -416,7 +416,9 @@ bundles the dump pins.
 
 A replay of a log, a restore's or a compaction's, judges no constraint, at a
 migration or at an object it holds again: the rows come after the log. The restore
-judges every constraint once they are in, those held included.
+judges every constraint, those held included, once every row it writes is in:
+those of user relations, of the bundles and the other deployment facts, and of the
+audit.
 
 Before it migrates, an embedded open supersedes the bundles of earlier
 opens that it does not ship

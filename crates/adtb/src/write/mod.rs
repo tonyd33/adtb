@@ -541,6 +541,9 @@ pub(crate) struct Database<R: Runtime> {
     /// Every structure of the file, each with the holder of its pages.
     structures: Structures,
     denials: Vec<check::Denial>,
+    /// Whether a restore fills it, which checks no statement against `denials`, but the whole
+    /// database once.
+    restoring: AtomicBool,
     /// Each constraint this build does not admit, with why: with one, every write is refused.
     unadmitted: Vec<(String, String)>,
     sequences: Lock<Sequences>,
@@ -695,6 +698,7 @@ impl<R: Runtime> Database<R> {
             line: underway::Line::new(),
             structures: setup.structures,
             denials,
+            restoring: AtomicBool::new(false),
             unadmitted,
             sequences: Lock::ranked(ranks::SEQUENCES, sequences),
             uuids: AtomicU64::new(seed >> 2),
@@ -1312,6 +1316,12 @@ impl<R: Runtime> Database<R> {
     /// after.
     pub(crate) fn reached(&self, tx: &Txn) -> Position {
         self.pager.position(tx.taken.reached())
+    }
+
+    /// Returns the name of a constraint or check that reads `rel` and another relation.
+    pub(crate) fn read_beside(&self, rel: RelId) -> Option<&str> {
+        let beside = |d: &&check::Denial| d.reads.len() > 1 && d.reads.contains(&rel);
+        self.denials.iter().find(beside).map(|d| &*d.name)
     }
 
     /// Returns the value `rel`'s sequence draws next.

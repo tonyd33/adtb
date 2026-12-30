@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use adtb_lang::schema::Generator;
 use adtb_lang::types::RelId;
@@ -34,11 +35,13 @@ pub(crate) struct Restoring<'d, R: Runtime> {
 }
 
 impl<R: Runtime> Database<R> {
-    /// Returns the handle that writes rows into this database without checking them.
+    /// Returns the handle that writes rows into this database without checking them, no later
+    /// statement checked against a constraint or check either.
     ///
     /// Precondition: the caller is a restore, nothing else holds this database, and no reader
     /// may open it before [`Restoring::validate`] succeeds.
     pub(crate) fn admit_restored_rows(&self) -> Restoring<'_, R> {
+        self.restoring.store(true, Ordering::Release);
         Restoring { db: self }
     }
 }

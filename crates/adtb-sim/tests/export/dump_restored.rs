@@ -17,6 +17,8 @@ use adtb_testkit::corpus::Corpus;
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, every_case};
 
+use super::dump_held::{bundle, register};
+
 const FILE: &str = "app.adt";
 const DUMP: &str = "d";
 const COPY: &str = "copy.adt";
@@ -97,12 +99,15 @@ fn assert_same(rt: &SimRuntime, log: &[String], queries: &[String], label: &str)
     held
 }
 
-/// The relations a drawn constraint reads of the catalog, each with its key.
-const KEYED: [(&str, &str); 4] = [
+/// The relations a drawn constraint reads of the catalog, each with its key. A commit adds to the
+/// first.
+const KEYED: [(&str, &str); 6] = [
+    ("catalog::audit", "seq"),
     ("catalog::migrations", "version"),
     ("catalog::roles", "id"),
     ("catalog::relations", "id"),
     ("catalog::constraints", "id"),
+    ("catalog::bundles", "id"),
 ];
 
 /// How many rows past the last a migration or two may add to one of [`KEYED`].
@@ -119,10 +124,11 @@ struct Beside {
 }
 
 impl Beside {
-    fn draw(rng: &mut Rng) -> Beside {
+    /// Returns a constraint drawn over relation `of` of [`KEYED`].
+    fn draw(rng: &mut Rng, of: usize) -> Beside {
         Beside {
-            of: rng.below(KEYED.len() as u64) as usize,
-            covers: rng.below(3) > 0,
+            of,
+            covers: of > 0 && rng.below(3) > 0,
             at: rng.below(2),
         }
     }
@@ -221,7 +227,8 @@ fn a_restored_dump_answers_every_relation_and_query_as_its_source() {
     for (seed, script) in (0u64..).zip(&scripts) {
         let case = script.case(seed, 8);
         let mut rng = Rng::new(seed);
-        let drawn: Vec<Beside> = (0..2).map(|_| Beside::draw(&mut rng)).collect();
+        let turn = (0..3).map(|i| (seed as usize * 3 + i) % KEYED.len());
+        let drawn: Vec<Beside> = turn.map(|of| Beside::draw(&mut rng, of)).collect();
         covering += drawn.iter().filter(|b| b.covers).count();
         let mut log = vec![case.migration.clone()];
         log.extend(migrations(&drawn));
@@ -236,6 +243,7 @@ fn a_restored_dump_answers_every_relation_and_query_as_its_source() {
             for w in &case.load {
                 run(&db, w).unwrap_or_else(|e| panic!("{}: `{w}`: {e:?}", script.name));
             }
+            register(&db, &bundle("w-1.0", &log[..2], "")).unwrap();
             fill(&db, &drawn);
             db.close().unwrap();
             let db = open::opened(&rt, FILE, &Log::new(&log), &open::options(2));

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{Terms, Var};
@@ -97,7 +98,8 @@ impl<R: Runtime> Stmt<'_, R> {
     }
 
     /// Check, after the change set is applied, every constraint it can violate: references,
-    /// newtype domains, and the schema's constraints and checks.
+    /// newtype domains, and, but as a restore fills the database, the schema's constraints
+    /// and checks.
     pub(super) fn check(&self, set: &ChangeSet, viol: &mut Violations) -> Result<(), Error> {
         let schema = &self.db.schema;
         let engine = |r: RelId| schema.module(schema.relation(r).module).engine;
@@ -136,7 +138,8 @@ impl<R: Runtime> Stmt<'_, R> {
         let touched: BTreeSet<RelId> = (set.plus().iter().chain(set.minus()))
             .map(|((r, _), _)| *r)
             .collect();
-        for d in &self.db.denials {
+        let restoring = self.db.restoring.load(Ordering::Acquire);
+        for d in self.db.denials.iter().filter(|_| !restoring) {
             if d.reads.is_disjoint(&touched) {
                 continue;
             }

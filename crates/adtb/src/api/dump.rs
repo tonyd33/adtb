@@ -1209,12 +1209,12 @@ fn fill<R: Runtime>(
             source.batches(schema, name, *r, *c, each)
         })?;
     }
-    restoring
-        .validate(&engine.catalog, &dumped(schema).collect::<Vec<_>>())
-        .map_err(failed)?;
     let dormant = dormant_grants(schema, &codec, &deployed[&grants]).ok_or_else(|| damaged(IDS))?;
     engine.replace_rows(deployed, &parsed.facts)?;
     engine.restore_ledger(&parsed.ledger)?;
+    restoring
+        .validate(&engine.catalog, &dumped(schema).collect::<Vec<_>>())
+        .map_err(failed)?;
     for (r, next) in resumed {
         engine
             .db
@@ -1419,6 +1419,20 @@ impl<'e, R: Runtime> Entered<'e, R> {
         Ok(())
     }
 
+    /// Refuse a dump no restore would take as the database it is of: one with a constraint that
+    /// reads a relation the dump leaves out beside another.
+    fn admit_restorable(&self) -> Result<(), Error> {
+        let plans = engine_relation(self.schema(), engine_rel::PLANS);
+        match self.db.read_beside(plans) {
+            None => Ok(()),
+            Some(name) => Err(Error::invalid(format!(
+                "constraint {name} reads catalog::plans, which no dump holds, beside another \
+                 relation, so a restore could not check it: drop it before the dump and add it after \
+                 the restore"
+            ))),
+        }
+    }
+
     /// Replace every row of each relation of `rows` by its rows and write `facts`, as one
     /// transaction.
     ///
@@ -1524,6 +1538,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
         grant: &Arc<exec::Grant>,
     ) -> Result<DumpManifest, Refusal> {
         self.admit_dump().map_err(Refusal::own)?;
+        self.admit_restorable().map_err(Refusal::own)?;
         let refused = |e| Refusal::own(self.refused_at(to, e));
         let w = storage::DumpWriter::begin(&self.rt, to.root.as_deref(), &to.target, phrase)
             .map_err(refused)?;

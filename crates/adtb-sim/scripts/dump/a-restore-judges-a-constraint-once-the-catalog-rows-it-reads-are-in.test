@@ -1,0 +1,60 @@
+# A user row may need a row of the catalog, by a constraint or by a reference: a restore judges both
+# once the bundles and the audit of the dump are in. No dump holds `catalog::plans`, so a file with a
+# constraint that reads it beside another relation is refused a dump, and compacts.
+migrate
+  module app
+  add module app
+  add type N = { k: I64 }
+  add relation bundled : N key k
+  add relation audited : N key k
+  add constraint known = from n in bundled where not exists b in catalog::bundles where value(key b) == n.k and catalog::bundles.key(n.k) == key b select n.k
+  add constraint logged = from n in audited where not exists a in catalog::audit where value(key a) == n.k and catalog::audit.key(n.k) == key a select n.k
+  add type R = { n: I64, bundle: Key catalog::bundles, seen: Key catalog::audit }
+  add relation refs : R key n
+
+register web-1.0 pins 1 edition "2026-10"
+  query q () -> I64 = 1
+
+run
+  insert bundled from (from b in catalog::bundles select { k: value(key b) })
+  insert audited { k: 1 }
+  insert refs from (from b in catalog::bundles select { n: 1, bundle: key b, seen: catalog::audit.key(1) })
+
+run
+  dump to "d"
+
+restore d to copy.adt
+----
+
+reopen
+
+query
+  from r in refs select r.n
+----
+1
+
+migrate
+  module app
+  add constraint planned = from n in bundled where not exists p in catalog::plans where value(key p) == n.k and catalog::plans.key(n.k) == key p select n.k
+
+query
+  from p in catalog::plans select key p
+----
+plans.key(1)
+
+error Invalid { detail: "constraint app::planned reads catalog::plans, which no dump holds, beside another relation, so a restore could not check it: drop it before the dump and add it after the restore" }
+  dump to "e"
+
+command
+  compact into "small.adt"
+----
+{ job: jobs.key(1) }
+
+advance 1m
+
+query
+  from f in sys::verify_findings select f
+----
+
+probe files e
+----
