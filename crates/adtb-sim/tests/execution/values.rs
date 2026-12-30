@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use adtb_exec::exec::{self, Val, key_value_ty};
+use adtb_exec::exec::{self, Val, declared_key_ty};
 use adtb_exec::plan::repr;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{Base, RelId, Ty};
@@ -44,7 +44,7 @@ pub(crate) fn to_val(schema: &Schema, ty: &Ty, v: &Value) -> Val {
     let t = repr(schema, ty);
     match (&t, v) {
         (Ty::Key { rel, .. }, Value::Key(inner)) => {
-            to_val(schema, &key_value_ty(schema, *rel), inner)
+            to_val(schema, &declared_key_ty(schema, *rel), inner)
         }
         (_, Value::Int(x)) => Val::Int(*x),
         (_, Value::Decimal(d, _)) => Val::Decimal(*d),
@@ -94,7 +94,7 @@ pub(crate) fn to_val(schema: &Schema, ty: &Ty, v: &Value) -> Val {
 pub(crate) fn to_ref(schema: &Schema, ty: &Ty, v: &Val) -> Value {
     let t = repr(schema, ty);
     match (&t, v) {
-        (Ty::Key { rel, .. }, v) => Value::key(to_ref(schema, &key_value_ty(schema, *rel), v)),
+        (Ty::Key { rel, .. }, v) => Value::key(to_ref(schema, &declared_key_ty(schema, *rel), v)),
         (Ty::Set(e) | Ty::NonEmpty(e), Val::List(xs)) => {
             Value::List(xs.iter().map(|x| to_ref(schema, e, x)).collect())
         }

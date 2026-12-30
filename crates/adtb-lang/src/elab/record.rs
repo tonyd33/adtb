@@ -550,6 +550,11 @@ impl Checker<'_> {
                             ));
                         }
                     },
+                    // A build of format 11 wrote a position with no history.
+                    None if shape.def == self.schema.prelude().position() && f == "history" => {
+                        let zero = self.constant(crate::kernel::Const::Int(0), fty.clone());
+                        given.push((f.clone(), self.place(zero, &fty, shape.span)?));
+                    }
                     None => {
                         return Err(diag(
                             shape.span,

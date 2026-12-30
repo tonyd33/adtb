@@ -889,7 +889,8 @@ A restore reproduces the dumped database exactly as clients see it:
 A restore needs an engine release that reads the dump's format and
 whose catalog log extends the dump's catalog version; any other
 release refuses the dump before writing anything. A position in a dump of
-catalog version 8 names no history, and restores with history 0. A dump restores only
+catalog version 8 names no history, and restores with history 0. So does one in
+an audit archive that release wrote. A dump restores only
 the state at its snapshot: a restore of it to any other point fails with
 `RestorePointUnavailable`, `oldest` and `newest` both the snapshot's
 position. The restored file has a file id of its own and begins a new

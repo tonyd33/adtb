@@ -67,7 +67,7 @@ use entered::{Enters, Handle};
 use failed_open::{
     failed_create, finish_create, mark_failed_open_damage, mark_open_damage, open_damage,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::task::Waker;
@@ -166,14 +166,22 @@ impl Log {
     }
 }
 
+/// What a restore keeps as it replays a log.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Replay {
+    /// The grantee, privilege and target of each grant that is dormant though its role exists.
+    pub(crate) grants: BTreeSet<GrantOf>,
+    /// The version each live bundle pins, by its name. It holds what the log drops after it.
+    pub(crate) pins: BTreeMap<String, u64>,
+}
+
 /// What open creates a file with when none exists.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CreateOptions {
     pub(crate) after: Option<storage::Position>,
-    /// Whether open replays as a restore, and the grantee, privilege and target of each grant
-    /// it keeps dormant though its role exists. A grant to a role that does not exist is dormant.
-    pub(crate) replay: Option<BTreeSet<GrantOf>>,
+    /// Whether open replays as a restore. A grant to a role that does not exist is then dormant.
+    pub(crate) replay: Option<Replay>,
     page_size: Option<u32>,
 }
 
@@ -1349,7 +1357,11 @@ impl<R: Runtime> Engine<R> {
             options,
             (!clog_damaged).then_some(&mut reading),
         )?;
-        volatile.extend([deployed.pending_drops(&schema, &catalog)?]);
+        let replay = options.create.as_ref().and_then(|c| c.replay.as_ref());
+        // The rows of the bundles a restore replays the log under come after.
+        if replay.is_none_or(|r| r.pins.is_empty()) {
+            volatile.extend([deployed.pending_drops(&schema, &catalog)?]);
+        }
         let retained = if writable {
             Some(
                 catalog

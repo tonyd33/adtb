@@ -8,7 +8,7 @@ use adtb_lang::limit::Account;
 use adtb_lang::norm::{self, NormalProgram};
 use adtb_lang::parse::parse_migration;
 
-use crate::catalog::{self, Catalog, GrantOf};
+use crate::catalog::{self, Catalog, Reader};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::write::{self, Met};
@@ -18,7 +18,9 @@ use super::cause::{Broken, Failure, corrupt};
 use super::server::migration_commit_row;
 use super::stop::Stops;
 use super::text::{New, parse_new};
-use super::{Engine, Error, FatalReason, Log, OpenError, Opened, TxnId, diverged, registered};
+use super::{
+    Engine, Error, FatalReason, Log, OpenError, Opened, Replay, TxnId, diverged, registered,
+};
 
 /// Apply the migrations of `log` beyond the file's own, each as its own schema change, stopping
 /// at the first refused one or the first across which a bundle of `live` has no translation. A
@@ -31,13 +33,18 @@ pub(super) fn migrate<R: Runtime>(
     opening: &Opening,
     log: &Log,
     live: &[registered::Live],
-    replay: Option<&BTreeSet<GrantOf>>,
+    replay: Option<&Replay>,
 ) -> Result<(), OpenError> {
     let stored = catalog.source().log().len();
     let deployed = catalog.committed_deployed(pager, txns).map_err(corrupt)?;
     for (at, text) in log.migrations.iter().enumerate().skip(stored) {
         let version = catalog.source().version() + 1;
         let refused = move |reason| OpenError::MigrationRefused { version, reason };
+        let pins = replay.iter().flat_map(|r| &r.pins);
+        for (bundle, &pinned) in pins.filter(|(_, v)| **v + 1 == version) {
+            let holds = Reader::holding(bundle.clone(), pinned);
+            catalog.register(holds).map_err(corrupt)?;
+        }
         let decls = catalog.source().decls().iter().map(|d| d.text.as_str());
         let new = replay
             .is_none()
@@ -62,9 +69,8 @@ pub(super) fn migrate<R: Runtime>(
             };
             catalog.migrate_by(pager, txns, text, &mut account, author)
         } else {
-            let none = BTreeSet::new();
-            let held = replay.unwrap_or(&none);
-            catalog.replay_holding(pager, txns, text, held).map(drop)
+            let held = replay.cloned().unwrap_or_default().grants;
+            catalog.replay_holding(pager, txns, text, &held).map(drop)
         };
         applied.map_err(|e| match e {
             catalog::Error::Refused(why) => refused(Error::schema_refused(

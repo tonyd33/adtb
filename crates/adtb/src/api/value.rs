@@ -144,7 +144,7 @@ fn check<'v>(schema: &Schema, ty: &Ty, value: &'v Val, work: &mut Vec<Work<'v>>)
         }
         Ty::Sum { .. } | Ty::Tag(_) => sum(schema, ty, value, work),
         Ty::Key { rel, .. } => {
-            work.push(Work::Check(exec::key_value_ty(schema, *rel), value));
+            work.push(Work::Check(exec::declared_key_ty(schema, *rel), value));
             true
         }
         Ty::Record(fields) => {

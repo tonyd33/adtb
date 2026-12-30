@@ -1,4 +1,4 @@
-use super::{key_field_ty, key_names};
+use super::key_field_ty;
 use crate::schema::{Schema, TypeDefKind};
 use crate::types::{Base, CtorSet, Fields, RelRef, Ty};
 
@@ -48,7 +48,7 @@ pub struct Ctor {
 #[derive(Clone, Debug, PartialEq)]
 pub enum KeyForm {
     One(Box<Form>),
-    /// The fields of a composite key, sorted by name, printed in key clause order.
+    /// The fields of a composite key, in the order the key declares them.
     Fields(Named),
 }
 
@@ -57,6 +57,8 @@ pub enum KeyForm {
 pub struct Named {
     fields: Vec<(String, Form)>,
     printed: Vec<usize>,
+    /// How many of the last fields text may leave out, each an integer that then is 0.
+    pub(super) elided: usize,
 }
 
 impl Named {
@@ -65,6 +67,7 @@ impl Named {
         Named {
             printed: (0..fields.len()).collect(),
             fields,
+            elided: 0,
         }
     }
 
@@ -80,6 +83,7 @@ impl Named {
         Named {
             fields: held.iter().map(|&w| fields[w].clone()).collect(),
             printed,
+            elided: 0,
         }
     }
 
@@ -105,6 +109,7 @@ fn fields_of(schema: &Schema, fs: &Fields) -> Named {
             .map(|(n, t)| (n.clone(), Form::of(schema, t)))
             .collect(),
         printed: fs.written().map(|(at, _)| at).collect(),
+        elided: 0,
     }
 }
 
@@ -131,13 +136,18 @@ impl Form {
                             .iter()
                             .map(|c| Ctor {
                                 name: c.name.clone(),
-                                fields: Named::new(
-                                    (header.iter().chain(&c.fields))
-                                        .map(|f| {
-                                            (f.name.clone(), Form::of(schema, &f.ty.subst(args)))
-                                        })
-                                        .collect(),
-                                ),
+                                fields: Named {
+                                    // A build of format 11 wrote a position with no history.
+                                    elided: usize::from(*def == schema.prelude().position()),
+                                    ..Named::new(
+                                        (header.iter().chain(&c.fields))
+                                            .map(|f| {
+                                                let ty = f.ty.subst(args);
+                                                (f.name.clone(), Form::of(schema, &ty))
+                                            })
+                                            .collect(),
+                                    )
+                                },
                             })
                             .collect(),
                         allowed: ctors.clone(),
@@ -179,20 +189,14 @@ impl Form {
                 let r = schema.relation(*rel);
                 let value = match r.key.as_slice() {
                     [f] => KeyForm::One(Box::new(Form::of(schema, &key_field_ty(schema, *rel, f)))),
-                    written => {
-                        let names = key_names(schema, *rel);
-                        KeyForm::Fields(Named {
-                            printed: (written.iter())
-                                .filter_map(|w| names.iter().position(|n| n == w))
-                                .collect(),
-                            fields: (names.into_iter())
-                                .map(|f| {
-                                    let form = Form::of(schema, &key_field_ty(schema, *rel, &f));
-                                    (f, form)
-                                })
-                                .collect(),
-                        })
-                    }
+                    names => KeyForm::Fields(Named::new(
+                        (names.iter())
+                            .map(|f| {
+                                let ty = key_field_ty(schema, *rel, f);
+                                (f.clone(), Form::of(schema, &ty))
+                            })
+                            .collect(),
+                    )),
                 };
                 Form::Key {
                     rel: r.name.clone(),

@@ -788,8 +788,13 @@ fn field_edits(lines: &[String]) -> Vec<Edit> {
         ("snapshot", format!("{epoch}/0@{life}"), Answer::Restored),
         (
             "snapshot",
-            format!("{epoch}/{max}@{life}"),
+            format!("{epoch}/{}@{life}", i64::MAX),
             Answer::Restored,
+        ),
+        (
+            "snapshot",
+            format!("{epoch}/{max}@{life}"),
+            manifest_damaged(),
         ),
         ("release", "0.0.1-other".to_owned(), Answer::Restored),
         ("edition", "1999".to_owned(), unread("1999", &catalog)),

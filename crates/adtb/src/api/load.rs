@@ -59,7 +59,7 @@ struct Staged {
     /// The constructor relation as ad hoc text names it.
     target: String,
     rel: RelId,
-    /// The positions among `columns` of the key fields, in name order.
+    /// The positions among `columns` of the key fields, in the order the key declares them.
     key: Vec<usize>,
     columns: Vec<Column>,
     schema: Arc<ArrowSchema>,

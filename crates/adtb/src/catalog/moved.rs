@@ -479,7 +479,7 @@ impl Refs {
                 if !seen.insert(s) {
                     return None;
                 }
-                let refs = Refs::within(schema, &exec::key_value_ty(schema, s), rel, seen);
+                let refs = Refs::within(schema, &exec::declared_key_ty(schema, s), rel, seen);
                 seen.remove(&s);
                 return refs;
             }

@@ -35,7 +35,7 @@ use super::server::DecoyRow;
 use super::statements::Refusal;
 use super::{
     CallOptions, CreateOptions, Database, Engine, Entered, Error, Log, OWNER_ID, OpenError,
-    OpenOptions, Position, Registration, registered,
+    OpenOptions, Position, Registration, Replay, registered,
 };
 
 #[cfg(test)]
@@ -56,7 +56,7 @@ const BUNDLES: &str = "bundles/";
 /// The extension of a data entry in the Arrow form, which a restore reads.
 const ARROWS: &str = "arrows";
 /// The extension of a data entry in the text form, which a restore reads only in place of an Arrow
-/// form whose positions name no history.
+/// form of catalog version 8, whose positions name no history and whose keys are in name order.
 const TEXT: &str = "txt";
 /// The entry naming every bundle of a dump, with the owners of their families and their leases
 /// latched as expired. A bundle's name holds a `-`, so no bundle's entry takes this name.
@@ -450,9 +450,10 @@ fn read_bundles<'t>(
     roles: &BTreeSet<i64>,
     entry: impl Fn(&str) -> Result<&'t str, Error>,
     entries: impl Iterator<Item = &'t String>,
-) -> Result<(Rows, Vec<Fact>), Error> {
+) -> Result<ReadBundles, Error> {
     let (mut rows, mut facts, mut named, mut index) =
         (Rows::new(), Vec::new(), BTreeSet::new(), Vec::new());
+    let mut pins = BTreeMap::new();
     let text = entry(INDEX)?.strip_prefix(&header_line(e));
     for line in text.ok_or_else(|| damaged(INDEX))?.lines() {
         let number = |n: &str| n.parse::<i64>().ok();
@@ -486,17 +487,20 @@ fn read_bundles<'t>(
     for name in &named {
         let text = entry(name)?.strip_prefix(&header_line(e));
         let ReadBundle {
-            id,
-            family,
+            row,
             mark,
             rows: mine,
         } = text
             .and_then(|t| read_bundle(schema, t, &name[BUNDLES.len()..]))
             .filter(|r| r.mark.as_ref().is_none_or(|m| roles.contains(&m.role)))
             .ok_or_else(|| damaged(name))?;
-        ids.insert(id);
-        families.insert(family);
-        facts.extend(mark.map(|m| Fact::Registered(id, m)));
+        ids.insert(row.id);
+        let latched = index.contains(&Fact::Expired(row.id, row.renewed));
+        if mark.is_some() && row.state == bundle::State::Active && !latched {
+            pins.insert(row.header.name, row.header.pins);
+        }
+        families.insert(row.header.family);
+        facts.extend(mark.map(|m| Fact::Registered(row.id, m)));
         for (r, held) in mine {
             rows.entry(r).or_default().extend(held);
         }
@@ -510,13 +514,20 @@ fn read_bundles<'t>(
         return Err(damaged(INDEX));
     }
     facts.extend(index);
-    Ok((rows, facts))
+    Ok(ReadBundles { rows, facts, pins })
+}
+
+/// The bundles of a dump: their rows, by relation, their deployment facts and, by name, the version
+/// each live one pins.
+struct ReadBundles {
+    rows: Rows,
+    facts: Vec<Fact>,
+    pins: BTreeMap<String, u64>,
 }
 
 /// A bundle an entry holds.
 struct ReadBundle {
-    id: i64,
-    family: String,
+    row: bundle::Row,
     mark: Option<Mark>,
     rows: Rows,
 }
@@ -546,14 +557,11 @@ fn read_bundle(schema: &Schema, text: &str, name: &str) -> Option<ReadBundle> {
         return None;
     };
     let owned = b.owned(schema, &rows, bundle.id, row).ok()?;
-    let id = bundle.id;
-    let family = bundle.header.family.clone();
     let marked = mark.as_ref().is_none_or(|m| {
         Registration::bundle(m.text.as_str()).is_ok_and(|r| r.header() == Some(&bundle.header))
     });
     (bundle.header.name == name && owned == rows && marked).then_some(ReadBundle {
-        id,
-        family,
+        row: bundle.clone(),
         mark,
         rows,
     })
@@ -571,23 +579,6 @@ fn data_name(schema: &Schema, r: RelId, ctor: u32, form: &str) -> String {
     let ctor = &schema.ty(rel.elem_def).ctors()[ctor as usize].name;
     let module = &schema.module(rel.module).name;
     format!("data/{module}::{}.{ctor}.{form}", rel.name)
-}
-
-/// Returns `text`, rows in textual syntax whose positions name no history, with history 0 in each.
-fn with_histories(text: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    let (mut quoted, mut escaped, mut position) = (false, false, false);
-    for &b in text {
-        if !quoted && b == b'{' {
-            position = out.ends_with(b"Position ");
-        } else if !quoted && b == b'}' && std::mem::take(&mut position) {
-            out.extend(b", history: 0 ");
-        }
-        quoted ^= b == b'"' && !escaped;
-        escaped = b == b'\\' && !escaped;
-        out.push(b);
-    }
-    out
 }
 
 /// Restore the dump at `source`, encrypted under `phrase` when given, as the new database file
@@ -622,10 +613,7 @@ pub(super) fn restore_dump<R: Runtime>(
     let mut whole = BTreeMap::new();
     for part in &manifest.parts {
         if !part.name.starts_with(DATA) {
-            let mut bytes = dump.whole(&part.name).map_err(dump_refused)?;
-            if e.catalog_version == NO_HISTORY && [AUDIT, REQUESTS].contains(&&*part.name) {
-                bytes = with_histories(&bytes);
-            }
+            let bytes = dump.whole(&part.name).map_err(dump_refused)?;
             whole.insert(part.name.clone(), bytes);
         }
     }
@@ -855,9 +843,10 @@ impl<R: Runtime> Data for storage::DumpReader<R> {
         });
         if older && !begun && matches!(read, Err(Unread::Ipc)) && entry.failure().is_none() {
             drop(entry);
-            // The columns of a `Position` lack its history. The text form holds the same rows.
+            // The columns of a `Position` lack its history, and those of a composite key may be in
+            // name order. The text form holds the same rows.
             let name = data_name(schema, r, c, TEXT);
-            let text = with_histories(&self.whole(&name).map_err(dump_refused)?);
+            let text = self.whole(&name).map_err(dump_refused)?;
             let text = String::from_utf8(text).map_err(|_| damaged(&name))?;
             let rows = read_document::<Val>(schema, &text).map_err(|_| damaged(&name))?;
             return each(rows.rows.into_iter().collect());
@@ -940,7 +929,8 @@ fn build_entries<R: Runtime>(
         .map(|_| security_rows(&schema, entry(SECURITY)?, e));
     let (security, ids) = security.transpose()?.unwrap_or_default();
     let roles = ids.into_iter().chain([OWNER_ID]).collect();
-    let (bundled, facts) = read_bundles(&schema, e, &roles, entry, entries.keys())?;
+    let ReadBundles { rows, facts, pins } =
+        read_bundles(&schema, e, &roles, entry, entries.keys())?;
     let settings = section(SETTINGS, &[engine_rel::SETTINGS])?;
     let requests = (entries.get(REQUESTS))
         .map(|_| section(REQUESTS, &[engine_rel::REQUESTS]))
@@ -952,12 +942,12 @@ fn build_entries<R: Runtime>(
         super::ledger::read_ledger_text(entry(AUDIT)?).ok_or_else(|| damaged(AUDIT))?;
     let audit =
         read_sections(&schema, audit, e, &[engine_rel::AUDIT]).ok_or_else(|| damaged(AUDIT))?;
-    let deployed = deployed.chain(audit).chain(bundled).chain(kept).collect();
+    let deployed = deployed.chain(audit).chain(rows).chain(kept).collect();
     let mut ids = section(IDS, &[&KEYED[..], &[engine_rel::GRANTS]].concat())?;
     let grants = Codec::<RoleGrant>::new(&schema);
     let logged = ids.remove(&grants.relation()).unwrap_or_default();
     let held = dormant_grants(&schema, &grants, &logged).ok_or_else(|| damaged(IDS))?;
-    let held = held
+    let grants = held
         .into_iter()
         .map(|d| GrantOf {
             grantee: d.grantee,
@@ -977,7 +967,7 @@ fn build_entries<R: Runtime>(
     let opening = OpenOptions {
         create: Some(CreateOptions {
             after: Some(manifest.snapshot),
-            replay: Some(held),
+            replay: Some(Replay { grants, pins }),
             page_size: None,
         }),
         registrations: Vec::new(),

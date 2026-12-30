@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
-use adtb_lang::textual::key_names;
 use adtb_lang::types::RelId;
 
 use crate::exec::{self, Val, to_key};
@@ -89,12 +88,7 @@ impl<R: Runtime> Stmt<'_, R> {
         let parts: Vec<Val> = if r.single_key {
             vec![key.clone()]
         } else {
-            let names = key_names(self.schema(), rel);
-            let fs = key.fields()?;
-            r.key_fields
-                .iter()
-                .map(|n| fs[names.iter().position(|m| m == n).expect("a key field")].clone())
-                .collect()
+            key.fields()?.to_vec()
         };
         let types = self.store.key_types(r.key_index)?;
         let prefix: Vec<crate::key::Value> = types

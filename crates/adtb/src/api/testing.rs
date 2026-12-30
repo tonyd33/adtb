@@ -20,7 +20,7 @@ impl CreateOptions {
     pub fn replaying() -> CreateOptions {
         CreateOptions {
             after: None,
-            replay: Some(std::collections::BTreeSet::new()),
+            replay: Some(super::Replay::default()),
             page_size: None,
         }
     }

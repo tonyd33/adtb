@@ -1,0 +1,107 @@
+# A live bundle holds the drop of a unique, of a constraint and of the key a rekey relaxed. The file
+# a restore builds of the dump holds them too, so the program that opened the dumped file opens it,
+# and an insert that breaks one is refused. A compaction keeps them, and a retired bundle holds none.
+migrate
+  module app
+  add module app
+  add type X = { id: I64, h: I64, k: I64 }
+  add relation xs : X key id
+    unique (h)
+    index (k)
+  add constraint low = from x in xs where x.k > 100 select x.id
+  add type Y = { a: I64, b: I64 }
+  add relation ys : Y key a
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.h
+
+register old-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.h
+
+migrate
+  module app
+  drop unique (h) in xs
+  drop constraint low
+  rekey relation ys key (a, b)
+
+run
+  insert xs { id: 1, h: 1, k: 1 }
+  insert ys { a: 1, b: 1 }
+
+command
+  retire bundle old-1.0
+----
+Bundle { id: bundles.key(2), name: "old-1.0", family: "old", owner: "owner", pins: migrations.key(1), hash: 0x0ac3237ca8d6d311fe072ce475d5ba62b4dcf0959391faa33e1b0b9bbc3eb4a2, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.015885Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:00.503914Z } }
+
+query rowsort
+  from d in sys::pending_drops select { object: d.object, dropped: d.dropped }
+----
+{ object: "app::low", dropped: migrations.key(2) }
+{ object: "app::xs unique (h)", dropped: migrations.key(2) }
+{ object: "app::ys key a", dropped: migrations.key(2) }
+
+run
+  dump to "d"
+
+restore d to copy.adt
+----
+
+query rowsort
+  from d in sys::pending_drops select { object: d.object, dropped: d.dropped }
+----
+{ object: "app::low", dropped: migrations.key(2) }
+{ object: "app::xs unique (h)", dropped: migrations.key(2) }
+{ object: "app::ys key a", dropped: migrations.key(2) }
+
+call web-1.0 1 rowsort
+----
+1
+
+error Violated { constraint: "app::xs.unique(h)", report: 2 rows, redacted: 0 }
+  insert xs { id: 2, h: 1, k: 1 }
+
+error Violated { constraint: "app::low", report: 1 rows, redacted: 0 }
+  insert xs { id: 2, h: 2, k: 101 }
+
+error Violated { constraint: "app::ys.key a", report: 2 rows, redacted: 0 }
+  insert ys { a: 1, b: 2 }
+
+command
+  verify
+----
+
+command
+  compact into "small.adt"
+----
+{ job: jobs.key(2) }
+
+advance 1m
+
+query rowsort
+  from d in sys::pending_drops select { object: d.object, dropped: d.dropped }
+----
+{ object: "app::low", dropped: migrations.key(2) }
+{ object: "app::xs unique (h)", dropped: migrations.key(2) }
+{ object: "app::ys key a", dropped: migrations.key(2) }
+
+reopen
+
+query rowsort
+  from d in sys::pending_drops select { object: d.object, dropped: d.dropped }
+----
+{ object: "app::low", dropped: migrations.key(2) }
+{ object: "app::xs unique (h)", dropped: migrations.key(2) }
+{ object: "app::ys key a", dropped: migrations.key(2) }
+
+command
+  retire bundle web-1.0
+----
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0x0ac3237ca8d6d311fe072ce475d5ba62b4dcf0959391faa33e1b0b9bbc3eb4a2, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014697Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:01:01.416349Z } }
+
+reopen
+
+run
+  insert xs { id: 2, h: 1, k: 101 }
+  insert ys { a: 1, b: 2 }

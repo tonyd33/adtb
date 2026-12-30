@@ -528,7 +528,6 @@ fn store_broken_rows() -> Vec<Row> {
             c,
             "unique index 7 of relation r holds a named unique",
         ),
-        broken_row(B::KeyNotFields("r".into()), c, "the key of r is fields"),
     ]
 }
 
@@ -774,7 +773,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 97;
+const SLOTS: usize = 96;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -815,7 +814,6 @@ fn slot(e: &write::Error) -> usize {
             B::DuplicateKey(_) => 35,
             B::DenialNotSet(_) => 36,
             B::UniqueUnindexed { .. } => 37,
-            B::KeyNotFields(_) => 38,
             B::ReadOnly => 39,
             B::ScanPathNotText => 40,
             B::RowsNotSet(_) => 41,
@@ -888,7 +886,7 @@ fn exec_slot(e: &exec::Error) -> usize {
         exec::Error::Internal(_) => 30,
         exec::Error::HistoryUnavailable { .. } => 31,
         exec::Error::WrongVersion { .. } => 32,
-        exec::Error::OffHistory { .. } => 96,
+        exec::Error::OffHistory { .. } => 38,
         exec::Error::Overloaded => 70,
         exec::Error::Spent(_) => 94,
     }

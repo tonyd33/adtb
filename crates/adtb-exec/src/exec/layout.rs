@@ -136,11 +136,12 @@ pub fn is_record(schema: &Schema, ty: &Ty) -> bool {
     }
 }
 
-/// Returns the type of the values of `Key rel`.
+/// Returns the type of the values of `Key rel`, the fields of a composite key in the order the key
+/// declares them.
 ///
 /// A relation a later operator of the migration adds has no key yet and no row refers to it, so
 /// its values are the empty record.
-pub fn key_value_ty(schema: &Schema, rel: RelRef) -> Ty {
+pub fn declared_key_ty(schema: &Schema, rel: RelRef) -> Ty {
     let rel = match rel {
         RelRef::Declared(rel) => rel,
         RelRef::Ahead(_) => return Ty::Record(Fields::default()),
@@ -182,7 +183,7 @@ pub fn scalar(b: Base) -> Scalar {
 pub fn field_type(schema: &Schema, ty: &Ty) -> FieldType {
     match repr(schema, ty) {
         Ty::Base(b) => FieldType::Scalar(scalar(b)),
-        Ty::Key { rel, .. } => field_type(schema, &key_value_ty(schema, rel)),
+        Ty::Key { rel, .. } => field_type(schema, &declared_key_ty(schema, rel)),
         Ty::Record(fs) => {
             FieldType::Record(fs.iter().map(|(_, t)| field_type(schema, t)).collect())
         }
@@ -225,7 +226,7 @@ pub fn type_nodes(
             n.checked_add(ctor_nodes(schema, fs, expand, memo)?)
         }),
         Ty::Key { rel, .. } if expand => {
-            type_nodes(schema, &key_value_ty(schema, *rel), expand, memo)?.checked_add(1)
+            type_nodes(schema, &declared_key_ty(schema, *rel), expand, memo)?.checked_add(1)
         }
         Ty::Data { .. } | Ty::Tag(_) if expand => definition_nodes(schema, &t, expand, memo),
         t => t.children().into_iter().try_fold(1u64, |n, c| {
@@ -276,7 +277,7 @@ pub fn batch_type(schema: &Schema, ty: &Ty) -> Option<batch::Type> {
     };
     Some(match repr(schema, ty) {
         Ty::Base(b) => batch::Type::Scalar(scalar(b)),
-        Ty::Key { rel, .. } => batch_type(schema, &key_value_ty(schema, rel))?,
+        Ty::Key { rel, .. } => batch_type(schema, &declared_key_ty(schema, rel))?,
         Ty::Record(fs) => batch::Type::Record(all(&fs)?),
         Ty::Unit => batch::Type::Record(Vec::new()),
         Ty::Set(e) | Ty::NonEmpty(e) => batch::Type::List(Box::new(batch_type(schema, &e)?)),
@@ -304,7 +305,7 @@ pub fn key_type(schema: &Schema, keys: &OrderKeys, ty: &Ty) -> KeyType {
     match repr(schema, ty) {
         Ty::Base(b) => KeyType::Scalar(scalar(b)),
         Ty::Unit => KeyType::Record(Vec::new()),
-        Ty::Key { rel, .. } => match key_value_ty(schema, rel) {
+        Ty::Key { rel, .. } => match declared_key_ty(schema, rel) {
             Ty::Record(fs) => {
                 KeyType::Record(fs.iter().map(|(_, t)| key_type(schema, keys, t)).collect())
             }

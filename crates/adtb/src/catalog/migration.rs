@@ -1129,7 +1129,7 @@ fn holds_ctor(schema: &Schema, t: &Ty, v: &Value, id: CtorId) -> bool {
     };
     match (repr(schema, t), v) {
         (Ty::Tag(_), _) => false,
-        (Ty::Key { rel, .. }, v) => holds_ctor(schema, &exec::key_value_ty(schema, rel), v, id),
+        (Ty::Key { rel, .. }, v) => holds_ctor(schema, &exec::declared_key_ty(schema, rel), v, id),
         (Ty::Record(fs), Value::Record(vs)) => within(&fs, vs),
         (t, Value::Record(vs)) if exec::is_record(schema, &t) => {
             within(&exec::stored_ctors(schema, &t)[0].1, vs)

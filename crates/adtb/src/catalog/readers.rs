@@ -34,6 +34,19 @@ pub(crate) struct Reader {
     pub writes: Vec<(CatRelId, CatCtorId)>,
 }
 
+impl Reader {
+    /// Returns a reader that reads and writes nothing and holds the drops after `version`.
+    pub(crate) fn holding(bundle: String, version: u64) -> Reader {
+        Reader {
+            bundle,
+            version,
+            hides_new: true,
+            reads: Vec::new(),
+            writes: Vec::new(),
+        }
+    }
+}
+
 /// One thing a reader reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Read {

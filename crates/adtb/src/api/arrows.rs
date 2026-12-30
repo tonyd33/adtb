@@ -13,7 +13,7 @@ use crate::heap::FieldType;
 use crate::key::Value;
 use crate::plan::repr;
 
-use crate::exec::{field_type, is_record, key_value_ty, row, scalar, stored_ctors};
+use crate::exec::{declared_key_ty, field_type, is_record, row, scalar, stored_ctors};
 
 /// Returns the columns of a row of constructor `ctor` of relation `rel`.
 pub(crate) fn file_schema(schema: &Schema, rel: RelId, ctor: u32) -> FileSchema {
@@ -32,7 +32,7 @@ fn fields(schema: &Schema, fs: &[(String, Ty)]) -> Vec<FileField> {
 fn file_type(schema: &Schema, ty: &Ty) -> FileType {
     match repr(schema, ty) {
         Ty::Base(b) => FileType::Scalar(scalar(b)),
-        Ty::Key { rel, .. } => file_type(schema, &key_value_ty(schema, rel)),
+        Ty::Key { rel, .. } => file_type(schema, &declared_key_ty(schema, rel)),
         Ty::Record(fs) => FileType::Record(fields(schema, &fs)),
         Ty::Unit => FileType::Record(Vec::new()),
         Ty::Set(e) | Ty::NonEmpty(e) => FileType::List(Box::new(file_type(schema, &e))),

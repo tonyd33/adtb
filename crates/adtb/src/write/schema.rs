@@ -60,7 +60,7 @@ pub(super) struct Ctor {
     pub heap: HeapId,
     pub convs: Arc<[Conv]>,
     pub refs: Vec<RefField>,
-    /// The position of each key field, in name order.
+    /// The position of each key field, in the order the key declares them.
     pub key_at: Vec<usize>,
     indexed: Vec<usize>,
 }
@@ -97,8 +97,6 @@ pub(super) struct Rel {
     pub ctors: Vec<Ctor>,
     pub single_key: bool,
     pub key_index: IndexId,
-    /// The key fields in the key index's order.
-    pub key_fields: Vec<String>,
     pub generate: Option<Generator>,
     pub indexes: Vec<(IndexId, Indexed)>,
     pub uniques: Vec<Unique>,
@@ -272,11 +270,9 @@ pub(super) fn rels(
                 .flat_map(|(_, ix)| ix.keys.reads(c as u32))
                 .collect();
         }
-        let key_desc = desc
-            .indexes
-            .iter()
-            .find(|d| d.id == desc.key_index)
-            .ok_or_else(|| Rot::NoKeyIndex(r.name.clone()))?;
+        if desc.indexes.iter().all(|d| d.id != desc.key_index) {
+            return Err(Rot::NoKeyIndex(r.name.clone()).into());
+        }
         out.insert(
             *rel,
             Rel {
@@ -287,12 +283,6 @@ pub(super) fn rels(
                 ctors: ctor_list,
                 single_key: r.key.len() == 1,
                 key_index: desc.key_index,
-                key_fields: key_desc
-                    .fields()
-                    .ok_or_else(|| Broken::KeyNotFields(r.name.clone()))?
-                    .into_iter()
-                    .map(String::from)
-                    .collect(),
                 generate: r.generate,
                 indexes,
                 uniques,

@@ -52,7 +52,7 @@ pub enum Scalar<'a> {
 ///
 /// Postconditions:
 /// - `fields` gives a constructor's fields, header fields first, each in declaration order, and
-///   a record's or a composite key's fields sorted by name.
+///   a record's fields sorted by name and a composite key's as the key declares them.
 /// - `elems` gives a set's elements once each, ascending by `Ord`, and an ordered result's
 ///   elements in its order.
 /// - `Ord` is the model's order on ordered types.

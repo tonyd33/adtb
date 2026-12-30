@@ -171,6 +171,10 @@ type TxnId = new I64
 type Report = new Bytes
 ```
 
+A `Position` written without `history`, in a text or in the textual syntax of a
+value, is of history 0, as those of a release before histories are. No commit is
+of history 0.
+
 `RejectedRow`, the row type of a relation that receives an insert's
 rejects, is a prelude record defined in
 [interop.md](interop.md#45-rejects).

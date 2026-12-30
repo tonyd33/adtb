@@ -128,7 +128,6 @@ impl Broken {
             | Broken::CommitChanges(_)
             | Broken::UniqueUnindexed { .. }
             | Broken::UniqueUnnamed { .. }
-            | Broken::KeyNotFields(_)
             | Broken::ReadOnly
             | Broken::Untracked
             | Broken::ScanPathNotText

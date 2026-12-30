@@ -43,8 +43,8 @@ pub use host::admit;
 pub use host::{HostBody, HostError, Hosts};
 pub use ir::{Bound, Program, compile};
 pub use layout::{
-    OrderKeys, RowStep, batch_type, ctor_fields, ctor_nodes, declared_sums, definition_nodes,
-    field_type, is_record, key_type, key_value_ty, new_order_keys, row, scalar, stored_ctors,
+    OrderKeys, RowStep, batch_type, ctor_fields, ctor_nodes, declared_key_ty, declared_sums,
+    definition_nodes, field_type, is_record, key_type, new_order_keys, row, scalar, stored_ctors,
     type_nodes,
 };
 #[cfg(test)]

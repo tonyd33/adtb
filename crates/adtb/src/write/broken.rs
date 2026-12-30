@@ -46,7 +46,6 @@ pub enum Broken {
         index: u64,
         relation: String,
     },
-    KeyNotFields(String),
     ReadOnly,
     /// A commit's `Commit` row of `catalog::audit` breaks what the statement in place holds.
     CommitRow(&'static str),
@@ -279,7 +278,6 @@ impl fmt::Display for Broken {
                 f,
                 "unique index {index} of relation {relation} holds a named unique"
             ),
-            Broken::KeyNotFields(relation) => write!(f, "the key of {relation} is fields"),
             Broken::ReadOnly => f.write_str("a read-only transaction runs no write"),
             Broken::CommitRow(holds) => f.write_str(holds),
             Broken::CommitChanges(why) => write!(f, "a commit's change set is unencoded: {why}"),

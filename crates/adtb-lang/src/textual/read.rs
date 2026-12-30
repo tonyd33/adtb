@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::{Ctor, Form, KeyForm, Scalar, Textual};
+use super::{Ctor, Form, KeyForm, Named, Scalar, Textual};
 use crate::calendar::{MICROS_PER_DAY, at_day, date_in_range, days_from_civil, days_in_month};
 use crate::lex;
 use crate::types::{Base, IntRange, decimal_in_range};
@@ -542,16 +542,16 @@ impl<'s> Reader<'s> {
         Ok(V::of_scalar(s, b))
     }
 
-    fn fields<'f, V: Textual>(&mut self, forms: &'f [(String, Form)]) -> P<Vec<(&'f str, V)>> {
+    fn fields<'f, V: Textual>(&mut self, forms: &'f Named) -> P<Vec<(&'f str, V)>> {
         self.expect("{")?;
         self.field_list(forms, "}")
     }
 
-    /// Read `f: v, ...` up to and including `close`, with every field of `forms` once, in any
-    /// order, and returns the values in the order of `forms`.
+    /// Read `f: v, ...` up to and including `close`, with every field of `forms` but the elided
+    /// once, in any order, and returns the values in the order of `forms`.
     fn field_list<'f, V: Textual>(
         &mut self,
-        forms: &'f [(String, Form)],
+        forms: &'f Named,
         close: &str,
     ) -> P<Vec<(&'f str, V)>> {
         let mut got: Vec<Option<V>> = (0..forms.len()).map(|_| None).collect();
@@ -578,8 +578,12 @@ impl<'s> Reader<'s> {
         forms
             .iter()
             .zip(got)
-            .map(|((n, _), v)| match v {
+            .enumerate()
+            .map(|(i, ((n, _), v))| match v {
                 Some(v) => Ok((n.as_str(), v)),
+                None if i + forms.elided >= forms.len() => {
+                    Ok((n.as_str(), V::of_scalar(Scalar::Int(0), Base::I64)))
+                }
                 None => self.fail(format!("field `{n}` is missing")),
             })
             .collect()

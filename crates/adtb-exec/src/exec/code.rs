@@ -104,7 +104,8 @@ pub(super) enum Make {
         src: Opd,
         at: At,
     },
-    /// The key of a row: one field's value, or the record of the fields at `at`, in name order.
+    /// The key of a row: one field's value, or the record of the fields at `at`, in the order
+    /// the key declares them.
     Key {
         src: Opd,
         at: Vec<At>,
@@ -1101,7 +1102,7 @@ impl<'a> Compiler<'a> {
         if let (Prim::KeyValue, [x], Ty::Record(fs)) = (p, xs, ty)
             && let Ty::Key { rel, .. } = self.terms.ty(*x)
         {
-            let held = super::key_value_ty(self.schema, *rel);
+            let held = super::declared_key_ty(self.schema, *rel);
             let at = (fs.iter())
                 .map(|(n, _)| field(self.schema, &held, n))
                 .collect::<Result<_, _>>()?;
