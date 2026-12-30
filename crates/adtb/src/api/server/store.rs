@@ -45,9 +45,9 @@ impl Changes {
         });
     }
 
-    /// Apply the rows in `tx`, for a call that has waited `waited`, charging the statement to `grant`, or when `None` to one of the
-    /// per-query bound outside the query memory budget. On a worker, fail with `Blocked` at a
-    /// wait.
+    /// Apply the rows in `tx`, for a call that has waited `waited`, charging the statement to
+    /// `grant`, or when `None` to one of the per-query bound outside the query memory budget. On a
+    /// worker, fail with `Blocked` at a wait.
     pub(super) fn apply<R: Runtime>(
         &self,
         e: &Engine<R>,

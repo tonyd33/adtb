@@ -402,9 +402,9 @@ impl Catalog {
     }
 
     /// Write, as `m.x`, the audit rows of the migration `author` applied over `before` to give
-    /// this catalog, none when it has no author, of `count` operators, which rewrote the relations `rewritten` names, and
-    /// their descriptor in the ledger. Returns the stamps of its `Commit` row, when it writes one,
-    /// and of its descriptor.
+    /// this catalog, none when it has no author, of `count` operators, which rewrote the relations
+    /// `rewritten` names, and their descriptor in the ledger. Returns the stamps of its `Commit`
+    /// row, when it writes one, and of its descriptor.
     pub(super) fn record_migration<R: Runtime>(
         &mut self,
         m: &Migrating<'_, R>,
