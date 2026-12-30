@@ -7,9 +7,8 @@ use adtb_lang::check::Compiled;
 use adtb_lang::limit::Account;
 use adtb_lang::norm::{self, NormalProgram};
 use adtb_lang::parse::parse_migration;
-use adtb_lang::signature;
 
-use crate::catalog::{self, Catalog};
+use crate::catalog::{self, Catalog, Reader};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::write::{self, Met};
@@ -28,7 +27,7 @@ use super::{
 /// migration failing on damage that marks the database, a constructor relation or an index is
 /// refused with the quarantine of what that damage marks.
 ///
-/// A replay holds the drops the bundles it pins hold at the last version of `log`.
+/// Then hold what the live bundles rely on: those of `live`, or those a replay pins.
 pub(super) fn migrate<R: Runtime>(
     catalog: &mut Catalog,
     pager: &Pager<R>,
@@ -39,22 +38,10 @@ pub(super) fn migrate<R: Runtime>(
     replay: Option<&Replay>,
 ) -> Result<(), OpenError> {
     let stored = catalog.source().log().len();
-    let pins = replay.map(|r| &r.pins);
-    let pins = pins.filter(|p| p.values().any(|&v| v < log.migrations.len() as u64));
-    // The migration at which a log does not fold refuses it below.
-    let mut holds = pins
-        .and_then(|pins| {
-            let log = log.migrations.iter().map(String::as_str);
-            Some(catalog::holds(&signature::replay(log).ok()?, pins))
-        })
-        .unwrap_or_default();
     let deployed = catalog.committed_deployed(pager, txns).map_err(corrupt)?;
     for (at, text) in log.migrations.iter().enumerate().skip(stored) {
         let version = catalog.source().version() + 1;
         let refused = move |reason| OpenError::MigrationRefused { version, reason };
-        if pins.is_some() {
-            catalog.hold(holds.remove(&version).unwrap_or_default());
-        }
         let decls = catalog.source().decls().iter().map(|d| d.text.as_str());
         let new = replay
             .is_none()
@@ -116,7 +103,13 @@ pub(super) fn migrate<R: Runtime>(
             | catalog::Error::Spill(_)) => corrupt(e),
         })?;
     }
-    Ok(())
+    let version = catalog.source().version();
+    let pins = replay.iter().flat_map(|r| &r.pins);
+    for (bundle, &pinned) in pins.filter(|(_, v)| **v <= version) {
+        let reader = Reader::pinned(bundle.clone(), pinned);
+        catalog.register(reader).map_err(corrupt)?;
+    }
+    catalog.settle(pager, txns).map(drop).map_err(corrupt)
 }
 
 /// Returns the damage `e`, the failure of a migration, met.

@@ -5,6 +5,7 @@ mod coded;
 pub(super) mod dump;
 mod error_wire;
 mod failure;
+mod locked;
 mod maintenance;
 mod open;
 mod own_work;

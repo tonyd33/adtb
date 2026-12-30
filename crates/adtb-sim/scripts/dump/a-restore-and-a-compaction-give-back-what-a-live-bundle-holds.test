@@ -100,7 +100,7 @@ query rowsort
 command
   retire bundle web-1.0
 ----
-Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0x0ac3237ca8d6d311fe072ce475d5ba62b4dcf0959391faa33e1b0b9bbc3eb4a2, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014697Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:01:01.583059Z } }
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0x0ac3237ca8d6d311fe072ce475d5ba62b4dcf0959391faa33e1b0b9bbc3eb4a2, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014697Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:01:01.589495Z } }
 
 reopen
 

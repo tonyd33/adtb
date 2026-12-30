@@ -8,7 +8,7 @@ use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
-use crate::btree;
+use crate::btree::{self, Index};
 use crate::catalog::Judged;
 use crate::delta::NamedDenial;
 use crate::heap::{self, EncodedRow, Heap, Oversize, RowLimits};
@@ -20,9 +20,9 @@ use super::change::Data;
 use super::indexed::HeldIndex;
 use super::roots::RootsRow;
 use super::{
-    Broken, CatRelId, Catalog, Checked, Depths, Error, IndexKeys, IndexSpec, OrderKeys, Readers,
-    ctor_id, ctor_relations, index_keys, index_program, key_schema, pending, rel_id, row_key,
-    row_type, stored, too_deep,
+    Broken, CatRelId, Catalog, Depths, Error, IndexKeys, IndexSpec, OrderKeys, Readers, ctor_id,
+    ctor_relations, index_ctors, index_keys, index_program, key_schema, owner, pending, rel_id,
+    row_key, row_type, stored, too_deep,
 };
 use crate::exec;
 
@@ -115,13 +115,13 @@ impl<'a> Indexing<'a> {
     /// `readers` and kept for its pending drops.
     pub(super) fn new(
         catalog: &Catalog,
-        next: &'a Checked,
+        next: Judged<'a>,
         readers: &'a Readers,
     ) -> Result<Indexing<'a>, Error> {
         let mut keys = catalog.keys.clone();
-        let fresh = exec::new_order_keys(next.schema(), &keys);
+        let fresh = exec::new_order_keys(next.compiled.committed(), &keys);
         keys.extend(fresh.clone());
-        let Judged { compiled, texts } = readers.checking(next.judged());
+        let Judged { compiled, texts } = readers.checking(next);
         let held = compiled.committed();
         let pending = &readers.pending[..];
         let specs = pending::kept_indexes(held, texts, pending).map_err(Error::Internal)?;
@@ -168,6 +168,24 @@ impl<'a> Indexing<'a> {
 
     pub(super) fn keyed(&self, id: CatIndexId) -> &Arc<IndexKeys> {
         &self.keyed[&id]
+    }
+
+    /// Returns index `id`, created with no entry.
+    pub(super) fn create<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        id: CatIndexId,
+    ) -> Result<HeldIndex, Error> {
+        let spec = self.specs[&id].clone();
+        let past = || vec![format!("index id {id} is past the ids an index takes")];
+        let index = Index::create(
+            pager,
+            owner(id).ok_or_else(|| Error::Refused(past()))?,
+            self.key_schema(&spec)?,
+            index_ctors(self.held, &spec),
+        )?;
+        let keys = self.keyed(id).clone();
+        Ok(HeldIndex { spec, index, keys })
     }
 
     pub(super) fn key_schema(&self, spec: &IndexSpec) -> Result<KeySchema, Error> {

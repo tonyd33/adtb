@@ -105,7 +105,6 @@ pub(crate) use described::{
     IndexCtorRow, IndexRow, NamedSetRow, RelationRow, SetMemberRow, TypeRow, ValueStateRow,
 };
 pub use grants::Dormant;
-pub(crate) use holds::holds;
 pub(crate) use hosts::ExecFailure;
 use hosts::classify;
 pub(crate) use ids::engine_relation;
@@ -745,7 +744,7 @@ impl Catalog {
         let none = Readers::default();
         let rows = Checked::engine_rows();
         let built = admit::bounded(next.schema())
-            .and_then(|()| Indexing::new(&empty, &next, &none))
+            .and_then(|()| Indexing::new(&empty, next.judged(), &none))
             .and_then(|indexing| {
                 let data = admit::admit(
                     pager,

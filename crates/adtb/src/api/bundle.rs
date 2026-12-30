@@ -280,6 +280,8 @@ pub(super) struct Stored {
     /// The registered calls of each bundle, by bundle id, with their row ids.
     calls: BTreeMap<i64, Vec<(i64, CallRow)>>,
     pub(super) deployed: Deployed,
+    /// Why the open latched the lease of each bundle whose version has an object it could not hold.
+    pub(super) lapsed: BTreeMap<String, String>,
 }
 
 impl Stored {

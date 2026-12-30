@@ -17,7 +17,6 @@ use adtb_lang::textual::{self, Form, key_names};
 use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, Ty, TypeId};
 
-use crate::btree::Index;
 use crate::catalog::Judged;
 use crate::delta::Refusal;
 use crate::delta::{self, AdmissionError};
@@ -42,9 +41,9 @@ use super::steps::Stepped;
 use super::{
     Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Codec, Data, Error, GrantOf,
     Hash, IndexSpec, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id,
-    ctor_index, ctor_relations, delete_keyed, element_types, heap_root, index_ctors, index_keys,
-    indexes, micros, moved, oplog, owner, pending, planned, read, refusal, rel_id, relation,
-    row_key, row_type, rows, steps,
+    ctor_index, ctor_relations, delete_keyed, element_types, heap_root, index_keys, indexes,
+    micros, moved, oplog, pending, planned, read, refusal, rel_id, relation, row_key, row_type,
+    rows, steps,
 };
 
 /// The catalog a migration leaves.
@@ -484,7 +483,7 @@ impl Catalog {
             }
             placed.push(Rc::new(steps::placed(before, &data)));
         }
-        let indexing = Indexing::new(self, &next, &readers)?;
+        let indexing = Indexing::new(self, next.judged(), &readers)?;
         let admitted = match admit::admit(m.pager, next.schema(), rewritten, &indexing, data) {
             Ok(admitted) => Some(admitted),
             Err(Error::Refused(w)) => {
@@ -721,7 +720,6 @@ impl Catalog {
             held: BTreeSet::new(),
             objects: b.next.objects.clone(),
         };
-        let held = b.indexing.held();
         let old: BTreeMap<(CatRelId, CatCtorId), (RelId, u32)> = self
             .heaps
             .keys()
@@ -754,7 +752,6 @@ impl Catalog {
         let mut indexes = Vec::new();
         for (&id, spec) in b.indexing.specs() {
             let rid = rel_id(next.schema(), spec.relation);
-            let keys = b.indexing.keyed(id).clone();
             if !b.rewritten.contains(&rid) {
                 let HeldIndex { index, .. } = &self.indexes[&id];
                 let index = index.clone();
@@ -763,41 +760,21 @@ impl Catalog {
                     HeldIndex {
                         spec: spec.clone(),
                         index,
-                        keys,
+                        keys: b.indexing.keyed(id).clone(),
                     },
                 ));
                 continue;
             }
-            let index = Index::create(
-                pager,
-                owner(id).ok_or_else(|| {
-                    Error::Refused(vec![format!(
-                        "index id {id} is past the ids an index takes"
-                    )])
-                })?,
-                b.indexing.key_schema(spec)?,
-                index_ctors(held, spec),
-            )?;
-            named.push(RootsRow::IndexRoot {
-                index: id,
-                at: index.tree().root(),
-            });
-            indexes.push((
-                id,
-                HeldIndex {
-                    spec: spec.clone(),
-                    index,
-                    keys,
-                },
-            ));
+            let index = b.indexing.create(pager, id)?;
+            named.push(index.root());
+            indexes.push((id, index));
         }
         next.indexes = indexes.into_iter().collect();
-        for (&id, HeldIndex { spec, index, .. }) in self.indexes.iter() {
-            if b.rewritten.contains(&rel_id(self.schema(), spec.relation)) {
-                gone.push(RootsRow::IndexRoot {
-                    index: id,
-                    at: index.tree().root(),
-                });
+        for held in self.indexes.values() {
+            if b.rewritten
+                .contains(&rel_id(self.schema(), held.spec.relation))
+            {
+                gone.push(held.root());
             }
         }
         let rebuilding = Rebuilding {

@@ -57,7 +57,7 @@ mod plans;
 mod readers;
 pub(super) use check::catalog_error;
 pub(super) use plans::{Owed, ShownPlan};
-pub(super) use readers::readers;
+pub(super) use readers::settled as settled_readers;
 
 use check::{checked, stale};
 

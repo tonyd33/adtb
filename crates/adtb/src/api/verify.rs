@@ -1003,6 +1003,19 @@ impl<R: Runtime> Engine<R> {
         }
     }
 
+    /// Keep each bundle whose lease the open latched, with why, in place of those of an earlier open.
+    pub(super) fn keep_lapsed(&self) {
+        let lapsed = &self.deployed.read(&self.rt).lapsed;
+        let named = lapsed.iter().map(|(bundle, why)| {
+            format!("bundle {bundle} is expired: {why}; `retire bundle {bundle}` ends it")
+        });
+        let at = named.collect::<Vec<_>>().join("; ");
+        if !at.is_empty() {
+            let table = engine_relation(self.schema(), engine_rel::VERIFY_FINDINGS);
+            (self.verifier).keep_task_findings(self.schema(), table, "bundles", Some(at));
+        }
+    }
+
     /// Make `found` the findings of the last rebuild of the index with catalog id `index`.
     pub(super) fn keep_reindex_findings(
         &self,

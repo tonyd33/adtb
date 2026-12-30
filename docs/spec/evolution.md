@@ -1351,7 +1351,10 @@ of the version it reads. The pending drops and the bundles holding
 each are the system relation `sys::pending_drops`
 ([catalog.md](catalog.md#1-system-relations)), and every migration
 report names them. A drop takes effect when its last holding bundle is
-released (§8). A file restored from a dump or built by a compaction holds, for each live bundle, the
+released (§8). An open that finds a live bundle relying on an object whose
+drop took effect, as an earlier release could leave it, holds the
+object again; when rows break it, or it has no image, the bundle is expired (§7.3) and a `Structure`
+finding of `sys::verify_findings` names it. A file restored from a dump or built by a compaction holds, for each live bundle, the
 last drop of each such object that the bundle's version has and the dumped
 version, though it has its relation, lacks.
 

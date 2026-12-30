@@ -9,6 +9,7 @@ use adtb_lang::types::RelId;
 use crate::btree::Index;
 use crate::exec;
 
+use super::roots::RootsRow;
 use super::{IndexKeys, IndexSpec};
 
 /// An index of the catalog.
@@ -20,6 +21,16 @@ pub(super) struct HeldIndex {
     pub(super) index: Index,
     /// The keys its rows give it.
     pub(super) keys: Arc<IndexKeys>,
+}
+
+impl HeldIndex {
+    /// Returns the roots row naming its tree.
+    pub(super) fn root(&self) -> RootsRow {
+        RootsRow::IndexRoot {
+            index: self.spec.id,
+            at: self.index.tree().root(),
+        }
+    }
 }
 
 /// The indexes of a catalog by id, and the ids of each relation's indexes in order.
@@ -57,10 +68,6 @@ impl Indexes {
         self.by_id.iter()
     }
 
-    pub(super) fn keys(&self) -> btree_map::Keys<'_, CatIndexId, HeldIndex> {
-        self.by_id.keys()
-    }
-
     pub(super) fn values(&self) -> btree_map::Values<'_, CatIndexId, HeldIndex> {
         self.by_id.values()
     }
@@ -75,11 +82,11 @@ impl Indexes {
         ids.iter().map(|id| &self.by_id[id])
     }
 
-    /// Drop the indexes whose ids `gone` holds.
-    pub(super) fn remove_all(&mut self, gone: &[CatIndexId]) {
-        *self = std::mem::take(&mut self.by_id)
-            .into_iter()
+    /// Drop the indexes whose ids `gone` holds and add `built`.
+    pub(super) fn replace(&mut self, gone: &[CatIndexId], built: Vec<(CatIndexId, HeldIndex)>) {
+        *self = (std::mem::take(&mut self.by_id).into_iter())
             .filter(|(id, _)| !gone.contains(id))
+            .chain(built)
             .collect();
     }
 

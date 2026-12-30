@@ -1082,6 +1082,7 @@ impl<R: Runtime> Engine<R> {
                         engine.keep_repaired(copy);
                     }
                     engine.keep_unread_lives(pager.unread_lives());
+                    engine.keep_lapsed();
                 }
                 opened
             }
@@ -1286,20 +1287,25 @@ impl<R: Runtime> Engine<R> {
         if writable {
             bundle::record(&catalog, &pager, &txns, &mut stored, &headers, opened)?;
         }
-        let live = if writable {
-            let roles = catalog.committed_roles(&pager, &txns).map_err(corrupt)?;
-            let live = registered::readers(&mut catalog, &hashes, regs, &live, &stored, &roles)?;
-            catalog.settle(&pager, &txns).map_err(corrupt)?;
-            let applied = catalog.source().log().len();
-            options
-                .host_fns
-                .check(catalog.schema(), &host::pending(log, applied))?;
-            live
-        } else {
-            Vec::new()
-        };
+        if writable {
+            let pending = host::pending(log, catalog.source().log().len());
+            options.host_fns.check(catalog.schema(), &pending)?;
+        }
         let hosts = Arc::new(options.host_fns.hosts());
         catalog.set_hosts(hosts.clone());
+        let live = registered::settled_readers(
+            &mut catalog,
+            &pager,
+            &txns,
+            &hashes,
+            regs,
+            &live,
+            &mut stored,
+        )?;
+        // The program is told of a lapsed bundle it gives as it registers.
+        let given = |r: &Registration| options.registrations.iter().any(|g| g.name() == r.name());
+        let serves = |r: &&Registration| given(r) || !stored.lapsed.contains_key(r.name());
+        let regs = &regs.iter().filter(serves).cloned().collect::<Vec<_>>();
         if writable {
             catalog.counters(&pager).map_err(corrupt)?;
             catalog.record_grants(&pager, &txns).map_err(corrupt)?;

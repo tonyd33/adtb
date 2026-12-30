@@ -390,13 +390,20 @@ Postconditions of `Catalog::migrate` with live readers:
 Postcondition of `Catalog::release`: every pending drop whose last
 holder the released bundle was takes effect, durably.
 
-The pending drops and their holders are durable: a migration that
-makes a drop pending commits it with its holders, and a release
-commits before it returns. `Catalog::open` starts with no readers and
-with the pending drops and holders the file holds. `Catalog::settle`
-releases every holder that is not a live reader; a drop left with no
-holder takes effect, durably, and a bundle that later becomes a reader
-again does not hold it back.
+The pending drops are durable: a migration that makes a drop pending
+commits it with its holders, and a release commits before it returns.
+`Catalog::open` starts with no readers and with the pending drops the
+file holds. `Catalog::settle` derives the holders from the live readers,
+whatever the file holds and whenever each was registered: a reader holds
+the last drop, after its version, of each object that its version has and
+the current one lacks, though it has its relation. A drop left with no holder takes effect, durably. An object a
+reader holds whose drop took effect is held again: its index is built and
+its rows are checked. A reader for which that fails, as rows break the object,
+is live no more, and `settle` returns why: the open latches its lease as
+expired and keeps a finding naming it. A database that is not written
+holds nothing again and latches such a lease for the open alone. The end of the
+migrations of an open settles too, and so does that of a restore's replay, over the
+bundles the dump pins.
 
 Before it migrates, an embedded open supersedes the bundles of earlier
 opens that it does not ship

@@ -1,26 +1,32 @@
-//! The stored holds of pending drops: a roots row for each pair of a pending-dropped object and a
-//! bundle holding it, read at open and rewritten as holds are added and released.
+//! The stored pending drops: a roots row for each pair of a pending-dropped object and a bundle
+//! holding it. An open reads from them which objects the file still enforces, and derives the bundles
+//! anew from the versions the live ones pin.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use adtb_lang::evolve::Source;
 use adtb_lang::ids::Stored;
+use adtb_lang::norm;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
-use crate::catalog::Judged;
+use crate::key::Entry;
 use crate::mvcc::{Scope, Transactions};
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
 
 use super::Rot;
-use super::ids::{CatFieldId, CatIndexId, field_id, relation};
-use super::readers::{Kind, Pending, Readers, enforcing};
+use super::admit::Indexing;
+use super::ids::{CatFieldId, CatIndexId, ctor_id, field_id, relation, stored};
+use super::indexed::HeldIndex;
+use super::readers::{Kind, Pending, Readers, enforcing, rule_ids};
 use super::roots::RootsRow;
 use super::roots_heap::Roots;
 use super::rows::{ElementTexts, IndexSpec};
-use super::{Broken, Catalog, Change, Error, Migrating, ROOTS, indexes};
+use super::{
+    Broken, Catalog, Change, Error, Migrating, ROOTS, Snapshot, indexes, not_normal, row_key,
+};
 
 /// The first index id of an old key held pending. The log allocates index ids below it.
 const HELD_KEY_INDEXES: u64 = 1 << 31;
@@ -166,7 +172,7 @@ pub(super) fn add(
 }
 
 /// Returns the roots rows holding each drop of `pending` for each of its holders.
-fn stored(pending: &[Pending]) -> Vec<RootsRow> {
+fn held_rows(pending: &[Pending]) -> Vec<RootsRow> {
     let mut out = Vec::new();
     for p in pending {
         for holder in &p.blocking {
@@ -189,8 +195,8 @@ pub(super) fn rewrite<R: Runtime>(
     was: &[Pending],
     now: &[Pending],
 ) -> Result<(), Error> {
-    let before = stored(was);
-    let after = stored(now);
+    let before = held_rows(was);
+    let after = held_rows(now);
     let gone: Vec<RootsRow> = before
         .iter()
         .filter(|r| !after.contains(r))
@@ -200,6 +206,9 @@ pub(super) fn rewrite<R: Runtime>(
     let added = after.into_iter().filter(|r| !before.contains(r));
     roots.insert(m.pager, m.txns, m.x, roots.admit(added)?)
 }
+
+/// The indexes freed as other drops are held, and those built.
+type Turned = (Vec<CatIndexId>, Vec<(CatIndexId, HeldIndex)>);
 
 impl Readers {
     /// Returns the readers of a catalog at `source` as it opens: none live, the drops of
@@ -230,90 +239,103 @@ impl Catalog {
         if !self.readers.live.contains_key(bundle) {
             return Err(Error::Refused(vec![format!("bundle {bundle} is not live")]));
         }
-        self.unhold(pager, txns, &BTreeSet::from([bundle.to_string()]))?;
         self.readers.live.remove(bundle);
-        Ok(())
+        self.settle(pager, txns).map(drop)
     }
 
-    /// Release every hold of a pending drop by a bundle that is not a live reader. Every pending
-    /// drop left with no holder takes effect, and the index of each such unique or old key is
-    /// freed. Returns once the release is durable.
+    /// Hold `pending`, those of them a reader waits for, in place of the drops held, durably: free
+    /// the index of each unique and old key held no more, and build that of each held anew.
     ///
-    /// Fail as [`enforcing`] does for the drops left pending.
-    pub(crate) fn settle<R: Runtime>(
+    /// Fail with [`Error::Refused`] when rows break an object held anew, and as [`enforcing`] does,
+    /// holding the drops held before.
+    pub(super) fn unhold<R: Runtime>(
         &mut self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
+        mut pending: Vec<Pending>,
     ) -> Result<(), Error> {
-        let gone: BTreeSet<String> = self
-            .readers
-            .pending
-            .iter()
-            .flat_map(|p| &p.blocking)
-            .filter(|b| !self.readers.live.contains_key(*b))
-            .cloned()
-            .collect();
-        self.unhold(pager, txns, &gone)
-    }
-
-    /// Remove the bundles of `gone` from the holders of every pending drop, and the index of
-    /// every unique and old key whose drop takes effect, durably.
-    fn unhold<R: Runtime>(
-        &mut self,
-        pager: &Pager<R>,
-        txns: &Transactions<R>,
-        gone: &BTreeSet<String>,
-    ) -> Result<(), Error> {
-        let mut pending = self.readers.pending.clone();
-        for p in &mut pending {
-            p.blocking.retain(|b| !gone.contains(b));
-        }
+        pending.retain(|p| !p.blocking.is_empty());
         if pending == self.readers.pending {
             return Ok(());
         }
-        let done = pending.iter().any(|p| p.blocking.is_empty());
-        pending.retain(|p| !p.blocking.is_empty());
-        let readers = if done {
+        let kinds = |of: &[Pending]| of.iter().map(|p| p.kind.clone()).collect::<Vec<_>>();
+        let same = kinds(&pending) == kinds(&self.readers.pending);
+        let (readers, scope) = if same {
+            let scope = Scope::Heaps(BTreeSet::from([ROOTS]));
+            (self.readers.holding(pending), scope)
+        } else {
             let enforced = enforcing(&self.source, &pending)?.map(Arc::new);
-            Readers::new(self.readers.live.clone(), pending, enforced)
-        } else {
-            self.readers.holding(pending)
+            let live = self.readers.live.clone();
+            (Readers::new(live, pending, enforced), Scope::Every)
         };
-        let Judged {
-            compiled: held,
-            texts,
-        } = readers.checking(self.version());
-        let stored =
-            kept_indexes(held.committed(), texts, &readers.pending).map_err(Error::Internal)?;
-        let freed: Vec<CatIndexId> = self
-            .indexes
-            .keys()
-            .filter(|id| !stored.contains_key(id))
-            .copied()
-            .collect();
-        let change = Change::begin(pager, txns, Scope::Heaps(BTreeSet::from([ROOTS])))?;
-        let change = if freed.is_empty() {
-            change
-        } else {
-            change.mark(self.root)?
-        };
-        let roots: Vec<RootsRow> = freed
-            .iter()
-            .map(|id| RootsRow::IndexRoot {
-                index: *id,
-                at: self.indexes[id].index.tree().root(),
-            })
-            .collect();
-        let m = change.writes();
-        let wrote = rewrite(m, &self.roots, &self.readers.pending, &readers.pending)
-            .and_then(|()| self.roots.delete(m, &roots));
-        if let Err(e) = wrote {
-            return Err(change.fail(self, e));
+        let mut change = Change::begin(pager, txns, scope)?;
+        if !same {
+            change = change.mark(self.root)?;
         }
+        let before = std::mem::replace(&mut self.readers, readers);
+        let (gone, built) = match self.turned(change.writes(), &before) {
+            Ok(turned) => turned,
+            Err(e) => {
+                self.readers = before;
+                return Err(change.fail(self, e));
+            }
+        };
         let landed = change.commit()?;
-        self.readers = readers;
-        self.indexes.remove_all(&freed);
+        self.indexes.replace(&gone, built);
         self.end_landed(pager, txns, landed);
         Ok(())
+    }
+
+    /// Write as `m.x` what takes the drops held from those of `before` to this catalog's, and check
+    /// the rows against each object held anew. Returns the indexes freed and those built.
+    fn turned<R: Runtime>(&self, m: &Migrating<'_, R>, before: &Readers) -> Result<Turned, Error> {
+        let indexing = Indexing::new(self, self.version(), &self.readers)?;
+        let (mut gone, mut freed) = (Vec::new(), Vec::new());
+        for (&id, held) in self.indexes.iter() {
+            if !indexing.specs().contains_key(&id) {
+                gone.push(held.root());
+                freed.push(id);
+            }
+        }
+        let (mut built, mut named, mut why) = (Vec::new(), Vec::new(), Vec::new());
+        for (&id, spec) in indexing.specs() {
+            if self.indexes.get(&id).is_some() {
+                continue;
+            }
+            let held = indexing.create(m.pager, id)?;
+            let keyed = held.index.schema();
+            let (mut entries, mut seen) = (Vec::new(), BTreeSet::new());
+            for &c in &spec.ctors {
+                let ctor = stored(ctor_id(self.schema(), spec.relation, c));
+                for v in self.versions(&Snapshot::of(m), spec.relation, c)? {
+                    if let Some(key) = row_key(&held.keys, keyed, c, &v.row)? {
+                        if !seen.insert(keyed.encode(&key)?) {
+                            why = vec![format!("rows share a key of `{}`", spec.clause)];
+                        }
+                        let tid = v.tid;
+                        entries.push(Entry { key, ctor, tid });
+                    }
+                }
+            }
+            held.index.fill(m.pager, &entries)?;
+            named.push(held.root());
+            built.push((id, held));
+        }
+        rewrite(m, &self.roots, &before.pending, &self.readers.pending)?;
+        self.roots.delete(m, &gone)?;
+        (self.roots).insert(m.pager, m.txns, m.x, self.roots.admit(named)?)?;
+        let (rules, old) = (rule_ids(indexing.held()), before.checking(self.version()));
+        let old = old.compiled.committed();
+        if !rules.is_subset(&rule_ids(old)) {
+            let normal = norm::program(self.checking())
+                .map_err(|e| not_normal(old, e, |e| Broken::NotNormal(e).into()))?;
+            let none = (BTreeSet::new(), BTreeSet::new());
+            let broken = self.violations(m, old, &none.0, &none.1, &normal)?;
+            why.extend(broken.into_iter().map(|(_, w)| w));
+        }
+        match why.is_empty() {
+            true => Ok((freed, built)),
+            false => Err(Error::Refused(why)),
+        }
     }
 }

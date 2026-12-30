@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use adtb_lang::ast::{Decl, MigrationFile, OperatorKind};
 use adtb_lang::check::Compiled;
-use adtb_lang::evolve::{self, After, Kept, Source};
+use adtb_lang::evolve::{self, Kept, Source};
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::schema::{Schema, Stage};
 use adtb_lang::span::{Diag, FileDiag, Span};
@@ -11,12 +11,11 @@ use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 
 use super::Rot;
-use super::holds::keeps_key;
+use super::holds::{Object, drops, lacking, objects};
 use super::ids::{
     CatConstraintId, CatCtorId, CatFieldId, CatIndexId, CatRelId, CatSetId, ctor_id, ctor_index,
     rel_id, relation, type_ctor_id,
 };
-use super::pending::{held_key_index, key_fields};
 use super::steps::Stepped;
 use super::{Broken, Catalog, Checked, ElementTexts, Error, ctor_count};
 
@@ -77,7 +76,7 @@ type Reference = (
 /// A reader pinned in the schema of its version. The default one blocks nothing.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Pinned {
-    version: u64,
+    pub(super) version: u64,
     hides_new: bool,
     whole: BTreeSet<CatRelId>,
     references: Vec<Reference>,
@@ -85,12 +84,8 @@ pub(super) struct Pinned {
     writes: BTreeSet<(CatRelId, CatCtorId)>,
     /// The constructors that exist at `version`.
     ctors: BTreeSet<CatCtorId>,
-    /// The constraints and checks that exist at `version`.
-    pub(super) constraints: BTreeSet<CatConstraintId>,
-    /// The uniques that exist at `version`.
-    pub(super) uniques: BTreeSet<CatIndexId>,
-    /// The relations that exist at `version`.
-    pub(super) relations: BTreeSet<CatRelId>,
+    /// What `version` enforces.
+    pub(super) objects: Vec<Object>,
 }
 
 /// What a pending drop holds.
@@ -105,6 +100,19 @@ pub(super) enum Kind {
         relation: CatRelId,
         fields: Vec<CatFieldId>,
     },
+}
+
+impl Reader {
+    /// Returns a reader pinned at `version` that reads and writes nothing.
+    pub(crate) fn pinned(bundle: String, version: u64) -> Reader {
+        Reader {
+            bundle,
+            version,
+            hides_new: true,
+            reads: Vec::new(),
+            writes: Vec::new(),
+        }
+    }
 }
 
 impl Pinned {
@@ -164,24 +172,6 @@ pub(super) struct Pending {
 }
 
 impl Pending {
-    /// Returns the drop of `kind`, `name` in `module`, that the migration whose result is
-    /// `applying` makes and `blocking` holds back.
-    fn of(
-        applying: &Checked,
-        module: String,
-        name: String,
-        kind: Kind,
-        blocking: BTreeSet<String>,
-    ) -> Pending {
-        Pending {
-            module,
-            name,
-            kind,
-            dropped: applying.source.version(),
-            blocking,
-        }
-    }
-
     pub(super) fn object(&self) -> String {
         format!("{}::{}", self.module, self.name)
     }
@@ -200,24 +190,6 @@ impl Pending {
             Kind::Constraint(_) | Kind::Check(_) | Kind::Key { .. } => None,
         }
     }
-}
-
-/// A constraint, or a check when `check`, that a step of a migration drops.
-#[derive(Clone, Debug)]
-struct Dropped {
-    id: CatConstraintId,
-    module: String,
-    name: String,
-    check: bool,
-}
-
-/// A unique that operator `op` of a migration, a `drop unique`, drops.
-#[derive(Clone, Debug)]
-struct DroppedUnique {
-    op: usize,
-    id: CatIndexId,
-    module: String,
-    name: String,
 }
 
 /// A constructor relation a step stops writes into, and the verb that does so.
@@ -245,8 +217,8 @@ struct Changes {
     value_enabled: BTreeMap<CatCtorId, usize>,
     /// The constructor relations a step stops writes into, with the verb that does so.
     stopped: BTreeMap<StoppedBy, usize>,
-    dropped: Vec<Dropped>,
-    uniques: Vec<DroppedUnique>,
+    /// The uniques each `drop unique` drops, with its position.
+    uniques: Vec<(usize, CatIndexId)>,
     /// The uniques a step removes.
     lost_uniques: BTreeMap<CatIndexId, usize>,
     /// The constraints and checks a step adds, by module and name.
@@ -300,7 +272,6 @@ impl Changes {
                 self.value_enabled.entry(id).or_insert(op);
             }
         }
-        let kept = rule_ids(b);
         let kept_uniques = unique_ids(b);
         for id in unique_ids(a).difference(&kept_uniques) {
             self.lost_uniques.entry(*id).or_insert(op);
@@ -319,73 +290,28 @@ impl Changes {
         for name in names(b).difference(&names(a)) {
             self.added.entry(name.clone()).or_insert(op);
         }
-        let named = |m, name: &str, id, check| Dropped {
-            id,
-            module: a.module(m).name.clone(),
-            name: name.to_string(),
-            check,
-        };
-        for (i, id) in a.ids().constraint_ids() {
-            if !kept.contains(&id) {
-                let c = a.constraint(i);
-                self.dropped.push(named(c.module, &c.name, id, false));
-            }
-        }
-        for (i, id) in a.ids().check_ids() {
-            if !kept.contains(&id) {
-                let c = a.check(i);
-                self.dropped.push(named(c.module, &c.name, id, true));
-            }
-        }
-    }
-
-    /// Record each unique the step from `a`, the schema of `source`, to `b` of operator `op`, a
-    /// `drop unique`, drops.
-    fn drop_uniques(
-        &mut self,
-        op: usize,
-        source: &Source,
-        a: &Schema,
-        b: &Schema,
-    ) -> Result<(), Error> {
-        let kept = unique_ids(b);
-        if unique_ids(a).is_subset(&kept) {
-            return Ok(());
-        }
-        for (id, (r, clause)) in uniques(a, &ElementTexts::of(source, a)?) {
-            if kept.contains(&id) {
-                continue;
-            }
-            let rel = a.relation(r);
-            self.uniques.push(DroppedUnique {
-                op,
-                id,
-                module: a.module(rel.module).name.clone(),
-                name: format!("{} {clause}", rel.name),
-            });
-        }
-        Ok(())
     }
 }
 
 /// Returns what `stepped`, the steps of a migration's operators applied to `source`, whose
 /// schema is `schema`, do to write states, constraints and uniques.
-fn changes(source: &Source, schema: &Schema, stepped: &Stepped) -> Result<Changes, Error> {
+fn changes(schema: &Schema, stepped: &Stepped) -> Changes {
     let mut before = schema;
-    let mut before_source = None;
     let mut changes = Changes::default();
     for (i, (op, steps)) in stepped.ops().enumerate() {
-        for (step, schema) in steps {
+        for (_, schema) in steps {
             changes.add(i, before, schema);
             if matches!(op.kind, OperatorKind::DropUnique(..)) {
-                let source = before_source.map_or(source, After::source);
-                changes.drop_uniques(i, source, before, schema)?;
+                let kept = unique_ids(schema);
+                let gone = unique_ids(before)
+                    .into_iter()
+                    .filter(|id| !kept.contains(id));
+                changes.uniques.extend(gone.map(|id| (i, id)));
             }
             before = schema;
-            before_source = Some(&step.after);
         }
     }
-    Ok(changes)
+    changes
 }
 
 /// Returns the position of the operator of `stepped`, applied to `before`, whose step last leaves
@@ -499,15 +425,13 @@ pub(super) fn enforcing(source: &Source, pending: &[Pending]) -> Result<Option<C
                 .map_err(|r| unaccepted_at(l.number(), super::refusal(r, Error::Refused)))?;
             let stepped = super::steps::stepped(&steps, &file, l.text())
                 .map_err(|e| unaccepted_at(l.number(), e))?;
-            let drops = changes(l.before(), &before, &stepped)
-                .map_err(|e| unaccepted_at(l.number(), e))?
-                .uniques;
+            let drops = changes(&before, &stepped).uniques;
             let skipped: BTreeSet<usize> = drops
                 .iter()
-                .filter(|u| held.contains(&u.id))
-                .map(|u| u.op)
+                .filter(|(_, id)| held.contains(id))
+                .map(|(op, _)| *op)
                 .collect();
-            if let Some(id) = held.iter().find(|id| !drops.iter().any(|u| u.id == **id)) {
+            if let Some(id) = held.iter().find(|id| !drops.iter().any(|(_, u)| u == *id)) {
                 return Err(Rot::UniqueNotDropped {
                     index: *id,
                     version: l.number(),
@@ -646,8 +570,11 @@ impl Catalog {
                 reader.bundle, reader.version
             ));
         };
-        let pinned =
+        let mut pinned =
             pinned(&self.source, &schema, &reader).map_err(|why| Error::Refused(vec![why]))?;
+        if let Some(source) = source_at(&self.source, reader.version) {
+            pinned.objects = objects(&source, &schema)?;
+        }
         self.readers.live.insert(reader.bundle, pinned);
         Ok(())
     }
@@ -683,7 +610,7 @@ impl Catalog {
         next: &Checked,
         stepped: &Stepped,
     ) -> Result<Readers, Error> {
-        let changes = changes(&self.source, self.schema(), stepped)?;
+        let changes = changes(self.schema(), stepped);
         let operators: Vec<String> = stepped
             .ops()
             .map(|(op, _)| operator_text(text, op))
@@ -719,11 +646,9 @@ impl Catalog {
             }
         }
         refused.extend(self.uniques_held(now, &changes));
-        let dropped: Vec<Pending> = changes
-            .dropped
-            .into_iter()
-            .filter_map(|d| self.dropping(next, d))
-            .collect();
+        let before = objects(&self.source, self.schema())?;
+        let version = next.source.version();
+        let dropped = drops(&self.readers, &before, next.schema(), version);
         let held = self.readers.pending.iter().chain(&dropped);
         refused.extend(names_held(now, &changes.added, held));
         if let Some(first) = refused.iter().map(|(op, _)| *op).min() {
@@ -733,22 +658,15 @@ impl Catalog {
             ));
         }
         let mut pending = self.readers.pending.clone();
-        let keys = self.relaxed_keys(next, &pending);
-        pending.extend(keys);
+        pending.extend(dropped);
         let lost = super::pending::imageless_keys(now, &pending);
         if !lost.is_empty() {
             let at = imaging(self.schema(), stepped, &pending);
             return Err(refused_by(at, lost));
         }
-        pending.extend(dropped);
-        let mut skipped = BTreeSet::new();
-        for u in changes.uniques {
-            let op = u.op;
-            if let Some(p) = self.dropping_unique(next, u) {
-                skipped.insert(op);
-                pending.push(p);
-            }
-        }
+        let held = |id| pending.iter().any(|p| p.kind == Kind::Unique(id));
+        let uniques = changes.uniques.iter().filter(|(_, id)| held(*id));
+        let skipped: BTreeSet<usize> = uniques.map(|(op, _)| *op).collect();
         let mut readers = Readers {
             live: self.readers.live.clone(),
             pending,
@@ -859,38 +777,6 @@ impl Catalog {
             .collect()
     }
 
-    /// Returns the pending drop of `d` by the migration whose result is `next` when a live
-    /// reader holds it.
-    fn dropping(&self, next: &Checked, d: Dropped) -> Option<Pending> {
-        let blocking: BTreeSet<String> = self
-            .readers
-            .live
-            .iter()
-            .filter(|(_, p)| p.constraints.contains(&d.id))
-            .map(|(b, _)| b.clone())
-            .collect();
-        let kind = if d.check {
-            Kind::Check(d.id)
-        } else {
-            Kind::Constraint(d.id)
-        };
-        (!blocking.is_empty()).then(|| Pending::of(next, d.module, d.name, kind, blocking))
-    }
-
-    /// Returns the pending drop of `u` by the migration whose result is `next` when a live
-    /// reader holds it.
-    fn dropping_unique(&self, next: &Checked, u: DroppedUnique) -> Option<Pending> {
-        let blocking: BTreeSet<String> = self
-            .readers
-            .live
-            .iter()
-            .filter(|(_, p)| p.uniques.contains(&u.id))
-            .map(|(b, _)| b.clone())
-            .collect();
-        (!blocking.is_empty())
-            .then(|| Pending::of(next, u.module, u.name, Kind::Unique(u.id), blocking))
-    }
-
     /// Returns why the live readers refuse a migration whose result is `next` for each unique
     /// a reader's version holds that a step of `changes` drops otherwise than by a
     /// `drop unique`, with the position of the operator whose step drops it.
@@ -901,14 +787,14 @@ impl Catalog {
             let Some(&op) = changes.lost_uniques.get(&id) else {
                 continue;
             };
-            if kept.contains(&id) || changes.uniques.iter().any(|u| u.id == id) {
+            if kept.contains(&id) || changes.uniques.iter().any(|(_, u)| *u == id) {
                 continue;
             }
             for (bundle, p) in self
                 .readers
                 .live
                 .iter()
-                .filter(|(_, p)| p.uniques.contains(&id))
+                .filter(|(_, p)| p.objects.iter().any(|o| o.kind == Kind::Unique(id)))
             {
                 why.push((op, format!(
                     "the drop of `{clause}` in {} is refused: bundle {bundle}, pinned at version {}, \
@@ -920,47 +806,6 @@ impl Catalog {
             }
         }
         why
-    }
-
-    /// Returns the pending drop of the old key of each relaxing rekey from this catalog to
-    /// `applying` that a live reader holds, its index allocated beside those of `pending`.
-    fn relaxed_keys(&self, applying: &Checked, pending: &[Pending]) -> Vec<Pending> {
-        let next = &applying.schema();
-        let mut out: Vec<Pending> = Vec::new();
-        for (r, id) in self.schema().ids().relation_ids() {
-            let Some(after) = relation(next, id) else {
-                continue;
-            };
-            let rel = self.schema().relation(r);
-            let Some(old) = key_fields(self.schema(), r, &rel.key) else {
-                continue;
-            };
-            let new = key_fields(next, after, &next.relation(after).key);
-            if new.is_some_and(|new| new.iter().all(|f| old.contains(f))) {
-                continue;
-            }
-            let blocking: BTreeSet<String> = self
-                .readers
-                .live
-                .iter()
-                .filter(|(_, p)| p.relations.contains(&id))
-                .map(|(b, _)| b.clone())
-                .collect();
-            if blocking.is_empty() {
-                continue;
-            }
-            let index = held_key_index(&[pending, &out].concat());
-            let spec = super::IndexSpec::key(self.schema(), r, index, rel.key.clone());
-            let module = self.schema().module(rel.module).name.clone();
-            let name = format!("{} {}", rel.name, spec.clause);
-            let kind = Kind::Key {
-                index,
-                relation: id,
-                fields: old,
-            };
-            out.push(Pending::of(applying, module, name, kind, blocking));
-        }
-        out
     }
 }
 
@@ -1064,48 +909,16 @@ fn dropped_since(
             ds.into_iter().map(|d| d.diag).collect(),
         ))
     })?;
-    let ids = now.ids();
-    let kept_checks = rule_ids(now);
-    let named = |m, name: &str| format!("{}::{name}", schema.module(m).name);
-    let pinned_ids = schema.ids();
-    for (i, id) in pinned_ids.constraint_ids() {
-        if !kept_checks.contains(&id) {
-            let c = schema.constraint(i);
-            return Ok(Some(format!("constraint {}", named(c.module, &c.name))));
-        }
-    }
-    for (i, id) in pinned_ids.check_ids() {
-        if !kept_checks.contains(&id) {
-            let c = schema.check(i);
-            return Ok(Some(format!("check {}", named(c.module, &c.name))));
-        }
-    }
-    let kept = unique_ids(now);
-    let relations: BTreeSet<CatRelId> = ids.relation_ids().map(|(_, id)| id).collect();
-    let texts = ElementTexts::of(&pinned, &schema)?;
-    let lost = uniques(&schema, &texts)
-        .into_iter()
-        .find(|(id, (r, _))| !kept.contains(id) && relations.contains(&rel_id(&schema, *r)));
-    if let Some((_, (r, clause))) = lost {
-        let rel = schema.relation(r);
-        return Ok(Some(format!("{} {clause}", named(rel.module, &rel.name))));
-    }
-    for (r, id) in pinned_ids.relation_ids() {
-        let rel = schema.relation(r);
-        let Some(old) = key_fields(&schema, r, &rel.key).filter(|_| relations.contains(&id)) else {
-            continue;
+    let lost = lacking(&objects(&pinned, &schema)?, now);
+    let held = |o: &Object| (held.iter()).any(|(r, key)| o.is_key_of(*r, key));
+    Ok(lost.into_iter().find(|o| !held(o)).map(|o| {
+        let verb = match o.kind {
+            Kind::Constraint(_) => "constraint ",
+            Kind::Check(_) => "check ",
+            Kind::Unique(_) | Kind::Key { .. } => "",
         };
-        let implied = |f: &Vec<CatFieldId>| f.iter().all(|f| old.contains(f));
-        if !keeps_key(now, id, &old) && !held.iter().any(|(r, f)| *r == id && implied(f)) {
-            let spec = super::IndexSpec::key(&schema, r, held_key_index(&[]), rel.key.clone());
-            return Ok(Some(format!(
-                "{} {}",
-                named(rel.module, &rel.name),
-                spec.clause
-            )));
-        }
-    }
-    Ok(None)
+        format!("{verb}{}::{}", o.module, o.name)
+    }))
 }
 
 /// Returns the schema of the version `v` of `source`'s log.
@@ -1130,9 +943,7 @@ fn pinned(source: &Source, schema: &Schema, reader: &Reader) -> Result<Pinned, S
         fields: BTreeSet::new(),
         writes: BTreeSet::new(),
         ctors: schema.ids().ctor_ids().map(|(_, id)| id).collect(),
-        constraints: rule_ids(schema),
-        uniques: unique_ids(schema),
-        relations: schema.ids().relation_ids().map(|(_, id)| id).collect(),
+        objects: Vec::new(),
     };
     let lacks = |verb: &str, named: &dyn Fn(&Schema) -> Option<String>| {
         missing(source, reader, verb, named)
@@ -1292,7 +1103,10 @@ fn read_fields<'s>(schema: &'s Schema, p: &'s Pinned) -> impl Iterator<Item = &'
 
 /// Returns the catalog id of each declared unique of `schema`, with its relation and its clause,
 /// each index element that is not a field path as `texts` holds it.
-fn uniques(schema: &Schema, texts: &ElementTexts) -> BTreeMap<CatIndexId, (RelId, String)> {
+pub(super) fn uniques(
+    schema: &Schema,
+    texts: &ElementTexts,
+) -> BTreeMap<CatIndexId, (RelId, String)> {
     let declared = unique_ids(schema);
     super::indexes(schema, texts)
         .into_values()
