@@ -390,7 +390,7 @@ fn skipping(file: &MigrationFile, skipped: &BTreeSet<usize>) -> MigrationFile {
 /// Returns the source `source`'s log folds to keeping every object of `pending` from the
 /// migration that dropped it, checked, or `None` when nothing is pending: each kept
 /// constraint and check put back after the operators that drop it, and each `drop unique` of a
-/// kept unique skipped.
+/// kept unique skipped. What `source` has too has the id it has there.
 ///
 /// Fail with [`Error::Corrupt`] when a drop names a version the log does not hold or a unique
 /// its migration does not drop, and with [`Error::Unaccepted`] when a migration of the log does
@@ -449,6 +449,9 @@ pub(super) fn enforcing(source: &Source, pending: &[Pending]) -> Result<Option<C
         at = at
             .migrate_keeping(&file, l.text(), &kept)
             .map_err(|r| unaccepted_at(l.number(), super::unaccepted(l.number(), r)))?;
+        if let Some(own) = source.at_version(l.number()) {
+            at = at.numbered_as(&own).map_err(|why| refused(vec![why]))?;
+        }
     }
     let enforced = checked(at, |ds| {
         Error::from(Broken::Unchecked(
@@ -734,6 +737,8 @@ impl Catalog {
                     refused_by(at, why.iter().enumerate().map(line).collect())
                 })
             })?;
+        let source = (source.numbered_as(&next.source))
+            .map_err(|why| refused_by(0, vec![no_image(&why)]))?;
         let enforced = checked(source, |ds| {
             Error::Refused(ds.iter().map(|d| no_image(&d.message)).collect())
         })?;

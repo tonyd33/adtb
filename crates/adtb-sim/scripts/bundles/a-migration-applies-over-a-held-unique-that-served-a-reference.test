@@ -1,0 +1,82 @@
+# A unique over a reference serves it, and once the unique is dropped an index of its own does. While
+# a live bundle holds the drop, the ids the objects of later migrations take are those of the log:
+# a relation, a rekey, a unique, a constraint and a reference are added, the file opens, and the
+# index of the reference is there once the bundle goes.
+migrate
+  module app
+  add module app
+  add type U = { id: Key us, k: I64 }
+  add relation us : U key id generate sequence
+  add type X = { id: I64, h: Key us, z: I64 }
+  add relation xs : X key id
+    unique (h, id)
+    unique (h, z)
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> I64 = 1
+
+migrate
+  module app
+  drop unique (h, id) in xs
+  drop unique (h, z) in xs
+
+migrate
+  module app
+  add type Y = { id: I64, u: Key us }
+  add relation ys : Y key id
+  add unique (k) in us
+  add constraint low = from x in xs where x.z > 100 select x.id
+
+reopen
+
+migrate
+  module app
+  rekey relation ys key (id, u)
+  add index (k) in us
+  drop constraint low
+
+query rowsort
+  from i in catalog::indexes where value(i.id) >= 1024 and i.dropped == None select { i: value(i.id), r: i.relation.name, c: i.clause }
+----
+{ i: 1024, r: "us", c: "key id" }
+{ i: 1025, r: "xs", c: "key id" }
+{ i: 1028, r: "xs", c: "index (h) in X" }
+{ i: 1030, r: "ys", c: "index (u) in Y" }
+{ i: 1031, r: "us", c: "unique (k)" }
+{ i: 1032, r: "ys", c: "key (id, u)" }
+{ i: 1033, r: "us", c: "index (k)" }
+
+query rowsort
+  from d in sys::pending_drops select d.object
+----
+"app::xs unique (h, id)"
+"app::xs unique (h, z)"
+
+run
+  insert us { id: us.key(1), k: 1 }
+  insert xs { id: 1, h: us.key(1), z: 1 }
+  insert ys { id: 1, u: us.key(1) }
+
+error Violated { constraint: "app::xs.unique(h, z)", report: 2 rows, redacted: 0 }
+  insert xs { id: 2, h: us.key(1), z: 1 }
+
+command
+  verify
+----
+
+command
+  retire bundle web-1.0
+----
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0x7e89de379769c8f2b50cc5810322de73ecdbd69f297c97ec4c894b6f17eed003, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014697Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:01.300644Z } }
+
+reopen
+
+query
+  from x in xs where x.h == us.key(1) select x.id
+----
+1
+
+command
+  verify
+----

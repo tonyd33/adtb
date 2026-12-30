@@ -24,12 +24,15 @@ const HOUR: Duration = Duration::from_secs(3600);
 const FIRST: &str = "module app
 add module app
 add type X0 = { id: I64, h: I64, k: I64 }
-add type X1 = { id: I64, h: I64, k: I64 }
+add type H = { id: I64 }
+add relation hs : H key id
+add type X1 = { id: I64, h: Key hs, k: I64 }
 add type X2 { id: I64, h: I64, k: I64 } = A { z: I64 } | B
 add relation a0 : X0 key id
   unique (h)
 add constraint low0 = from x in a0 where x.k > 2 select x.id
 add relation a1 : X1 key id
+  unique (h)
 add relation a2 : X2 key id
   unique (h) in A
 ";
@@ -53,6 +56,16 @@ impl Rel {
     fn clause(&self) -> String {
         let of = self.ctor.as_ref().map(|c| format!(" in {c}"));
         format!("unique (h){}", of.unwrap_or_default())
+    }
+
+    /// Returns the field `h` of a row that holds `h`: of relation 1 a reference, which a unique
+    /// over it serves and an index of its own once that goes.
+    fn field(&self, h: u64) -> String {
+        if self.id == 1 {
+            format!("hs.key({h})")
+        } else {
+            h.to_string()
+        }
     }
 
     /// Returns what its rows are inserted into.
@@ -338,7 +351,7 @@ impl World {
             "insert {} {{ id: {}, h: {}, k: {}{} }}",
             r.target(),
             row[0],
-            row[1],
+            r.field(row[1]),
             row[2],
             r.ctor.as_ref().map_or("", |_| ", z: 0"),
         );
@@ -407,7 +420,13 @@ fn migrated(w: &mut World, rt: &SimRuntime, rng: &mut Rng, label: &str, reached:
             w.then.push(w.live.iter().map(|l| l.name.clone()).collect());
             return;
         }
-        Err(OpenError::MigrationRefused { .. }) => {}
+        Err(OpenError::MigrationRefused {
+            reason:
+                Error::Rejected {
+                    reason: RejectReason::SchemaRefused { .. },
+                },
+            ..
+        }) => {}
         Err(e) => panic!("{label}: {e:?}"),
     }
     let tried = w.log.pop().expect("the migration refused");
@@ -526,7 +545,7 @@ fn copied(w: &mut World, rt: &SimRuntime, rng: &mut Rng, label: &str, reached: &
     let holds = Vec::from_iter(held(&w.versions, &w.live));
     for r in w.last() {
         let mut rows: Vec<String> = (w.rows[r.id].iter())
-            .map(|[id, h, k]| format!("{{ id: {id}, h: {h}, k: {k} }}"))
+            .map(|[id, h, k]| format!("{{ id: {id}, h: {}, k: {k} }}", r.field(*h)))
             .collect();
         rows.sort();
         let mut got = api::query(
@@ -571,7 +590,7 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
         id,
         name: format!("a{id}"),
         key: &["id"],
-        unique: (id != 1).then_some(1),
+        unique: Some(1),
         rule: (id == 0).then_some(1),
         ctor: (id == 2).then(|| "A".to_owned()),
     };
@@ -586,6 +605,9 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
     let grace = "set setting LeaseGrace = { grace: 1h }";
     let db = open::opened(rt, FILE, &Log::new(&w.log), &open::options(2));
     run(&db, grace).unwrap();
+    for id in 0..9 {
+        run(&db, &format!("insert hs {{ id: {id} }}")).unwrap();
+    }
     db.close().unwrap();
     for step in 0..14 {
         let label = format!("seed {seed}, step {step}");

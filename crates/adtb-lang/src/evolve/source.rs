@@ -1,4 +1,5 @@
 use super::*;
+use crate::ids::Space;
 use crate::limit;
 use crate::span::DiagKind;
 
@@ -95,6 +96,47 @@ impl Source {
             states.set_value(c, s.stage);
         }
         states
+    }
+
+    /// Returns this source, which keeps what a migration of `of`'s log dropped, with the ids `of`
+    /// gives each index and constraint both have, and the counters past those of both.
+    ///
+    /// Fail naming the id when `of` gives an index of its own the id of one only this source has.
+    pub fn numbered_as(&self, of: &Source) -> Result<Source, String> {
+        let shown = |ds: Vec<FileDiag>| ds.into_iter().map(|d| d.diag.message).collect::<String>();
+        let mut out = self.clone();
+        for (space, n) in &of.next {
+            let own = out.next.entry(*space).or_default();
+            *own = (*own).max(*n);
+        }
+        for space in [Space::Index, Space::Constraint] {
+            let of_space = |(k, _): &(&ObjectKey, &u64)| k.kind().space() == space;
+            let taken: BTreeSet<u64> = of.ids.iter().filter(of_space).map(|(_, id)| *id).collect();
+            let mut to = BTreeMap::new();
+            for (key, &id) in out.ids.iter().filter(of_space) {
+                let new = match of.ids.get(key) {
+                    Some(new) => *new,
+                    None if !taken.contains(&id) => id,
+                    None if space == Space::Index => {
+                        return Err(format!("another index takes id {id}"));
+                    }
+                    None => {
+                        let next = out.next.entry(space).or_default();
+                        *next += 1;
+                        *next - 1
+                    }
+                };
+                to.insert(id, new);
+            }
+            if to.iter().all(|(a, b)| a == b) {
+                continue;
+            }
+            let (built, files) = (out.built().map_err(shown)?, out.files().map_err(shown)?);
+            out.placed = out.placed.renumbered(space, &to);
+            out.ids = out.placed.keys(&built, &files)?;
+            out.lifted = None;
+        }
+        Ok(out)
     }
 
     /// Returns the schema [`Source::schema`] builds, committed.

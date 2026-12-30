@@ -93,6 +93,19 @@ impl Placed {
             .collect())
     }
 
+    /// Returns these ids with each of `space` that `to` holds as `to` gives it.
+    pub(in crate::evolve) fn renumbered(&self, space: Space, to: &BTreeMap<u64, u64>) -> Placed {
+        let new = |id: &u64| to.get(id).copied().unwrap_or(*id);
+        Placed(self.0.as_ref().map_err(Clone::clone).map(|placed| {
+            (placed.iter())
+                .map(|(s, id)| match s.space() == space {
+                    true => (s.clone(), id.as_ref().map(new)),
+                    false => (s.clone(), *id),
+                })
+                .collect()
+        }))
+    }
+
     /// Returns the ids of a build of the model that failed with `why`.
     pub(in crate::evolve) fn unbuilt(why: String) -> Placed {
         Placed(Err(why))

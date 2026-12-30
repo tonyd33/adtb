@@ -383,7 +383,10 @@ Postconditions of `Catalog::migrate` with live readers:
   Validation and admission of every later migration run against the
   schema that keeps each pending-dropped object, carried by the later
   operators; a migration that leaves one without an image is refused,
-  naming it.
+  naming it. After each migration of its fold that schema gives each index
+  and constraint the version has too the version's id
+  (`Source::numbered_as`), whatever ids its own operators took, so the structures of
+  both are one set by id.
 - A migration that drops a unique a live reader's version holds is
   refused, naming the bundle.
 
