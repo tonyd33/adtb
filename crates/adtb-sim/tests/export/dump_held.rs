@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::ops::Range;
 use std::time::Duration;
 
 use adtb::runtime::{Clock, Instant};
@@ -16,7 +17,7 @@ use adtb_simkit::{api, open};
 use adtb_testkit::Rng;
 use adtb_testkit::common::sleep;
 use adtb_testkit::process;
-use adtb_testkit::profile::{assert_reached, count, draw_until};
+use adtb_testkit::profile::{assert_reached, draw_until, every_case};
 
 const FILE: &str = "app.adt";
 const COPY: &str = "copy.adt";
@@ -676,6 +677,12 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
     tallied(&w, reached);
 }
 
+/// The seeds of every run, which meet each floor sooner than the first ones do.
+const SEEDS: [u64; 6] = [5, 11, 12, 86, 245, 293];
+
+/// The seeds the nextest profile `deep` adds.
+const MORE: Range<u64> = 0..24;
+
 /// Contract: no order of migrating, registering and retiring leaves a file an open refuses; each open,
 /// and one of a file restored from a dump or compacted, holds for each live bundle the last drop of
 /// each constraint, unique and key that its version has and the last one lacks, whenever the bundle
@@ -690,8 +697,8 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
 #[test]
 fn a_file_opens_and_holds_the_drops_its_live_bundles_rely_on_and_no_others() {
     let mut reached = Reached::default();
-    let kept = count(3);
-    draw_until(0..kept, kept..96, &mut |seed| {
+    let more = MORE.filter(|_| every_case());
+    draw_until(SEEDS.into_iter().chain(more), 24..96, &mut |seed| {
         let mut sim = Sim::new(seed, Config::default());
         process::run(&mut sim, |rt| case(&rt, seed, &mut reached));
         let r = &reached;
