@@ -225,6 +225,12 @@ impl Kept {
         self.heaps.values().map(|(heap, _)| heap)
     }
 
+    /// Returns the tree of each history key index and the record's.
+    pub(super) fn trees(&self) -> impl Iterator<Item = BTree> {
+        let indexes = self.indexes.values().map(|(index, _)| index.tree());
+        indexes.chain([self.record])
+    }
+
     /// Returns the heap id or page owner of each history structure of a relation `of` holds.
     #[cfg(any(test, feature = "testing"))]
     pub(super) fn ids(&self, of: impl Fn(RelId) -> bool) -> Vec<u32> {

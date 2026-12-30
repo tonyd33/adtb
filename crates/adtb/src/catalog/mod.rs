@@ -1074,9 +1074,23 @@ impl Catalog {
     }
 
     /// Returns whether this catalog holds every structure of `before`, each by its root page.
-    fn holds_every<R: Runtime>(&self, before: &Catalog) -> bool {
-        let roots = |c: &Catalog| c.structures().inventory::<R>(None).roots();
-        roots(self).is_superset(&roots(before))
+    fn holds_every(&self, before: &Catalog) -> bool {
+        let mut held = self.root_pages();
+        held.sort_unstable();
+        (before.root_pages().iter()).all(|pid| held.binary_search(pid).is_ok())
+    }
+
+    /// Returns the root page of each structure [`Catalog::structures`] lists, in no order.
+    pub(super) fn root_pages(&self) -> Vec<Pid> {
+        let mut out = vec![self.root];
+        out.extend(self.sequences());
+        let rows = self.roots.verified();
+        for heap in self.every_heap().chain([&rows]) {
+            out.extend([heap.root(), heap.large().root()]);
+        }
+        out.extend(self.indexes.values().map(|i| i.index.tree().root()));
+        out.extend(self.kept.trees().map(|t| t.root()));
+        out
     }
 
     /// Returns the mark of each heap and index of this catalog that `next` does not hold, and of

@@ -152,6 +152,9 @@ fn check_whole_but(
         .filter(|(_, row)| row[0] == version)
         .collect();
     assert_eq!(want, unapplied(&latest), "rows of migrations");
+    let structures = catalog.structures();
+    let walked = structures.inventory::<SimRuntime>(None).roots();
+    assert_eq!(walked, catalog.root_pages().into_iter().collect());
     let report = verify_catalog(pager, catalog, txns);
     let want: Vec<_> = listed
         .map(|pid| storage::Finding::Page {
