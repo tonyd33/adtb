@@ -19,7 +19,7 @@
 
 [prod]
 "crates/adtb-client" = 8139
-"crates/adtb" = 364390
+"crates/adtb" = 365137
 "crates/adtb-codegen" = 4772
 "crates/adtb-exec" = 120398
 "crates/adtb-file" = 7047
@@ -35,7 +35,7 @@
 
 [test]
 "crates/adtb-client" = 7
-"crates/adtb" = 170387
+"crates/adtb" = 171487
 "crates/adtb-codegen" = 1010
 "crates/adtb-codegen-tests" = 4584
 "crates/adtb-conformance" = 89155
@@ -48,7 +48,7 @@
 "crates/adtb-server" = 435
 "crates/adtb-wire" = 9955
 "crates/adtb-shell" = 16699
-"crates/adtb-sim" = 567203
+"crates/adtb-sim" = 568188
 "crates/adtb-simkit" = 6472
 "crates/adtb-store" = 121882
 "crates/adtb-sys" = 19641
