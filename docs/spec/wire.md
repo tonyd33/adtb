@@ -1385,6 +1385,10 @@ and count nothing in redacted. When that version has no type for the
 report's row type, the report carries the `()` descriptor and no rows,
 and every violating row is counted among the rows redacted.
 
+`KeyViolation` names the relation and the key as the version the call is
+pinned to names them. Where the relation has another key at that version, its
+`key` is empty.
+
 A call that the server refuses as it shuts down, or that is running
 or waiting when it shuts down, is answered with `Retry { reason:
 Shutdown }`, never with `Closed`, which only the in-process API raises

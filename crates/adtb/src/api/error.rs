@@ -1045,16 +1045,16 @@ fn rejection(schema: &Schema, r: Rejection) -> RejectReason {
     }
 }
 
-fn print_key(schema: &Schema, rel: RelId, key: &Val) -> Result<String, PrintError> {
+/// Returns the form of a key of `rel`, one of `schema`.
+pub(super) fn key_form(schema: &Schema, rel: RelId) -> Form {
     let rel = RelRef::Declared(rel);
-    let form = Form::of(
-        schema,
-        &Ty::Key {
-            rel,
-            ctors: KeyCtors::All,
-        },
-    );
-    print(key, &form)
+    let ctors = KeyCtors::All;
+    Form::of(schema, &Ty::Key { rel, ctors })
+}
+
+/// Returns `key`, a key of `rel`, one of `schema`, in the textual syntax.
+pub(super) fn print_key(schema: &Schema, rel: RelId, key: &Val) -> Result<String, PrintError> {
+    print(key, &key_form(schema, rel))
 }
 
 #[cfg(test)]

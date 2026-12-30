@@ -5,14 +5,15 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use adtb_lang::schema::Committed as CommittedSchema;
-use adtb_lang::textual::{key_field_ty, key_names};
+use adtb_lang::textual::{key_field_ty, key_names, parse};
 use adtb_lang::translate::Map;
 use adtb_lang::types::{RelId, Ty, TypeId};
 
+use crate::catalog::relation_name;
 use crate::exec::Val;
 use crate::plan::repr;
 
-use super::error::{Error, RejectReason};
+use super::error::{Error, RejectReason, key_form, print_key};
 
 /// A pinned version and the current one, with the map between them.
 pub(super) struct Versions<'a> {
@@ -31,8 +32,16 @@ impl<'a> Versions<'a> {
 
 /// Returns `err` with the report of a violation encoded at the pinned version: each row carried
 /// back to it, and a row with no value there left out and counted in `redacted`. When the pinned
-/// version has no type for the rows, the report describes `()` and every row is counted.
+/// version has no type for the rows, the report describes `()` and every row is counted. Name the
+/// relation and the key of a key violation as that version does.
 pub(super) fn reported(versions: &Versions<'_>, err: Error) -> Error {
+    if let Error::Rejected {
+        reason: RejectReason::KeyViolation { relation, key },
+    } = &err
+        && let Some(told) = violated_key(versions, relation, key)
+    {
+        return Error::rejected(told);
+    }
     let Error::Rejected {
         reason:
             RejectReason::Violated {
@@ -69,6 +78,23 @@ pub(super) fn reported(versions: &Versions<'_>, err: Error) -> Error {
         other => other,
     };
     Error::Rejected { reason }
+}
+
+/// Returns the violation of `text`, a key of `relation` as the current version names both, as the
+/// pinned version names them: with no key where the relation has another key there. `None` when
+/// the pinned version lacks the relation.
+fn violated_key(versions: &Versions<'_>, relation: &str, text: &str) -> Option<RejectReason> {
+    let (map, pinned) = (&versions.map, versions.from);
+    let mut relations = map.to.ids().relation_ids();
+    let (now, _) = relations.find(|(r, _)| relation_name(map.to, *r) == relation)?;
+    let pin = Map::new(map.to, pinned).relation(now)?;
+    let held = map.key_layout(pin).ok();
+    let held = held.and_then(|_| parse(text, &key_form(map.to, now)).ok());
+    let told = held.and_then(|v| print_key(pinned, pin, &key(versions, pin, &v, false)?).ok());
+    Some(RejectReason::KeyViolation {
+        relation: relation_name(pinned, pin),
+        key: told.unwrap_or_default(),
+    })
 }
 
 /// Returns `v`, a value of `ty` at the pinned version, as the current version holds it.

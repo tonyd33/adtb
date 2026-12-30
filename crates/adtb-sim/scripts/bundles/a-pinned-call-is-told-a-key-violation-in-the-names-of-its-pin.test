@@ -1,0 +1,49 @@
+# A call of a bundle pinned before renames and a reordered key is told a key violation as its version
+# names the relation and the key. After a rekey the key that stands is not one its version has, and
+# the refusal gives none.
+migrate
+  module app
+  add module app
+  add type S = { id: I64, c: I64 }
+  add relation ss : S key id
+    unique (c)
+  add type P = { a: I64, b: Text }
+  add relation ps : P key (a, b)
+
+run
+  insert ss { id: 1, c: 11 }
+  insert ps { a: 1, b: "x" }
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  txn put (i: I64) -> I64 = transact
+    insert ss { id: i, c: i + 10 }
+    return 0
+  txn pair (a: I64) -> I64 = transact
+    insert ps { a: a, b: "x" }
+    return 0
+
+call web-1.0 1 error KeyViolation { relation: "app::ss", key: "ss.key(1)" }
+  1
+
+call web-1.0 2 error KeyViolation { relation: "app::ps", key: "ps.key(a: 1, b: \"x\")" }
+  1
+
+migrate
+  module app
+  rename relation ss to ts
+  rename relation ps to qs
+  rekey relation qs key (b, a)
+
+call web-1.0 1 error KeyViolation { relation: "app::ss", key: "ss.key(1)" }
+  1
+
+call web-1.0 2 error KeyViolation { relation: "app::ps", key: "ps.key(a: 1, b: \"x\")" }
+  1
+
+migrate
+  module app
+  rekey relation ts key c
+
+call web-1.0 1 error KeyViolation { relation: "app::ss", key: "" }
+  1
