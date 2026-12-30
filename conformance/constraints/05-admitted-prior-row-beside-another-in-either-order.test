@@ -1,0 +1,27 @@
+# Two generators of an `exists`, one over the state before the change, are admitted in either order:
+# a deleted `t` leads to the rows that named it by the index on `up`, and they to its row before.
+schema
+  module test
+  type T = { id: I64, n: I64 }
+  relation ts : T key id
+  type C = { id: I64, up: I64 }
+  relation cs : C key id index (up)
+  constraint named =
+    from t in deleted(ts) where exists c in cs, p in prior(ts) where c.up == t.id and c.up == p.id and p.n > 0
+    select t
+  constraint named_flipped =
+    from t in deleted(ts) where exists p in prior(ts), c in cs where c.up == t.id and c.up == p.id and p.n > 0
+    select t
+run
+  transact
+    insert ts from [T { id: 1, n: 1 }, T { id: 2, n: 0 }, T { id: 3, n: 1 }]
+    insert cs from [C { id: 1, up: 1 }, C { id: 2, up: 2 }]
+error Violated
+  delete t in ts where t.id == 1
+
+run
+  delete t in ts where t.id > 1
+query
+  from t in ts select t.id
+----
+1

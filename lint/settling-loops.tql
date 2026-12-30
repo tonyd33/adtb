@@ -53,6 +53,7 @@ ends = [
   (r"adtb-lang/src/reads/origin\.rs$", "flow"),
   (r"adtb-lang/src/reads/origin\.rs$", "called"),
   (r"adtb-exec/src/plan/lower/mod\.rs$", "peel"),
+  (r"adtb-exec/src/plan/lower/split\.rs$", "reordered"),
   (r"adtb-exec/src/plan/lower/mod\.rs$", "filtered"),
   (r"adtb/src/delta/mod\.rs$", "peel")
 ];

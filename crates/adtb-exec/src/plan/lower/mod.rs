@@ -170,7 +170,6 @@ fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Pla
         specialised: specialise::Specialised::default(),
         decided: HashSet::new(),
         steps: 0,
-        turned: 0,
     };
     let mut planned: Vec<Result<(Eval, BTreeSet<Var>), Error>> = Vec::with_capacity(roots.len());
     for &root in roots {
@@ -255,8 +254,6 @@ struct Planner<'a> {
     specialised: specialise::Specialised,
     /// The variables whose fixed constructor decided part of a plan.
     decided: HashSet<Var>,
-    /// The generators bound later in a row since an index probe read one.
-    turned: usize,
     /// The steps the plan took so far, those that planned a chain it copied counted again for each
     /// copy.
     steps: usize,
@@ -591,8 +588,7 @@ impl Planner<'_> {
             if self.is_empty_set(t) {
                 conds.push(self.falsity());
             }
-            let total = conds.iter().take_while(|c| self.total(**c)).count();
-            conds[..total].sort_by_key(|c| !self.scalar(*c));
+            self.scalar_first(&mut conds);
         }
         (conds, t)
     }
@@ -641,12 +637,13 @@ impl Planner<'_> {
     }
 
     /// Split a set term as `peel` does, adding the total conditions of a comprehension over a constructor relation directly under it that do not depend on its row.
+    /// Under a bound, add those of every comprehension after it over a source that may not fault.
     fn pulled(&mut self, body: Tm) -> (Vec<Tm>, Tm) {
         let (mut conds, rest) = self.peel(body);
         let Kind::For(y, src, inner) = self.kind(rest) else {
             return (conds, rest);
         };
-        if self.rel_source(src).is_none() {
+        if self.rel_source(src).is_none() && !(self.bounded && self.total(src)) {
             return (conds, rest);
         }
         let (ic, ir) = match self.bounded {
@@ -665,10 +662,19 @@ impl Planner<'_> {
         if conds.len() == before {
             return (conds, rest);
         }
+        if self.bounded {
+            self.scalar_first(&mut conds);
+        }
         let ty = self.ty(rest);
         let inner = self.guarded(&kept, ir, &ty);
         let rest = self.b().for_(y, src, inner, ty);
         (conds, rest)
+    }
+
+    /// Put those of `conds` that are scalar first among the ones before any that may fault.
+    fn scalar_first(&mut self, conds: &mut [Tm]) {
+        let total = conds.iter().take_while(|c| self.total(**c)).count();
+        conds[..total].sort_by_key(|c| !self.scalar(*c));
     }
 
     /// Returns `t` as a scalar expression at a point of a chain of `q`, with the bindings that compute what it reads.
@@ -1428,12 +1434,22 @@ impl Planner<'_> {
 
     fn for_chain(
         &mut self,
-        y: Var,
-        src: Tm,
-        body: Tm,
+        mut y: Var,
+        mut src: Tm,
+        mut body: Tm,
         q: &mut QueryCx,
         sc: &Scope,
     ) -> Result<Chain, Error> {
+        if self.bounded
+            && self.rel_source(src).is_some()
+            && let Some(ordered) = self.reordered(y, src, body)?
+        {
+            let Kind::For(z, of, inner) = self.kind(ordered) else {
+                return self.chain(ordered, q, sc);
+            };
+            self.step(ordered)?;
+            (y, src, body) = (z, of, inner);
+        }
         self.refuse(src)?;
         if let Some((r, ctors)) = self.rel_source(src) {
             if (self.rw.unswitch || self.bounded)
@@ -1446,11 +1462,6 @@ impl Planner<'_> {
                 ctors: &ctors,
                 var: y,
             };
-            if self.bounded
-                && let Some(later) = self.later(rows, src, body)
-            {
-                return self.chain(later, q, sc);
-            }
             return self.join(rows, body, q, sc);
         }
         if self.rw.group_agg

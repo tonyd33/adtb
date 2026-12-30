@@ -5,6 +5,16 @@ use adtb_lang::types::{CtorSet, Ty};
 use super::{Fixed, Fixes, Moved, Planner, Rows};
 use crate::plan::Broken;
 
+/// What keys the index probes a plan reads a generator by, the weakest over its constructors.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Keyed {
+    /// Some rows no probe finds.
+    Nothing,
+    Constant,
+    /// A value of a row bound before, or no index is needed: the rows are those of a change.
+    Row,
+}
+
 impl Planner<'_> {
     /// Returns `for y in src do body` with the first condition of its total prefix that reads `y`
     /// only under a constructor taken apart, when there is one:
@@ -84,71 +94,130 @@ impl Planner<'_> {
         Ok(None)
     }
 
-    /// Returns `for y in src do body` of a bounded plan, `rows` those of `src`, with `y` bound
-    /// after the other generators up to what may fault, apart in each side of a union they range
-    /// over, when no value of a row bound before keys a probe of `rows`. `None` when each of them
-    /// was tried first here, twice unless a constant keys a probe: a generator probed stays so as
-    /// more rows are bound, so no order of them has an index probe for each. Kept out of its caller,
-    /// whose frame bounds the depth planned.
+    /// Returns `for y in src do body` of a bounded plan with the generator to read first moved to
+    /// the front, among those up to what may fault: the first whose probe a value of a row bound
+    /// outside keys, else the first a constant alone does. Where no probe reads one, return each
+    /// side of a union they range over under them all. `None` when `y` is the one to read first, or
+    /// none is and they range over no union. A generator probed stays so as more rows are bound, so
+    /// taking the first each time misses no order that has an index probe for each. Kept out of its
+    /// caller, whose frame bounds the depth planned.
     #[inline(never)]
-    pub(super) fn later(&mut self, rows: Rows<'_>, src: Tm, body: Tm) -> Option<Tm> {
-        let (conds, rest) = self.pulled(body);
-        let prefix = self.total_prefix(&conds);
-        if (prefix.iter()).any(|(_, c)| self.literal(c.place()) == Some(false)) {
-            return Some(self.empty(self.ty(body)));
+    pub(super) fn reordered(&mut self, y: Var, src: Tm, body: Tm) -> Result<Option<Tm>, Broken> {
+        let ty = self.ty(body);
+        let (mut gens, mut conds, mut rest) = (vec![(y, src)], Vec::new(), body);
+        loop {
+            let (mut own, inner) = self.peel(rest);
+            let total = own.iter().take_while(|c| self.total(**c)).count();
+            let after = own.split_off(total);
+            conds.extend(own);
+            rest = self.guarded(&after, inner, &ty);
+            let Kind::For(z, of, inner) = self.kind(rest) else {
+                break;
+            };
+            if !self.total(of) || gens.iter().any(|g| self.mentions(of, &[g.0])) {
+                break;
+            }
+            gens.push((z, of));
+            rest = inner;
         }
-        let (mut keyed, mut reached) = (true, true);
-        for c in rows.ctors {
-            let one = CtorSet::from([*c]);
-            let probe = self.index_for(
-                Rows {
-                    ctors: &one,
-                    ..rows
-                },
-                &prefix,
-                rest,
-            );
-            keyed &= probe.is_some();
-            let mut key = probe.into_iter().flat_map(|p| p.key);
-            reached &= key.any(|k| self.free_of(&k).iter().next().is_some());
+        if conds.iter().any(|c| self.literal(*c) == Some(false)) {
+            return Ok(Some(self.empty(ty)));
         }
-        if reached {
-            self.turned = 0;
-            return None;
+        let mut first = None;
+        for (at, &(z, of)) in gens.iter().enumerate() {
+            let mut own = conds.clone();
+            own.retain(|c| self.mentions(*c, &[z]));
+            own.retain(|c| gens.iter().all(|g| g.0 == z || !self.mentions(*c, &[g.0])));
+            let last = if gens.len() == 1 {
+                rest
+            } else {
+                let row = self.var_tm(z);
+                let set = Ty::Set(Box::new(self.ty(row)));
+                self.b().singleton(row, set)
+            };
+            let keyed = self.keyed(z, of, &own, last)?;
+            if keyed > first.map_or(Keyed::Nothing, |(k, _)| k) {
+                first = Some((keyed, at));
+            }
+            if keyed == Keyed::Row {
+                break;
+            }
         }
-        self.turned += 1;
-        let (later, among) = self.sunk(rows.var, src, body);
-        if among < 2 || self.turned > among * (2 - usize::from(keyed)) {
-            self.turned = 0;
-            return None;
-        }
-        Some(later)
+        let sides = if let Some((_, at)) = first {
+            if at == 0 {
+                return Ok(None);
+            }
+            gens[..=at].rotate_right(1);
+            vec![rest]
+        } else if let Kind::Union(a, b) = self.kind(rest) {
+            vec![a, b]
+        } else {
+            return Ok(None);
+        };
+        let sides = sides.into_iter().map(|side| {
+            let (mut out, mut conds) = (side, conds.clone());
+            for &(z, of) in gens.iter().rev() {
+                let (own, left) = conds
+                    .into_iter()
+                    .partition::<Vec<_>, _>(|c| self.mentions(*c, &[z]));
+                out = self.guarded(&own, out, &ty);
+                out = self.b().for_(z, of, out, ty.clone());
+                conds = left;
+            }
+            self.guarded(&conds, out, &ty)
+        });
+        let sides = Vec::from_iter(sides);
+        Ok(sides
+            .into_iter()
+            .reduce(|a, b| self.b().union(a, b, ty.clone())))
     }
 
-    /// Returns `for y in src do body` with `y` bound after the generators that follow it up to what
-    /// may fault, apart in each side of a union they range over, and how many they are with it.
-    fn sunk(&mut self, y: Var, src: Tm, body: Tm) -> (Tm, usize) {
-        let (conds, rest) = self.peel(body);
-        let ty = self.ty(body);
-        if conds.iter().all(|c| self.total(*c)) {
-            if let Kind::For(z, of, inner) = self.kind(rest)
-                && self.total(of)
-                && !self.mentions(of, &[y])
-            {
-                let inner = self.guarded(&conds, inner, &ty);
-                let (inner, among) = self.sunk(y, src, inner);
-                return (self.b().for_(z, of, inner, ty), among + 1);
-            }
-            if let Kind::Union(a, b) = self.kind(rest) {
-                self.turned = 0;
-                let [a, b] = [a, b].map(|side| {
-                    let side = self.guarded(&conds, side, &ty);
-                    self.b().for_(y, src, side, ty.clone())
-                });
-                return (self.b().union(a, b, ty), 2);
+    /// Returns what keys the index probes that read every row of `for z in of do rest` under the
+    /// total conditions `conds`.
+    fn keyed(&mut self, z: Var, of: Tm, conds: &[Tm], rest: Tm) -> Result<Keyed, Broken> {
+        let Some((rel, ctors)) = self.rel_source(of) else {
+            return Ok(Keyed::Row);
+        };
+        let mut conds = conds.to_vec();
+        conds.sort_by_key(|c| !self.scalar(*c));
+        let prefix = self.total_prefix(&conds);
+        let mut keyed = Keyed::Row;
+        for c in ctors {
+            let ctors = &CtorSet::from([c]);
+            let probe = self.index_for(Rows { rel, ctors, var: z }, &prefix, rest);
+            keyed = keyed.min(match probe {
+                None => Keyed::Nothing,
+                Some(p)
+                    if p.key
+                        .iter()
+                        .any(|k| self.free_of(k).iter().next().is_some()) =>
+                {
+                    Keyed::Row
+                }
+                Some(_) => Keyed::Constant,
+            });
+        }
+        if keyed == Keyed::Row || conds.is_empty() {
+            return Ok(keyed);
+        }
+        let ty = self.ty(rest);
+        let body = self.guarded(&conds, rest, &ty);
+        let Some(split) = self.split_join(z, of, body)? else {
+            return Ok(keyed);
+        };
+        let arms = if let Kind::Case { arms, .. } = self.kind(split) {
+            arms.into_iter().map(|a| a.body).collect()
+        } else {
+            vec![split]
+        };
+        let mut keyed = Keyed::Row;
+        for arm in arms {
+            if let Kind::For(z, of, body) = self.kind(arm) {
+                let (conds, rest) = self.peel(body);
+                keyed = keyed.min(self.keyed(z, of, &conds, rest)?);
             }
         }
-        (self.b().for_(y, src, body, ty), 1)
+        Ok(keyed)
     }
 
     /// Returns equality `c` of a value that does not read `y` with a constructor value that does,

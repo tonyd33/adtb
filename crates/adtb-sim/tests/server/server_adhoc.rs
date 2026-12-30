@@ -1034,6 +1034,41 @@ fn texts_at_their_height_and_size_limits_run_on_the_reduced_stack_and_those_past
     );
 }
 
+/// Contract: a constraint whose every read is indexed is admitted, however many relations it joins
+/// and in whatever order, on the stack of a server's worker.
+#[test]
+fn a_constraint_joining_thirty_rows_is_admitted_on_the_reduced_stack_in_either_order() {
+    on_reduced_stack(
+        "a_constraint_joining_thirty_rows_is_admitted_on_the_reduced_stack_in_either_order",
+        || {
+            scenario(703, |rt, db| {
+                db.close().expect("the database closes");
+                let mut rows: Vec<String> = (0..30).map(|i| format!("y{i} in rs")).collect();
+                let joins: Vec<String> =
+                    (1..30).map(|i| format!("y{i}.g == y{}.n", i - 1)).collect();
+                let mut constraints = String::new();
+                for name in ["ahead", "back"] {
+                    constraints += &format!(
+                        "add constraint {name} = from {} where {} and y0.n > 9 select y0.id\n",
+                        rows.join(", "),
+                        joins.join(" and "),
+                    );
+                    rows.reverse();
+                }
+                let log = Log::new([format!(
+                    "module m\nadd module m\nadd type R = {{ id: I64, g: I64, n: I64 }}\n\
+                     add relation rs : R key id index (g) index (n)\n{constraints}"
+                )]);
+                let opened = Database::open_in(rt, "wide.adt", &log, &options(2));
+                opened
+                    .expect("the constraints are admitted")
+                    .close()
+                    .expect("a close");
+            });
+        },
+    );
+}
+
 #[test]
 fn each_function_chain_and_nesting_of_loops_runs_to_its_limit_on_its_stack() {
     on_stack(
