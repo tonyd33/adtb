@@ -23,6 +23,8 @@ pub(super) enum Form {
     Aggregate(Agg),
     /// Two generators in one `exists` or aggregate.
     NestedJoin,
+    /// Such generators of which one alone reads the state before the statement.
+    Spanning,
     /// An optional reference to some constructors compared with a row of the whole relation.
     Narrow,
     /// A constructor set read as the union of its parts.
@@ -456,6 +458,7 @@ impl Draw {
             }
         };
         let linked = first.back.is_some();
+        let when = first.when;
         self.bind(first, &mut gens, vars);
         let mut near = at;
         let constant = !linked && self.one_in(8);
@@ -465,6 +468,14 @@ impl Draw {
         if self.one_in(4) {
             self.forms.insert(Form::NestedJoin);
             let to = self.linked(&vars[at]);
+            let when = match (self.transition && self.one_in(2), when) {
+                (false, _) => when,
+                (true, When::Prior) => When::After,
+                (true, _) => When::Prior,
+            };
+            if gens.iter().any(|s: &Source| s.when != when) {
+                self.forms.insert(Form::Spanning);
+            }
             let other = self.source(to, when);
             self.bind(other, &mut gens, vars);
             // The one the outer row connects to is written first or last.

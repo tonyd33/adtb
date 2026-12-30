@@ -18,7 +18,7 @@ use draw::{Draw, Form, GRANTS};
 use model::{Change, Constraint, Effect, End, Row, State, run};
 
 /// The seeds of every run, which meet each floor sooner than the first ones do.
-const SEEDS: [u64; 3] = [554, 581, 652];
+const SEEDS: [u64; 3] = [340, 659, 786];
 
 /// The seeds the nextest profile `deep` adds.
 const MORE: Range<u64> = 1000..1040;
@@ -183,6 +183,9 @@ impl World {
                     self.met.meet("added over rows");
                     if d.within {
                         self.met.meet("admitted within the bound");
+                        if d.forms.contains(&Form::Spanning) {
+                            self.met.meet("Spanning within the bound");
+                        }
                     }
                     if d.flipped.is_some() {
                         self.met.meet("added in both orders");
@@ -373,7 +376,7 @@ impl World {
 }
 
 /// The least times a run meets each.
-const FLOORS: [(&str, usize); 36] = [
+const FLOORS: [(&str, usize); 37] = [
     ("Aggregate(Count)", 1),
     ("Aggregate(Max)", 1),
     ("Aggregate(Min)", 1),
@@ -389,6 +392,7 @@ const FLOORS: [(&str, usize); 36] = [
     ("NotExists", 2),
     ("Retag", 1),
     ("Sides", 3),
+    ("Spanning within the bound", 1),
     ("Through", 2),
     ("Transition", 5),
     ("Union", 2),
