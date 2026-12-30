@@ -281,6 +281,14 @@ fn a_row_of_every_roots_constructor_reads_back_through_the_roots_heap() {
     let rows = samples();
     let ids: BTreeSet<u32> = rows.iter().map(|r| r.parts().0).collect();
     assert_eq!((0..16).collect::<BTreeSet<u32>>(), ids);
+    let mut keyed = BTreeSet::new();
+    for row in &rows {
+        if let Some(key) = row.key() {
+            assert_eq!(row.parts().0, key.ctor(), "{key:?}");
+            keyed.insert(key.ctor());
+        }
+    }
+    assert_eq!(5, keyed.len());
     let mut read = Vec::new();
     let mut sim = Sim::new(5, Config::default());
     finished(&mut sim, |rt: SimRuntime| {
