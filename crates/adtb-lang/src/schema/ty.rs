@@ -619,32 +619,35 @@ pub fn key_field_ty(schema: &Schema, rel: RelId, f: &str) -> Ty {
         .subst(r.elem_args())
 }
 
-/// Returns the type of the value `r.key(v)` takes and `value(k)` returns.
-pub(crate) fn key_value_ty(schema: &Schema, rel: RelId) -> Result<Ty, String> {
-    let r = schema.relation(rel);
-    let def = schema.ty(r.elem_def);
-    let field_ty = |name: &str| -> Result<Ty, String> {
-        let f = def
-            .field_named(0, name)
-            .ok_or_else(|| format!("`{}` has no key field `{name}`", r.name))?;
-        match &f.ty {
-            _ if schema.self_key(rel, name) => schema.generated_key_ty(rel).ok_or_else(|| {
-                format!(
-                    "`{}` identifies its rows by `Key {}` with no generator, so its key has no value",
-                    r.name, r.name
-                )
-            }),
-            t => Ok(t.subst(r.elem_args())),
-        }
-    };
-    match r.key.as_slice() {
-        [one] => field_ty(one),
-        _ => {
-            let mut fs = Vec::new();
-            for k in &r.key {
-                fs.push((k.clone(), field_ty(k)?));
-            }
-            Ok(Ty::Record(Fields::new(fs)))
+/// Returns the type of the value a key of `rel` holds: that of its one key field, or the record of
+/// its key fields in the order the key declares them.
+pub fn key_ty(schema: &Schema, rel: RelId) -> Ty {
+    match schema.relation(rel).key.as_slice() {
+        [k] => key_field_ty(schema, rel, k),
+        ks => {
+            let field = |k: &String| (k.clone(), key_field_ty(schema, rel, k));
+            Ty::Record(Fields::listed(ks.iter().map(field)))
         }
     }
+}
+
+/// Returns the type of the value `r.key(v)` takes and `value(k)` returns, a record's fields in name
+/// order.
+pub fn key_value_ty(schema: &Schema, rel: RelId) -> Result<Ty, String> {
+    let r = schema.relation(rel);
+    let def = schema.ty(r.elem_def);
+    if let Some(k) = r.key.iter().find(|k| def.field_named(0, k).is_none()) {
+        return Err(format!("`{}` has no key field `{k}`", r.name));
+    }
+    let drawn = |k: &String| schema.self_key(rel, k) && schema.generated_key_ty(rel).is_none();
+    if r.key.iter().any(drawn) {
+        return Err(format!(
+            "`{}` identifies its rows by `Key {}` with no generator, so its key has no value",
+            r.name, r.name
+        ));
+    }
+    Ok(match key_ty(schema, rel) {
+        Ty::Record(fs) => Ty::Record(fs.into_iter().collect()),
+        one => one,
+    })
 }

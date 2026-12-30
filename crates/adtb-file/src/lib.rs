@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use adtb_lang::kernel::{FileFormat, is_pattern};
 use adtb_lang::schema::{self, Committed, TypeDefKind};
-use adtb_lang::textual::{Textual, key_field_ty, key_names};
-use adtb_lang::types::{Base, CtorSet, Fields, RelId, Ty};
+use adtb_lang::textual::Textual;
+use adtb_lang::types::{Base, CtorSet, RelId, Ty};
 pub use adtb_sys::confined::Unresolved;
 pub use adtb_sys::confined::{After, Undone};
 use adtb_sys::confined::{Root, RootError, Roots};
@@ -574,21 +574,6 @@ fn sum_shape(
         ctors,
         allowed,
     })
-}
-
-/// Returns the type of the value of a key of `rel`: its one key field's, or the record of its
-/// key fields.
-fn key_value_ty(schema: &Committed, rel: RelId) -> Ty {
-    let r = schema.relation(rel);
-    match r.key.as_slice() {
-        [f] => key_field_ty(schema, rel, f),
-        _ => Ty::Record(Fields::listed(key_names(schema, rel).into_iter().map(
-            |f| {
-                let ty = key_field_ty(schema, rel, &f);
-                (f, ty)
-            },
-        ))),
-    }
 }
 
 /// Returns the key of several fields from their values, in the order the key declares them.

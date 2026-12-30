@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use adtb_lang::kernel::{CaseArm, IndexFieldAt, Kind, PathStep, Prim, Tm, Var};
 use adtb_lang::limit::{self, Pass};
-use adtb_lang::textual::key_names;
-use adtb_lang::types::{CtorSet, Fields, RelId, RelRef, Ty};
+use adtb_lang::schema::key_value_ty;
+use adtb_lang::types::{CtorSet, RelId, RelRef, Ty};
 
 use super::movable::{After, EqualSides};
 use super::{
@@ -87,39 +87,20 @@ impl Planner<'_> {
 
     /// Returns the value of each key field of `rel` in the key `k`.
     fn key_values(&mut self, rel: RelId, k: Tm) -> Vec<(String, Tm)> {
-        let r = self.schema.relation(rel);
-        let def = self.schema.ty(r.elem_def);
-        let args = match &r.elem {
-            Ty::Data { args, .. } => args.clone(),
-            _ => Vec::new(),
-        };
-        let field_ty = |f: &str| {
-            def.field_named(0, f)
-                .unwrap_or_else(|| panic!("key field `{f}` is a field of the relation's rows"))
-                .ty
-                .subst(&args)
-        };
-        match r.key.as_slice() {
-            [f] if self.schema.self_key(rel, f) => {
-                vec![(f.clone(), k)]
-            }
-            [f] => {
-                let ty = field_ty(f);
-                vec![(f.clone(), self.b().prim(Prim::KeyValue, vec![k], ty))]
-            }
-            fs => {
-                let tys: Fields = key_names(self.schema, rel)
-                    .into_iter()
-                    .map(|f| {
-                        let ty = field_ty(&f);
-                        (f, ty)
-                    })
-                    .collect();
-                let rec = self.b().prim(Prim::KeyValue, vec![k], Ty::Record(tys));
-                fs.iter()
-                    .map(|f| (f.clone(), self.b().field(rec, f.clone())))
-                    .collect()
-            }
+        let schema = self.schema;
+        let key = &schema.relation(rel).key;
+        if let [f] = key.as_slice()
+            && schema.self_key(rel, f)
+        {
+            return vec![(f.clone(), k)];
+        }
+        let ty = key_value_ty(schema, rel).expect("a checked relation's key has a value");
+        let value = self.b().prim(Prim::KeyValue, vec![k], ty);
+        match key.as_slice() {
+            [f] => vec![(f.clone(), value)],
+            fs => (fs.iter())
+                .map(|f| (f.clone(), self.b().field(value, f.clone())))
+                .collect(),
         }
     }
 

@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write;
 
 use adtb_lang::ids::held_id;
+use adtb_lang::schema::key_ty;
 use adtb_lang::schema::{Committed, FieldDef, TypeDefKind};
-use adtb_lang::textual::{key_field_ty, key_names};
-use adtb_lang::types::{Base, Ctors, Fields, RelId, Ty, TypeId};
+use adtb_lang::types::{Base, Ctors, RelId, Ty, TypeId};
 
 use crate::Error;
 use crate::names::{camel, ident};
@@ -372,16 +372,7 @@ impl<'s> Module<'s> {
         self.declare(&marker, &format!("relation `{}`", r.name))?;
         let module = &schema.module(r.module).name;
         let path = format!("{module}::{}", r.name);
-        let key = match r.key.as_slice() {
-            [k] => self.host_ty(&key_field_ty(schema, rel, k), &format!("{marker}Key"), &[])?,
-            _ => {
-                let fs = Fields::listed(key_names(schema, rel).into_iter().map(|k| {
-                    let ty = key_field_ty(schema, rel, &k);
-                    (k, ty)
-                }));
-                self.host_ty(&Ty::Record(fs), &format!("{marker}Key"), &[])?
-            }
-        };
+        let key = self.host_ty(&key_ty(schema, rel), &format!("{marker}Key"), &[])?;
         let id = held_id(schema.ids().relation_id(rel));
         let out = &mut self.out;
         writeln!(

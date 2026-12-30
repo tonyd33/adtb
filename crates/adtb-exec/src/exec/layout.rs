@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
+use adtb_lang::schema::key_ty;
 use adtb_lang::schema::{CtorDef, Schema, TypeDef, TypeDefKind};
-use adtb_lang::textual::{key_field_ty, key_names};
 use adtb_lang::types::{Base, Fields, RelId, RelRef, Ty, TypeId};
 
 use crate::batch;
@@ -142,18 +142,9 @@ pub fn is_record(schema: &Schema, ty: &Ty) -> bool {
 /// A relation a later operator of the migration adds has no key yet and no row refers to it, so
 /// its values are the empty record.
 pub fn declared_key_ty(schema: &Schema, rel: RelRef) -> Ty {
-    let rel = match rel {
-        RelRef::Declared(rel) => rel,
-        RelRef::Ahead(_) => return Ty::Record(Fields::default()),
-    };
-    match schema.relation(rel).key.as_slice() {
-        [k] => key_field_ty(schema, rel, k),
-        _ => {
-            let field = |n: String| (n.clone(), key_field_ty(schema, rel, &n));
-            Ty::Record(Fields::listed(
-                key_names(schema, rel).into_iter().map(field),
-            ))
-        }
+    match rel {
+        RelRef::Declared(rel) => key_ty(schema, rel),
+        RelRef::Ahead(_) => Ty::Record(Fields::default()),
     }
 }
 

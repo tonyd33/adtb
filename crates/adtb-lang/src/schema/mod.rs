@@ -67,11 +67,11 @@ pub(crate) use scope::HeldInScope;
 pub use scope::{Scope, Unbound};
 pub(crate) use temps::{TEMP_MODULE, Temp, TempRow};
 pub(crate) use ty::{
-    CtorField, ctor_fields, ctor_names, elem, fields, held_field, held_fields, key_value_ty, meet,
+    CtorField, ctor_fields, ctor_names, elem, fields, held_field, held_fields, meet,
     occurs_in_field, restrict, sum_sel, sum_selected,
 };
 pub(crate) use ty::{fits, same_keys, wide};
-pub use ty::{join, key_field_ty, key_names, subtype};
+pub use ty::{join, key_field_ty, key_names, key_ty, key_value_ty, subtype};
 
 pub(crate) use types::{
     FN_AGGREGATE, FN_FIELD, FN_QUERY_RESULT, FN_RELATION, FN_SET_ELEMENT, FN_TYPE_ARGUMENT,

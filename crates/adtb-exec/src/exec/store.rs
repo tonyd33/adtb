@@ -3,8 +3,7 @@ use std::ops::{Bound, ControlFlow, RangeBounds};
 use std::sync::Arc;
 
 use adtb_lang::schema::Schema;
-use adtb_lang::textual::key_names;
-use adtb_lang::types::{RelRef, Ty};
+use adtb_lang::types::Ty;
 
 use crate::batch::{Batch, BatchBuilder, Schema as BatchSchema};
 use crate::btree::{Index, prefix_end};
@@ -21,7 +20,7 @@ use super::memory::{Arena, Footprint, Grant, Held};
 use super::passed::Passed;
 use super::reads::{AtMarker, AtSnapshot, Reads};
 use super::spill::Spill;
-use super::types::{ctor_fields, ctors};
+use super::types::ctors;
 use super::value::{F32, F64, Val};
 use super::{Broken, Error};
 use crate::mvcc::StopsEarly;
@@ -1160,34 +1159,7 @@ pub fn conv(schema: &Schema, ty: &Ty) -> Conv {
     match &t {
         Ty::Base(_) => Conv::Scalar,
         Ty::Record(fs) => Conv::AnonRecord(fs.iter().map(|(_, f)| conv(schema, f)).collect()),
-        Ty::Key {
-            rel: RelRef::Ahead(_),
-            ..
-        } => Conv::AnonRecord(Vec::new()),
-        Ty::Key {
-            rel: RelRef::Declared(rel),
-            ..
-        } => {
-            let r = schema.relation(*rel);
-            let row = ctor_fields(schema, &r.elem, 0).expect("a relation's element type is a sum");
-            let field_ty = |n: &str| {
-                row.iter()
-                    .find(|(f, _)| f == n)
-                    .unwrap_or_else(|| panic!("a row of `{}` has key field `{n}`", r.name))
-                    .1
-                    .clone()
-            };
-            match r.key.as_slice() {
-                [k] if schema.self_key(*rel, k) => Conv::Scalar,
-                [k] => conv(schema, &field_ty(k)),
-                _ => Conv::AnonRecord(
-                    key_names(schema, *rel)
-                        .iter()
-                        .map(|n| conv(schema, &field_ty(n)))
-                        .collect(),
-                ),
-            }
-        }
+        Ty::Key { rel, .. } => conv(schema, &super::declared_key_ty(schema, *rel)),
         _ => match ctors(schema, &t) {
             Some(cs) => Conv::Decl(
                 cs.iter()

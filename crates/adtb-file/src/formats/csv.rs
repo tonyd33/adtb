@@ -2,14 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use adtb_lang::schema::Committed;
+use adtb_lang::schema::{Committed, key_ty};
 use adtb_lang::textual::Textual;
 use adtb_lang::types::Ty;
 
-use crate::{
-    Found, Shape, Sum, allowed, ctor, key, key_value_ty, named, none, parse, record, shape, some,
-    text,
-};
+use crate::{Found, Shape, Sum, allowed, ctor, key, named, none, parse, record, shape, some, text};
 
 struct Cell {
     text: String,
@@ -194,7 +191,7 @@ impl Reader<'_, '_> {
                     allowed(i, name, set.as_ref()).map_err(|e| format!("column `{at}`: {e}"))?;
                 Ok(ctor(i, Vec::new()))
             }
-            Shape::Key(rel) => Ok(match key_value_ty(self.schema, rel) {
+            Shape::Key(rel) => Ok(match key_ty(self.schema, rel) {
                 Ty::Record(fields) => key(self.fields(at, &fields)?),
                 ty => V::of_key(self.read(at, &ty)?),
             }),

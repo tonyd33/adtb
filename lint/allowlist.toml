@@ -31,7 +31,7 @@
 
 [decode_panics]
 "crates/adtb-exec/src/exec/layout.rs" = 7
-"crates/adtb-exec/src/exec/store.rs" = 3
+"crates/adtb-exec/src/exec/store.rs" = 1
 "crates/adtb-heap/src/heap/blame.rs" = 1
 "crates/adtb-heap/src/heap/dir.rs" = 10
 "crates/adtb-heap/src/heap/fixed.rs" = 1
