@@ -154,7 +154,8 @@
 //!   reason: VALUE }` when stated. POINT is `version N` or `$P`; with none, the latest. With no
 //!   refusal, the rows after `----` are the grants the restore reports dormant, in its order,
 //!   each `dormant { id: N, grantee: G, privilege: P, target: T }`. Once a restore succeeds,
-//!   every later open opens FILE. A restore with no database open runs as a process of its own.
+//!   every later open opens FILE; before one, a step but `adhoc` that runs on the database still
+//!   open fails the script. A restore with no database open runs as a process of its own.
 //! - `prove SOURCE [error VALUE | fatal VALUE]`: a test restore of the backup at SOURCE, given no
 //!   migrations, refused as `restore` states. With no refusal, the rows after `----` are the proof
 //!   it returns and the proof then read from the backup, each as `Proven`, `Unproven { function:

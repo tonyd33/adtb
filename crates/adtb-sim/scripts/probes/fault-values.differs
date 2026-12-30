@@ -8,13 +8,13 @@ scripts/probes/fault-values.test:23: the probe differs
 scripts/probes/fault-values.test:27: succeeds
   expected: Fatal { reason: Quarantined { what: "the database" } }
   actual:   success
-scripts/probes/fault-values.test:30: the restore differs
+scripts/probes/fault-values.test:33: the restore differs
   expected: []
   actual:   Rejected { reason: Invalid { detail: "no backup is at `nowhere`" } }
-scripts/probes/fault-values.test:33: the restore differs
+scripts/probes/fault-values.test:36: the restore differs
   expected: Rejected { reason: Invalid { detail: "x" } }
   actual:   Rejected { reason: Invalid { detail: "no backup is at `d`" } }
-scripts/probes/fault-values.test:35: the restore point is no version or position
+scripts/probes/fault-values.test:38: the restore point is no version or position
 scripts/probes/fault-values.test:41: the restore differs
   expected: [dormant { id: 1, grantee: "web", privilege: "read", target: "x" }]
   actual:   []

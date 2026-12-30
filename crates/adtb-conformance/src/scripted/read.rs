@@ -9,6 +9,7 @@ use adtb_testkit::script::{Rows, blocks};
 use super::checked::Checked;
 use super::fail;
 use super::fault::{self, Edit, Fault};
+use super::session::starts_process;
 use super::{Act, CtorName, Head, Knob, Step, Until, shown};
 
 /// Returns the size `n` states, `Some(None)` for `default`, or `None` when it states none.
@@ -567,6 +568,23 @@ impl Head {
         )
     }
 
+    /// Returns whether the directive runs a text or a call on the open database, `adhoc` aside.
+    fn reads(&self) -> bool {
+        matches!(
+            self,
+            Head::Run
+                | Head::Query { .. }
+                | Head::Error(_)
+                | Head::Failed(_)
+                | Head::Call { .. }
+                | Head::Command { .. }
+                | Head::Plan
+                | Head::Fatal(_)
+                | Head::Retry(_)
+                | Head::Begin { .. }
+        )
+    }
+
     /// Returns whether expected rows follow the directive.
     fn takes_rows(&self) -> bool {
         match self {
@@ -612,7 +630,8 @@ pub(super) fn starts(line: &str) -> bool {
 
 /// Returns the steps of the script at `path`, its fixtures under `root`.
 ///
-/// Returns an error for a script holding no directive but `seed` and `use`.
+/// Returns an error for a script holding no directive but `seed` and `use`, and for one that reads
+/// the open database after a restore, which later opens leave for the restored file.
 pub(super) fn script(root: &Path, path: &Path) -> Result<Vec<Step>, String> {
     let steps = read(root, path, &mut Vec::new())?;
     if steps
@@ -623,6 +642,20 @@ pub(super) fn script(root: &Path, path: &Path) -> Result<Vec<Step>, String> {
             "{}: the script holds no directive but `seed` and `use`",
             shown(root, path)
         ));
+    }
+    let mut restored = false;
+    for s in &steps {
+        if starts_process(&s.head) || matches!(s.head, Head::Close { .. }) {
+            restored = false;
+        } else if restored && s.head.reads() {
+            return Err(format!(
+                "{}:{}: the step runs on the database that was open before the `restore`: \
+                 `reopen` opens the restored file",
+                shown(root, path),
+                s.line
+            ));
+        }
+        restored |= matches!(&s.head, Head::Restore(r) if !r.refused());
     }
     Ok(steps)
 }

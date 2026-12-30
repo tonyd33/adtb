@@ -86,3 +86,14 @@ run
 
 restore d to copy.adt
 ----
+
+reopen
+
+query
+  from t in tenants where t.name == 7 select t.name
+----
+7
+
+command
+  verify
+----

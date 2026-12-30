@@ -360,7 +360,7 @@ fn shifted(message: &str, skip: usize) -> String {
 
 /// Returns whether a step of `head` ends the process before it: an open, or a step that runs
 /// with the database closed.
-fn starts_process(head: &Head) -> bool {
+pub(super) fn starts_process(head: &Head) -> bool {
     matches!(
         head,
         Head::Migrate { .. }

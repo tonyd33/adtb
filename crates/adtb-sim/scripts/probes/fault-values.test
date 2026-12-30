@@ -27,6 +27,9 @@ x
 fatal Quarantined { what: "the database" }
   from u in users select u.name
 
+run
+  dump to "f"
+
 restore nowhere to copy.adt
 ----
 
@@ -34,9 +37,6 @@ restore d to copy.adt error Invalid { detail: "x" }
 
 restore d to copy.adt at sometime
 ----
-
-run
-  dump to "f"
 
 restore f to copy.adt
 ----

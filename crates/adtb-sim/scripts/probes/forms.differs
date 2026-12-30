@@ -86,6 +86,7 @@ scripts/probes/forms/remove-bare.test:3: `remove` is not a directive
 scripts/probes/forms/reopen-suffix.test:3: `reopen x` is not a directive
 scripts/probes/forms/restamp-short-hash.test:3: `restamp migration 1 ff` is not a directive
 scripts/probes/forms/restore-bare.test:3: `restore x` is not a directive
+scripts/probes/forms/restore-read-before-reopen.test:11: the step runs on the database that was open before the `restore`: `reopen` opens the restored file
 scripts/probes/forms/restore-refused-rows.test:4: `----` is not a directive
 scripts/probes/forms/retry-bare.test:3: `retry` is not a directive
 scripts/probes/forms/revoke-suffix.test:3: `revoke refused Invalid` is not a directive

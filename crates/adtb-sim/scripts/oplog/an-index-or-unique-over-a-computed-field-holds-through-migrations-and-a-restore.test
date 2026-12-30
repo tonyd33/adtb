@@ -115,6 +115,8 @@ run
 restore d to copy.adt
 ----
 
+reopen
+
 query rowsort
   from t in ts where t.dbl == 14 select t.s
 ----

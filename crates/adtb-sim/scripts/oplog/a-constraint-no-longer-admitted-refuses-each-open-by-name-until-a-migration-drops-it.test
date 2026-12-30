@@ -50,6 +50,8 @@ run
 restore d to copy.adt
 ----
 
+reopen
+
 query
   from t in ts select t
 ----

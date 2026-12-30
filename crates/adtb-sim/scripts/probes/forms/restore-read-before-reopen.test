@@ -1,0 +1,14 @@
+migrate
+  module app
+  add module app
+
+run
+  dump to "d"
+
+restore d to c.adt
+----
+
+query
+  1
+----
+1
