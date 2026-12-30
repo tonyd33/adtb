@@ -1,0 +1,47 @@
+# A constraint that reads relations of the catalog is checked against the rows a migration writes
+# to them, its own audit rows and grants included, and against those of a bundle a call registers.
+# One refused changes nothing.
+migrate
+  module test
+  add module test
+  add type T = { id: I64 }
+  add relation ts : T key id
+  add constraint named = from r in catalog::relations where r.name == "bad" select r.name
+  add constraint kept = from b in catalog::bundles where b.name == "b-2.0" select b.name
+  add constraint few = from r in catalog::grants where r.grantee == "eve" select r.grantee
+  add constraint early = from a in catalog::audit.SchemaOp where a.version == 3 select a.version
+
+role eve
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add relation bad : T key id", detail: "constraint test::named is violated by \"bad\"" } } }
+  module test
+  add relation bad : T key id
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "grant read ts to eve", detail: "constraint test::few is violated by \"eve\"" } } }
+  module test
+  grant read ts to eve
+
+migrate
+  module test
+  add relation good : T key id
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add relation late : T key id", detail: "constraint test::early is violated by 3" } } }
+  module test
+  add relation late : T key id
+
+reopen
+
+register b-2.0 pins 1 edition "2026-10" error Violated { constraint: "test::kept", report: 1 rows, redacted: 0 }
+  query all () -> Set test::T = from t in test::ts select t
+
+register b-1.0 pins 1 edition "2026-10"
+  query all () -> Set test::T = from t in test::ts select t
+
+query
+  from b in catalog::bundles select b.name
+----
+"b-1.0"
+
+command
+  verify
+----

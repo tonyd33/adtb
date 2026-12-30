@@ -270,7 +270,8 @@ A migration is one statement of the applying transaction. It denotes
 the composite of its operators' data maps, in order. A script's data
 map applies its change set, evaluated on the state the operators before
 it produce, at their schema (§4.14). Every constraint of the final
-schema holds after the migration, checked once, at its end; an added
+schema holds after the migration, checked once, at its end, over the rows
+of the catalog the migration writes as over any other; an added
 constraint is validated on that final state, so a script may repair
 data that a constraint added earlier in the same migration needs.
 
@@ -293,7 +294,7 @@ every failure, not only the first:
 | Typing | an operator does not type against the schema produced by the operators before it in the migration, except that a reference type in a declaration may name a relation variable a later operator of the same migration adds, as stated below |
 | Recheck of schema objects | a schema function, constraint, stored view, default or computed field no longer type checks or is no longer exhaustive at the new version |
 | Constraint carrying | a constraint touched by a structural operator, including one whose drop is pending, has no image under it (§6.2, §6.4) |
-| Constraint validation | an added constraint has violating rows in the migration's final state (§6.3) |
+| Constraint validation | an added constraint, or one that reads rows the migration writes, those of the catalog included, has violating rows in the migration's final state (§6.3) |
 | Admission | a constraint or stored view at the new version has no index-bounded incremental check ([constraints.md](constraints.md#5-admission), [derived.md §2.2](derived.md#22-admission)) |
 | Grants | a merge needs grants it does not state, or a bundle owner no longer holds the grants a live bundle uses (§6.5) |
 | Live bundles | a query or transaction of a live bundle cannot be served at its pinned version across the migration (§7.2) |

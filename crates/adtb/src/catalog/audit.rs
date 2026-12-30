@@ -18,7 +18,7 @@ use super::ids::relation as relation_of;
 use super::read::Snapshot;
 use super::{
     Broken, Catalog, Codec, Ctor, Decode, Error, Field, Fields, Migrating, Relation, ctor_fields,
-    field, relation,
+    field, micros, relation,
 };
 
 /// A row of `catalog::audit`, its codec encoding the rows the engine writes.
@@ -399,6 +399,38 @@ impl Catalog {
             }
         }
         Ok(out)
+    }
+
+    /// Write, as `m.x`, the audit rows of the migration `author` applied over `before` to give
+    /// this catalog, none when it has no author, of `count` operators, which rewrote the relations `rewritten` names, and
+    /// their descriptor in the ledger. Returns the stamps of its `Commit` row, when it writes one,
+    /// and of its descriptor.
+    pub(super) fn record_migration<R: Runtime>(
+        &mut self,
+        m: &Migrating<'_, R>,
+        before: &Catalog,
+        rewritten: &BTreeSet<CatRelId>,
+        author: Option<Author<'_>>,
+        count: usize,
+    ) -> Result<Vec<Stamp>, Error> {
+        let mut stamps = Vec::new();
+        let Some(author) = author else {
+            return Ok(stamps);
+        };
+        let at = micros(m.pager.wall());
+        let mut counters = self.audit_counters(m)?;
+        let mut seqs = self.record_schema_ops(m, &mut counters, author, at, count)?;
+        let commit = self.record_commit(m, &mut counters, before, rewritten, author, at)?;
+        if let Some((seq, s)) = commit {
+            seqs.push(seq);
+            stamps.push(s);
+        }
+        if !seqs.is_empty() {
+            let ledger =
+                (self.ledger.as_ref()).ok_or(Broken::Ledger("a migrated catalog holds it"))?;
+            stamps.push(ledger.describe(m.pager, m.txns, m.x, &seqs)?);
+        }
+        Ok(stamps)
     }
 
     /// Write, as `m.x`, one `SchemaOp` row of `catalog::audit` at `at` for each of the `count`

@@ -282,33 +282,13 @@ impl Catalog {
             grantees,
             changed,
             normal,
+            author,
         };
-        let (mut c, written) =
-            self.mapped(m, &file, text, &stepped, prepared, &rewritten, readers)?;
-        let mut stamp = Vec::new();
-        if let Some(author) = author {
-            let at = micros(m.pager.wall());
-            let mut counters = c.audit_counters(m)?;
-            let mut seqs =
-                c.record_schema_ops(m, &mut counters, author, at, file.operators.len())?;
-            let commit = c.record_commit(m, &mut counters, self, &rewritten, author, at)?;
-            if let Some((seq, s)) = commit {
-                seqs.push(seq);
-                stamp.push(s);
-            }
-            if !seqs.is_empty() {
-                let ledger =
-                    (c.ledger.as_ref()).ok_or(Broken::Ledger("a migrated catalog holds it"))?;
-                stamp.push(ledger.describe(m.pager, m.txns, m.x, &seqs)?);
-            }
-        }
-        change.reserve(self, c.next_heap)?;
-        dormant.extend(written);
-        Ok(MigratedTo {
-            catalog: c,
-            dormant,
-            stamps: stamp,
-        })
+        let mut to = self.mapped(m, &file, text, &stepped, prepared, &rewritten, readers)?;
+        change.reserve(self, to.catalog.next_heap)?;
+        dormant.append(&mut to.dormant);
+        to.dormant = dormant;
+        Ok(to)
     }
 
     /// Refuse the schema of `compiled`, whose index element texts are `texts`, when
@@ -425,23 +405,26 @@ impl Catalog {
     /// Returns the catalog of `next`, the source after migration `file` of `text`, as `m.x`
     /// writes it: the rows of every relation `rewritten` names mapped through `stepped`, the
     /// steps of each of the migration's operators in turn, from the rows the snapshot of `m.hold`
-    /// sees, and the `Log` rows of its grants; and returns too each dormant grant row written.
+    /// sees, the `Log` rows of its grants and its audit rows; and returns too each dormant grant
+    /// row written and the stamps of the audit rows. Judge the constraints last, over every row
+    /// the migration leaves.
     fn mapped<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
         file: &MigrationFile,
         text: &str,
         stepped: &Stepped,
-        prepared: Prepared,
+        prepared: Prepared<'_>,
         rewritten: &BTreeSet<CatRelId>,
         readers: Readers,
-    ) -> Result<(Catalog, Vec<Dormant>), Error> {
+    ) -> Result<MigratedTo, Error> {
         let Prepared {
             next,
             operators,
             grantees,
             changed,
             normal,
+            author,
         } = prepared;
         let mut data = Data::new();
         for &rid in rewritten {
@@ -563,6 +546,8 @@ impl Catalog {
         let dormant = dormant?;
         pending::rewrite(m, &self.roots, &self.readers.pending, &readers.pending)?;
         built.readers = readers;
+        let count = file.operators.len();
+        let stamps = built.record_migration(m, self, rewritten, author, count)?;
         let old = self.checking().committed();
         let why = built.violations(m, old, rewritten, &changed, &normal)?;
         if !why.is_empty() {
@@ -572,7 +557,11 @@ impl Catalog {
                 .map(|(id, w)| (at(id).unwrap_or(carrying), w));
             return Err(refused_at(file, text, why.collect()));
         }
-        Ok((built, dormant))
+        Ok(MigratedTo {
+            catalog: built,
+            dormant,
+            stamps,
+        })
     }
 
     /// Returns why `data` refuses the step from `a` to `b`, which moves rows by `maps`, beyond
@@ -1216,7 +1205,7 @@ pub(super) fn key_fields(schema: &Schema, r: RelId, c: u32) -> Vec<usize> {
 /// The heap id of each constructor relation, by relation and constructor.
 type HeapIds = BTreeMap<(RelId, u32), u32>;
 
-struct Prepared {
+struct Prepared<'a> {
     next: Checked,
     operators: Vec<oplog::OperatorRow>,
     grantees: Grantees,
@@ -1224,4 +1213,5 @@ struct Prepared {
     /// returns to the one the migration leaves.
     changed: BTreeSet<Root>,
     normal: NormalProgram,
+    author: Option<Author<'a>>,
 }
