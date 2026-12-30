@@ -26,7 +26,7 @@ use crate::runtime::Runtime;
 use crate::verify::{self, Depth, Owner};
 use crate::write::{self, Found, HoldWait, OnWait, VerifyScope};
 use adtb_store::daemon::Still;
-use adtb_store::storage::{Damage, PageError, Pager, Pid};
+use adtb_store::storage::{Damage, Lsn, PageError, Pager, Pid};
 
 use super::cause::{Corruption, Failure};
 use super::server::RequestRow;
@@ -985,6 +985,22 @@ impl<R: Runtime> Engine<R> {
         let table = engine_relation(self.schema(), engine_rel::VERIFY_FINDINGS);
         let at = format!("page {copy}, a copy of the file header, failed its checksum");
         (self.verifier).keep_task_findings(self.schema(), table, "header", Some(at));
+    }
+
+    /// Keep what the open went on without, in place of what the last one did: the read of a page of
+    /// the list of the log's lives refused as `unread` tells, and the LSN the lives left start at.
+    pub(super) fn keep_unread_lives(&self, unread: Option<(PageError, Lsn)>) {
+        let table = engine_relation(self.schema(), engine_rel::VERIFY_FINDINGS);
+        let at = unread.map(|(refused, from)| {
+            format!(
+                "{refused}; it lists the histories of the file from before LSN {}, and until an open \
+                 reads it a position or a backup chain of one is refused as forgotten",
+                from.get()
+            )
+        });
+        if at.is_some() || self.verifier.holds_task_findings("histories") {
+            (self.verifier).keep_task_findings(self.schema(), table, "histories", at);
+        }
     }
 
     /// Make `found` the findings of the last rebuild of the index with catalog id `index`.

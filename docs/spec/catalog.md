@@ -2407,7 +2407,10 @@ written last damaged writes over it from the other and keeps a `Structure`
 finding naming its page, 0 or 1, until a later open keeps another; a `verify` of
 the whole database in that open reports the page too. The older copy damaged is
 no finding of an open, since one that crashes as it begins writes over that copy
-first and may leave it torn; `adtb verify` names either.
+first and may leave it torn; `adtb verify` names either. An open that cannot read
+the page that lists some of the file's histories goes on without them and keeps a
+`Structure` finding naming the page and the log sequence number from which it knows them; an open that
+reads the page again knows them all and drops the finding.
 
 On a quarantined database, `verify` writes no findings to the file. It
 answers at least one `Structure` row naming the quarantine. When the

@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 
-use adtb_sim::{Config, Sim};
+use adtb_sim::{Action, Config, Match, Plan, Sim};
 use adtb_testkit::process;
 use adtb_testkit::seeds::assert_reached;
 
 use super::{Lived, PAGES};
+use crate::runtime::{IoError, OpKind};
 use crate::storage::{Damage, Finding, Holder, Life, Lsn, Options, Pager, Position};
 
 fn life(n: u64) -> Life {
@@ -68,7 +69,7 @@ fn a_full_list_forgets_its_oldest_lives_and_grows_no_more() {
         }
         process::run(&mut sim, |rt| {
             let (pager, _) = Pager::open(rt, &options).unwrap();
-            pages.insert(pager.lives().lock(pager.rt()).pages.clone().len());
+            pages.insert(pager.lives().lock(pager.rt()).pages.len());
             let reach = |n: usize| {
                 pager.on_history(Position {
                     epoch: 0,
@@ -162,5 +163,82 @@ fn a_damaged_page_of_the_list_forgets_its_lives_and_marks_nothing() {
             pager.close();
             lives.push(pager.position(pager.durable()));
         });
+    }
+}
+
+/// Contract: opens that go on past a page of the list the device refuses to read tell which page,
+/// know the lives newer than it and forget the others, and write nothing over it: the open that reads
+/// it again knows every life, and that no other is one of the file's.
+///
+/// Space: each page of a list of three, its newest with room for one entry more, refused by 1 to 3
+/// opens running.
+#[test]
+fn a_list_goes_on_past_a_page_refused_and_is_whole_once_the_page_reads_again() {
+    const PAGE: u64 = 4096;
+    let options = |name| Options {
+        page_size: 4096,
+        ..Options::new(name)
+    };
+    let room = (4096 - 24 - 24) / 32;
+    let lives = 3 * room as u64 - 3;
+    let entry = |n: u64| Lived {
+        life: life(n),
+        epoch: 0,
+        start: Lsn::from_raw(n * 10),
+        end: Lsn::from_raw(n * 10 + 10),
+    };
+    let in_life = |n: u64| Position {
+        epoch: 0,
+        lsn: Lsn::from_raw(n * 10 + 5),
+        life: life(n),
+    };
+    let mut sim = Sim::new(1, Config::default());
+    let pages = process::run(&mut sim, |rt| {
+        let pager = Pager::create(rt, &options("f")).unwrap();
+        let source = Pager::create(pager.rt().clone(), &options("source")).unwrap();
+        source.lives().lock(source.rt()).lived = (1..=lives).map(entry).collect();
+        pager.continue_lives(&source).unwrap();
+        source.close();
+        let pages = pager.lives().lock(pager.rt()).pages.clone();
+        pager.close();
+        pages
+    });
+    assert_eq!(3, pages.len());
+    let seeded = sim.files();
+    for (nth, &page) in pages.iter().enumerate() {
+        for refused in 1..=3 {
+            let what = format!("page {nth} refused by {refused} opens");
+            let mut sim = Sim::with_files(2, Config::default(), seeded.clone());
+            let mut own = Vec::new();
+            for open in 0..=refused {
+                process::run(&mut sim, |rt| {
+                    if open < refused {
+                        let read = Match::kind(OpKind::Read).path("f");
+                        let read = read.covers(page.get() * PAGE);
+                        rt.plan(Plan::new().rule(read, Action::Fail(IoError::Failed)));
+                    }
+                    let (pager, _) = Pager::open(rt, &options("f")).unwrap();
+                    let unread = pager.unread_lives().map(|(e, _)| (e.pid, e.damage));
+                    let known = if open < refused {
+                        assert_eq!(Some((page, Damage::Unreadable)), unread, "{what}");
+                        assert_eq!(None, pager.on_history(in_life(1 << 40)), "{what}");
+                        (nth + 1) * room
+                    } else {
+                        assert_eq!(None, unread, "{what}");
+                        assert_eq!(Some(false), pager.on_history(in_life(1 << 40)), "{what}");
+                        0
+                    };
+                    for n in 1..lives {
+                        let on = (n as usize > known).then_some(true);
+                        assert_eq!(on, pager.on_history(in_life(n)), "{what}: life {n}");
+                    }
+                    for &at in &own {
+                        assert_eq!(Some(true), pager.on_history(at), "{what}: {at:?}");
+                    }
+                    pager.close();
+                    own.push(pager.position(pager.durable()));
+                });
+            }
+        }
     }
 }

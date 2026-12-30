@@ -108,7 +108,8 @@ impl fmt::Display for Told {
 #[derive(Debug, PartialEq)]
 enum Reported {
     Nothing,
-    /// The `where` of each checksum finding `verify` answered.
+    /// The `where`, up to its first `;`, of each checksum finding `verify` answered, or of each
+    /// structure finding of an open.
     Findings(Vec<String>),
     /// The pages a backup's manifest records as damaged.
     Damaged(Vec<Pid>),
@@ -150,6 +151,19 @@ fn seeded() -> Files {
     sim.files()
 }
 
+/// Returns the `where` of each finding of `db` of constructor `ctor`, up to its first `;`.
+fn findings(db: &Database<SimRuntime>, ctor: &str) -> Reported {
+    let text = format!("from f in sys::verify_findings.{ctor} select f.where");
+    let found = api::query(db, &text).into_iter().map(|f| {
+        let f = f.trim_matches('"');
+        f.split_once(';').map_or(f, |(f, _)| f).to_owned()
+    });
+    match Vec::from_iter(found) {
+        found if found.is_empty() => Reported::Nothing,
+        found => Reported::Findings(found),
+    }
+}
+
 /// Run `entry` on `rt`, calling `window` with `true` where the entry begins and `false` where it
 /// ends. Returns what it reported, or what its caller was told.
 fn run(entry: Entry, rt: &SimRuntime, window: &dyn Fn(bool)) -> Result<Reported, Told> {
@@ -177,7 +191,8 @@ fn run(entry: Entry, rt: &SimRuntime, window: &dyn Fn(bool)) -> Result<Reported,
                 Err(e) => panic!("the open is told {e:?}"),
             };
             window(false);
-            call(&db, "from u in users select u.id")
+            call(&db, "from u in users select u.id")?;
+            Ok(findings(&db, "Structure"))
         }
         Entry::Call => {
             let db = open::opened(rt, FILE, &log(), &options());
@@ -197,13 +212,7 @@ fn run(entry: Entry, rt: &SimRuntime, window: &dyn Fn(bool)) -> Result<Reported,
             api::results(&db, &insert(100));
             *CHANGED.lock().unwrap() = db.testing().probe().dirty().into_keys().collect();
             within(&|| db.verify(None).map(|_| Reported::Nothing).map_err(refused))?;
-            let found = "from f in sys::verify_findings.Checksum select f.where";
-            let found = api::query(&db, found);
-            if found.is_empty() {
-                Ok(Reported::Nothing)
-            } else {
-                Ok(Reported::Findings(found))
-            }
+            Ok(findings(&db, "Checksum"))
         }
         Entry::Backup => {
             let db = open::opened(rt, FILE, &log(), &options());
@@ -322,10 +331,14 @@ fn expected(entry: Entry, path: &str, at: u64, kind: Option<PageKind>) -> (Told,
     }
 }
 
-/// Returns what `entry` reports when it finishes past an unreadable `pid`, or past a read of no
-/// page.
-fn reported(entry: Entry, pid: Option<Pid>) -> Reported {
+/// Returns what `entry` reports when it finishes past an unreadable page `on`, with its kind, or
+/// past a read of no page.
+fn reported(entry: Entry, on: Option<(Pid, PageKind)>) -> Reported {
+    let pid = on.map(|(pid, _)| pid);
     match entry {
+        Entry::Open if on.is_some_and(|(_, kind)| kind == PageKind::Lives) => Reported::Findings(
+            Vec::from_iter(pid.map(|pid| format!("page {} is unreadable", pid.get()))),
+        ),
         Entry::Backup => Reported::Damaged(pid.into_iter().collect()),
         Entry::Open
         | Entry::Call
@@ -339,9 +352,11 @@ fn reported(entry: Entry, pid: Option<Pid>) -> Reported {
 
 /// Returns whether `entry` may finish past an unreadable page of kind `kind`: a backup copies
 /// damaged a page of a kind a relation holds that no walk of what holds a page
-/// reads, whose damage quarantines only that relation in the copy, and the rest go on past a
+/// reads, whose damage quarantines only that relation in the copy, and one of the list of the log's
+/// lives, whose damage quarantines nothing, and the rest go on past a
 /// header copy the other copy stands in for, a free space or visibility map page, and an
-/// allocation bitmap page, whose pages count as allocated.
+/// allocation bitmap page, whose pages count as allocated. An open also goes on past a page of the
+/// list of the log's lives.
 fn finishes_past(entry: Entry, kind: Option<PageKind>) -> bool {
     match entry {
         Entry::Backup => matches!(
@@ -351,8 +366,10 @@ fn finishes_past(entry: Entry, kind: Option<PageKind>) -> bool {
                     | PageKind::HeapSlotted
                     | PageKind::IndexLeaf
                     | PageKind::HashBucket
+                    | PageKind::Lives
             )
         ),
+        Entry::Open if kind == Some(PageKind::Lives) => true,
         Entry::Open
         | Entry::Call
         | Entry::Commit
@@ -412,7 +429,7 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
                     if !finishes_past(entry, page) {
                         unexpected.push(format!("{what}: finished past {page:?}"));
                     }
-                    let want = reported(entry, page.map(|_| pid));
+                    let want = reported(entry, page.map(|kind| (pid, kind)));
                     if want != got {
                         unexpected.push(format!("{what}, page {page:?}: {got:?}, not {want:?}"));
                     }

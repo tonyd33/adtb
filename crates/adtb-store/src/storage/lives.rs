@@ -5,7 +5,7 @@
 use crate::runtime::Runtime;
 
 use super::block::{LogFinding, LogProblem};
-use super::error::Shape;
+use super::error::{Damage, Shape};
 use super::page::{self, HEADER_LEN, PageKind};
 use super::pager::{PageError, Pager};
 use super::record::{Begun, Malformed, Reader};
@@ -34,11 +34,14 @@ struct Lived {
 pub(super) struct Lives {
     /// The pages of the list, the oldest first.
     pages: Vec<Pid>,
-    /// The page a read refused that the oldest of `pages` goes on naming.
-    lost: Option<Pid>,
-    /// The entries of `pages`, the oldest first; every page but the newest is full.
+    /// How many of `pages`, from the oldest, are known to be full.
+    full: usize,
+    /// The read refused of the page that the oldest of `pages` goes on naming. Nothing writes that
+    /// page.
+    lost: Option<PageError>,
+    /// The entries of `pages`, the oldest first.
     lived: Vec<Lived>,
-    /// Whether a life older than some listed is not listed.
+    /// Whether a life older than some listed is on no page of the list.
     forgot: bool,
 }
 
@@ -102,10 +105,15 @@ impl Lives {
         });
     }
 
+    /// Returns whether a life older than some listed is not listed.
+    fn forgets(&self) -> bool {
+        self.forgot || self.lost.is_some()
+    }
+
     /// Returns the finding of the first life of `held`, each with the LSN of a block of it, that is
     /// not one of the file's, none while the list has forgotten some.
     fn other_life(&self, held: &[(Lsn, Life)]) -> Option<LogFinding> {
-        let listed = |life| self.forgot || self.lived.iter().any(|l| l.life == life);
+        let listed = |life| self.forgets() || self.lived.iter().any(|l| l.life == life);
         let &(lsn, found) = held.iter().find(|&&(_, life)| !listed(life))?;
         let ours = self.lived.last()?.life;
         let problem = LogProblem::OtherLife { ours, found };
@@ -113,26 +121,40 @@ impl Lives {
     }
 }
 
-/// Read the list whose newest page is `next` up to the first page `read` refuses,
-/// which forgets it with every older one, and list after it the lives of `begun`, each with
-/// where it starts and the one before the next, that began after the last listed.
+/// Read the list whose newest page is `next` up to the first page `read` refuses, and list after it
+/// the lives of `begun`, each with where it starts and the one before the next, that began after the
+/// last listed. `room` is how many a page takes. A life two pages list, as an open refused the read
+/// of the older leaves it, is the newer page's, which then goes on from the older one and forgets
+/// nothing between them.
 fn list(
     mut next: Pid,
+    room: usize,
     begun: &[(Lsn, Begun)],
-    read: impl Fn(Pid) -> Option<(Pid, bool, Vec<Lived>)>,
+    read: impl Fn(Pid) -> Result<(Pid, bool, Vec<Lived>), PageError>,
 ) -> Lives {
     let mut lives = Lives {
         forgot: next == Pid::NONE,
         ..Lives::default()
     };
     while next != Pid::NONE && lives.pages.len() < PAGES {
-        let Some((older, forgot, lived)) = read(next) else {
-            (lives.lost, lives.forgot) = (Some(next), true);
-            break;
+        let (older, forgot, mut lived) = match read(next) {
+            Ok(page) => page,
+            Err(e) => {
+                lives.lost = Some(e);
+                break;
+            }
+        };
+        let first = lives.lived.first().map(|l| l.life);
+        let goes_on = lived.iter().position(|l| Some(l.life) == first);
+        lived.truncate(goes_on.unwrap_or(lived.len()));
+        lives.forgot = forgot || lives.forgot && goes_on.is_none();
+        lives.full = if lived.len() == room {
+            lives.full + 1
+        } else {
+            0
         };
         lives.pages.insert(0, next);
         lives.lived.splice(0..0, lived);
-        lives.forgot |= forgot;
         next = older;
     }
     let last = lives.lived.last().map(|l| l.life);
@@ -144,16 +166,31 @@ fn list(
 }
 
 impl<R: Runtime> Pager<R> {
-    /// Returns the newest page of the list, `Pid::NONE` before it exists.
+    /// Returns the newest page of the list, the one refused when no other is newer, `Pid::NONE`
+    /// before it exists.
     pub fn lives_page(&self) -> Pid {
         let lives = self.lives().lock(self.rt());
-        lives.pages.last().copied().unwrap_or(Pid::NONE)
+        let lost = lives.lost.map(|e| e.pid);
+        lives.pages.last().copied().or(lost).unwrap_or(Pid::NONE)
+    }
+
+    /// Returns how many lives a page of the list takes.
+    fn lives_room(&self) -> usize {
+        ((self.page_size() - HEADER_LEN) / 8 - HEAD) / ENTRY
     }
 
     /// Returns whether `pid` is a page of the list, or one a read of this open refused.
     pub(super) fn lists_lives(&self, pid: Pid) -> bool {
         let lives = self.lives().lock(self.rt());
-        lives.pages.contains(&pid) || lives.lost == Some(pid)
+        lives.pages.contains(&pid) || lives.lost.is_some_and(|e| e.pid == pid)
+    }
+
+    /// Returns the read of a page of the list this open was refused, and the LSN the lives left
+    /// listed start at.
+    pub fn unread_lives(&self) -> Option<(PageError, Lsn)> {
+        let lives = self.lives().lock(self.rt());
+        let from = lives.lived.first().map_or(Lsn::MIN, |l| l.start);
+        lives.lost.map(|e| (e, from))
     }
 
     /// Returns the finding of the first life of `held` that is not one of the file's, as its list
@@ -166,11 +203,16 @@ impl<R: Runtime> Pager<R> {
         held: &[(Lsn, Life)],
     ) -> Option<LogFinding> {
         held.first()?;
-        let lives = list(newest, begun, |pid| {
+        let lives = list(newest, self.lives_room(), begun, |pid| {
             let size = self.page_size();
             let at = pid.get() * size as u64;
-            let (page, _) = self.io(|d| d.read(self.data(), at, size)).ok()?;
-            (page::verify(pid, &page) == page::Verdict::Valid).then(|| decode(&page).ok())?
+            let refused = |damage| PageError { pid, damage };
+            let (page, _) = (self.io(|d| d.read(self.data(), at, size)))
+                .map_err(|_| refused(Damage::Unreadable))?;
+            if page::verify(pid, &page) != page::Verdict::Valid {
+                return Err(refused(Damage::Checksum));
+            }
+            decode(&page).map_err(|shape| refused(Damage::Shape(shape)))
         });
         lives.other_life(held)
     }
@@ -182,38 +224,43 @@ impl<R: Runtime> Pager<R> {
         begun: &[(Lsn, Begun)],
         held: &[(Lsn, Life)],
     ) -> Option<LogFinding> {
-        let read = |pid| self.read_decoded(pid, decode).ok();
-        let listed = list(self.lives_page(), begun, read);
+        let read = |pid| self.read_decoded(pid, decode);
+        let listed = list(self.lives_page(), self.lives_room(), begun, read);
         let mut lives = self.lives().lock(self.rt());
         *lives = listed;
         lives.other_life(held)
     }
 
-    /// Write what changed of the list in memory to its pages. Past the bound the lives of the oldest
-    /// page are forgotten and every page is written. A failure leaves the list in memory, and the
-    /// next open finds that its pages lack a life.
+    /// Write what changed of the list in memory to its pages, from the first page not full on. Past
+    /// the bound the lives of the oldest page are forgotten and every page is written. A failure
+    /// leaves the list in memory, and the next open finds that its pages lack a life.
     ///
     /// Precondition: no other thread reads or writes the list.
     pub(super) fn write_lives(&self) -> Result<(), PageError> {
         let mut lives = self.lives().lock(self.rt()).clone();
-        let room = ((self.page_size() - HEADER_LEN) / 8 - HEAD) / ENTRY;
-        let mut first = lives.pages.len().saturating_sub(1);
-        let past = lives.lived.len().saturating_sub(PAGES * room);
+        let room = self.lives_room();
+        let mut first = lives.full.min(lives.pages.len().saturating_sub(1));
+        let most = (PAGES - usize::from(lives.lost.is_some())) * room;
+        let past = lives.lived.len().saturating_sub(most);
         if past > 0 {
             lives.lived.drain(..past.next_multiple_of(room));
             (first, lives.forgot) = (0, true);
         }
-        for (at, lived) in lives.lived.chunks(room).enumerate().skip(first) {
+        let pages = lives.pages.len().max(lives.lived.len().div_ceil(room));
+        let mut held = lives.lived.chunks(room).skip(first);
+        for at in first..pages {
+            let lived = held.next().unwrap_or_default();
             let mut new = self.reserve();
             if at == lives.pages.len() {
                 lives.pages.push(new.page(FORMAT, PageKind::Lives, 0)?);
             }
             let older = at.checked_sub(1).map(|at| lives.pages[at]);
-            let older = older.or(lives.lost).unwrap_or(Pid::NONE);
+            let older = older.or(lives.lost.map(|e| e.pid)).unwrap_or(Pid::NONE);
             self.update_with(new, &[lives.pages[at]], |held| {
                 encode(held[0], older, lives.forgot, lived);
             })?;
         }
+        lives.full = lives.lived.len() / room;
         *self.lives().lock(self.rt()) = lives;
         Ok(())
     }
@@ -251,11 +298,8 @@ impl<R: Runtime> Pager<R> {
     /// file has listed no more than a page, and no other thread reads or writes its list.
     pub fn continue_lives(&self, source: &Pager<R>) -> Result<(), PageError> {
         let end = source.durable();
-        let Lives {
-            lived: mut before,
-            forgot,
-            ..
-        } = source.lives().lock(source.rt()).clone();
+        let listed = source.lives().lock(source.rt()).clone();
+        let (forgot, mut before) = (listed.forgets(), listed.lived);
         if let Some(last) = before.last_mut() {
             last.end = end;
         }
@@ -271,13 +315,16 @@ impl<R: Runtime> Pager<R> {
         Ok(())
     }
 
-    /// Returns the position of `lsn`: of the last life that began before it, else of the current.
+    /// Returns the position of `lsn`: of the last life that began before it, else of the current, or
+    /// of no life when the one it is of may be forgotten.
     pub fn position(&self, lsn: Lsn) -> Position {
         let mut at = self.log().position_after(0);
         at.lsn = lsn;
         let lives = self.lives().lock(self.rt());
         if let Some(l) = lives.lived.iter().rfind(|l| l.start < lsn) {
             (at.epoch, at.life) = (l.epoch, l.life);
+        } else if lives.forgets() {
+            at.life = Life::NONE;
         }
         at
     }
@@ -289,7 +336,7 @@ impl<R: Runtime> Pager<R> {
         let lives = self.lives().lock(self.rt());
         let held = lives.lived.iter().rposition(|l| l.life == at.life);
         let Some(i) = held else {
-            let forgot = lives.forgot || lives.lived.iter().any(|l| l.life == Life::NONE);
+            let forgot = lives.forgets() || lives.lived.iter().any(|l| l.life == Life::NONE);
             return (!forgot).then_some(false);
         };
         let l = lives.lived[i];

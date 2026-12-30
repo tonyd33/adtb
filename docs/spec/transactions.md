@@ -460,7 +460,8 @@ after the copy the file was put back from or past the point it was restored to.
 It is refused with `Rejected { reason: PositionNotOnHistory {..} }`. A
 file forgets its oldest histories
 ([interop.md §7.1](interop.md#71-backup)), and a dump holds only
-that of its snapshot: a position of a history the file does not list, when it
+that of its snapshot, and an open refused the read of the page that lists some goes on
+without them and says so ([catalog.md §11.1](catalog.md#111-verification)): a position of a history the file does not list, when it
 has forgotten any, is refused with `Rejected { reason: HistoryForgotten
 {..} }`.
 

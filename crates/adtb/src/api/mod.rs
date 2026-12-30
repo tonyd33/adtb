@@ -171,7 +171,7 @@ impl Log {
 pub(crate) struct Replay {
     /// The grantee, privilege and target of each grant that is dormant though its role exists.
     pub(crate) grants: BTreeSet<GrantOf>,
-    /// The version each live bundle pins, by its name. It holds what the log drops after it.
+    /// The version each live bundle pins, by its name.
     pub(crate) pins: BTreeMap<String, u64>,
 }
 
@@ -1081,6 +1081,7 @@ impl<R: Runtime> Engine<R> {
                     if let Some(copy) = pager.repaired_header() {
                         engine.keep_repaired(copy);
                     }
+                    engine.keep_unread_lives(pager.unread_lives());
                 }
                 opened
             }

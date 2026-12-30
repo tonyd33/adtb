@@ -5,7 +5,7 @@ use std::time::Duration;
 use adtb::{CallOptions, Database, Error, Log, Position, RejectReason};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::{api, open};
-use adtb_store::storage::{Options, Pager};
+use adtb_store::storage::{Lsn, Options, Pager};
 use adtb_testkit::process;
 use adtb_testkit::profile::assert_reached;
 use adtb_testkit::search::Files;
@@ -79,8 +79,9 @@ fn grown(files: &mut Files, seed: u64, opens: usize) -> Vec<Position> {
 /// Contract: a read at a commit reads that commit where the history of the file holds it and is refused
 /// as off the history where it does not, however late its numbers are; one past the end of the current
 /// history is refused as unavailable. Each position the file names, in `sys::commit_times`, in
-/// `sys::safe_snapshots` and as the oldest of a refusal, is one a read takes, also once a damaged page
-/// has it forget its histories.
+/// `sys::safe_snapshots` and as the oldest of a refusal, is one a read takes, also while a page that
+/// lists its histories does not read. A finding names that page until it reads again, and the file
+/// then reads every commit it did.
 #[test]
 fn a_file_names_only_positions_it_reads_and_judges_one_by_its_history_first() {
     let mut sim = Sim::new(1, Config::default());
@@ -126,8 +127,18 @@ fn a_file_names_only_positions_it_reads_and_judges_one_by_its_history_first() {
         lives = pager.lives_page().get();
         pager.close();
     });
+    let spoil = |files: &mut Files| {
+        files.get_mut(FILE).unwrap()[usize::try_from(lives).unwrap() * 8192 + 100] ^= 1;
+    };
+    let unread = |db: &Database<SimRuntime>| {
+        let found = "from f in sys::verify_findings.Structure select f.where";
+        let named = format!("\"page {lives} fails its checksum; it lists the histories");
+        let found = api::query(db, found);
+        assert!(found.iter().all(|f| f.starts_with(&named)), "{found:?}");
+        found.len()
+    };
     let mut files = sim.files();
-    files.get_mut(FILE).unwrap()[usize::try_from(lives).unwrap() * 8192 + 100] ^= 1;
+    spoil(&mut files);
     let mut sim = Sim::with_files(6, Config::default(), files);
     process::run(&mut sim, |rt| {
         let db = open::opened(&rt, FILE, &Log::new([APP]), &open::options(2));
@@ -145,6 +156,26 @@ fn a_file_names_only_positions_it_reads_and_judges_one_by_its_history_first() {
             }
         }
         assert_reached("positions named once histories are forgotten", named, 2);
+        assert_eq!(1, unread(&db));
+        db.close().unwrap();
+        let (pager, _) = Pager::open(rt, &Options::new(FILE)).unwrap();
+        let lost = pager.position(Lsn::from_raw(kept[0].lsn));
+        assert_eq!(None, pager.on_history(lost), "{lost:?}");
+        pager.close();
+    });
+    let mut files = sim.files();
+    spoil(&mut files);
+    let mut sim = Sim::with_files(7, Config::default(), files);
+    process::run(&mut sim, |rt| {
+        let db = open::opened(&rt, FILE, &Log::new([APP]), &open::options(2));
+        assert_eq!(0, unread(&db));
+        for (i, &p) in kept.iter().chain(&own).enumerate() {
+            assert_eq!(Ok(i + 1), read_at(&db, p), "{p}");
+        }
+        for &position in &abandoned {
+            let off = RejectReason::PositionNotOnHistory { position };
+            assert_eq!(Err(off), read_at(&db, position), "{position}");
+        }
         db.close().unwrap();
     });
 }

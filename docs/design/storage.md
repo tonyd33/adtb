@@ -779,10 +779,14 @@ before it, in the batches between its `opened` record and its checkpoint, so
 a header never names a checkpoint whose log or file lacks them. The list
 takes at most 64 pages: past them the lives of the oldest page are forgotten
 and every page is written, each with those of the page after it. An open that cannot write the list goes on, and the next
-one adds the life it lacks from the header or the log. A page of it a read
-refuses is left out with every older one, which forgets their lives, and a new
-page takes its place when it was the newest; the page after it goes on naming
-it, so its damage stays a finding that marks nothing (§8). The list judges no log. It
+one adds the life it lacks from the header or the log. An open refused the read of
+a page of it goes on without the lives of that page and of every older one: it
+reports the page and the LSN the lives left start at, judges as forgotten what it
+is asked of the others, and gives an LSN before them a position of life 0. It
+writes nothing over that page. A new page, naming it as the one before, takes the
+lives from then on when it was the newest, so an open that reads it again knows
+every life, and fills it before the pages after it. Until then its damage stays a
+finding that marks nothing (§8). The list judges no log. It
 answers whether the log of a life held an LSN: held, not held, or not known
 once lives are forgotten and the number is not listed.
 
