@@ -207,9 +207,9 @@ pub(super) struct Moved {
     pub routed: BTreeMap<(CatRelId, CatCtorId), Vec<Vec<Value>>>,
     /// The constructors, by relation id and constructor id, whose rows `routed` holds.
     pub consumed: BTreeSet<(CatRelId, CatCtorId)>,
-    /// The value of each field a constructor of a type held as a value gains, from the fields of
-    /// the value before the operator, by type id, constructor id and field id.
-    pub values: BTreeMap<ValueField, Box<Fill<'static>>>,
+    /// The route to the value of each field a constructor of a type held as a value gains, by type
+    /// id, constructor id and field id.
+    pub values: BTreeMap<ValueField, Box<Route>>,
     /// The route of each value of a constructor the operator replaces, of a type held as a
     /// value, by type id and constructor id.
     pub routes: BTreeMap<(CatTypeId, CatCtorId), Box<Route>>,
@@ -388,7 +388,7 @@ pub(super) fn step(a: &Schema, b: &Schema, data: &mut Data, mut moved: Moved) ->
 struct Types<'m> {
     a: &'m Schema,
     b: &'m Schema,
-    values: &'m BTreeMap<ValueField, Box<Fill<'static>>>,
+    values: &'m BTreeMap<ValueField, Box<Route>>,
     routes: &'m BTreeMap<(CatTypeId, CatCtorId), Box<Route>>,
     tags: &'m BTreeMap<(CatTypeId, CatCtorId), Option<CatCtorId>>,
 }
@@ -417,6 +417,7 @@ enum Image<'m> {
 /// A field after an operator: its fill, or the field before at a position and its plan.
 enum Part<'m> {
     Filled(&'m Fill<'static>),
+    Made(Box<Fill<'static>>),
     At(usize, Plan<'m>),
     Missing(String),
 }
@@ -463,6 +464,7 @@ fn apply_parts(parts: &[Part<'_>], from: &[Field], vals: &[Value]) -> Result<Vec
         .iter()
         .map(|p| match p {
             Part::Filled(f) => f(from, vals),
+            Part::Made(f) => f(from, vals),
             Part::At(at, plan) => apply(plan, &vals[*at]),
             Part::Missing(why) => Err(Failed::Refused(why.clone())),
         })
@@ -642,7 +644,7 @@ fn held<'m>(types: &Types<'m>, ra: &Ty, rb: &Ty) -> Result<Option<Plan<'m>>, Fai
                             field: f,
                         })
                     }) {
-                        return Ok(Part::Filled(f.as_ref()));
+                        return f(a, b, aa, ab).map(Part::Made);
                     }
                     let at = fields_a
                         .iter()

@@ -1,0 +1,43 @@
+# A check that ranges over a relation is a query, held to the query memory as a constraint is: one
+# that needs more is not judged, which a migration says. A check over its row alone needs none. A
+# domain whose predicate faults over a row is broken by it.
+migrate
+  module app
+  add module app
+  add type Y = { id: I64 }
+  add relation ys : Y key id
+  add type Z = { id: I64 }
+  add relation zs : Z key id
+  add type X = { id: I64, k: I64 }
+  add relation xs : X key id
+    index (k)
+
+run
+  insert ys { id: 1 }
+  insert xs { id: 1, k: 1 }
+
+option query_memory_bytes 1
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add check beside on xs (exists y in ys where y.id == k)", detail: "constraint app::beside is not judged for want of memory: its query needs more than the query memory of 1 bytes, which the open setting `query_memory_bytes` raises" } } }
+  module app
+  add check beside on xs (exists y in ys where y.id == k)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add check own on xs (exists x in xs where x.k == k)", detail: "constraint app::own is not judged for want of memory: its query needs more than the query memory of 1 bytes, which the open setting `query_memory_bytes` raises" } } }
+  module app
+  add check own on xs (exists x in xs where x.k == k)
+
+migrate
+  module app
+  add check alone on xs (k > 0)
+
+option query_memory_bytes default
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add field X.d: Div fill match", detail: "constraint app::Div.domain is violated by X { id: 1, k: 1, d: Div(0) }" } } }
+  module app
+  add type Div = new I64 where 10 / self > 0
+  add field X.d: Div fill match
+    | X x -> Div(x.k - 1)
+
+migrate
+  module app
+  add check beside on xs (exists y in ys where y.id == k)

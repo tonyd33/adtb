@@ -1,0 +1,36 @@
+# No dump holds the rows of `catalog::plans`, so one is refused while a row references a plan, naming
+# the relation and the field, or a constraint reads the plans, and taken once neither does.
+migrate
+  module app
+  add module app
+  add type X = { id: I64, p: Option (Key catalog::plans) on delete clear }
+  add relation xs : X key id
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.id
+
+run
+  insert xs { id: 1, p: None }
+  insert xs from (from p in catalog::plans select X { id: 2, p: Some { value: p.id } })
+
+query
+  count(x for x in xs)
+----
+2
+
+error Invalid { detail: "a row of xs references by p a row of catalog::plans, which no dump holds: clear the field or delete the row before the dump" }
+  dump to "d"
+
+run
+  delete x in xs where x.id == 2
+
+run
+  dump to "d"
+
+migrate
+  module app
+  add constraint planned = from n in [1] where not exists p in catalog::plans where key p == catalog::plans.key(1) select n
+
+error Invalid { detail: "constraint app::planned reads catalog::plans, which no dump holds, so a restore could not check it: drop it before the dump and add it after the restore" }
+  dump to "e"

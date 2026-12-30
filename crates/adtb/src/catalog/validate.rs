@@ -42,6 +42,12 @@ pub(super) fn listed(shown: &[String], count: usize) -> String {
     }
 }
 
+/// Returns the qualified name of the generated constraint `rule` of `schema`.
+pub(super) fn rule_named(schema: &Schema, rule: Rule) -> String {
+    let name = schema.rule_name(rule);
+    format!("{}::{}", name.module, name.name)
+}
+
 /// Returns a grant of no limit.
 pub(super) fn unbounded() -> Arc<exec::Grant> {
     Budget::new(usize::MAX)
@@ -158,8 +164,7 @@ impl Catalog {
                     continue;
                 }
                 let rule = Rule::Reference(r, f.field_ref());
-                let name = schema.rule_name(rule);
-                let object = format!("constraint {}::{}", name.module, name.name);
+                let object = format!("constraint {}", rule_named(schema, rule));
                 let named = |at: &Judged<R>| -> Result<HashSet<Value>, Error> {
                     let mut keys = HashSet::new();
                     self.each_row(at, target, &object, |c, row| {
@@ -198,7 +203,9 @@ impl Catalog {
                 })?;
                 if found.count > 0 {
                     let id = schema.ids().rule_id(rule);
-                    let id = id.ok_or_else(|| Error::from(Broken::ConstraintId(name.name)))?;
+                    let id = id.ok_or_else(|| {
+                        Error::from(Broken::ConstraintId(rule_named(schema, rule)))
+                    })?;
                     let found = listed(&found.shown(schema, &object)?, found.count);
                     why.push((id, format!("{object} is violated by {found}")));
                 }
@@ -249,10 +256,10 @@ impl Catalog {
     ) -> Result<(), E> {
         let schema = self.checking().committed();
         let (terms, mut held) = unchanged(schema, normal)?;
-        held.retain(|Held { of, t }| {
+        held.retain_mut(|h| {
             let mut reads = BTreeSet::new();
-            relations(terms.valid().terms(), *t, &mut reads);
-            keep(of, &reads)
+            h.reads = relations(terms.valid().terms(), h.t, &mut reads);
+            keep(&h.of, &reads)
         });
         let domains = kept_domains(schema, normal, &keep);
         if held.is_empty() && domains.is_empty() {
@@ -269,7 +276,8 @@ impl Catalog {
             within: (within, &budget),
             hosts: &self.hosts,
         };
-        for Held { of, t } in held {
+        for Held { of, t, reads } in held {
+            // One relation ranged over once, as a check over its row alone does.
             let check = matches!(
                 of,
                 Denier::Denial {
@@ -277,7 +285,8 @@ impl Catalog {
                     ..
                 }
             );
-            match q.run(t, &format!("constraint {}", of.name()), check)? {
+            let alone = check && reads == 1;
+            match q.run(t, &format!("constraint {}", of.name()), alone)? {
                 Ok(Found { count: 0, .. }) => {}
                 Ok(rows) => found(Denial::Violated { of, rows })?,
                 Err(error) => found(Denial::Failed { of, error })?,
@@ -508,6 +517,8 @@ impl Denial {
 struct Held {
     of: Denier,
     t: Tm,
+    /// How often its query ranges over a relation or follows a key.
+    reads: usize,
 }
 
 /// Returns every constraint, then every check, of `schema`, in declaration order.
@@ -528,6 +539,7 @@ fn held(schema: &Schema, normal: &NormalProgram) -> Result<Vec<Held>, Error> {
                 Some(id) => Ok(Held {
                     of: Denier::Denial { of, id, name },
                     t,
+                    reads: 0,
                 }),
                 None => Err(Error::from(Broken::ConstraintId(name))),
             }
@@ -552,9 +564,9 @@ fn unchanged(
     Ok((terms, held))
 }
 
-/// Add the relations `t` reads to `reads`.
-fn relations(terms: &Terms, t: Tm, reads: &mut BTreeSet<RelId>) {
-    let mut stack = vec![t];
+/// Add the relations `t` reads to `reads`. Returns how often `t` ranges over one or follows a key.
+fn relations(terms: &Terms, t: Tm, reads: &mut BTreeSet<RelId>) -> usize {
+    let (mut stack, mut times) = (vec![t], 0);
     let mut seen = BTreeSet::new();
     while let Some(t) = stack.pop() {
         if !seen.insert(t) {
@@ -569,9 +581,14 @@ fn relations(terms: &Terms, t: Tm, reads: &mut BTreeSet<RelId>) {
             } = terms.ty(key)
         {
             reads.insert(*rel);
+            times += 1;
         }
-        stack.extend(terms.children(t));
+        for child in terms.children(t) {
+            times += usize::from(terms.kind(child).as_rel().is_some());
+            stack.push(child);
+        }
     }
+    times
 }
 
 /// Returns what the query of `of` failing with `e` means to a caller that reports it, or the
@@ -616,9 +633,9 @@ struct Query<'a, R: Runtime> {
 
 impl<R: Runtime> Query<'_, R> {
     /// Returns the rows set query `t` of `self.terms` returns over the store, or what its execution
-    /// failed with; a failure to plan or compile it names `object`, what the query checks. A check,
-    /// whose query reads each row alone, takes a few rows at a time outside the query memory.
-    fn run(&self, t: Tm, object: &str, check: bool) -> Result<Result<Found, exec::Error>, Error> {
+    /// failed with; a failure to plan or compile it names `object`, what the query checks. One that
+    /// reads each row `alone` takes a few at a time, outside the query memory.
+    fn run(&self, t: Tm, object: &str, alone: bool) -> Result<Result<Found, exec::Error>, Error> {
         let (schema, catalog, normal, terms) = (self.schema, self.catalog, self.normal, self.terms);
         let options = plan::Options::default();
         let p = plan::plan(
@@ -638,9 +655,10 @@ impl<R: Runtime> Query<'_, R> {
         self.store.admit(program.reads())?;
         let store = self.store.store();
         let plain = exec::Options::default();
+        let alone = alone && matches!(self.within.0, Within::QueryMemory);
         let (grant, options, most) = match self.within {
             (Within::Grant(grant, options), _) => (grant.clone(), *options, usize::MAX),
-            (Within::QueryMemory, _) if check => {
+            (Within::QueryMemory, _) if alone => {
                 let morsel_rows = MORSEL;
                 let options = exec::Options {
                     morsel_rows,
@@ -658,34 +676,33 @@ impl<R: Runtime> Query<'_, R> {
             }
         };
         let call = Call::new(store.clone(), grant, options, Arc::default(), None);
-        let run = || {
-            let bound = Arc::new(program).bind(None, |_| None)?;
-            let mut rows = BTreeSet::new();
-            match exec::produce(store.pager().rt().clone(), bound, call)? {
-                exec::Produced::Stream(mut units) => {
-                    let (mut more, mut made) = (true, Vec::new());
-                    while more && rows.len() <= most {
-                        more = units.next(None, &mut made)?;
-                        rows.append(&mut made.drain(..).collect());
-                    }
-                }
-                exec::Produced::Whole(v) => rows.extend(v.as_set()?.iter().cloned()),
-            }
-            Ok(rows)
-        };
-        let rows = match run() {
-            Ok(rows) => rows,
-            Err(e) => return Ok(Err(e)),
-        };
         let ty = match terms.terms().ty(t) {
-            Ty::Set(e) => e.as_ref().clone(),
+            Ty::Set(e) => e.as_ref(),
             other => {
                 return Err(Error::from(Broken::NotSetTyped(other.clone())));
             }
         };
-        let count = rows.len();
-        let rows = rows.into_iter().collect();
-        Ok(Ok(Found { rows, count, ty }))
+        let run = || {
+            let bound = Arc::new(program).bind(None, |_| None)?;
+            let (mut rows, mut found) = (BTreeSet::new(), Found::none(ty));
+            match exec::produce(store.pager().rt().clone(), bound, call)? {
+                exec::Produced::Stream(mut units) => {
+                    let (mut more, mut made) = (true, Vec::new());
+                    while more && rows.len().max(found.count) <= most {
+                        more = units.next(None, &mut made)?;
+                        match alone {
+                            true => made.drain(..).for_each(|row| found.add(&row)),
+                            false => rows.extend(made.drain(..)),
+                        }
+                    }
+                }
+                exec::Produced::Whole(v) => rows.extend(v.as_set()?.iter().cloned()),
+            }
+            found.count += rows.len();
+            found.rows.extend(rows);
+            Ok(found)
+        };
+        Ok(run())
     }
 }
 
@@ -721,7 +738,7 @@ pub(super) fn holds(schema: &Schema, ty: &Ty, domain: TypeId, seen: &mut BTreeSe
 }
 
 /// Add to `broken` each newtype of `domains` whose domain a value inside `v`, of type `ty`,
-/// violates.
+/// violates, or whose predicate faults over it.
 fn breaks(
     schema: &Schema,
     domains: &BTreeMap<TypeId, &exec::Scalar>,
@@ -737,10 +754,11 @@ fn breaks(
     match ty {
         Ty::Data { def, args, .. } => match &schema.ty(*def).kind {
             TypeDefKind::Newtype { base, .. } => {
-                if let Some(check) = domains.get(def)
-                    && !check.eval(v.clone())?.truth()?
-                {
-                    broken.insert(*def);
+                let holds = |check: &&exec::Scalar| check.eval(v.clone())?.truth();
+                match domains.get(def).map(holds) {
+                    Some(Ok(false) | Err(exec::Error::Fault(_))) => drop(broken.insert(*def)),
+                    None | Some(Ok(true)) => {}
+                    Some(Err(e)) => return Err(e),
                 }
                 breaks(schema, domains, v, &base.subst(args), broken)
             }

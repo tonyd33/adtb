@@ -42,7 +42,7 @@ query
 ----
 plans.key(1)
 
-error Invalid { detail: "constraint app::planned reads catalog::plans, which no dump holds, beside another relation, so a restore could not check it: drop it before the dump and add it after the restore" }
+error Invalid { detail: "constraint app::planned reads catalog::plans, which no dump holds, so a restore could not check it: drop it before the dump and add it after the restore" }
   dump to "e"
 
 command

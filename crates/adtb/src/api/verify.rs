@@ -1129,7 +1129,7 @@ impl<R: Runtime> Engine<R> {
             reads,
             |d| -> Result<(), write::Error> {
                 let at = |of: &Denier, what| {
-                    Found::structure(format!("constraint {}: {what}", of.id().raw()))
+                    Found::structure(format!("constraint {}: {what}", of.name()))
                 };
                 found.insert(match d.verdict(schema)? {
                     Verdict::Violated { of, why, .. } => {

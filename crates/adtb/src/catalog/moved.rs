@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use adtb_lang::evolve::{CopiedField, FieldTaken, Merged, RowFn, RowMap, Unnested};
+use adtb_lang::ids::Rule;
 use adtb_lang::kernel::{Form, Terms, Tm, Var};
 use adtb_lang::norm::NormalQuery;
 use adtb_lang::schema::Schema;
@@ -20,6 +21,7 @@ use super::ids::{
     CatCtorId, CatFieldId, CatRelId, CatTypeId, ctor_id, ctor_index, field_id, rel_id, relation,
     type_ctor_id, type_ctor_index, type_def, type_id,
 };
+use super::validate::rule_named;
 use super::{Broken, Error, type_name};
 
 /// Returns what `maps`, the row maps of one step from schema `a` to schema `b`, give the rows of
@@ -594,41 +596,38 @@ impl Mapping<'_> {
         let Some((tid, db)) = self.held_type(def) else {
             return Ok(());
         };
-        if !b.ty(db).params.is_empty() {
-            return Ok(());
-        }
-        let before = exec::ctor_fields(&fill.schema, &data(def, &[]));
+        let schema = Arc::new(fill.schema.clone());
         for &c in ctors {
-            let Some(cb) = type_ctor_index(b, db, type_ctor_id(a, def, c)) else {
+            let id = type_ctor_id(a, def, c);
+            let Some(cb) = type_ctor_index(b, db, id) else {
                 continue;
             };
-            let Some((_, ty)) = instance_ids(b, db, &[], cb)
-                .into_iter()
-                .find(|(id, _)| *id == Some(field))
-            else {
-                continue;
-            };
-            let ty = exec::field_type(b, &ty);
-            let convs: Vec<Conv> = before[c as usize]
-                .iter()
-                .map(|(_, t)| conv(&fill.schema, t))
-                .collect();
             let object = map_named(a, def, Some(&field_name(b, field)));
-            let f = f.clone();
-            let fill: Box<Fill<'static>> = Box::new(move |_, vals| {
-                let v = f
-                    .eval(row_val(c, &convs, vals)?)
-                    .map_err(|e| evaluated(&object, e))?;
-                to_stored(&ty, &v).map_err(shown)
+            let (f, schema) = (f.clone(), schema.clone());
+            let route: Box<Route> = Box::new(move |_, b, aa, ab| {
+                let to = instance_ids(b, db, ab, cb).into_iter();
+                let Some((_, ty)) = to.into_iter().find(|(id, _)| *id == Some(field)) else {
+                    return Err(Failed::from(Broken::NoField(field_name(b, field))));
+                };
+                let ty = exec::field_type(b, &ty);
+                let convs: Vec<Conv> = exec::ctor_fields(&schema, &data(def, aa))[c as usize]
+                    .iter()
+                    .map(|(_, t)| conv(&schema, t))
+                    .collect();
+                let (f, object) = (f.clone(), object.clone());
+                Ok(Box::new(move |_, vals| {
+                    let v = f
+                        .eval(row_val(c, &convs, vals)?)
+                        .map_err(|e| evaluated(&object, e))?;
+                    to_stored(&ty, &v).map_err(shown)
+                }))
             });
-            self.out.values.insert(
-                ValueField {
-                    ty: tid,
-                    ctor: type_ctor_id(b, db, cb),
-                    field,
-                },
-                fill,
-            );
+            let of = ValueField {
+                ty: tid,
+                ctor: type_ctor_id(b, db, cb),
+                field,
+            };
+            self.out.values.insert(of, route);
         }
         Ok(())
     }
@@ -1122,6 +1121,14 @@ impl Mapping<'_> {
                     let (Some(refs), Some(id)) = (Refs::of(b, &ty, rb), f.id) else {
                         continue;
                     };
+                    let of = b.reference_fields(xb).into_iter();
+                    let of = of
+                        .map(|r| r.field_ref())
+                        .find(|r| b.ids().field_id(*r) == Some(id));
+                    let rule = of.map_or_else(
+                        || format!("field `{}`", f.name),
+                        |r| format!("constraint {}", rule_named(b, Rule::Reference(xb, r))),
+                    );
                     let keys = keys.clone();
                     let fill: Box<Fill<'static>> = Box::new(move |from, row| {
                         let at = from
@@ -1130,7 +1137,9 @@ impl Mapping<'_> {
                             .ok_or_else(|| Failed::from(Broken::NotRekeyed(id)))?;
                         let key = |v: &Value| {
                             keys.get(v).cloned().ok_or_else(|| {
-                                Failed::Refused(format!("field `{}` references no row", f.name))
+                                Failed::Refused(format!(
+                                    "{rule} is violated: a row references none"
+                                ))
                             })
                         };
                         refs.rekeyed(&row[at], &key)

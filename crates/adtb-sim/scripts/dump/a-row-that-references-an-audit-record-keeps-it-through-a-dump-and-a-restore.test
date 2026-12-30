@@ -1,0 +1,32 @@
+# A row of a user relation references a record of the audit. The restore of a dump puts the record in
+# before it judges the reference, and `verify` finds nothing.
+migrate
+  module app
+  add module app
+  add type X = { a: Key catalog::audit }
+  add relation xs : X key a
+
+run
+  insert xs from (from a in catalog::audit.SchemaOp select X { a: a.seq })
+
+query
+  from x in xs, a in catalog::audit.SchemaOp where a.seq == x.a select a.version
+----
+1
+
+run
+  dump to "d"
+
+restore d to r.adt
+----
+
+reopen
+
+query
+  from x in xs, a in catalog::audit.SchemaOp where a.seq == x.a select a.version
+----
+1
+
+command
+  verify
+----

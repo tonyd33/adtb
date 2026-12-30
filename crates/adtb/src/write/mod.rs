@@ -1318,10 +1318,10 @@ impl<R: Runtime> Database<R> {
         self.pager.position(tx.taken.reached())
     }
 
-    /// Returns the name of a constraint or check that reads `rel` and another relation.
-    pub(crate) fn read_beside(&self, rel: RelId) -> Option<&str> {
-        let beside = |d: &&check::Denial| d.reads.len() > 1 && d.reads.contains(&rel);
-        self.denials.iter().find(beside).map(|d| &*d.name)
+    /// Returns the name of a constraint or check that reads `rel`.
+    pub(crate) fn read_by(&self, rel: RelId) -> Option<&str> {
+        let reads = |d: &&check::Denial| d.reads.contains(&rel);
+        self.denials.iter().find(reads).map(|d| &*d.name)
     }
 
     /// Returns the value `rel`'s sequence draws next.

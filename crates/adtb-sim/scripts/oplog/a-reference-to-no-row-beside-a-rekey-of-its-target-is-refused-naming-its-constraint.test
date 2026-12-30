@@ -1,0 +1,30 @@
+# A migration fills a field with a reference to no row and rekeys the relation it references: it is
+# refused naming the constraint of the reference.
+migrate
+  module app
+  add module app
+  add type U = { id: I64, k: I64 }
+  add relation us : U key id
+  add type X = { id: I64 }
+  add relation xs : X key id
+
+run
+  insert us { id: 1, k: 7 }
+  insert xs { id: 1 }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rekey relation us key k", detail: "xs: constraint app::xs.X.n is violated: a row references none" } } }
+  module app
+  add field X.n: Key us fill us.key(2)
+  rekey relation us key k
+    carry X.n
+
+migrate
+  module app
+  add field X.n: Key us fill us.key(1)
+  rekey relation us key k
+    carry X.n
+
+query
+  from x in xs select x
+----
+X { id: 1, n: us.key(7) }

@@ -1419,18 +1419,40 @@ impl<'e, R: Runtime> Entered<'e, R> {
         Ok(())
     }
 
-    /// Refuse a dump no restore would take as the database it is of: one with a constraint that
-    /// reads a relation the dump leaves out beside another.
-    fn admit_restorable(&self) -> Result<(), Error> {
-        let plans = engine_relation(self.schema(), engine_rel::PLANS);
-        match self.db.read_beside(plans) {
-            None => Ok(()),
-            Some(name) => Err(Error::invalid(format!(
-                "constraint {name} reads catalog::plans, which no dump holds, beside another \
-                 relation, so a restore could not check it: drop it before the dump and add it after \
-                 the restore"
-            ))),
+    /// Refuse a dump no restore would take as the database `tx` reads: one with a constraint that
+    /// reads a relation the dump leaves out, or with a row that references a row of it.
+    fn admit_restorable(&self, id: super::TxnId, tx: &Txn) -> Result<(), Refusal> {
+        let schema = self.schema();
+        let plans = engine_relation(schema, engine_rel::PLANS);
+        if let Some(name) = self.db.read_by(plans) {
+            return Err(Refusal::own(Error::invalid(format!(
+                "constraint {name} reads catalog::plans, which no dump holds, so a restore could not \
+                 check it: drop it before the dump and add it after the restore"
+            ))));
         }
+        for (r, _) in schema.ids().relation_ids() {
+            for f in schema.reference_fields(r) {
+                if schema.is_engine(r) || schema.declared(f.target) != plans {
+                    continue;
+                }
+                let mut names = false;
+                let read = self.db.each_row_of(tx, r, 64, |row| {
+                    names |= f.ctors.contains(&row.ctor_of()?)
+                        && !(f.optional && row.fields()?[f.at].fields()?.is_empty());
+                    Ok::<_, write::Error>(())
+                });
+                read.map_err(|e| self.met(id, e))?;
+                if names {
+                    return Err(Refusal::own(Error::invalid(format!(
+                        "a row of {} references by {} a row of catalog::plans, which no dump \
+                         holds: clear the field or delete the row before the dump",
+                        schema.relation(r).name,
+                        f.field
+                    ))));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Replace every row of each relation of `rows` by its rows and write `facts`, as one
@@ -1538,7 +1560,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
         grant: &Arc<exec::Grant>,
     ) -> Result<DumpManifest, Refusal> {
         self.admit_dump().map_err(Refusal::own)?;
-        self.admit_restorable().map_err(Refusal::own)?;
+        self.admit_restorable(id, tx)?;
         let refused = |e| Refusal::own(self.refused_at(to, e));
         let w = storage::DumpWriter::begin(&self.rt, to.root.as_deref(), &to.target, phrase)
             .map_err(refused)?;

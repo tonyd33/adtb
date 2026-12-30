@@ -1,0 +1,29 @@
+# A field is added to a type with a parameter, of which rows hold values at two arguments, one within
+# another. Each value takes the fill, which may read the value's fields.
+migrate
+  module app
+  add module app
+  add type Box a = { v: a, n: I64 }
+  add type Pair a = One { b: Box a } | Two { l: a, r: a }
+  add type T = { id: I64, i: Box I64, t: Box (Box Text), p: Pair I64, o: Option (Box Bool) }
+  add relation rs : T key id
+
+run
+  insert rs { id: 1, i: Box { v: 5, n: 2 }, t: Box { v: Box { v: "x", n: 3 }, n: 4 }, p: One { b: Box { v: 6, n: 7 } }, o: None }
+  insert rs { id: 2, i: Box { v: 8, n: 9 }, t: Box { v: Box { v: "y", n: 1 }, n: 0 }, p: Two { l: 1, r: 2 }, o: Some { value: Box { v: True, n: 5 } } }
+
+migrate
+  module app
+  add field Box.m: I64 fill match
+    | Box b -> b.n * 10
+  add field Pair.Two.s: Text fill "s"
+
+query rowsort
+  from r in rs select r
+----
+T { id: 1, i: Box { v: 5, n: 2, m: 20 }, t: Box { v: Box { v: "x", n: 3, m: 30 }, n: 4, m: 40 }, p: One { b: Box { v: 6, n: 7, m: 70 } }, o: None }
+T { id: 2, i: Box { v: 8, n: 9, m: 90 }, t: Box { v: Box { v: "y", n: 1, m: 10 }, n: 0, m: 0 }, p: Two { l: 1, r: 2, s: "s" }, o: Some { value: Box { v: True, n: 5, m: 50 } } }
+
+command
+  verify
+----

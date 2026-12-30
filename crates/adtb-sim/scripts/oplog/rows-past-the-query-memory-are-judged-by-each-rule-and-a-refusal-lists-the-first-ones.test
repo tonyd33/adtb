@@ -52,4 +52,4 @@ reopen
 command
   verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:01.334850Z, where: "constraint 1031: not judged for want of memory: its query needs more than the query memory of 524288 bytes, which the open setting `query_memory_bytes` raises" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:01.334850Z, where: "constraint app::long: not judged for want of memory: its query needs more than the query memory of 524288 bytes, which the open setting `query_memory_bytes` raises" }
