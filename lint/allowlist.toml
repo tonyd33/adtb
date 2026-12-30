@@ -83,8 +83,7 @@
 "crates/adtb/src/api/server/adhoc.rs" = 1
 "crates/adtb/src/api/verify.rs" = 1
 "crates/adtb/src/catalog/codec/mod.rs" = 1
-"crates/adtb/src/catalog/pending.rs" = 1
-"crates/adtb/src/catalog/roots.rs" = 2
+"crates/adtb/src/catalog/roots.rs" = 1
 "crates/adtb/src/write/schema.rs" = 1
 
 [held_wait_kinds]
@@ -196,7 +195,6 @@
 "crates/adtb/src/api/text.rs" = 1
 "crates/adtb/src/catalog/migration.rs" = 1
 "crates/adtb/src/catalog/mod.rs" = 1
-"crates/adtb/src/catalog/readers.rs" = 1
 "crates/adtb/src/catalog/steps.rs" = 2
 
 [own_stops]

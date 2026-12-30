@@ -30,7 +30,6 @@ mod field;
 mod grant;
 mod grant_text;
 mod ids;
-mod keep;
 mod logged;
 #[cfg(test)]
 pub(crate) mod meaning;
@@ -58,7 +57,6 @@ pub use grant::{
     target_covers,
 };
 pub use grant_text::GrantNames;
-pub use keep::Kept;
 pub use logged::Logged;
 pub use names::Redefined;
 pub use recorded::{Migrated, Recorded};

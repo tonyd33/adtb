@@ -511,7 +511,6 @@ pub const TYPES: &[FixedType] = &[
         ],
     ),
     ("sys", "Job", 298, &[("Job", 299)]),
-    ("sys", "PendingDrop", 300, &[("PendingDrop", 301)]),
     ("sys", "RequestMark", 302, &[("RequestMark", 303)]),
     ("sys", "ProcessOption", 304, &[("ProcessOption", 305)]),
     ("sys", "RunId", 310, &[("RunId", 311)]),
@@ -586,7 +585,6 @@ pub const RELATIONS: &[(&str, &str, u64)] = &[
     ("sys", "conflicts", 333),
     ("sys", "vacuums", 334),
     ("sys", "jobs", 335),
-    ("sys", "pending_drops", 336),
     ("sys", "request_marks", 337),
     ("sys", "process_options", 338),
     ("sys", "verify_findings", 339),
@@ -783,7 +781,6 @@ pub mod engine_rel {
             HORIZONS "horizons",
             CONFLICTS "conflicts",
             JOBS "jobs",
-            PENDING_DROPS "pending_drops",
             PROCESS_OPTIONS "process_options",
             VERIFY_FINDINGS "verify_findings",
             VACUUMS "vacuums",
@@ -815,7 +812,7 @@ pub mod engine_field {
         "prelude" "Position" {
             POSITION_EPOCH "epoch" 15,
             POSITION_LSN "lsn" 16,
-            POSITION_HISTORY "history" 596,
+            POSITION_HISTORY "history" 593,
         }
         "sys" "FieldValue" {
             FIELD_VALUES_RELATION "relation" 268,
@@ -876,29 +873,29 @@ pub mod engine_field {
             CONFLICTS_KEYS "keys" 345,
             CONFLICTS_DETAIL "detail" 346,
         }
-        "sys" "Finding" { VERIFY_FINDINGS_WITNESS "witness" 386 }
-        "sys" "CommitTime" { COMMIT_TIME_POSITION "position" 417, COMMIT_TIME_AT "at" 418 }
-        "sys" "SafeSnapshotMark" { SAFE_SNAPSHOT_POSITION "position" 419 }
+        "sys" "Finding" { VERIFY_FINDINGS_WITNESS "witness" 383 }
+        "sys" "CommitTime" { COMMIT_TIME_POSITION "position" 414, COMMIT_TIME_AT "at" 415 }
+        "sys" "SafeSnapshotMark" { SAFE_SNAPSHOT_POSITION "position" 416 }
         "sys" "ArchiveState" {
-            ARCHIVE_DESTINATION "destination" 576,
-            ARCHIVE_ARCHIVED "archived" 577,
-            ARCHIVE_LAG "lag" 578,
-            ARCHIVE_FAILURE "failure" 579,
+            ARCHIVE_DESTINATION "destination" 573,
+            ARCHIVE_ARCHIVED "archived" 574,
+            ARCHIVE_LAG "lag" 575,
+            ARCHIVE_FAILURE "failure" 576,
         }
         "sys" "RequestMark" {
-            REQUEST_MARK_ID "id" 363,
-            REQUEST_MARK_CLIENT "client" 364,
-            REQUEST_MARK_LOW "low" 365,
-            REQUEST_MARK_RECORDED "recorded" 366,
+            REQUEST_MARK_ID "id" 360,
+            REQUEST_MARK_CLIENT "client" 361,
+            REQUEST_MARK_LOW "low" 362,
+            REQUEST_MARK_RECORDED "recorded" 363,
         }
         "catalog" "Request" {
-            REQUEST_CLIENT "client" 586,
-            REQUEST_NUMBER "number" 587,
-            REQUEST_CALL "call" 588,
-            REQUEST_POSITION "position" 589,
-            REQUEST_ATTEMPTS "attempts" 590,
-            REQUEST_COMMITTED "committed" 591,
-            REQUEST_REPLY "reply" 592,
+            REQUEST_CLIENT "client" 583,
+            REQUEST_NUMBER "number" 584,
+            REQUEST_CALL "call" 585,
+            REQUEST_POSITION "position" 586,
+            REQUEST_ATTEMPTS "attempts" 587,
+            REQUEST_COMMITTED "committed" 588,
+            REQUEST_REPLY "reply" 589,
         }
         "sys" "Vacuum" {
             VACUUM_ID "id" 347,
@@ -918,19 +915,19 @@ pub mod engine_field {
             JOB_STARTED "started" 359,
         }
         "sys" "Format" {
-            FORMAT_ID "id" 387,
-            FORMAT_FILE "file" 388,
-            FORMAT_PAGE_SIZE "page_size" 389,
-            FORMAT_FORMAT "format" 390,
-            FORMAT_READABLE_BY "readable_by" 391,
-            FORMAT_FINALIZED "finalized" 392,
-            FORMAT_RELEASE "release" 393,
+            FORMAT_ID "id" 384,
+            FORMAT_FILE "file" 385,
+            FORMAT_PAGE_SIZE "page_size" 386,
+            FORMAT_FORMAT "format" 387,
+            FORMAT_READABLE_BY "readable_by" 388,
+            FORMAT_FINALIZED "finalized" 389,
+            FORMAT_RELEASE "release" 390,
         }
         "sys" "ProcessOption" {
-            PROCESS_OPTION_ID "id" 367,
-            PROCESS_OPTION_NAME "name" 368,
-            PROCESS_OPTION_VALUE "value" 369,
-            PROCESS_OPTION_DERIVED "derived" 370,
+            PROCESS_OPTION_ID "id" 364,
+            PROCESS_OPTION_NAME "name" 365,
+            PROCESS_OPTION_VALUE "value" 366,
+            PROCESS_OPTION_DERIVED "derived" 367,
         }
         "sys" "CtorStats" {
             CTOR_STATS_RELATION "relation" 254,
@@ -974,11 +971,6 @@ pub mod engine_field {
             QUERY_WINDOW_MEAN "mean" 297,
             QUERY_WINDOW_P99 "p99" 298,
             QUERY_WINDOW_SERIALIZATION_FAILURES "serialization_failures" 299,
-        }
-        "sys" "PendingDrop" {
-            PENDING_DROP_OBJECT "object" 360,
-            PENDING_DROP_DROPPED "dropped" 361,
-            PENDING_DROP_BLOCKING "blocking" 362,
         }
         "sys" "FieldStats" {
             FIELD_STATS_RELATION "relation" 262,
@@ -1049,7 +1041,6 @@ pub mod engine_ctor {
         "sys" "QueryStats" { QUERY_STATS "QueryStats" }
         "sys" "QueryCtorStats" { QUERY_CTOR_STATS "QueryCtorStats" }
         "sys" "QueryWindow" { QUERY_WINDOW "QueryWindow" }
-        "sys" "PendingDrop" { PENDING_DROP "PendingDrop" }
         "sys" "Session" { SESSION "Session" }
         "sys" "SessionState" {
             SESSION_IDLE "Idle",

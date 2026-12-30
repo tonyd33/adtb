@@ -41,7 +41,7 @@ impl Source {
         text: &str,
         new_text: bool,
     ) -> Result<Migrated, Failed> {
-        let mut run = self.migrating(m, text, &[], new_text, true)?;
+        let mut run = self.migrating(m, text, new_text, true)?;
         let steps = run.got.op_steps(m);
         let unavailable = run.source.unavailable(&m.operators);
         let resolved = match run.got.names() {
@@ -61,7 +61,7 @@ impl Source {
     ///
     /// Fail with the refusals of the operators that do not apply.
     pub fn record_steps(&self, m: &MigrationFile, text: &str) -> Result<Vec<OpSteps>, Failed> {
-        let mut got = model::migrated(self, m, text, &[], false, false).map_err(Failed::Broken)?;
+        let mut got = model::migrated(self, m, text, false, false).map_err(Failed::Broken)?;
         let (blame, operators): (Vec<usize>, Vec<Diag>) = got.refusals(m).into_iter().unzip();
         let Some(&first) = blame.first() else {
             return Ok(got.op_steps(m));
@@ -85,7 +85,7 @@ impl Source {
             },
             operators: ops.to_vec(),
         };
-        let got = model::migrated(self, &m, text, &[], false, false).map_err(Failed::Broken)?;
+        let got = model::migrated(self, &m, text, false, false).map_err(Failed::Broken)?;
         let refused: Vec<Diag> = got.refusals(&m).into_iter().map(|(_, d)| d).collect();
         if !refused.is_empty() {
             return Err(Failed::Refused(refused));

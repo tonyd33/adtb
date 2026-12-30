@@ -6,7 +6,6 @@ use crate::verify::Finding;
 use adtb_store::storage::Holder;
 
 use super::Error;
-use super::ids::CatIndexId;
 
 /// Damage in a stored page or row of the catalog.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,11 +23,6 @@ pub enum Rot {
     HeapIdWide(u64),
     OrderKey(Vec<u8>),
     RootsCtor {
-        ctor: u32,
-        fields: Vec<Value>,
-    },
-    /// A pending drop's row whose fields do not have its constructor's shape.
-    PendingRow {
         ctor: u32,
         fields: Vec<Value>,
     },
@@ -52,6 +46,8 @@ pub enum Rot {
         field: &'static str,
     },
     UntaggedGrant(i64),
+    /// No `Log` grant row records a grant of the log to this role.
+    UnrecordedGrant(String),
     /// The `Deployment` grant row of this id holds a target its privilege does not read.
     UnreadGrant(i64),
     KeptRow(Vec<Value>),
@@ -67,17 +63,6 @@ pub enum Rot {
     /// Two rows hold this keyed fact.
     Twice(String),
     KeptFormat(u64),
-    DroppedTwice {
-        module: String,
-        name: String,
-        first: u64,
-        second: u64,
-    },
-    DropVersion(u64),
-    UniqueNotDropped {
-        index: CatIndexId,
-        version: u64,
-    },
     Origin(u64),
     DeploymentRow {
         ctor: u32,
@@ -109,7 +94,6 @@ impl Rot {
             | Rot::HeapIdWide(_)
             | Rot::OrderKey(_)
             | Rot::RootsCtor { .. }
-            | Rot::PendingRow { .. }
             | Rot::NoOrderKey(_)
             | Rot::OrderKeyOrder(_)
             | Rot::Unfinished(_)
@@ -118,6 +102,7 @@ impl Rot {
             | Rot::CatalogRow { .. }
             | Rot::OutOfRange { .. }
             | Rot::UntaggedGrant(_)
+            | Rot::UnrecordedGrant(_)
             | Rot::UnreadGrant(_)
             | Rot::KeptRow(_)
             | Rot::Unborn(_)
@@ -126,9 +111,6 @@ impl Rot {
             | Rot::Orphaned(_)
             | Rot::Twice(_)
             | Rot::KeptFormat(_)
-            | Rot::DroppedTwice { .. }
-            | Rot::DropVersion(_)
-            | Rot::UniqueNotDropped { .. }
             | Rot::Origin(_)
             | Rot::DeploymentRow { .. }
             | Rot::Exec(_) => None,
@@ -199,7 +181,7 @@ impl fmt::Display for Rot {
             Rot::RootsRow(row) => write!(f, "a roots row is {}", listed(row)),
             Rot::HeapIdWide(id) => write!(f, "heap id {id} is past 32 bits"),
             Rot::OrderKey(key) => write!(f, "order key {} is not valid", hex(key)),
-            Rot::RootsCtor { ctor, fields } | Rot::PendingRow { ctor, fields } => {
+            Rot::RootsCtor { ctor, fields } => {
                 write!(
                     f,
                     "a roots row of constructor {ctor} holds {}",
@@ -228,6 +210,7 @@ impl fmt::Display for Rot {
                 write!(f, "a row of {row} holds `{field}` outside its range")
             }
             Rot::UntaggedGrant(id) => write!(f, "grant row {id} records no grant of the log"),
+            Rot::UnrecordedGrant(role) => write!(f, "no row records a grant of the log to {role}"),
             Rot::UnreadGrant(id) => {
                 write!(
                     f,
@@ -251,23 +234,6 @@ impl fmt::Display for Rot {
                 f,
                 "a kept row has format {format}; this engine reads format {}",
                 super::kept::ROW_FORMAT
-            ),
-            Rot::DroppedTwice {
-                module,
-                name,
-                first,
-                second,
-            } => write!(
-                f,
-                "{module}::{name} is held as dropped at versions {first} and {second}"
-            ),
-            Rot::DropVersion(v) => write!(
-                f,
-                "a pending drop names version {v}, which the log does not hold"
-            ),
-            Rot::UniqueNotDropped { index, version } => write!(
-                f,
-                "unique {index} is held as dropped at version {version}, which does not drop it"
             ),
             Rot::Origin(n) => write!(f, "registration origin {n}"),
             Rot::DeploymentRow { ctor, fields } => {

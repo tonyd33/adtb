@@ -1117,8 +1117,8 @@ remain. A rekey is relaxing when the new key has a field outside
 the old key; it drops the old key, and is refused while a live bundle
 relies on that key (§6.4). Migration 0051 is
 such a rekey, since `sku` and `during` lie outside the old key `id`:
-it is refused while any live bundle is pinned at version 50 or
-earlier, and applies once none is.
+it is refused while a live bundle that uses `prices` is pinned at
+version 50 or earlier, and applies once none is.
 
 ### 4.11 Definitions
 

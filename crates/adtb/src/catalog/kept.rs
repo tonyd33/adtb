@@ -116,7 +116,6 @@ impl Catalog {
                 | RootsRow::Migration { .. }
                 | RootsRow::HistoryHeap { .. }
                 | RootsRow::HistoryIndex { .. }
-                | RootsRow::Held { .. }
                 | RootsRow::Dormant { .. }
                 | RootsRow::Deployment(_) => {}
             }

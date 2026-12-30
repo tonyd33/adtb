@@ -42,7 +42,6 @@ const JOBS: CatRelId = engine_rel::JOBS.id();
 const VERIFY_FINDINGS: CatRelId = engine_rel::VERIFY_FINDINGS.id();
 const FORMAT: CatRelId = engine_rel::FORMAT.id();
 const PROCESS_OPTIONS: CatRelId = engine_rel::PROCESS_OPTIONS.id();
-const PENDING_DROPS: CatRelId = engine_rel::PENDING_DROPS.id();
 const COMMIT_TIMES: CatRelId = engine_rel::COMMIT_TIMES.id();
 const SAFE_SNAPSHOTS: CatRelId = engine_rel::SAFE_SNAPSHOTS.id();
 
@@ -235,7 +234,7 @@ impl<R: Runtime> Database<R> {
                 Some(source) => source.rows().ok_or_else(unfilled),
                 None => held(None),
             },
-            FORMAT | PROCESS_OPTIONS | PENDING_DROPS => held(None),
+            FORMAT | PROCESS_OPTIONS => held(None),
             QUERY_WINDOWS => self.window_rows().unwrap_or_else(|| Err(unfilled())),
             COMMIT_TIMES | SAFE_SNAPSHOTS => self.past_marks(rel, id),
             _ => Err(unfilled()),

@@ -9,7 +9,6 @@ use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::btree::{self, Index};
-use crate::catalog::Judged;
 use crate::delta::NamedDenial;
 use crate::heap::{self, EncodedRow, Heap, Oversize, RowLimits};
 use crate::key::{KeySchema, Value};
@@ -20,8 +19,8 @@ use super::change::Data;
 use super::indexed::HeldIndex;
 use super::roots::RootsRow;
 use super::{
-    Broken, CatRelId, Catalog, Depths, Error, IndexKeys, IndexSpec, OrderKeys, Readers, ctor_id,
-    ctor_relations, index_ctors, index_keys, index_program, key_schema, owner, pending, rel_id,
+    Broken, CatRelId, Catalog, Checked, Depths, Error, IndexKeys, IndexSpec, OrderKeys, ctor_id,
+    ctor_relations, index_ctors, index_keys, index_program, indexes, key_schema, owner, rel_id,
     row_key, row_type, stored, too_deep,
 };
 use crate::exec;
@@ -111,21 +110,14 @@ pub(super) struct Indexing<'a> {
 }
 
 impl<'a> Indexing<'a> {
-    /// Returns the indexes of `next` built over `catalog`, held to the enforced version of
-    /// `readers` and kept for its pending drops.
-    pub(super) fn new(
-        catalog: &Catalog,
-        next: Judged<'a>,
-        readers: &'a Readers,
-    ) -> Result<Indexing<'a>, Error> {
+    /// Returns the indexes of `next` built over `catalog`.
+    pub(super) fn new(catalog: &Catalog, next: &'a Checked) -> Result<Indexing<'a>, Error> {
         let mut keys = catalog.keys.clone();
-        let fresh = exec::new_order_keys(next.compiled.committed(), &keys);
+        let fresh = exec::new_order_keys(next.schema(), &keys);
         keys.extend(fresh.clone());
-        let Judged { compiled, texts } = readers.checking(next);
-        let held = compiled.committed();
-        let pending = &readers.pending[..];
-        let specs = pending::kept_indexes(held, texts, pending).map_err(Error::Internal)?;
-        let normal = index_program(compiled, specs.values())?;
+        let held = next.schema();
+        let specs = indexes(held, &next.texts);
+        let normal = index_program(&next.compiled, specs.values())?;
         let mut keyed = BTreeMap::new();
         for (id, spec) in &specs {
             keyed.insert(

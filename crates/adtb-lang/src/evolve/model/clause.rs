@@ -305,11 +305,9 @@ impl Model {
         let Some(index) = self.relations[&r].index_at(k).and_then(Held::id) else {
             return broken("a dropped index held no id");
         };
-        if !self.kept.contains(&index) {
-            let rel = self.relations.get_mut(&r).expect("the relation variable");
-            rel.remove_clause(k);
-            self.settle_ids(run);
-        }
+        let rel = self.relations.get_mut(&r).expect("the relation variable");
+        rel.remove_clause(k);
+        self.settle_ids(run);
         let resolved = match kind {
             IndexKind::Unique => Resolved::DropUnique { index },
             _ => Resolved::DropIndex { index },

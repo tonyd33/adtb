@@ -1,5 +1,4 @@
-//! Write states of constructors, readers first and staged migrations over the
-//! simulator.
+//! Write states of constructors, readers first and staged migrations over the simulator.
 
 use crate::test_world::api;
 use crate::test_world::open;

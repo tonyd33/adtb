@@ -8,9 +8,7 @@ use crate::ast::{CtorOperator, FieldOperator, MigrationFile, OperatorKind};
 use crate::canon::Names;
 use crate::check::{Compiled, check_schema};
 use crate::evolve::grant::IdKind;
-use crate::evolve::{
-    Clause, Kept, Resolved, ResolvedBody, ResolvedCtor, ResolvedField, ResolvedOp,
-};
+use crate::evolve::{Clause, Resolved, ResolvedBody, ResolvedCtor, ResolvedField, ResolvedOp};
 use crate::schema::Schema;
 use crate::span::{Diag, FileDiag, FileId, Span};
 
@@ -288,15 +286,13 @@ pub(super) struct OperatorGave {
 }
 
 impl Model {
-    /// Apply migration `m`, whose text is `text`, numbered one past the model's version, putting
-    /// back after each operator every constraint and check of `kept` it drops, with its catalog
-    /// id, keeping each unique of `kept` through a `drop unique`, and with a `revert` refusing a fill no inverse takes when `new_text`; naming its text
+    /// Apply migration `m`, whose text is `text`, numbered one past the model's version, with a
+    /// `revert` refusing a fill no inverse takes when `new_text`; naming its text
     /// when `naming`.
-    pub(in crate::evolve) fn migrate_keeping(
+    pub(in crate::evolve) fn migrate(
         &self,
         m: &MigrationFile,
         text: &str,
-        kept: &[Kept],
         new_text: bool,
         naming: bool,
     ) -> Result<Migrated, String> {
@@ -307,7 +303,6 @@ impl Model {
         model.lifted.clear();
         model.expecting(m);
         model.naming = Arc::default();
-        model.kept = Kept::uniques(kept);
         let mut ops = Vec::new();
         let mut inputs = Vec::new();
         let mut maps = Vec::new();
@@ -327,7 +322,7 @@ impl Model {
                 };
                 next.images.clear();
                 let applied = next.operator_as(&mut run, &op.kind).and_then(|x| {
-                    next.hold_indexes(&model, &mut run)?;
+                    next.indexes_hold(&model)?;
                     next.principal_holds(&model, &run, &op.kind)?;
                     if renames(&op.kind) {
                         next.faithful(&model, &mut run)?;
@@ -351,7 +346,6 @@ impl Model {
                             next.hold_added(by, relation);
                             Arc::make_mut(&mut next.naming).added(by, relation);
                         }
-                        next.keep(&model, kept);
                         next.rebind(&model);
                         if naming {
                             next.name_copies(&model, &mut run);
@@ -504,32 +498,6 @@ impl Model {
             ops[k] = Err(Refused::at(m.operators[k].span, g.refusal()));
         }
         Ok(covered)
-    }
-
-    /// Refuse as [`Model::indexes_hold`] does, and remove each unique it returns.
-    fn hold_indexes(&mut self, prior: &Model, run: &mut Run) -> Res<()> {
-        for id in self.indexes_hold(prior)? {
-            self.drop_index_id(id);
-            self.settle_ids(run);
-        }
-        Ok(())
-    }
-
-    /// Put back each constraint and check of `kept` that `prior` declares and this model does not.
-    fn keep(&mut self, prior: &Model, kept: &[Kept]) {
-        for k in kept {
-            let Kept::Rule(id) = k else { continue };
-            let id = id.raw();
-            let held = prior
-                .decls
-                .iter()
-                .find(|d| matches!(d.item, Item::Constraint(x) | Item::Check(x) if x == id));
-            let Some(d) = held else { continue };
-            if !self.denials.contains_key(&id) {
-                self.denials.insert(id, prior.denials[&id].clone());
-                self.decls.push(d.clone());
-            }
-        }
     }
 
     /// Returns what `built`, the build at the migration's end, gives unique or index `index` of

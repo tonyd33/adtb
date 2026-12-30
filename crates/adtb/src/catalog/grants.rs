@@ -16,8 +16,8 @@ use adtb_store::storage::Pager;
 use super::Rot;
 use super::roots::RootsRow;
 use super::{
-    Broken, Catalog, Change, Codec, Error, GrantKind, GrantOf, Migrating, OWNER_ROLE, RoleGrant,
-    RoleRow, Snapshot, delete_rows,
+    Broken, Catalog, Codec, Error, GrantKind, GrantOf, Migrating, OWNER_ROLE, RoleGrant, RoleRow,
+    Snapshot, delete_rows,
 };
 
 /// A log grant whose role did not exist when its row was written. It allows nothing.
@@ -202,7 +202,8 @@ impl Catalog {
 
     /// Give each grant of the source the id of the `Log` row the latest commit holds for it.
     ///
-    /// Fail with [`Error::Corrupt`] when a `Log` row records no grant of the source.
+    /// Fail with [`Error::Corrupt`] when a `Log` row records no grant of the source, or a grant of it
+    /// has no row.
     pub(super) fn tag_grants<R: Runtime>(
         &mut self,
         pager: &Pager<R>,
@@ -225,58 +226,10 @@ impl Catalog {
             };
             self.source.grants[at].row = Some(id);
         }
-        Ok(())
-    }
-
-    /// Write, as one transaction, a `Log` row of `catalog::grants` for each grant of the source
-    /// that has none, dormant when its role does not exist. Returns each dormant row written,
-    /// once the transaction is durable.
-    ///
-    /// Precondition: no `write::Database` holds the page of id counters.
-    pub(crate) fn record_grants<R: Runtime>(
-        &mut self,
-        pager: &Pager<R>,
-        txns: &Transactions<R>,
-    ) -> Result<Vec<Dormant>, Error> {
-        if self.source.grants.iter().all(|g| g.row.is_some()) {
-            return Ok(Vec::new());
+        match self.source.grants.iter().find(|g| g.row.is_none()) {
+            Some(g) => Err(Rot::UnrecordedGrant(g.role.clone()).into()),
+            None => Ok(()),
         }
-        self.counters(pager)?;
-        let change = Change::begin(pager, txns, Scope::Every)?;
-        let before = self.source.grants.clone();
-        let dormant = match self.record_in(change.writes()) {
-            Ok(dormant) => dormant,
-            Err(e) => return Err(change.abandon(e)),
-        };
-        match change.commit() {
-            Ok(landed) => {
-                self.end_landed(pager, txns, landed);
-                Ok(dormant)
-            }
-            Err(e) => {
-                self.source.grants = before;
-                Err(e)
-            }
-        }
-    }
-
-    /// Write as `m.x` a `Log` row of `catalog::grants` for each grant of the source that has
-    /// none, dormant when its role does not exist, and give each grant its row. Returns each
-    /// dormant row written.
-    ///
-    /// Precondition: the catalog has a page of id counters when a grant has no row.
-    pub(super) fn record_in<R: Runtime>(
-        &mut self,
-        m: &Migrating<'_, R>,
-    ) -> Result<Vec<Dormant>, Error> {
-        if self.source.grants.iter().all(|g| g.row.is_some()) {
-            return Ok(Vec::new());
-        }
-        let mut grants = self.source.grants.clone();
-        let dormant =
-            self.write_grants(m, self, &mut grants, &BTreeSet::new(), Grantees::Dormant)?;
-        self.source.grants = grants;
-        Ok(dormant)
     }
 
     /// Write as `m.x` the `Log` rows of `grants`, the grants of `into`'s source, over those of

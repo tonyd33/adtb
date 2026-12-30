@@ -27,7 +27,7 @@ query
 query
   from f in sys::verify_findings select f
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.029755Z, where: "compact into c.adt: fatal: storage failure: fatal I/O error: allocate: Full" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.027940Z, where: "compact into c.adt: fatal: storage failure: fatal I/O error: allocate: Full" }
 
 heal
 
@@ -58,7 +58,7 @@ query
 query
   from f in sys::verify_findings select f
 ----
-Structure { id: verify_findings.key(2), run: RunId(3), at: 2026-01-01T00:02:00.028744Z, where: "compact into c.adt: fatal: storage failure: fatal I/O error: write: Full" }
+Structure { id: verify_findings.key(2), run: RunId(3), at: 2026-01-01T00:02:00.025294Z, where: "compact into c.adt: fatal: storage failure: fatal I/O error: write: Full" }
 
 heal
 
@@ -89,7 +89,7 @@ query
 query
   from f in sys::verify_findings select f
 ----
-Structure { id: verify_findings.key(3), run: RunId(5), at: 2026-01-01T00:04:00.030492Z, where: "compact into c.adt: fatal: storage failure: fatal I/O error: sync: Failed" }
+Structure { id: verify_findings.key(3), run: RunId(5), at: 2026-01-01T00:04:00.029295Z, where: "compact into c.adt: fatal: storage failure: fatal I/O error: sync: Failed" }
 
 heal
 

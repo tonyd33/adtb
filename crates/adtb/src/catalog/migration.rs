@@ -18,7 +18,6 @@ use adtb_lang::textual::{self, Form, key_names};
 use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, Ty, TypeId};
 
-use crate::catalog::Judged;
 use crate::delta::Refusal;
 use crate::delta::{self, AdmissionError};
 use crate::exec::{self, conv, from_stored_row};
@@ -41,10 +40,9 @@ use super::rows::StoredRow;
 use super::steps::Stepped;
 use super::{
     Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Codec, Data, Error, GrantOf,
-    Hash, IndexSpec, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id,
-    ctor_index, ctor_relations, delete_keyed, element_types, heap_root, index_keys, indexes,
-    micros, moved, oplog, pending, planned, read, refusal, rel_id, relation, row_key, row_type,
-    rows, steps, validate,
+    Hash, IndexSpec, Migrating, MigrationRow, Snapshot, change, ctor_count, ctor_id, ctor_index,
+    ctor_relations, delete_keyed, element_types, heap_root, index_keys, indexes, micros, moved,
+    oplog, planned, read, refusal, rel_id, relation, row_key, row_type, rows, steps, validate,
 };
 
 /// The catalog a migration leaves.
@@ -228,11 +226,6 @@ impl Catalog {
         author: Option<Author<'_>>,
     ) -> Result<MigratedTo, Error> {
         let m = change.writes();
-        let unrecorded = self.source.grants.iter().any(|g| g.row.is_none());
-        if unrecorded && self.sequences().is_none() {
-            self.sequences = self.counter_page(m.pager)?;
-        }
-        let mut dormant = self.record_in(m)?;
         let refused = |why: Vec<String>| Err(Error::Refused(why));
         let file = match parse_migration(text, Options::default()).ok() {
             Ok(f) => f,
@@ -265,18 +258,10 @@ impl Catalog {
         };
         let next = Checked::new(next, compiled)?;
         let stepped = steps::stepped(recorded.steps(), &file, text)?;
-        let readers = self.held(&file, text, &next, &stepped)?;
-        let Judged { compiled, texts } = readers.checking(next.judged());
-        let old = self.checking();
-        let changed = depends::changed(old, compiled);
-        let rewritten = change::rewritten(old.committed(), compiled.committed(), &changed);
-        let normal = self.admits(
-            Judged { compiled, texts },
-            &rewritten,
-            account,
-            &next.source,
-            author.map_or(&[], |a| a.later),
-        )?;
+        self.readable(text, &next, &stepped)?;
+        let changed = depends::changed(&self.compiled, &next.compiled);
+        let rewritten = change::rewritten(self.schema(), next.schema(), &changed);
+        let normal = self.admits(&next, &rewritten, account, author.map_or(&[], |a| a.later))?;
         let prepared = Prepared {
             next,
             operators,
@@ -286,30 +271,32 @@ impl Catalog {
             author,
             judged: account.is_new(),
         };
-        let mut to = self.mapped(m, &file, text, &stepped, prepared, &rewritten, readers)?;
+        let to = self.mapped(m, &file, text, &stepped, prepared, &rewritten)?;
         change.reserve(self, to.catalog.next_heap)?;
-        dormant.append(&mut to.dormant);
-        to.dormant = dormant;
         Ok(to)
     }
 
-    /// Refuse the schema of `compiled`, whose index element texts are `texts`, when
-    /// a constraint of it has no index-bounded incremental check over the heaps
+    /// Refuse the schema of `next` when a constraint of it has no index-bounded incremental check over the heaps
     /// [`Catalog::heap_ids`] assigns a migration rewriting the relations `rewritten` names, and
     /// its indexes; each reason. Where the migrations `later`, which the open goes on to apply to
-    /// `source`, all apply, refuse only for the constraints of the schema they leave. Returns the normal
-    /// program of `compiled`. `account` pays for what that costs more than the same of the schema
+    /// `next`, all apply, refuse only for the constraints of the schema they leave. Returns the normal
+    /// program of `next`. `account` pays for what that costs more than the same of the schema
     /// the catalog holds.
     fn admits(
         &self,
-        Judged { compiled, texts }: Judged<'_>,
+        next: &Checked,
         rewritten: &BTreeSet<CatRelId>,
         account: &mut Account<'_>,
-        source: &Source,
         later: &[String],
     ) -> Result<NormalProgram, Error> {
+        let Checked {
+            source,
+            compiled,
+            texts,
+            ..
+        } = next;
         let (schema, program) = (compiled.committed(), compiled.program());
-        let (held, over) = (self.checking().clone(), self.plan());
+        let (held, over) = (self.compiled.clone(), self.plan());
         let normal = {
             let held = held.clone();
             account.pay(
@@ -347,7 +334,7 @@ impl Catalog {
             return Ok(normal);
         }
         let stored = || {
-            let held = self.checking();
+            let held = &self.compiled;
             unadmitted(held, norm::new_program(held), &self.plan())
         };
         let ends = (!later.is_empty()).then(|| {
@@ -418,7 +405,6 @@ impl Catalog {
         stepped: &Stepped,
         prepared: Prepared<'_>,
         rewritten: &BTreeSet<CatRelId>,
-        readers: Readers,
     ) -> Result<MigratedTo, Error> {
         let Prepared {
             next,
@@ -487,7 +473,7 @@ impl Catalog {
             }
             placed.push(Rc::new(steps::placed(before, &data)));
         }
-        let indexing = Indexing::new(self, next.judged(), &readers)?;
+        let indexing = Indexing::new(self, &next)?;
         let admitted = match admit::admit(m.pager, next.schema(), rewritten, &indexing, data) {
             Ok(admitted) => Some(admitted),
             Err(Error::Refused(w)) => {
@@ -547,11 +533,10 @@ impl Catalog {
             refused.and_then(|()| self.write_grants(m, &built, &mut grants, &named, grantees));
         built.source.grants = grants;
         let dormant = dormant?;
-        pending::rewrite(m, &self.roots, &self.readers.stored(), &readers.pending)?;
-        built.readers = readers;
+        built.readers.clone_from(&self.readers);
         let count = file.operators.len();
         let stamps = built.record_migration(m, self, rewritten, author, count)?;
-        let old = self.checking().committed();
+        let old = self.schema();
         let why = match judged {
             true => built.broken(m, old, rewritten, &changed, &normal)?,
             false => Vec::new(),
@@ -740,7 +725,7 @@ impl Catalog {
             next_heap: self.next_heap,
             sequences: self.sequences,
             query_memory: self.query_memory,
-            readers: Readers::default(),
+            readers: BTreeMap::new(),
             hosts: self.hosts.clone(),
             kept: self.kept.clone(),
             ledger: self.ledger.clone(),
@@ -1231,8 +1216,8 @@ struct Prepared<'a> {
     next: Checked,
     operators: Vec<oplog::OperatorRow>,
     grantees: Grantees,
-    /// The roots [`depends::changed`] finds changed from the schema [`Catalog::checking`]
-    /// returns to the one the migration leaves.
+    /// The roots [`depends::changed`] finds changed from the catalog's schema to
+    /// the one the migration leaves.
     changed: BTreeSet<Root>,
     normal: NormalProgram,
     author: Option<Author<'a>>,

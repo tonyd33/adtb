@@ -8,7 +8,7 @@ use adtb_testkit::process::finished;
 use std::collections::BTreeMap;
 
 use crate::catalog::codec::testing::tag;
-use crate::catalog::{Catalog, Error as CatalogError, values};
+use crate::catalog::{Catalog, values};
 use crate::exec;
 use crate::key::Value;
 use crate::mvcc::Transactions;
@@ -201,94 +201,6 @@ fn a_crash_at_every_flush_of_naming_the_counters_page_frees_or_names_it() {
         catalog.counters(pager).expect("the counters");
     });
     assert!(seen.iter().all(|(v, _, d)| *v == 1 && d == &vec![1]));
-}
-
-#[test]
-fn a_crash_at_every_flush_of_recording_a_legacy_grant_keeps_or_writes_its_row() {
-    let seed = 146;
-    let mut sim = Sim::new(seed, Config::default());
-    finished(&mut sim, |rt| {
-        let pager = Pager::create(rt.clone(), &pager_options(FRAMES)).expect("create");
-        let (mut catalog, txns) = Catalog::create(rt.clone(), &pager).expect("the catalog");
-        shop_with_web(&rt, &pager, &mut catalog, &txns);
-        catalog
-            .migrate(&pager, &txns, "module shop\ngrant read customers to web\n")
-            .expect("the grant applies");
-        let (r, c) = grants::catalog_relation(catalog.schema(), "grants", "RoleGrant");
-        let kind = exec::row(catalog.schema(), r, c)
-            .iter()
-            .position(|(n, _)| n == "kind")
-            .expect("RoleGrant declares kind");
-        let log = tag(
-            catalog.schema(),
-            (r, c),
-            "kind",
-            engine_ctor::GRANT_LOG,
-            Vec::new(),
-        );
-        let rows: Vec<(u32, Vec<Value>)> = catalog
-            .committed_rows(&pager, &txns, r)
-            .expect("grant rows")
-            .into_iter()
-            .filter(|(_, row)| row[kind] == log)
-            .collect();
-        assert_eq!(1, rows.len());
-        let deployed = catalog.deploy(
-            &pager,
-            &txns,
-            &[crate::catalog::Rewrite {
-                relation: r,
-                deleted: rows.clone(),
-                inserted: Vec::new(),
-            }],
-        );
-        assert_eq!(
-            Some(CatalogError::Internal(Box::new(
-                crate::catalog::Broken::LogGrantDeployed
-            ))),
-            deployed.err()
-        );
-        catalog
-            .forge(
-                &pager,
-                &txns,
-                &[crate::catalog::Rewrite {
-                    relation: r,
-                    deleted: rows,
-                    inserted: Vec::new(),
-                }],
-            )
-            .expect("the legacy fixture drops the row");
-        drop(catalog);
-        drop(txns);
-        pager.close();
-    });
-    sim.record();
-    let mut start = 0;
-    finished(&mut sim, |rt| {
-        let (pager, _) = Pager::open(rt.clone(), &pager_options(FRAMES)).expect("reopen");
-        let (mut catalog, txns, _) = Catalog::open(rt.clone(), &pager).expect("the catalog opens");
-        assert_eq!(None, catalog.source().grants[0].row);
-        start = rt.recorded();
-        let dormant = catalog
-            .record_grants(&pager, &txns)
-            .expect("the grant is recorded");
-        assert!(dormant.is_empty(), "web exists: {dormant:?}");
-        assert!(catalog.source().grants[0].row.is_some_and(|id| id > 2));
-    });
-    let recording = sim.recording();
-    let flushes: Vec<usize> = recording
-        .flushes()
-        .into_iter()
-        .filter(|&f| f >= start)
-        .collect();
-    assert!(!flushes.is_empty());
-    for at in flushes {
-        let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-        let (version, logged, deployed) = seen_after(seed + at as u64, files);
-        assert_eq!((2, vec![1]), (version, deployed));
-        assert!(logged.len() <= 1, "{logged:?}");
-    }
 }
 
 #[test]

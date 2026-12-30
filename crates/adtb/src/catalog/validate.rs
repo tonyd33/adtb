@@ -76,7 +76,7 @@ impl Catalog {
         roots: &BTreeSet<Root>,
         normal: &NormalProgram,
     ) -> Result<Vec<(CatConstraintId, String)>, Error> {
-        let schema = self.checking().committed();
+        let schema = self.schema();
         let ids = schema.ids();
         let changed: BTreeSet<CatConstraintId> = roots
             .iter()
@@ -217,7 +217,7 @@ impl Catalog {
 
 impl Catalog {
     pub(crate) fn normal(&self) -> Result<NormalProgram, Error> {
-        let compiled = self.checking();
+        let compiled = self.compiled();
         norm::program(compiled).map_err(|e| {
             not_normal(compiled.committed(), e, |e| {
                 Error::from(Broken::NotNormal(e))
@@ -254,7 +254,7 @@ impl Catalog {
         keep: impl Fn(&Denier, &BTreeSet<RelId>) -> bool,
         mut found: impl FnMut(Denial) -> Result<(), E>,
     ) -> Result<(), E> {
-        let schema = self.checking().committed();
+        let schema = self.schema();
         let (terms, mut held) = unchanged(schema, normal)?;
         held.retain_mut(|h| {
             let mut reads = BTreeSet::new();

@@ -538,7 +538,7 @@ fn a_migration_beside_a_reindex_is_refused_within_its_bound() {
 fn statistics_give_way_to_a_migration_and_come_under_repeated_ones() {
     let files = Files::new("statistics");
     let apply = files.apply();
-    once(6272, move |rt| {
+    once(6277, move |rt| {
         // A pool too small for the relations has the vacuum read them, which its budget paces.
         let options = OpenOptions {
             pool_bytes: Some(1),

@@ -16,9 +16,8 @@ use adtb_store::storage::{Damage, Pager, Pid};
 
 use super::super::Rot;
 use super::super::deployment::{Fact, Mark, Origin};
-use super::super::ids::{CatConstraintId, CatFieldId, CatIndexId, CatRelId};
+use super::super::ids::CatRelId;
 use super::super::kept::{KeptField, KeptRow};
-use super::super::readers::Kind;
 use super::super::roots;
 use super::super::roots::RootsRow;
 use super::super::{Abandoning, Catalog, Error, LARGE, ROOTS};
@@ -53,9 +52,6 @@ fn sum(ctor: u32, fields: Vec<Value>) -> Value {
 /// Returns a damaged row of each roots constructor other than `Kept` with a field that can hold a
 /// bad value, with its refusal.
 fn damaged() -> Vec<(Value, Rot)> {
-    let held = |dropped: i64| vec![int(dropped), text("m"), text("n"), text("b")];
-    let key_bytes = Value::Bytes(vec![1, 2, 3]);
-    let held_key = [held(1), vec![int(5), int(6), key_bytes]].concat();
     vec![
         (
             sum(0, vec![int(1), int(0), int(3), int(7), int(4), int(-7)]),
@@ -75,28 +71,9 @@ fn damaged() -> Vec<(Value, Rot)> {
             Rot::HeapIdWide(1 << 40),
         ),
         (sum(5, vec![int(1), int(-4), int(7)]), Rot::NegativeId(-4)),
+        (sum(6, vec![int(-5), text("r")]), Rot::NegativeId(-5)),
         (
-            sum(6, [held(-1), vec![int(3)]].concat()),
-            Rot::NegativeId(-1),
-        ),
-        (
-            sum(7, [held(1), vec![int(-3)]].concat()),
-            Rot::NegativeId(-3),
-        ),
-        (
-            sum(8, [held(1), vec![int(-3)]].concat()),
-            Rot::NegativeId(-3),
-        ),
-        (
-            sum(9, held_key.clone()),
-            Rot::PendingRow {
-                ctor: 9,
-                fields: held_key,
-            },
-        ),
-        (sum(10, vec![int(-5), text("r")]), Rot::NegativeId(-5)),
-        (
-            sum(13, vec![int(1), int(2), int(2), text("t")]),
+            sum(8, vec![int(1), int(2), int(2), text("t")]),
             Rot::Origin(2),
         ),
     ]
@@ -155,7 +132,7 @@ fn readers_of(seed: u64, row: &Value) -> Vec<(&'static str, Option<Error>)> {
 #[test]
 fn every_reader_refuses_a_roots_row_holding_a_value_its_constructor_refuses() {
     let rows = damaged();
-    assert_eq!(12, rows.len());
+    assert_eq!(8, rows.len());
     let readers = ["retained", "kept", "deployed", "replace_kept", "open"];
     let mut want = Vec::new();
     let mut got = Vec::new();
@@ -168,7 +145,7 @@ fn every_reader_refuses_a_roots_row_holding_a_value_its_constructor_refuses() {
         want.push((row, refusals));
     }
     let blob = sum(
-        14,
+        9,
         vec![
             int(339),
             text("g"),
@@ -206,13 +183,6 @@ fn kept_sample(ctor: Option<CatCtorId>) -> KeptRow {
 
 /// Returns a row of each constructor of the roots heap, and of each case within one.
 fn samples() -> Vec<RootsRow> {
-    let held = |kind| RootsRow::Held {
-        dropped: 4,
-        module: "app".into(),
-        name: "c".into(),
-        holder: "app-2".into(),
-        kind,
-    };
     let kept = |ctor| roots::kept(&kept_sample(ctor));
     let mark = |origin| Mark {
         role: -2,
@@ -251,22 +221,10 @@ fn samples() -> Vec<RootsRow> {
             owner: 22,
             at: Pid::from_raw(23),
         },
-        held(Kind::Constraint(Stored::<CatConstraintId>::new(24).id())),
-        held(Kind::Check(Stored::<CatConstraintId>::new(25).id())),
-        held(Kind::Unique(Stored::<CatIndexId>::new(26).id())),
-        held(Kind::Key {
-            index: Stored::<CatIndexId>::new(27).id(),
-            relation: Stored::<CatRelId>::new(28).id(),
-            fields: vec![
-                Stored::<CatFieldId>::new(29).id(),
-                Stored::<CatFieldId>::new(1 << 50).id(),
-            ],
-        }),
         RootsRow::Dormant {
             version: 30,
             role: "reader".into(),
         },
-        RootsRow::Deployment(Fact::Deployed),
         RootsRow::Deployment(Fact::Family("app".into(), -31)),
         RootsRow::Deployment(Fact::Registered(32, mark(Origin::Open))),
         RootsRow::Deployment(Fact::Registered(33, mark(Origin::Command))),
@@ -280,7 +238,7 @@ fn samples() -> Vec<RootsRow> {
 fn a_row_of_every_roots_constructor_reads_back_through_the_roots_heap() {
     let rows = samples();
     let ids: BTreeSet<u32> = rows.iter().map(|r| r.parts().0).collect();
-    assert_eq!((0..16).collect::<BTreeSet<u32>>(), ids);
+    assert_eq!((0..11).collect::<BTreeSet<u32>>(), ids);
     let mut keyed = BTreeSet::new();
     for row in &rows {
         if let Some(key) = row.key() {
@@ -288,7 +246,7 @@ fn a_row_of_every_roots_constructor_reads_back_through_the_roots_heap() {
             keyed.insert(key.ctor());
         }
     }
-    assert_eq!(5, keyed.len());
+    assert_eq!(4, keyed.len());
     let mut read = Vec::new();
     let mut sim = Sim::new(5, Config::default());
     finished(&mut sim, |rt: SimRuntime| {
@@ -497,11 +455,10 @@ fn a_store_sharing_its_id_with_another_heap_or_store_is_damage() {
 
 #[test]
 fn a_roots_row_of_another_shape_is_refused_whole() {
-    let arity = [4, 2, 2, 2, 4, 3, 5, 5, 5, 7, 2, 0, 2, 4, 5, 2, 0];
+    let arity = [4, 2, 2, 2, 4, 3, 2, 2, 4, 5, 2, 0];
     let refused = |ctor: u32, fields: Vec<Value>| match ctor {
-        6..=9 => Rot::PendingRow { ctor, fields },
-        11..=13 | 15 => Rot::DeploymentRow { ctor, fields },
-        14 => Rot::KeptRow(fields),
+        7 | 8 | 10 => Rot::DeploymentRow { ctor, fields },
+        9 => Rot::KeptRow(fields),
         _ => Rot::RootsCtor { ctor, fields },
     };
     let mut want = Vec::new();
@@ -519,12 +476,12 @@ fn a_roots_row_of_another_shape_is_refused_whole() {
         }
     }
     assert_eq!(want, got);
-    assert_eq!(32, got.len());
+    assert_eq!(23, got.len());
 }
 
 #[test]
 fn a_roots_row_that_is_not_one_sum_is_refused_whole() {
-    let one = sum(11, Vec::new());
+    let one = sum(6, vec![int(1), text("r")]);
     for row in [
         Vec::new(),
         vec![int(1)],
@@ -605,9 +562,6 @@ fn a_kept_row_reads_back_its_constructor_and_fields() {
 
 #[test]
 fn every_roots_row_encodes_as_the_file_format_holds_it() {
-    let held =
-        |tail: Vec<Value>| [vec![int(4), text("app"), text("c"), text("app-2")], tail].concat();
-    let key: Vec<u8> = [29u64.to_le_bytes(), (1u64 << 50).to_le_bytes()].concat();
     let page = |ctor| {
         let mut fields = vec![0];
         fields.extend(7i64.to_le_bytes());
@@ -644,18 +598,13 @@ fn every_roots_row_encodes_as_the_file_format_holds_it() {
             vec![int(17), int(18), int(19), int(20), int(32), int(33)],
         ),
         sum(5, vec![int(21), int(22), int(23)]),
-        sum(6, held(vec![int(24)])),
-        sum(7, held(vec![int(25)])),
-        sum(8, held(vec![int(26)])),
-        sum(9, held(vec![int(27), int(28), Value::Bytes(key)])),
-        sum(10, vec![int(30), text("reader")]),
-        sum(11, Vec::new()),
-        sum(12, vec![text("app"), int(-31)]),
-        sum(13, vec![int(32), int(-2), int(0), text("bundle")]),
-        sum(13, vec![int(33), int(-2), int(1), text("bundle")]),
-        sum(14, page(0)),
-        sum(14, page(318)),
-        sum(15, vec![int(-34), int(35)]),
+        sum(6, vec![int(30), text("reader")]),
+        sum(7, vec![text("app"), int(-31)]),
+        sum(8, vec![int(32), int(-2), int(0), text("bundle")]),
+        sum(8, vec![int(33), int(-2), int(1), text("bundle")]),
+        sum(9, page(0)),
+        sum(9, page(318)),
+        sum(10, vec![int(-34), int(35)]),
     ];
     let got: Vec<Value> = samples().iter().flat_map(RootsRow::encode).collect();
     assert_eq!(want, got);
@@ -664,7 +613,7 @@ fn every_roots_row_encodes_as_the_file_format_holds_it() {
 #[test]
 fn a_catalog_opens_over_a_kept_row_whose_fields_do_not_decode() {
     let blob = sum(
-        14,
+        9,
         vec![int(339), text("g"), int(0), int(2), Value::Bytes(vec![9])],
     );
     let mut status = None;

@@ -23,11 +23,10 @@ enum Put {
 /// The bundle of the renewal each transaction latches first with its fact, which no other writes.
 const OWN: i64 = 100;
 
-/// What keyed storage holds: whether the database is marked deployed, each family's owner, each
-/// bundle's registration and latched renewal, and the kept rows of relation 339 by group.
+/// What keyed storage holds: each family's owner, each bundle's registration and latched renewal,
+/// and the kept rows of relation 339 by group.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Held {
-    marked: bool,
     families: BTreeMap<String, i64>,
     registered: BTreeMap<i64, Mark>,
     expired: BTreeMap<i64, i64>,
@@ -38,7 +37,6 @@ impl Held {
     /// Apply `put` as a transaction that committed after every write held.
     fn apply(&mut self, put: &Put) {
         match put {
-            Put::Fact(Fact::Deployed) => self.marked = true,
             Put::Fact(Fact::Registered(bundle, mark)) => {
                 self.registered.insert(*bundle, mark.clone());
             }
@@ -81,7 +79,6 @@ fn read(catalog: &Catalog, pager: &Pager<SimRuntime>, txns: &Transactions<SimRun
         kept.entry(r.group).or_default().push(n);
     }
     Held {
-        marked: deployed.marked,
         families: deployed.families,
         registered: deployed.registered,
         expired: (deployed.expired.into_iter())
@@ -265,8 +262,7 @@ fn two_writers_of_one_key_of_keyed_storage_conflict_and_of_two_keys_both_commit(
         let (origin, text) = (Origin::Open, String::new());
         Put::Fact(Fact::Registered(bundle, Mark { role, origin, text }))
     };
-    let cases: [([Put; 2], bool); 10] = [
-        ([Put::Fact(Fact::Deployed), Put::Fact(Fact::Deployed)], true),
+    let cases: [([Put; 2], bool); 9] = [
         ([registered(7, 1), registered(7, 2)], true),
         ([registered(7, 1), registered(8, 2)], false),
         ([family("app", 1), family("app", 2)], true),
@@ -290,7 +286,7 @@ fn two_writers_of_one_key_of_keyed_storage_conflict_and_of_two_keys_both_commit(
         }
     }
     assert_eq!(
-        7 * 18,
+        6 * 18,
         conflicted,
         "every overlapping pair of one key conflicts"
     );

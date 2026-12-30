@@ -1094,7 +1094,7 @@ impl<R: Runtime> Engine<R> {
     ) -> Result<Opened<R>, OpenError> {
         let catalog = Catalog::unread(&pager).map_err(corrupt)?;
         let txns = Transactions::refusing(rt.clone(), &pager, damage);
-        let compiled = catalog.checking().clone();
+        let compiled = catalog.compiled().clone();
         let schema = compiled.shared_schema().clone();
         let normal = migrate::normal(&compiled)?;
         let HeldRows {
@@ -1300,7 +1300,6 @@ impl<R: Runtime> Engine<R> {
             registered::live_readers(&mut catalog, &pager, &txns, &hashes, regs, &live, &stored)?;
         if writable {
             catalog.counters(&pager).map_err(corrupt)?;
-            catalog.record_grants(&pager, &txns).map_err(corrupt)?;
             let replay = options.create.as_ref().and_then(|c| c.replay.as_ref());
             #[cfg(any(test, feature = "testing"))]
             options.testing.damage_migration(&pager);
@@ -1310,7 +1309,7 @@ impl<R: Runtime> Engine<R> {
             migrated?;
             drop(mark_open_damage(&pager, opening, &catalog, &txns));
         }
-        let compiled = catalog.checking().clone();
+        let compiled = catalog.compiled().clone();
         let normal = migrate::normal(&compiled)?;
         let pending = host::pending(log, catalog.source().log().len());
         options
@@ -1346,7 +1345,7 @@ impl<R: Runtime> Engine<R> {
         let HeldRows {
             findings,
             windows,
-            mut volatile,
+            volatile,
         } = verify::held_rows(
             &catalog,
             &pager,
@@ -1355,7 +1354,6 @@ impl<R: Runtime> Engine<R> {
             options,
             (!clog_damaged).then_some(&mut reading),
         )?;
-        volatile.extend([deployed.pending_drops(&schema, catalog.pending_drops())?]);
         let retained = if writable {
             Some(
                 catalog

@@ -247,8 +247,7 @@ impl Source {
 /// on it.
 pub(in crate::evolve) fn replay(logged: &Logged) -> Replaying<Replay> {
     let m = logged_file(logged);
-    let got =
-        migrated(logged.before(), &m, logged.text(), &[], false, true).map_err(Failed::Broken)?;
+    let got = migrated(logged.before(), &m, logged.text(), false, true).map_err(Failed::Broken)?;
     let refused: Vec<Diag> = got.refusals(&m).into_iter().map(|(_, d)| d).collect();
     if !refused.is_empty() || got.ops().iter().any(Result::is_err) {
         return Err(Failed::Refused(refused));

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::catalog::{Catalog, Reader};
+use crate::catalog::Catalog;
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
@@ -60,8 +60,8 @@ fn readers(
     Ok(out)
 }
 
-/// Register as a reader of `catalog` each bundle of `live`, as [`readers`] does where `pager` writes.
-/// Returns those bundles.
+/// Register as a reader of `catalog` each bundle of `live`, as [`readers`] does, and return them; none
+/// where `pager` writes nothing and so no migration applies.
 pub(in crate::api) fn live<R: Runtime>(
     catalog: &mut Catalog,
     pager: &Pager<R>,
@@ -71,13 +71,9 @@ pub(in crate::api) fn live<R: Runtime>(
     live: &BTreeSet<String>,
     stored: &Stored,
 ) -> Result<Vec<Live>, OpenError> {
-    if !pager.opens_unwritten() {
-        let roles = catalog.committed_roles(pager, txns).map_err(corrupt)?;
-        return readers(catalog, hash, regs, live, stored, &roles);
+    if pager.opens_unwritten() {
+        return Ok(Vec::new());
     }
-    for name in live {
-        let pins = stored.bundles[name].header.pins;
-        (catalog.register(Reader::pinned(name.clone(), pins))).map_err(corrupt)?;
-    }
-    Ok(Vec::new())
+    let roles = catalog.committed_roles(pager, txns).map_err(corrupt)?;
+    readers(catalog, hash, regs, live, stored, &roles)
 }

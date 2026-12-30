@@ -40,9 +40,6 @@ impl<'a> Writer<'a> {
 /// What two writers of keyed storage conflict over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Key {
-    /// The mark that the file records family owners: one key for every deploy, so any two
-    /// deploys that write it conflict.
-    Marked,
     Family(String),
     Registered(i64),
     Expired(i64),
@@ -54,7 +51,6 @@ impl Key {
     /// Returns the constructor of the rows stored under this key.
     pub(super) fn ctor(&self) -> u32 {
         match self {
-            Key::Marked => roots::DEPLOYED,
             Key::Family(_) => roots::FAMILY,
             Key::Registered(_) => roots::REGISTERED,
             Key::Expired(_) => roots::EXPIRED,
@@ -65,7 +61,7 @@ impl Key {
     /// Returns what a conflict over this key is on.
     fn on(&self) -> On {
         match self {
-            Key::Marked | Key::Family(_) | Key::Registered(_) | Key::Expired(_) => On::Deployment,
+            Key::Family(_) | Key::Registered(_) | Key::Expired(_) => On::Deployment,
             Key::Kept(relation) => On::Kept(*relation),
         }
     }
@@ -75,7 +71,6 @@ impl RootsRow {
     /// Returns the key this row is stored under, `None` for a row of no keyed storage.
     pub(super) fn key(&self) -> Option<Key> {
         match self {
-            RootsRow::Deployment(Fact::Deployed) => Some(Key::Marked),
             RootsRow::Deployment(Fact::Family(family, _)) => Some(Key::Family(family.clone())),
             RootsRow::Deployment(Fact::Registered(bundle, _)) => Some(Key::Registered(*bundle)),
             RootsRow::Deployment(Fact::Expired(bundle, _)) => Some(Key::Expired(*bundle)),
@@ -86,7 +81,6 @@ impl RootsRow {
             | RootsRow::Migration { .. }
             | RootsRow::HistoryHeap { .. }
             | RootsRow::HistoryIndex { .. }
-            | RootsRow::Held { .. }
             | RootsRow::Dormant { .. } => None,
         }
     }

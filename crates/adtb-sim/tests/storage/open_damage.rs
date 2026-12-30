@@ -761,7 +761,7 @@ fn with_old_segments_gone(seed: u64) -> (Files, Pid) {
         Pager::create(rt.clone(), &options).unwrap().close();
         let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         let name = "x".repeat(2000);
-        for n in 2..80 {
+        for n in 2..70 {
             let insert = format!(r#"insert users {{ id: users.key({n}), name: "{name}" }}"#);
             api::results(&db, &insert);
         }

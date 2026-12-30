@@ -265,18 +265,6 @@ impl Catalog {
         Ok(!at.visible(self.heap(r, c))?.is_empty())
     }
 
-    /// Returns the versions of the rows of constructor `c` of relation `r` that `at` sees.
-    pub(super) fn versions<R: Runtime>(
-        &self,
-        at: &Snapshot<'_, R>,
-        r: RelId,
-        c: u32,
-    ) -> Result<Vec<Version>, Error> {
-        self.admit(at, r, c)?;
-        let reader = at.txns.reader(at.pager, at.hold, at.own);
-        Ok(seen(at.pager, &reader, self.heap(r, c))?)
-    }
-
     /// Returns the store of queries over this catalog's heaps and indexes at `at`.
     pub(super) fn store<R: Runtime>(&self, at: &Snapshot<'_, R>) -> Judged<R> {
         let reader = at.txns.reader(at.pager, at.hold, at.own);

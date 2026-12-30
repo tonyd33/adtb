@@ -1298,7 +1298,6 @@ Module `sys`, types:
 | 291 | `Vacuum` | 292 (one constructor) |
 | 293 | `JobKind` | 294 `Reindex`, 295 `Compact`, 296 `SchemaStage`, 297 `Verify` |
 | 298 | `Job` | 299 (one constructor) |
-| 300 | `PendingDrop` | 301 (one constructor) |
 | 302 | `RequestMark` | 303 (one constructor) |
 | 304 | `ProcessOption` | 305 (one constructor) |
 | 310 | `RunId` | 311 (one constructor) |
@@ -1327,7 +1326,6 @@ Module `sys`, relation variables:
 | 333 | `sys::conflicts` |
 | 334 | `sys::vacuums` |
 | 335 | `sys::jobs` |
-| 336 | `sys::pending_drops` |
 | 337 | `sys::request_marks` |
 | 338 | `sys::process_options` |
 | 339 | `sys::verify_findings` |
@@ -1340,41 +1338,41 @@ Module `sys`, relation variables:
 Ids from 341 to 478 are listed in the rows of the types they belong
 to. `Person` and the other types of examples are not engine types and
 have no fixed id, nor has a `Principal` the schema declares
-([security.md](security.md#11-the-principal-sum)). Ids 287 to 290, 306
-to 309 and from 498 to 1023 are unassigned.
+([security.md](security.md#11-the-principal-sum)). Ids 287 to 290, 300,
+301, 306 to 309, 336 and from 498 to 1023 are unassigned.
 
 Fields and indexes have fixed ids in their own spaces. In edition
 2026-10 and catalog version 1, the engine's original fields take ids from 0:
 for each type of the tables above in id order, its header fields in
 declared order, then each constructor's fields, constructors in listed
 order and fields in declared order, excluding constructors with ids
-from 471. They take ids 0 to 563:
+from 471. They take ids 0 to 560:
 `Option.Some.value` 0, `Result.Ok.value` 1, `Result.Err.error` 2,
 `RejectReason.DumpDamaged.part` 68, `RejectReason.Internal.what` 69,
 `RejectReason.RowTooLarge`'s fields 70 to 73, the fields of the
-`catalog` and `sys` modules from 92, and `Limit.Rounds.rounds` 563.
+`catalog` and `sys` modules from 92, and `Limit.Rounds.rounds` 560.
 `RejectReason.KeyTooLarge` appends fields `relation`, `ctor`, `index`,
-`size` and `limit` at ids 564 to 568 without changing any earlier id,
-`ClauseBody.Privilege` its fields `privilege` and `target` at ids 569
-and 570, `Finding.Structure` its field `where` at id 571,
-`RejectReason.BackupDamaged` its field `part` at id 572, and
+`size` and `limit` at ids 561 to 565 without changing any earlier id,
+`ClauseBody.Privilege` its fields `privilege` and `target` at ids 566
+and 567, `Finding.Structure` its field `where` at id 568,
+`RejectReason.BackupDamaged` its field `part` at id 569, and
 `RejectReason.RestorePointUnavailable` its fields `oldest` and `newest` at
-ids 573 and 574, `ClauseBody.Scope` its field `set` at id 575, and
+ids 570 and 571, `ClauseBody.Scope` its field `set` at id 572, and
 `ArchiveState` its fields `destination`, `archived`, `lag` and
-`failure` at ids 576 to 579, `Setting.QueryStatsLimit` its field
-`shapes` at id 580, `Operator.AddField` its field `owner`, the type of a header field
-or the constructor of a field, at id 581, `Decoy` its field `key` at id 582,
-`AuditEvent.Login` its field `listener` at id 583, `Origin.Migration` its field
-`version` at id 584, `AuditEvent.Export` its field `digest` at id 585,
-`Request` its fields at ids 586 to 592, `AuditEvent.Truncate` its
-field `reached` at id 593, `RejectReason.RequestCommitted` its
-fields `position` and `unreturned` at ids 594 and 595, `Position` its field
-`history` at id 596, and `RejectReason.HistoryForgotten` its field `position`
-at id 597.
+`failure` at ids 573 to 576, `Setting.QueryStatsLimit` its field
+`shapes` at id 577, `Operator.AddField` its field `owner`, the type of a header field
+or the constructor of a field, at id 578, `Decoy` its field `key` at id 579,
+`AuditEvent.Login` its field `listener` at id 580, `Origin.Migration` its field
+`version` at id 581, `AuditEvent.Export` its field `digest` at id 582,
+`Request` its fields at ids 583 to 589, `AuditEvent.Truncate` its
+field `reached` at id 590, `RejectReason.RequestCommitted` its
+fields `position` and `unreturned` at ids 591 and 592, `Position` its field
+`history` at id 593, and `RejectReason.HistoryForgotten` its field `position`
+at id 594.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;
-they end at 63, the key of `catalog::requests`. A field or index that a later edition or catalog
+they end at 62, the key of `catalog::requests`. A field or index that a later edition or catalog
 version adds takes the next id of its space not used in any earlier
 one. The engine declares no named sets, constraints, defaults or
 computed fields. The prelude is not part of a schema: its functions
@@ -1661,21 +1659,7 @@ found dead and not yet removed.
 schema job ([evolution.md](evolution.md#34-staged-changes)). In both,
 `done` is the fraction complete.
 
-### 6.6 Pending drops and request marks
-
-A dropped constraint, a dropped unique, a dropped check and the old
-key of a relaxing `rekey` stay in force while a live bundle pinned
-before the drop still relies on them
-([constraints.md](constraints.md), [evolution.md](evolution.md#64-dropping-a-constraint)).
-Each such pair of object and bundle is a row of `sys::pending_drops`,
-and the report of the migration that drops the object names the same
-rows:
-
-```adt
-type PendingDrop = { object: Text, dropped: Key catalog::migrations,
-                     blocking: Key catalog::bundles }
-relation pending_drops : PendingDrop volatile key (object, blocking)
-```
+### 6.6 Request marks
 
 The server deduplicates writes by request id per client
 ([wire.md](wire.md#65-idempotent-writes)). For each client it keeps the
@@ -2702,7 +2686,8 @@ appended to the schema log by an upgrade or by an open. In process,
 ([embedding.md](embedding.md)).
 
 A file a build before the first release wrote is refused at open naming
-its format; a dump that build wrote restores.
+its format, and a dump naming its catalog version; the build that wrote
+one reads it.
 
 Replicas upgrade to a new release before the primary: a primary writes
 a new format only after every replica reports the new release

@@ -11,7 +11,7 @@ use super::{Broken, Error, IndexSpec};
 
 /// Returns [`Error::PastLimits`] when one of the checker's diagnostics `ds` names a stored body
 /// past this build's limits.
-pub(crate) fn past_limits<'d>(ds: impl IntoIterator<Item = &'d Diag>) -> Option<Error> {
+fn past_limits<'d>(ds: impl IntoIterator<Item = &'d Diag>) -> Option<Error> {
     ds.into_iter().find_map(|d| match &d.kind {
         DiagKind::PastLimits {
             object: Some(object),

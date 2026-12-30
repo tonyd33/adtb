@@ -10,7 +10,6 @@ mod deployment;
 mod described;
 mod grants;
 mod history;
-mod holds;
 mod hosts;
 mod ids;
 mod indexed;
@@ -26,11 +25,11 @@ mod mismatch;
 mod moved;
 mod operators;
 mod oplog;
-mod pending;
 #[cfg(any(test, feature = "testing"))]
 mod probed;
 mod read;
 mod readers;
+mod relied;
 #[cfg(any(test, feature = "testing"))]
 mod restamp_testing;
 mod root;
@@ -114,8 +113,8 @@ pub(crate) use keyed::Writer;
 pub(crate) use keying::{IndexKeys, element_types};
 use keying::{index_keys, row_key};
 pub(crate) use ledger::{At, Descriptor, Ledger, Read as LedgerRead, Seal, SealedEntry};
+pub(crate) use limits::not_normal;
 use limits::{index_program, unaccepted, unchecked};
-pub(crate) use limits::{not_normal, past_limits};
 use memo::Memo;
 pub(crate) use migration::UNJUDGED;
 pub(crate) use mismatch::Mismatch;
@@ -127,7 +126,7 @@ pub use oplog::chained;
 pub use oplog::version_hash;
 pub(crate) use oplog::{Hash, VersionHash, chained_last};
 use read::{Snapshot, delete_keyed, delete_rows};
-pub(crate) use readers::{PendingDrop, Read, Reader, Stale, source_at, stale};
+pub(crate) use readers::{Read, Reader, Stale, enabled_since, source_at, stale};
 pub(crate) use root::Changing;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use root::Unbegun;
@@ -146,7 +145,7 @@ use change::Data;
 pub(crate) use history::Retained;
 use history::{HeapName, Kept, key_indexes};
 use ids::{CatCtorId, CatRelId, ctor_id, ctor_index, held_id, rel_id, relation, stored};
-use readers::{Judged, Pending, Readers};
+use readers::Pinned;
 use root::Root;
 use roots::RootsRow;
 pub(crate) use roots_heap::Reading;
@@ -292,7 +291,8 @@ pub(crate) struct Catalog {
     sequences: Pid,
     /// The memory a migration's validation of its constraints may hold.
     query_memory: usize,
-    readers: Readers,
+    /// The live readers, by bundle.
+    readers: BTreeMap<String, Pinned>,
     hosts: Arc<exec::Hosts>,
     kept: Kept,
     /// `None` for a catalog that could not be read.
@@ -463,8 +463,6 @@ struct Named {
     /// The text of each migration, by version.
     migrations: BTreeMap<u64, String>,
     history: history::Names,
-    /// The pending drops and the bundles holding each.
-    pending: Vec<Pending>,
     /// The roles whose log grants became dormant at each version.
     dormant: BTreeMap<u64, BTreeSet<String>>,
 }
@@ -517,13 +515,6 @@ impl Named {
                 self.history.heap(rel, ctor, heap);
             }
             RootsRow::HistoryIndex { rel, owner, at } => self.history.index(rel, owner, at),
-            RootsRow::Held {
-                dropped,
-                module,
-                name,
-                holder,
-                kind,
-            } => pending::add(&mut self.pending, dropped, module, name, holder, kind)?,
             RootsRow::Deployment(_) | RootsRow::Kept { .. } => {}
         }
         Ok(())
@@ -727,7 +718,7 @@ impl Catalog {
             next_heap: FIRST_HEAP + 5,
             sequences: Pid::NONE,
             query_memory: DEFAULT_QUERY_MEMORY,
-            readers: Readers::default(),
+            readers: BTreeMap::new(),
             hosts: Arc::default(),
             kept,
             ledger: Some(ledger),
@@ -741,10 +732,9 @@ impl Catalog {
             .map(|(_, id)| id)
             .collect();
         let change = Change::begin(pager, txns, Scope::Every)?;
-        let none = Readers::default();
         let rows = Checked::engine_rows();
         let built = admit::bounded(next.schema())
-            .and_then(|()| Indexing::new(&empty, next.judged(), &none))
+            .and_then(|()| Indexing::new(&empty, &next))
             .and_then(|indexing| {
                 let data = admit::admit(
                     pager,
@@ -886,7 +876,6 @@ impl Catalog {
         let (source, compiled) = fold(&named.migrations, &named.dormant)?;
         let schema = compiled.committed();
         check_order_keys(schema, &named.keys)?;
-        let mut readers = Readers::reopened(&source, named.pending)?;
         let mut heaps = BTreeMap::new();
         for (r, c) in ctor_relations(schema) {
             let rid = rel_id(schema, r);
@@ -904,23 +893,8 @@ impl Catalog {
             heaps.insert((r, c), Arc::new(heap));
         }
         let texts = ElementTexts::of(&source, schema)?;
-        let version = Judged {
-            compiled: &compiled,
-            texts: &texts,
-        };
-        let kept = |readers: &Readers| {
-            let Judged { compiled, texts } = readers.checking(version);
-            pending::kept_indexes(compiled.committed(), texts, &readers.pending)
-                .map_err(Error::Internal)
-        };
-        let mut specs = kept(&readers)?;
-        if !specs.keys().all(|id| named.indexes.contains_key(id)) {
-            readers = readers.rooted(&source, &named.indexes)?;
-            specs = kept(&readers)?;
-        }
-        let held_compiled = readers.checking(version).compiled;
-        let held = held_compiled.committed();
-        let normal = index_program(held_compiled, specs.values())?;
+        let specs = indexes(schema, &texts);
+        let normal = index_program(&compiled, specs.values())?;
         let mut stored = Vec::new();
         for (id, spec) in specs {
             let Some(&at) = named.indexes.get(&id) else {
@@ -928,10 +902,10 @@ impl Catalog {
             };
             let index = Index::open(
                 BTree::open(at, owner(id).ok_or(Rot::IndexOwner(id.raw()))?),
-                key_schema(held, normal.as_ref(), &named.keys, &spec)?,
-                index_ctors(held, &spec),
+                key_schema(schema, normal.as_ref(), &named.keys, &spec)?,
+                index_ctors(schema, &spec),
             );
-            let keys = index_keys(held, normal.as_ref(), &spec, &Arc::default())?;
+            let keys = index_keys(schema, normal.as_ref(), &spec, &Arc::default())?;
             stored.push((id, HeldIndex { spec, index, keys }));
         }
         let stored: Indexes = stored.into_iter().collect();
@@ -971,7 +945,7 @@ impl Catalog {
             next_heap: root.next_heap,
             sequences: root.sequences,
             query_memory: DEFAULT_QUERY_MEMORY,
-            readers,
+            readers: BTreeMap::new(),
             hosts: Arc::default(),
             kept,
             ledger: Some(ledger),
@@ -1001,7 +975,7 @@ impl Catalog {
             next_heap: FIRST_HEAP,
             sequences: Pid::NONE,
             query_memory: DEFAULT_QUERY_MEMORY,
-            readers: Readers::default(),
+            readers: BTreeMap::new(),
             hosts: Arc::default(),
             kept: Kept::unread(),
             ledger: None,
@@ -1119,20 +1093,6 @@ impl Catalog {
             .collect()
     }
 
-    /// Returns the schema and program constraint checks and validation run against: the
-    /// version's, with every pending-dropped object kept.
-    pub(crate) fn checking(&self) -> &Compiled {
-        self.readers.checking(self.version()).compiled
-    }
-
-    /// Returns the schema, checked program and index element texts of the catalog's version.
-    fn version(&self) -> Judged<'_> {
-        Judged {
-            compiled: &self.compiled,
-            texts: &self.texts,
-        }
-    }
-
     /// Returns the catalog rows of the objects of the catalog's version but those every version holds
     /// alike.
     fn objects(&self) -> &Rows {
@@ -1140,14 +1100,9 @@ impl Catalog {
             .get_or_init(|| rows::objects(&self.compiled, &self.source, &self.texts))
     }
 
-    /// Returns the index element texts of the schema [`Catalog::checking`] returns.
-    fn checking_texts(&self) -> &ElementTexts {
-        self.readers.checking(self.version()).texts
-    }
-
-    /// Returns every index of the schema [`Catalog::checking`] returns, by index id.
+    /// Returns every index of the catalog's version, by index id.
     pub(crate) fn declared_indexes(&self) -> BTreeMap<CatIndexId, IndexSpec> {
-        indexes(self.checking().committed(), self.checking_texts())
+        indexes(self.schema(), &self.texts)
     }
 
     /// Set the memory a migration's validation of its constraints may hold: the query memory
@@ -1313,14 +1268,6 @@ struct Checked {
 }
 
 impl Checked {
-    /// Returns its schema, checked program and index element texts.
-    fn judged(&self) -> Judged<'_> {
-        Judged {
-            compiled: &self.compiled,
-            texts: &self.texts,
-        }
-    }
-
     fn schema(&self) -> &Committed {
         self.compiled.committed()
     }

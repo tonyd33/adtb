@@ -14,7 +14,7 @@ use adtb_store::storage::Quarantine;
 
 use super::Error;
 use super::change::Failed;
-use super::ids::{CatConstraintId, CatCtorId, CatFieldId, CatIndexId, CatRelId};
+use super::ids::{CatCtorId, CatFieldId, CatIndexId, CatRelId};
 use super::root::{Changing, Unended};
 
 /// A guarantee of the checker, the planner, the executor or the catalog itself that does not
@@ -82,18 +82,8 @@ pub enum Broken {
     UntaggedGrant(i64),
     /// A relation kept across a migration lacks an id for one of its constructors.
     KeptCtor(CatRelId, CatCtorId),
-    /// The schema keeping pending drops has other relations than the version's.
-    PendingRelations,
-    /// The schema keeping pending drops lacks this id of this pending-dropped constraint or check.
-    KeptConstraint(String, CatConstraintId),
     /// A checked schema gives this constraint or check no catalog id.
     ConstraintId(String),
-    /// The old key a pending drop holds has no image in the schema.
-    NoImage {
-        module: String,
-        name: String,
-        index: CatIndexId,
-    },
     /// A data map breaks a guarantee of the executor.
     Map(exec::Broken),
     /// A fill or routing takes this many parameters, not the row alone.
@@ -214,18 +204,8 @@ impl fmt::Display for Broken {
                 write!(f, "the `Log` grant row {id} records a grant of the log")
             }
             Broken::KeptCtor(r, c) => write!(f, "relation {r} keeps constructor {c}"),
-            Broken::PendingRelations => {
-                f.write_str("the schema keeping pending drops has the relations of the version")
-            }
-            Broken::KeptConstraint(object, id) => write!(
-                f,
-                "the schema keeping pending drops lacks id {id} of {object}"
-            ),
             Broken::ConstraintId(name) => {
                 write!(f, "constraint or check {name} has no catalog id")
-            }
-            Broken::NoImage { module, name, .. } => {
-                write!(f, "pending-dropped {module}::{name} has no image")
             }
             Broken::RowParams(n) => write!(f, "a fill or routing takes the row, not {n} values"),
             Broken::NoField(n) => write!(f, "no field `{n}`"),

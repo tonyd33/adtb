@@ -296,10 +296,6 @@ sys::jobs.Job heap
 sys::jobs.Job history heap
 sys::jobs history key index
 sys::jobs key id over Job
-sys::pending_drops.PendingDrop heap
-sys::pending_drops.PendingDrop history heap
-sys::pending_drops history key index
-sys::pending_drops key (object, blocking) over PendingDrop
 sys::process_options.ProcessOption heap
 sys::process_options.ProcessOption history heap
 sys::process_options history key index

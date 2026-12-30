@@ -1,6 +1,7 @@
 # After an online compaction the log goes on under the new file's id. A restore of a backup taken before
 # it to the end of the archive is refused, naming where the old file's run ends, and `sys::archive` asks
-# for a new backup until one is taken of the new file, which restores through the archive to its end.
+# for a new backup until one is taken of the new file, which restores through the archive to its end,
+# the last complete segment of the log, which holds the fourth insert.
 mkdir store
 
 option segment_size 16384
@@ -39,13 +40,14 @@ advance 5s
 query
   from a in sys::archive select a.failure
 ----
-Some { value: "the log before 3542087906/393216@3323062953370643015 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }
+Some { value: "the log before 3542087906/376832@857032106815686215 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }
 
 run
   backup to "bk2"
 
 run
   insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "fourth " ++ print(a * 10 + b) })
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "fifth " ++ print(a * 10 + b) })
 
 advance 5s
 
@@ -56,7 +58,7 @@ None
 
 close
 
-restore bk to a.adt error Invalid { detail: "the run of the log archive that holds the log of the backup ends at 1/322048@5078570653385552175, and the log goes on past it, in a later run or after a compaction in the archive of the new file: restore to position 1/322048@5078570653385552175 for the end of that run, or a later backup" }
+restore bk to a.adt error Invalid { detail: "the run of the log archive that holds the log of the backup ends at 1/327168@5078570653385552175, and the log goes on past it, in a later run or after a compaction in the archive of the new file: restore to position 1/327168@5078570653385552175 for the end of that run, or a later backup" }
 
 restore bk2 to b.adt
 ----
@@ -64,6 +66,6 @@ restore bk2 to b.adt
 reopen
 
 query
-  count(u for u in users)
+  count(u for u in users where u.name == "fourth 99")
 ----
-400
+1

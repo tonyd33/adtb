@@ -12,7 +12,6 @@ use super::deployment::{Fact, Mark, Origin};
 use super::ids::{CatIndexId, CatRelId};
 use super::int;
 use super::kept::{self, KeptRow, ROW_FORMAT};
-use super::readers::Kind;
 
 /// The constructor naming a heap.
 const HEAP_ROOT: u32 = 0;
@@ -26,31 +25,19 @@ const MIGRATION: u32 = 3;
 const HISTORY_HEAP: u32 = 4;
 /// The constructor naming a history key index.
 const HISTORY_INDEX: u32 = 5;
-/// The constructor naming a pending-dropped constraint, by its catalog id, and a bundle holding
-/// it.
-const HELD_CONSTRAINT: u32 = 6;
-/// The constructor naming a pending-dropped check, by its catalog id, and a bundle holding it.
-const HELD_CHECK: u32 = 7;
-/// The constructor naming a pending-dropped unique, by its index, and a bundle holding it.
-const HELD_UNIQUE: u32 = 8;
-/// The constructor naming a pending-dropped old key, by its index, its relation and its fields,
-/// and a bundle holding it.
-const HELD_KEY: u32 = 9;
 /// The constructor naming a role whose log grants became dormant at a version.
-const DORMANT: u32 = 10;
-/// The constructor marking a file whose families have durable owners.
-pub(super) const DEPLOYED: u32 = 11;
+const DORMANT: u32 = 6;
 /// The constructor naming a family's owner.
-pub(super) const FAMILY: u32 = 12;
+pub(super) const FAMILY: u32 = 7;
 /// The constructor recording a bundle's successful registration.
-pub(super) const REGISTERED: u32 = 13;
+pub(super) const REGISTERED: u32 = 8;
 /// The constructor holding a row of a volatile relation.
-pub(super) const KEPT: u32 = 14;
+pub(super) const KEPT: u32 = 9;
 /// The constructor latching a lease as expired.
-pub(super) const EXPIRED: u32 = 15;
+pub(super) const EXPIRED: u32 = 10;
 
 /// The fields of each constructor, at the position of its id.
-const SHAPES: [(u32, &[Scalar]); 16] = {
+const SHAPES: [(u32, &[Scalar]); 11] = {
     use Scalar::{Bytes, I64, Text};
     [
         (HEAP_ROOT, &[I64, I64, I64, I64, I64, I64]),
@@ -59,12 +46,7 @@ const SHAPES: [(u32, &[Scalar]); 16] = {
         (MIGRATION, &[I64, Text]),
         (HISTORY_HEAP, &[I64, I64, I64, I64, I64, I64]),
         (HISTORY_INDEX, &[I64, I64, I64]),
-        (HELD_CONSTRAINT, &[I64, Text, Text, Text, I64]),
-        (HELD_CHECK, &[I64, Text, Text, Text, I64]),
-        (HELD_UNIQUE, &[I64, Text, Text, Text, I64]),
-        (HELD_KEY, &[I64, Text, Text, Text, I64, I64, Bytes]),
         (DORMANT, &[I64, Text]),
-        (DEPLOYED, &[]),
         (FAMILY, &[Text, I64]),
         (REGISTERED, &[I64, I64, I64, Text]),
         (KEPT, &[I64, Text, I64, I64, Bytes]),
@@ -128,14 +110,6 @@ pub(super) enum RootsRow {
         rel: CatRelId,
         owner: u32,
         at: Pid,
-    },
-    /// A bundle `holder` holding the drop of `kind`, `module::name`, at version `dropped`.
-    Held {
-        dropped: u64,
-        module: String,
-        name: String,
-        holder: String,
-        kind: Kind,
     },
     Dormant {
         version: u64,
@@ -204,12 +178,6 @@ impl RootsRow {
     pub(super) fn what(&self) -> String {
         match self {
             RootsRow::Migration { version, .. } => format!("the text of migration {version}"),
-            RootsRow::Held {
-                module,
-                name,
-                holder,
-                ..
-            } => format!("the hold of bundle {holder} on `{module}::{name}`"),
             RootsRow::Dormant { role, .. } => format!("the dormant grants of role {role}"),
             RootsRow::Deployment(_) => "a deployment fact".to_string(),
             RootsRow::Kept { relation, .. } => format!("a kept row of relation {relation}"),
@@ -258,51 +226,9 @@ impl RootsRow {
                 HISTORY_INDEX,
                 vec![int(rel.raw()), int(u64::from(*owner)), int(at.get())],
             ),
-            RootsRow::Held {
-                dropped,
-                module,
-                name,
-                holder,
-                kind,
-            } => {
-                let mut fields = vec![
-                    int(*dropped),
-                    Value::Text(module.clone()),
-                    Value::Text(name.clone()),
-                    Value::Text(holder.clone()),
-                ];
-                let ctor = match kind {
-                    Kind::Constraint(id) => {
-                        fields.push(int(id.raw()));
-                        HELD_CONSTRAINT
-                    }
-                    Kind::Check(id) => {
-                        fields.push(int(id.raw()));
-                        HELD_CHECK
-                    }
-                    Kind::Unique(id) => {
-                        fields.push(int(id.raw()));
-                        HELD_UNIQUE
-                    }
-                    Kind::Key {
-                        index,
-                        relation,
-                        fields: key,
-                    } => {
-                        fields.extend([
-                            int(index.raw()),
-                            int(relation.raw()),
-                            Value::Bytes(key.iter().flat_map(|f| f.raw().to_le_bytes()).collect()),
-                        ]);
-                        HELD_KEY
-                    }
-                };
-                (ctor, fields)
-            }
             RootsRow::Dormant { version, role } => {
                 (DORMANT, vec![int(*version), Value::Text(role.clone())])
             }
-            RootsRow::Deployment(Fact::Deployed) => (DEPLOYED, Vec::new()),
             RootsRow::Deployment(Fact::Family(family, role)) => {
                 (FAMILY, vec![Value::Text(family.clone()), Value::I64(*role)])
             }
@@ -381,14 +307,11 @@ impl RootsRow {
                 owner: heap_id(owner)?,
                 at: pid(at)?,
             },
-            (HELD_CONSTRAINT | HELD_CHECK | HELD_UNIQUE | HELD_KEY, _) => held(ctor, fields)?,
             (DORMANT, [version, Value::Text(role)]) => RootsRow::Dormant {
                 version: id(version)?,
                 role: role.clone(),
             },
-            (DEPLOYED | FAMILY | REGISTERED | EXPIRED, _) => {
-                RootsRow::Deployment(fact(ctor, fields)?)
-            }
+            (FAMILY | REGISTERED | EXPIRED, _) => RootsRow::Deployment(fact(ctor, fields)?),
             (
                 KEPT,
                 [
@@ -416,55 +339,8 @@ impl RootsRow {
     }
 }
 
-fn held(ctor: u32, fields: &[Value]) -> Result<RootsRow, Rot> {
-    let corrupt = || Rot::PendingRow {
-        ctor,
-        fields: fields.to_vec(),
-    };
-    let Some((
-        [
-            dropped,
-            Value::Text(module),
-            Value::Text(name),
-            Value::Text(holder),
-        ],
-        index,
-    )) = fields.split_first_chunk::<4>()
-    else {
-        return Err(corrupt());
-    };
-    let kind = match (ctor, index) {
-        (HELD_CONSTRAINT, [n]) => Kind::Constraint(stored(n)?),
-        (HELD_CHECK, [n]) => Kind::Check(stored(n)?),
-        (HELD_UNIQUE, [n]) => Kind::Unique(stored(n)?),
-        (HELD_KEY, [index, rel, Value::Bytes(key)]) => {
-            let (chunks, rest) = key.as_chunks::<8>();
-            if !rest.is_empty() {
-                return Err(corrupt());
-            }
-            Kind::Key {
-                index: stored(index)?,
-                relation: stored(rel)?,
-                fields: chunks
-                    .iter()
-                    .map(|c| Stored::new(u64::from_le_bytes(*c)).id())
-                    .collect(),
-            }
-        }
-        _ => return Err(corrupt()),
-    };
-    Ok(RootsRow::Held {
-        dropped: id(dropped)?,
-        module: module.clone(),
-        name: name.clone(),
-        holder: holder.clone(),
-        kind,
-    })
-}
-
 fn fact(ctor: u32, fields: &[Value]) -> Result<Fact, Rot> {
     Ok(match (ctor, fields) {
-        (DEPLOYED, []) => Fact::Deployed,
         (FAMILY, [Value::Text(family), Value::I64(role)]) => Fact::Family(family.clone(), *role),
         (
             REGISTERED,

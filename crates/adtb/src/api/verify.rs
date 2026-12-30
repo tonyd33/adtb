@@ -1106,7 +1106,7 @@ impl<R: Runtime> Engine<R> {
                 }
         };
         let normal = self.catalog.normal()?;
-        let schema = self.catalog.checking().committed();
+        let schema = self.catalog.schema();
         let mut witnessed = BTreeSet::new();
         let within = &catalog::Within::QueryMemory;
         self.catalog.denied(

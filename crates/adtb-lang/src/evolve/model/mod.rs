@@ -237,8 +237,6 @@ pub(super) struct Model {
     /// The log as the source the model was lifted from holds it, with the source before each
     /// migration.
     logged: Arc<Vec<super::Logged>>,
-    /// The uniques the migration being applied keeps through a `drop unique`.
-    kept: BTreeSet<u64>,
     /// While the operators being applied replay a logged migration as an inverse, the id each
     /// object the inverse created again takes, by the id it had.
     replaying: Option<inverse::Recreated>,
@@ -750,20 +748,19 @@ pub(super) fn of(src: &Source) -> Result<Model, String> {
 }
 
 /// Apply migration `m`, whose text is `text`, to the model of `src` as
-/// [`Model::migrate_keeping`] does.
+/// [`Model::migrate`] does.
 ///
 /// Fail with an internal diagnostic when `src` does not lift or the model fails on the migration.
 pub(super) fn migrated(
     src: &Source,
     m: &MigrationFile,
     text: &str,
-    kept: &[super::Kept],
     new_text: bool,
     naming: bool,
 ) -> Result<Migrated, crate::span::Diag> {
     of(src)
         .map_err(|e| fault(format!("the source does not lift: {e}")))?
-        .migrate_keeping(m, text, kept, new_text, naming)
+        .migrate(m, text, new_text, naming)
         .map_err(fault)
 }
 

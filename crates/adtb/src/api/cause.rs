@@ -234,11 +234,6 @@ pub(super) enum Corruption {
     NoSchemaOwner,
     /// `catalog::settings` holds no row of this setting.
     NoSetting(String),
-    /// The pending drop of `object` is held by `bundle`, which has no row of `catalog::bundles`.
-    UnstoredHolder {
-        object: String,
-        bundle: String,
-    },
 }
 
 impl fmt::Display for Corruption {
@@ -285,11 +280,6 @@ impl fmt::Display for Corruption {
             Corruption::NoSetting(setting) => {
                 write!(f, "catalog::settings holds no row of setting {setting}")
             }
-            Corruption::UnstoredHolder { object, bundle } => write!(
-                f,
-                "the pending drop of {object} is held by bundle {bundle}, which catalog::bundles \
-                 lacks"
-            ),
         }
     }
 }
@@ -450,8 +440,7 @@ impl Corruption {
             | Corruption::BundleRow(_)
             | Corruption::Finding(..)
             | Corruption::NoSchemaOwner
-            | Corruption::NoSetting(_)
-            | Corruption::UnstoredHolder { .. } => return None,
+            | Corruption::NoSetting(_) => return None,
         };
         match e.met()? {
             write::Met::Page(p) | write::Met::Transactions(p) => Some(p),

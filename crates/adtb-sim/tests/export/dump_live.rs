@@ -828,8 +828,7 @@ fn copied(w: &mut World, rt: &SimRuntime, rng: &mut Rng, label: &str, reached: &
             create: None,
             ..options
         };
-        compact_in(rt.clone(), FILE, COPY, &existing)
-            .unwrap_or_else(|e| panic!("{e:?}: {}", of()));
+        compact_in(rt.clone(), FILE, COPY, &existing).unwrap_or_else(|e| panic!("{e:?}: {}", of()));
         reached.compacted += usize::from(!w.live.is_empty());
     } else {
         restore_in(rt.clone(), &archive, COPY, RestorePoint::Latest, &options)

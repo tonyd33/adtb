@@ -129,8 +129,7 @@ impl Model {
         }
         if !drops.is_empty() {
             for id in drops {
-                // One added over the rows of a kept unique is that one.
-                if !self.drop_index_id(id) && self.kept.is_empty() {
+                if !self.drop_index_id(id) {
                     return broken(UNHELD);
                 }
             }

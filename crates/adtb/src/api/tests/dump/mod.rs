@@ -1127,7 +1127,7 @@ type Strikes = fn(&Struck) -> bool;
 const PINNED: [(u64, Strikes); 3] = [
     (95, reads_the_created_file),
     (106, reads_the_created_file),
-    (939, lists_the_restored_log),
+    (929, lists_the_restored_log),
 ];
 
 #[test]

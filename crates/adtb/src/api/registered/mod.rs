@@ -797,7 +797,9 @@ pub(super) fn downgrade(
         let Ok(c) = checked else {
             continue;
         };
-        if let Ok(Some(catalog::Stale::Enabled(ctor))) = stale(&now, &c) {
+        let reader = c.reader().expect("a bundle's registration has a header");
+        let schema = catalog.schema();
+        if let Ok(Some(ctor)) = catalog::enabled_since(catalog.source(), schema, &reader) {
             return Err(OpenError::DowngradeRefused {
                 cause: format!(
                     "bundle {}, pinned at version {}, reads {ctor}, enabled since",

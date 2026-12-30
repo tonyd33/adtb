@@ -32,8 +32,6 @@ pub(crate) struct Mark {
 /// The deployment facts the latest commit holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Deployed {
-    /// Whether the file records family owners; a file written before it did has none.
-    pub marked: bool,
     /// The id of each family's owner, by family.
     pub families: BTreeMap<String, i64>,
     /// The successful registration of each bundle, by bundle id.
@@ -46,7 +44,6 @@ pub(crate) struct Deployed {
 /// One deployment fact to write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Fact {
-    Deployed,
     Family(String, i64),
     Registered(i64, Mark),
     /// The lease of the bundle of this id, last renewed at this instant, stays expired.
@@ -82,7 +79,6 @@ impl Deployed {
                 | RootsRow::Migration { .. }
                 | RootsRow::HistoryHeap { .. }
                 | RootsRow::HistoryIndex { .. }
-                | RootsRow::Held { .. }
                 | RootsRow::Dormant { .. }
                 | RootsRow::Kept { .. } => {}
             }
@@ -94,7 +90,6 @@ impl Deployed {
     pub(crate) fn record(&mut self, facts: &[Fact]) {
         for f in facts {
             match f {
-                Fact::Deployed => self.marked = true,
                 Fact::Family(family, role) => {
                     self.families.insert(family.clone(), *role);
                 }
@@ -108,7 +103,6 @@ impl Deployed {
 
     /// Returns the facts that make `other`, which holds no fact this one lacks, hold these.
     pub(crate) fn beyond(&self, other: &Deployed) -> Vec<Fact> {
-        let marked = (self.marked && !other.marked).then_some(Fact::Deployed);
         let families = (self.families.iter())
             .filter(|&(f, role)| other.families.get(f) != Some(role))
             .map(|(f, role)| Fact::Family(f.clone(), *role));
@@ -118,12 +112,7 @@ impl Deployed {
         let expired = (self.expired.iter())
             .filter(|&(b, at)| other.expired.get(b) != Some(at))
             .map(|(b, at)| Fact::Expired(*b, *at));
-        marked
-            .into_iter()
-            .chain(families)
-            .chain(registered)
-            .chain(expired)
-            .collect()
+        families.chain(registered).chain(expired).collect()
     }
 
     fn latch(&mut self, bundle: i64, renewed: i64) {
@@ -212,7 +201,7 @@ impl Deployment {
                         .fold(*renewed, i64::max);
                     vec![RootsRow::Deployment(Fact::Expired(*bundle, latest))]
                 }
-                f @ (Fact::Deployed | Fact::Family(..) | Fact::Registered(..)) => {
+                f @ (Fact::Family(..) | Fact::Registered(..)) => {
                     vec![RootsRow::Deployment(f.clone())]
                 }
             },

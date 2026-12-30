@@ -56,12 +56,12 @@ advance 2s
 query
   from a in sys::archive select { f: a.failure, whole: a.lag < 16384 }
 ----
-{ f: Some { value: "the log before 1/475136@2972066141473059253 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }, whole: True }
+{ f: Some { value: "the log before 1/475136@1144570040310738357 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }, whole: True }
 
 command
   verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:02.662457Z, where: "the log archive `store`: the log before 1/475136@2972066141473059253 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:02.651290Z, where: "the log archive `store`: the log before 1/475136@1144570040310738357 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }
 
 run
   backup to "since"
@@ -93,7 +93,7 @@ advance 1m
 query
   from a in sys::archive select { f: a.failure, whole: a.lag < 16384 }
 ----
-{ f: Some { value: "the log before 2899098442/540672@6245450415154465956 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }, whole: True }
+{ f: Some { value: "the log before 2899098442/540672@3807061309980760228 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }, whole: True }
 
 run
   backup to "compacted"
@@ -113,7 +113,7 @@ query
 
 close
 
-restore before to b.adt error Invalid { detail: "no run of the log archive `store` holds the log of the backup, which ends at 1/390656@2972066141473059253: a restore without the archive yields that point" }
+restore before to b.adt error Invalid { detail: "no run of the log archive `store` holds the log of the backup, which ends at 1/388608@1144570040310738357: a restore without the archive yields that point" }
 
 restore compacted to c.adt
 ----

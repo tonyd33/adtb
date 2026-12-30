@@ -414,14 +414,13 @@ deployment the engine's registration keeps:
 catalog.deployed(&mut reading, &pager, &txns) -> Result<Deployed, Error>
 catalog.deploy_with(&pager, &txns, &[Rewrite], &[Fact]) -> Result<(), Error>
 catalog.deployment().insert(&pager, xid, &[Fact]) -> Result<(), Error>
-Fact = Deployed | Family(family, role id) | Registered(bundle id, Mark)
+Fact = Family(family, role id) | Registered(bundle id, Mark)
 Mark { role, origin: Open | Command, text }
 ```
 
 Postconditions:
 
-- `deployed` returns every fact the latest commit holds: whether the
-  file records family owners, the owner of each family by role id, and
+- `deployed` returns every fact the latest commit holds: the owner of each family by role id, and
   the successful registration of each bundle by bundle id.
 - `deploy_with` writes its rows and facts as one durable transaction,
   under the preconditions of `deploy`.

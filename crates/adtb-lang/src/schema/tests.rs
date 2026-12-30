@@ -352,25 +352,25 @@ fn every_engine_object_holds_an_id_under_1024_and_the_pinned_ones_hold_theirs() 
             ("prelude", "RejectReason", Some("RowTooLarge"), "limit"),
             73,
         ),
-        (("prelude", "Limit", Some("Rounds"), "rounds"), 563),
-        (("prelude", "RejectReason", too_large, "relation"), 564),
-        (("prelude", "RejectReason", too_large, "ctor"), 565),
-        (("prelude", "RejectReason", too_large, "index"), 566),
-        (("prelude", "RejectReason", too_large, "size"), 567),
-        (("prelude", "RejectReason", too_large, "limit"), 568),
+        (("prelude", "Limit", Some("Rounds"), "rounds"), 560),
+        (("prelude", "RejectReason", too_large, "relation"), 561),
+        (("prelude", "RejectReason", too_large, "ctor"), 562),
+        (("prelude", "RejectReason", too_large, "index"), 563),
+        (("prelude", "RejectReason", too_large, "size"), 564),
+        (("prelude", "RejectReason", too_large, "limit"), 565),
         (
             ("catalog", "ClauseBody", Some("Privilege"), "privilege"),
-            569,
+            566,
         ),
-        (("catalog", "ClauseBody", Some("Privilege"), "target"), 570),
-        (("catalog", "ClauseBody", Some("Scope"), "set"), 575),
-        (("catalog", "Operator", Some("AddField"), "owner"), 581),
-        (("catalog", "Decoy", Some("Decoy"), "key"), 582),
-        (("catalog", "AuditEvent", Some("Login"), "listener"), 583),
-        (("prelude", "Origin", Some("Migration"), "version"), 584),
-        (("catalog", "AuditEvent", Some("Export"), "digest"), 585),
-        (("catalog", "Request", Some("Request"), "reply"), 592),
-        (("catalog", "AuditEvent", Some("Truncate"), "reached"), 593),
+        (("catalog", "ClauseBody", Some("Privilege"), "target"), 567),
+        (("catalog", "ClauseBody", Some("Scope"), "set"), 572),
+        (("catalog", "Operator", Some("AddField"), "owner"), 578),
+        (("catalog", "Decoy", Some("Decoy"), "key"), 579),
+        (("catalog", "AuditEvent", Some("Login"), "listener"), 580),
+        (("prelude", "Origin", Some("Migration"), "version"), 581),
+        (("catalog", "AuditEvent", Some("Export"), "digest"), 582),
+        (("catalog", "Request", Some("Request"), "reply"), 589),
+        (("catalog", "AuditEvent", Some("Truncate"), "reached"), 590),
         (
             (
                 "prelude",
@@ -378,7 +378,7 @@ fn every_engine_object_holds_an_id_under_1024_and_the_pinned_ones_hold_theirs() 
                 Some("RequestCommitted"),
                 "position",
             ),
-            594,
+            591,
         ),
     ];
     for (field, want) in fields {
@@ -409,7 +409,7 @@ fn every_engine_object_holds_an_id_under_1024_and_the_pinned_ones_hold_theirs() 
         ids.field_ids().map(|(_, id)| id.raw()).max(),
         index_ids.map(CatIndexId::raw).max(),
     ];
-    assert_eq!([0, 219, 241, 340, 0, 1, 1, 2, 92, 597, 63].map(Some), got);
+    assert_eq!([0, 219, 241, 340, 0, 1, 1, 2, 92, 594, 62].map(Some), got);
 }
 
 #[test]

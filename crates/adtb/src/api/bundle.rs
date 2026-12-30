@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use adtb_lang::ast::{self, BundleHeader, BundleName, ExprKind, HeaderClause, Lit};
 use adtb_lang::check::Command;
-use adtb_lang::ids::{CatCtorId, engine_ctor as k, engine_field as f, engine_rel};
+use adtb_lang::ids::{CatCtorId, engine_ctor as k};
 use adtb_lang::parse::reads_as_bundle_name;
 use adtb_lang::schema::Schema;
 use adtb_lang::span::Diag;
@@ -16,7 +16,7 @@ use adtb_sys::lock::{Lock, LockGuard};
 
 use crate::catalog::{
     self, Catalog, Codec, Ctor, Decode, Deployed, Fact, Field, Fields, Kind, Mark, Origin, Reading,
-    Relation, Rewrite, Rot, Sum, ctor_fields, field, nullary, payload, relation, saturated, sum,
+    Relation, Rewrite, Rot, Sum, ctor_fields, field, nullary, payload, relation, sum,
 };
 use crate::exec::{self, F64, Val};
 use crate::key::{Scalar, Value};
@@ -25,7 +25,6 @@ use crate::runtime::Runtime;
 use crate::write::{self, Bounds, Halt, HoldWait, OnWait, Share};
 use adtb_store::storage::Pager;
 
-use super::cause::Corruption;
 use super::error::{Error, RejectReason};
 use super::server::CommitBy;
 use super::settings::Settings;
@@ -288,43 +287,6 @@ pub(super) struct Stored {
 }
 
 impl Stored {
-    /// Returns `sys::pending_drops` of `schema` and its rows: each drop of `drops`, once with each
-    /// bundle holding it.
-    ///
-    /// Fail as corrupt when a bundle holding a drop has no row of `catalog::bundles`.
-    pub(super) fn pending_drops(
-        &self,
-        schema: &Schema,
-        drops: Vec<catalog::PendingDrop>,
-    ) -> Result<(RelId, BTreeSet<Val>), OpenError> {
-        let layout = write::EngineRow::new(
-            schema,
-            k::PENDING_DROP,
-            [
-                f::PENDING_DROP_OBJECT,
-                f::PENDING_DROP_DROPPED,
-                f::PENDING_DROP_BLOCKING,
-            ],
-        )
-        .map_err(corrupt)?;
-        let mut rows = BTreeSet::new();
-        for d in drops {
-            for bundle in d.blocking {
-                let Some(row) = self.bundles.get(&bundle) else {
-                    let object = d.object;
-                    return Err(corrupt(Corruption::UnstoredHolder { object, bundle }));
-                };
-                rows.insert(layout.row([
-                    Val::text(&d.object),
-                    Val::Int(saturated(d.dropped)),
-                    Val::Int(row.id),
-                ]));
-            }
-        }
-        let rel = catalog::engine_relation(schema, engine_rel::PENDING_DROPS);
-        Ok((rel, rows))
-    }
-
     /// Returns each active bundle whose lease and grace ran out at `now` under the file settings `s`
     /// and is not latched as expired.
     fn ended(&self, now: i64, s: &Settings) -> Vec<Row> {
@@ -860,9 +822,8 @@ pub(super) fn record<R: Runtime>(
             writes.bundles.push((None, row));
         }
     }
-    writes.facts = legacy(stored);
     let ended = ending.map_or_else(Vec::new, |s| stored.ended(now, s));
-    writes.facts.extend(ended.iter().map(Row::expiry));
+    writes.facts = ended.iter().map(Row::expiry).collect();
     for row in stored.bundles.values() {
         let opened = stored
             .deployed
@@ -890,22 +851,6 @@ pub(super) fn record<R: Runtime>(
     }
     stored.deployed.record(&facts);
     Ok(())
-}
-
-/// Returns the facts that give the schema owner every family `stored` holds a bundle of, and
-/// mark the file as recording family owners, when it does not yet.
-fn legacy(stored: &Stored) -> Vec<Fact> {
-    if stored.deployed.marked {
-        return Vec::new();
-    }
-    let families: BTreeSet<&String> = stored.bundles.values().map(|r| &r.header.family).collect();
-    std::iter::once(Fact::Deployed)
-        .chain(
-            families
-                .into_iter()
-                .map(|f| Fact::Family(f.clone(), OWNER_ID)),
-        )
-        .collect()
 }
 
 /// Refuse the registration of `header` with `calls`: a retired bundle's name with `Retired`,

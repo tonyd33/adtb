@@ -389,7 +389,6 @@ fn migrations(rows: &[SeenRow]) -> Result<Migrations, Error> {
             | RootsRow::OrderKey { .. }
             | RootsRow::HistoryHeap { .. }
             | RootsRow::HistoryIndex { .. }
-            | RootsRow::Held { .. }
             | RootsRow::Dormant { .. }
             | RootsRow::Deployment(_)
             | RootsRow::Kept { .. } => {}

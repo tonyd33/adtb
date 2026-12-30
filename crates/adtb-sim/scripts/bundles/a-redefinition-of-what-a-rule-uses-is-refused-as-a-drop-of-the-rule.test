@@ -49,7 +49,7 @@ migrate
 command
   retire bundle web-1.0
 ----
-Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0xc972b6e501e1d72a97276f1ca41261e95d07212dd02c8dd5ff9b9685040d6bfb, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014697Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:01.448417Z } }
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0xc972b6e501e1d72a97276f1ca41261e95d07212dd02c8dd5ff9b9685040d6bfb, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.013934Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:01.434848Z } }
 
 migrate
   module app

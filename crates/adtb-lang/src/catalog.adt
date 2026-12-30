@@ -346,10 +346,6 @@ type JobKind = Reindex | Compact | SchemaStage | Verify
 type Job = { id: Key jobs, kind: JobKind, target: Text, phase: Text, done: F64, started: Instant }
 relation jobs : Job volatile key id
 
-type PendingDrop = { object: Text, dropped: Key catalog::migrations,
-                     blocking: Key catalog::bundles }
-relation pending_drops : PendingDrop volatile key (object, blocking)
-
 type RequestMark = { id: Key request_marks, client: Text, low: I64, recorded: I64 }
 relation request_marks : RequestMark volatile
   key id

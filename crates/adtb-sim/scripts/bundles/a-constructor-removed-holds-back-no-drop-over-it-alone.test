@@ -42,7 +42,7 @@ reopen
 command
   retire bundle web-1.0
 ----
-Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0x59fccbff20987532f59df9410b14a759ea37e9ba14a637731ac8c7e1e4251ed8, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014697Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:01.073988Z } }
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0x59fccbff20987532f59df9410b14a759ea37e9ba14a637731ac8c7e1e4251ed8, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.013934Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:01.078423Z } }
 
 register web-1.1 pins 1 edition "2026-10"
   import app

@@ -1,7 +1,6 @@
-//! Which drops the live readers hold: of each constraint, check, unique and key that a reader's
-//! version has and the current one lacks, the last drop.
+//! What a version enforces, and what of it a later one drops or changes under a bundle that uses it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::Source;
@@ -9,15 +8,17 @@ use adtb_lang::reads;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{DenialIdx, RelId};
 
-use crate::mvcc::Transactions;
-use crate::runtime::Runtime;
-use adtb_store::storage::Pager;
-
-use super::ids::{CatFieldId, CatRelId, ctor_id, rel_id, relation};
-use super::pending::{held_key_index, key_fields};
-use super::readers::{Kind, Pending, Pinned, Readers, rule_ids, schema_at, source_at, unique_ids};
+use super::ids::{CatFieldId, CatRelId, ctor_id, field_id, rel_id, relation};
+use super::readers::{Kind, Pinned, source_at, unique_ids};
 use super::rows::ElementTexts;
-use super::{Broken, Catalog, Error, Rot, ctor_count};
+use super::{Broken, Error, ctor_count};
+
+/// Returns the catalog ids of the fields `names` of relation `r` of `schema`, `None` when one of
+/// them has none.
+fn key_fields(schema: &Schema, r: RelId, names: &[String]) -> Option<Vec<CatFieldId>> {
+    let def = schema.relation(r).elem_def;
+    names.iter().map(|n| field_id(schema, def, 0, n)).collect()
+}
 
 /// Returns whether the key `new` of a relation implies its key `old`.
 fn implies(new: &[CatFieldId], old: &[CatFieldId]) -> bool {
@@ -60,22 +61,6 @@ impl Object {
             (a, b) => a == b,
         }
     }
-
-    /// Returns whether this is a key of relation `id` that its key `key` implies.
-    fn is_key_of(&self, id: CatRelId, key: &[CatFieldId]) -> bool {
-        matches!(&self.kind, Kind::Key { relation, fields, .. }
-            if *relation == id && implies(key, fields))
-    }
-
-    /// Returns whether what `kind` names, held, enforces this object.
-    pub(super) fn is_held_by(&self, kind: &Kind) -> bool {
-        match kind {
-            Kind::Key {
-                relation, fields, ..
-            } => self.is_key_of(*relation, fields),
-            Kind::Constraint(_) | Kind::Check(_) | Kind::Unique(_) => self.kind == *kind,
-        }
-    }
 }
 
 /// Returns what `schema`, the schema of `source`, enforces.
@@ -110,11 +95,7 @@ pub(super) fn objects(source: &Source, schema: &Schema) -> Result<Vec<Object>, E
         } else if ids.key_id(spec.relation) == Some(id)
             && let Some(fields) = key_fields(schema, spec.relation, &rel.key)
         {
-            Kind::Key {
-                index: id,
-                relation,
-                fields,
-            }
+            Kind::Key { relation, fields }
         } else {
             continue;
         };
@@ -262,159 +243,14 @@ pub(super) fn lost(
 /// Returns those of `of` that `now` does not enforce, though it has the relation of each unique and
 /// key.
 pub(super) fn lacking(of: &[Object], now: &Schema) -> Vec<Object> {
-    let (rules, uniques) = (rule_ids(now), unique_ids(now));
+    let uniques = unique_ids(now);
     let here = |o: &&Object| o.relation.is_none_or(|r| relation(now, r).is_some());
     let lacked = of.iter().filter(here).filter(|o| match &o.kind {
-        Kind::Constraint(id) | Kind::Check(id) => !rules.contains(id),
+        Kind::Constraint(id) | Kind::Check(id) => now.ids().denial_of(*id).is_none(),
         Kind::Unique(id) => !uniques.contains(id),
         Kind::Key {
             relation, fields, ..
         } => !keeps_key(now, *relation, fields),
     });
     lacked.cloned().collect()
-}
-
-#[expect(dead_code, reason = "goes with the pending drops")]
-/// Returns the drops of `before`, what the version before `version` enforces, that `after`, the
-/// schema of `version`, makes, and that a live reader of `readers` holds; an old key with an index
-/// allocated beside those pending.
-pub(super) fn drops(
-    readers: &Readers,
-    before: &[Object],
-    after: &Schema,
-    version: u64,
-) -> Vec<Pending> {
-    let mut pending = readers.pending.clone();
-    for mut o in lacking(before, after) {
-        let holds = |p: &Pinned| {
-            p.version < version && p.objects.iter().any(|relied| relied.is_held_by(&o.kind))
-        };
-        let holding = readers.live.iter().filter(|(_, p)| holds(p));
-        let blocking: BTreeSet<String> = holding.map(|(b, _)| b.clone()).collect();
-        if blocking.is_empty() {
-            continue;
-        }
-        if let Kind::Key { index, .. } = &mut o.kind {
-            *index = held_key_index(&pending);
-        }
-        pending.push(Pending {
-            module: o.module,
-            name: o.name,
-            kind: o.kind,
-            dropped: version,
-            blocking,
-        });
-    }
-    pending.split_off(readers.pending.len())
-}
-
-/// Returns why an object is not held again where `e` says so: rows break it, the version it was
-/// dropped in or a later one leaves it no image, or its relation is quarantined.
-///
-/// Fail with any other `e`.
-fn unheld_for(e: Error) -> Result<String, Error> {
-    match e {
-        Error::Refused(why) | Error::RefusedBy { why, .. } | Error::Unaccepted(_, why) => {
-            Ok(why.join("; "))
-        }
-        Error::Quarantined(_, what) => Ok(format!("{what} is quarantined")),
-        Error::Corrupt(rot @ Rot::UniqueNotDropped { .. }) => Ok(rot.to_string()),
-        Error::Internal(b) if matches!(*b, Broken::KeptConstraint(..) | Broken::Unchecked(..)) => {
-            Ok(b.to_string())
-        }
-        e => Err(e),
-    }
-}
-
-impl Catalog {
-    /// Returns the pending drops with the readers of `live` each waits for: those whose version has
-    /// the object and that rely on no later drop of it; and the readers whose version has an object
-    /// the current one lacks and no pending drop holds, with only those objects.
-    pub(super) fn waiting(
-        &self,
-        live: BTreeMap<String, Pinned>,
-    ) -> (Vec<Pending>, BTreeMap<String, Pinned>) {
-        let mut lacked = live;
-        for p in lacked.values_mut() {
-            p.objects = lacking(&p.objects, self.schema());
-        }
-        let mut pending = self.readers.pending.clone();
-        let mut order: Vec<&mut Pending> = pending.iter_mut().collect();
-        order.sort_by_key(|p| std::cmp::Reverse(p.dropped));
-        for q in order {
-            q.blocking.clear();
-            for (bundle, p) in lacked.iter_mut().filter(|(_, p)| p.version < q.dropped) {
-                let had = p.objects.len();
-                p.objects.retain(|o| !o.is_held_by(&q.kind));
-                if p.objects.len() < had {
-                    q.blocking.insert(bundle.clone());
-                }
-            }
-        }
-        lacked.retain(|_, p| !p.objects.is_empty());
-        (pending, lacked)
-    }
-
-    /// Returns the last drop of the log that a reader of `live` has the object of.
-    fn last_drop(&self, live: BTreeMap<String, Pinned>) -> Result<Option<Pending>, Error> {
-        let readers = Readers::new(live, self.readers.pending.clone(), None);
-        let at = |v| schema_at(&self.source, v).ok_or_else(|| Error::from(Rot::DropVersion(v)));
-        for l in self.source.log().iter().skip(1).rev() {
-            let (before, after) = (at(l.number() - 1)?, at(l.number())?);
-            let before = objects(l.before(), &before)?;
-            let mut drops = drops(&readers, &before, &after, l.number());
-            if !drops.is_empty() {
-                return Ok(Some(drops.swap_remove(0)));
-            }
-        }
-        Ok(None)
-    }
-
-    #[expect(dead_code, reason = "goes with the pending drops")]
-    /// Make every pending drop wait for the live readers whose version has its object, and hold
-    /// again each such object whose drop took effect. Each drop no reader waits for takes effect,
-    /// and the index of each such unique or old key is freed. Returns once this is durable, with
-    /// each reader that is live no more, since an object of its version is not held again, and why.
-    ///
-    /// A pager that writes nothing holds nothing again. Where `replayed`, no object held again is
-    /// judged: the rows come after.
-    pub(crate) fn settle<R: Runtime>(
-        &mut self,
-        pager: &Pager<R>,
-        txns: &Transactions<R>,
-        replayed: bool,
-    ) -> Result<BTreeMap<String, String>, Error> {
-        let (mut lapsed, writes) = (BTreeMap::new(), !pager.opens_unwritten());
-        loop {
-            let (mut pending, unheld) = self.waiting(self.readers.live.clone());
-            if unheld.is_empty() {
-                match writes {
-                    true => self.unhold(pager, txns, pending, replayed)?,
-                    false => self.readers.pending = pending,
-                }
-                return Ok(lapsed);
-            }
-            let last = match writes {
-                true => self.last_drop(unheld.clone())?,
-                false => None,
-            };
-            let Some(last) = last else {
-                for bundle in unheld.into_keys() {
-                    self.readers.live.remove(&bundle);
-                    lapsed.insert(bundle, "a drop it relies on took effect".to_owned());
-                }
-                continue;
-            };
-            let (object, gone) = (last.object(), last.blocking.clone());
-            pending.push(last);
-            let why = match self.unhold(pager, txns, pending, replayed) {
-                Ok(()) => continue,
-                Err(e) => unheld_for(e)?,
-            };
-            for bundle in gone {
-                self.readers.live.remove(&bundle);
-                lapsed.insert(bundle, format!("{object} is not held again: {why}"));
-            }
-        }
-    }
 }

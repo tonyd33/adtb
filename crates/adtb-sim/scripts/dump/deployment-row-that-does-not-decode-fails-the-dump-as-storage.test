@@ -8,7 +8,7 @@ migrate
   add relation users : User key id generate sequence
 
 raw catalog rows
-  Sum(13, [I64(1), I64(1), I64(7), Text("t")])
+  Sum(8, [I64(1), I64(1), I64(7), Text("t")])
 
 fatal Storage { detail: "registration origin 7" }
   dump to "d"
