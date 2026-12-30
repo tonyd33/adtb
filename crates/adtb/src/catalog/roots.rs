@@ -39,15 +39,15 @@ const HELD_KEY: u32 = 9;
 /// The constructor naming a role whose log grants became dormant at a version.
 const DORMANT: u32 = 10;
 /// The constructor marking a file whose families have durable owners.
-const DEPLOYED: u32 = 11;
+pub(super) const DEPLOYED: u32 = 11;
 /// The constructor naming a family's owner.
-const FAMILY: u32 = 12;
+pub(super) const FAMILY: u32 = 12;
 /// The constructor recording a bundle's successful registration.
-const REGISTERED: u32 = 13;
+pub(super) const REGISTERED: u32 = 13;
 /// The constructor holding a row of a volatile relation.
-const KEPT: u32 = 14;
+pub(super) const KEPT: u32 = 14;
 /// The constructor latching a lease as expired.
-const EXPIRED: u32 = 15;
+pub(super) const EXPIRED: u32 = 15;
 
 /// The fields of each constructor, at the position of its id.
 const SHAPES: [(u32, &[Scalar]); 16] = {

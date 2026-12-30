@@ -192,12 +192,29 @@ impl Heap {
         pid: Pid,
         page: HeapPage<'_>,
     ) -> Result<Result<Vec<Version>, Bad>, PageError> {
+        self.versions_where(pager, pid, page, |_| Ok(true))
+    }
+
+    /// Returns the versions on `page` as [`Heap::versions_on`] does, those alone whose bytes
+    /// `wanted` holds of, reading no more of another than `wanted` does.
+    pub(super) fn versions_where<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        pid: Pid,
+        page: HeapPage<'_>,
+        wanted: impl Fn(&[u8]) -> Result<bool, Undecoded>,
+    ) -> Result<Result<Vec<Version>, Bad>, PageError> {
         let mut found = Vec::new();
         for slot in 0..page.slot_count() {
             let Slot::Normal { flags, at } = page.get(slot) else {
                 continue;
             };
             let bytes = &page[at];
+            match wanted(bytes) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => return Ok(Err(Bad::Page)),
+            }
             let (row, _) = match self.decode(pager, bytes)? {
                 Ok(decoded) => decoded,
                 Err(bad) => return Ok(Err(bad)),

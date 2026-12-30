@@ -11,6 +11,7 @@ use crate::runtime::Runtime;
 use adtb_store::storage::{PageError, Pager, Pid};
 
 use super::admit::{RootsAdmitted, admit_roots};
+use super::keyed::Key;
 use super::roots::{self, RootsRow};
 use super::{Abandoning, Error, LARGE, Migrating, ROOTS, delete_rows};
 
@@ -25,6 +26,15 @@ pub(super) struct SeenRow {
     pub(super) inserter: Xid,
     pub(super) tid: Tid,
     pub(super) row: RootsRow,
+}
+
+fn with_rows(versions: Vec<Version>) -> Result<Vec<(Version, RootsRow)>, Error> {
+    (versions.into_iter())
+        .map(|v| {
+            let row = RootsRow::decode(&v.row)?;
+            Ok((v, row))
+        })
+        .collect()
 }
 
 /// The rows of a catalog's roots heap as an open reads them: once, and again only after a write
@@ -165,13 +175,20 @@ impl Roots {
     ) -> Result<Vec<(Version, RootsRow)>, Error> {
         let mut versions = Vec::new();
         self.0.scan(pager, |v| versions.push(v))?;
-        versions
-            .into_iter()
-            .map(|v| {
-                let row = RootsRow::decode(&v.row)?;
-                Ok((v, row))
-            })
-            .collect()
+        with_rows(versions)
+    }
+
+    /// Returns the versions [`Roots::versions`] does whose rows have a constructor that rows
+    /// stored under `keys` have, decoding no other row.
+    pub(super) fn versions_under<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        keys: &[Key],
+    ) -> Result<Vec<(Version, RootsRow)>, Error> {
+        let ctors: Vec<u32> = keys.iter().map(Key::ctor).collect();
+        let mut versions = Vec::new();
+        self.0.scan_ctors(pager, &ctors, |v| versions.push(v))?;
+        with_rows(versions)
     }
 
     /// Returns `rows` as the heap stores them, refusing a row past its limits.

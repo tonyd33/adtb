@@ -897,6 +897,17 @@ impl Layout {
         Ok(row)
     }
 
+    /// Returns the constructor the first field of a row with the fixed part `fixed` holds, `None`
+    /// when that field is no sum with a payload.
+    pub(in crate::heap) fn first_ctor(&self, fixed: &[u8]) -> Result<Option<u32>, Undecoded> {
+        let (Some(FieldType::Sum(ctors)), Some(&Place::Split { at, .. })) =
+            (self.fields.first(), self.places.first())
+        else {
+            return Ok(None);
+        };
+        ctor_of(ctors, fixed.get(at..).ok_or(Undecoded::Cut)?).map(Some)
+    }
+
     /// Fail with why the fields of a row stored in the fixed part `fixed` and inline in `stored`
     /// do not decode. Fields out of line are not read.
     #[cfg_attr(

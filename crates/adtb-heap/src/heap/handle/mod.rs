@@ -423,12 +423,22 @@ impl Heap {
         &self,
         pager: &Pager<R>,
         pages: &[Pid],
+        f: impl FnMut(Version),
+    ) -> Result<(), PageError> {
+        self.scan_where(pager, pages, |_| Ok(true), f)
+    }
+
+    fn scan_where<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        pages: &[Pid],
+        wanted: impl Fn(&[u8]) -> Result<bool, Undecoded>,
         mut f: impl FnMut(Version),
     ) -> Result<(), PageError> {
         for &pid in pages {
             let found = self.viewed(pager, Pager::read_formatted, pid, |page| {
                 page.map_or(Ok(Ok(None)), |p| {
-                    Ok(self.versions_on(pager, pid, p)?.map(Some))
+                    Ok(self.versions_where(pager, pid, p, &wanted)?.map(Some))
                 })
             })?;
             let Some(found) = found else {
@@ -438,6 +448,24 @@ impl Heap {
             found.into_iter().for_each(&mut f);
         }
         Ok(())
+    }
+
+    /// Call `f` on each version whose row's first field holds one of `ctors`, or is no sum with a
+    /// payload, as [`Heap::scan`] does on every one. A row of another constructor is not decoded, so one that
+    /// does not decode is not refused.
+    pub fn scan_ctors<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        ctors: &[u32],
+        f: impl FnMut(Version),
+    ) -> Result<(), PageError> {
+        let wanted = |version: &[u8]| {
+            let body = version.get(HEADER_LEN..).ok_or(Undecoded::Cut)?;
+            let (fixed, _) = self.layout.split(body)?;
+            let ctor = self.layout.first_ctor(fixed)?;
+            Ok(ctor.is_none_or(|c| ctors.contains(&c)))
+        };
+        self.scan_where(pager, &self.pages(pager)?, wanted, f)
     }
 
     /// Returns `page` as a heap page of this heap, or `None` when it is a page of another owner

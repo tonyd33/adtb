@@ -11,7 +11,7 @@ use adtb_store::storage::Pager;
 
 use super::Error;
 use super::deployment::Fact;
-use super::roots::RootsRow;
+use super::roots::{self, RootsRow};
 use super::roots_heap::Roots;
 
 /// A running transaction of the write path, as keyed storage writes in it: its id and the hold
@@ -51,6 +51,17 @@ pub(super) enum Key {
 }
 
 impl Key {
+    /// Returns the constructor of the rows stored under this key.
+    pub(super) fn ctor(&self) -> u32 {
+        match self {
+            Key::Marked => roots::DEPLOYED,
+            Key::Family(_) => roots::FAMILY,
+            Key::Registered(_) => roots::REGISTERED,
+            Key::Expired(_) => roots::EXPIRED,
+            Key::Kept(_) => roots::KEPT,
+        }
+    }
+
     /// Returns what a conflict over this key is on.
     fn on(&self) -> On {
         match self {
@@ -160,7 +171,8 @@ fn seen<R: Runtime>(
 }
 
 /// Fail with a conflict when a version of one of `keys` in `roots` was written by a transaction
-/// other than `x` that is running or committed after the snapshot of `reader`.
+/// other than `x` that is running or committed after the snapshot of `reader`. [`seen`] refused
+/// the heap already for a row that does not decode, whatever its constructor.
 fn unrivalled<R: Runtime>(
     pager: &Pager<R>,
     reader: &Reader<Logged<R>>,
@@ -170,7 +182,7 @@ fn unrivalled<R: Runtime>(
 ) -> Result<(), Error> {
     let heap = roots.id();
     'scan: loop {
-        for (v, row) in roots.versions(pager)? {
+        for (v, row) in roots.versions_under(pager, keys)? {
             let Some(key) = row.key().filter(|k| keys.contains(k)) else {
                 continue;
             };
