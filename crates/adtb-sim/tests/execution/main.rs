@@ -13,6 +13,7 @@ mod isolation;
 mod key_renames;
 mod loads;
 mod longkey;
+mod made_values;
 mod noise;
 mod overlap;
 mod plans;

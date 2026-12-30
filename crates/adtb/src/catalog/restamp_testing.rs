@@ -10,6 +10,7 @@ use crate::runtime::Runtime;
 use adtb_store::storage::Pager;
 
 use super::codec::{Codec, MigrationRow, SettingRow};
+use super::{Catalog, Change, Error, Hash, Migrating, Snapshot, delete_rows, read};
 #[cfg(test)]
 use super::{
     ROOTS,
@@ -17,7 +18,6 @@ use super::{
     readers::{Kind, Pending},
     roots::RootsRow,
 };
-use super::{Catalog, Change, Error, Hash, Migrating, Snapshot, delete_rows, read};
 use crate::exec;
 
 impl Catalog {

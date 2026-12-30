@@ -10,7 +10,7 @@ use adtb_lang::types::{DenialIdx, RelId, RelRef, Ty, TypeId};
 
 use crate::delta::{self, NamedDenial};
 use crate::exec::ctors;
-use crate::exec::{self, Budget, Call, Store, Val};
+use crate::exec::{self, Budget, Call, Store, Val, from_stored_row};
 use crate::key::Value;
 use crate::plan;
 use crate::runtime::Runtime;
@@ -19,6 +19,7 @@ use adtb_store::storage::PageError;
 use super::hosts::{self, classify};
 use super::ids::{CatConstraintId, CatRelId};
 use super::migration::key_fields;
+use super::moved::row_convs;
 use super::read::Judged;
 use super::values;
 use super::{Broken, Catalog, Error, Migrating, Rot, Snapshot, not_normal};
@@ -28,7 +29,8 @@ impl Catalog {
     /// `roots`, the roots [`adtb_lang::depends::changed`] finds changed from `old` to this
     /// catalog, or that reads a relation whose catalog id is in `written`, why the rows
     /// transaction `m.x` sees at the snapshot of `m.hold` violate it, with its catalog id; then
-    /// why they violate each domain of `roots`. `normal` is the normal program of this catalog.
+    /// why they violate each domain of `roots`, and why the rows of a user relation of `written`
+    /// violate any. `normal` is the normal program of this catalog.
     ///
     /// A constraint that reads a transition is validated over the empty change.
     ///
@@ -41,7 +43,7 @@ impl Catalog {
         written: &BTreeSet<CatRelId>,
         roots: &BTreeSet<Root>,
         normal: &NormalProgram,
-    ) -> Result<Vec<(Option<CatConstraintId>, String)>, Error> {
+    ) -> Result<Vec<(CatConstraintId, String)>, Error> {
         let schema = self.checking().committed();
         let ids = schema.ids();
         let changed: BTreeSet<CatConstraintId> = roots
@@ -65,17 +67,17 @@ impl Catalog {
             .map(|(_, id)| id)
             .chain(old.ids().check_ids().map(|(_, id)| id))
             .collect();
+        let wrote = |r: &RelId| ids.relation_id(*r).is_some_and(|r| written.contains(&r));
         let keep = |of: &Denier, reads: &BTreeSet<RelId>| match of {
             Denier::Denial { id, .. } => {
-                !existed.contains(id)
-                    || changed.contains(id)
-                    || (reads.iter())
-                        .any(|r| ids.relation_id(*r).is_some_and(|r| written.contains(&r)))
+                !existed.contains(id) || changed.contains(id) || reads.iter().any(wrote)
             }
-            Denier::Domain { of, .. } => domains.contains(of),
+            Denier::Domain { of, .. } => {
+                domains.contains(of) || reads.iter().any(|r| !schema.is_engine(*r) && wrote(r))
+            }
         };
         let store = || self.store(&Snapshot::writing(m));
-        let mut why: Vec<(Option<CatConstraintId>, String)> = Vec::new();
+        let mut why: Vec<(CatConstraintId, String)> = Vec::new();
         let mut listing = None;
         self.deny(store, normal, &Within::QueryMemory, keep, |d| {
             let (of, found, rows) = match d.verdict(schema)? {
@@ -85,17 +87,13 @@ impl Catalog {
                 Verdict::Orphaned { index, .. } => return Err(Rot::Orphaned(index).into()),
                 Verdict::Damaged(e) => return Err(Error::Page(e)),
             };
-            let id = match &of {
-                Denier::Denial { id, .. } => Some(*id),
-                Denier::Domain { .. } => None,
-            };
             match why.last_mut() {
                 Some((_, last)) if rows && listing == Some(of.id()) => {
                     last.push_str(", ");
                     last.push_str(&found);
                 }
                 _ => why.push((
-                    id,
+                    of.id(),
                     format!("constraint {} is violated by {found}", of.name()),
                 )),
             }
@@ -105,16 +103,29 @@ impl Catalog {
         Ok(why)
     }
 
-    /// Returns why no transaction may leave the rows `m.x` sees: each field by which a row of a
-    /// user relation references a row of an engine relation that `m.x` deleted.
-    pub(super) fn dangling<R: Runtime>(&self, m: &Migrating<'_, R>) -> Result<Vec<String>, Error> {
+    /// Returns why the rows `m.x` sees violate the reference of each field of a user relation, with its
+    /// id: by a row of a relation of `rewritten` that references none, or by one of another that
+    /// references a row of an engine relation `m.x` deleted.
+    pub(super) fn dangling<R: Runtime>(
+        &self,
+        m: &Migrating<'_, R>,
+        rewritten: &BTreeSet<CatRelId>,
+    ) -> Result<Vec<(CatConstraintId, String)>, Error> {
         let schema = self.schema();
         let now = Snapshot::writing(m);
         let mut why = Vec::new();
-        for (r, _) in schema.ids().relation_ids() {
+        for (r, rid) in schema.ids().relation_ids() {
+            let written = rewritten.contains(&rid);
             for f in schema.reference_fields(r) {
                 let target = schema.declared(f.target);
-                if schema.is_engine(r) || !schema.is_engine(target) {
+                if schema.is_engine(r) || !written && !schema.is_engine(target) {
+                    continue;
+                }
+                let mut rows = self.rows(&now, r)?;
+                rows.retain(|(c, row)| {
+                    f.ctors.contains(c) && !(f.optional && row[f.at] == values::none())
+                });
+                if rows.is_empty() {
                     continue;
                 }
                 let named = |at| -> Result<HashSet<Value>, Error> {
@@ -133,17 +144,28 @@ impl Catalog {
                     };
                     Ok(rows.into_iter().map(key).collect())
                 };
-                let (held, kept) = (named(&Snapshot::of(m))?, named(&now)?);
-                let gone = |(c, row): &(u32, Vec<Value>)| {
-                    f.ctors.contains(c) && held.contains(&row[f.at]) && !kept.contains(&row[f.at])
-                };
-                if self.rows(&now, r)?.iter().any(gone) {
-                    why.push(format!(
-                        "a row of `{}` references by `{}` a row of the catalog the migration removes",
-                        delta::scope_name(schema, r, &f.ctors),
-                        f.field
-                    ));
+                let kept = named(&now)?;
+                rows.retain(|(_, row)| !kept.contains(&row[f.at]));
+                if !written {
+                    let held = named(&Snapshot::of(m))?;
+                    rows.retain(|(_, row)| held.contains(&row[f.at]));
                 }
+                if rows.is_empty() {
+                    continue;
+                }
+                let rule = Rule::Reference(r, f.field_ref());
+                let id = schema.ids().rule_id(rule).ok_or_else(|| {
+                    Error::from(Broken::ConstraintId(schema.rule_name(rule).name))
+                })?;
+                let name = schema.rule_name(rule);
+                let object = format!("constraint {}::{}", name.module, name.name);
+                let shown = |(c, row): &(u32, Vec<Value>)| {
+                    let row = from_stored_row(&row_convs(schema, r, *c), row)?;
+                    exec::print(schema, &schema.relation(r).elem, &Val::ctor(*c, row))
+                };
+                let shown = rows.iter().map(shown).collect::<Result<Vec<_>, _>>();
+                let shown = shown.map_err(|e| failed(&object, e))?.join(", ");
+                why.push((id, format!("{object} is violated by {shown}")));
             }
         }
         Ok(why)
@@ -602,7 +624,7 @@ impl<R: Runtime> Query<'_, R> {
 }
 
 /// Returns whether a value of type `ty` can hold a value of newtype `domain`.
-fn holds(schema: &Schema, ty: &Ty, domain: TypeId, seen: &mut BTreeSet<TypeId>) -> bool {
+pub(super) fn holds(schema: &Schema, ty: &Ty, domain: TypeId, seen: &mut BTreeSet<TypeId>) -> bool {
     match ty {
         Ty::Data { def, args, .. } => {
             if *def == domain {

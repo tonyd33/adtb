@@ -26,11 +26,11 @@ run
   insert cs from (from r in catalog::grants where r.privilege == "insert" select { c: Some { value: key r }, n: 1 })
   insert fs from (from r in catalog::functions where r.name == "one" select { f: key r, n: 1 })
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke read ss from bob", detail: "a row of `test::gs` references by `g` a row of the catalog the migration removes" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke read ss from bob", detail: "constraint test::gs.G.g is violated by G { g: grants.key(1), n: 1 }" } } }
   module test
   revoke read ss from bob
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke insert ss from bob", detail: "a row of `test::cs` references by `c` a row of the catalog the migration removes" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke insert ss from bob", detail: "constraint test::cs.C.c is violated by C { c: Some { value: grants.key(2) }, n: 1 }" } } }
   module test
   revoke insert ss from bob
 

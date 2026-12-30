@@ -355,19 +355,34 @@ impl World {
             for (f, field) in rel.fields.iter().enumerate() {
                 let to = field.refs.as_ref().is_some_and(|t| t.to == GRANTS);
                 if to && self.state[r].values().any(|u| u.fields[f] == Some(k)) {
-                    let all = (0..rel.ctors.len()).collect();
-                    let of = field.ctor.map_or(all, |c| vec![c]);
-                    want.push(format!(
-                        "a row of `m::{}` references by `{}` a row of the catalog the migration removes",
-                        self.draw.scope(r, &of),
-                        field.name
+                    let of = field.ctor.map(|c| format!("{}.", rel.ctors[c]));
+                    let rows = (self.state[r].iter()).filter(|(_, u)| u.fields[f] == Some(k));
+                    want.push((
+                        format!(
+                            "constraint m::{}.{}{} is violated by ",
+                            rel.name,
+                            of.unwrap_or_default(),
+                            field.name
+                        ),
+                        rows.map(|(k, u)| self.draw.row(r, *k, u))
+                            .collect::<Vec<_>>(),
                     ));
                 }
             }
         }
         let text = format!("module m\nrevoke read r1 from {role}\n");
         let got = self.migrate(&text).unwrap_or_default();
-        assert_eq!(want.join("\n"), got, "{}", self.what(&text));
+        let what = self.what(&text);
+        let got: Vec<&str> = got.lines().collect();
+        assert_eq!(want.len(), got.len(), "{what}{got:?}");
+        for ((head, rows), got) in want.iter().zip(got) {
+            let mut rest = got.strip_prefix(head.as_str()).unwrap_or(got).to_owned();
+            for row in rows {
+                assert!(rest.contains(row), "{what}want {head}{row}, got {got}");
+                rest = rest.replacen(row, "", 1);
+            }
+            assert_eq!(", ".repeat(rows.len() - 1), rest, "{what}{got}");
+        }
         self.met.meet(match want.is_empty() {
             true => "revoke in the log",
             false => "revoke in the log refused",

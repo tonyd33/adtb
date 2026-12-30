@@ -5,6 +5,7 @@ use adtb_lang::ast::{MigrationFile, OperatorKind};
 use adtb_lang::check::Compiled;
 use adtb_lang::depends;
 use adtb_lang::evolve::{self, Code, Migrated, Recorded, Resolved, RowMap, Source};
+use adtb_lang::ids::Rule;
 use adtb_lang::kernel;
 use adtb_lang::limit::Account;
 #[cfg(test)]
@@ -43,7 +44,7 @@ use super::{
     Hash, IndexSpec, Migrating, MigrationRow, Readers, Snapshot, change, ctor_count, ctor_id,
     ctor_index, ctor_relations, delete_keyed, element_types, heap_root, index_keys, indexes,
     micros, moved, oplog, pending, planned, read, refusal, rel_id, relation, row_key, row_type,
-    rows, steps,
+    rows, steps, validate,
 };
 
 /// The catalog a migration leaves.
@@ -556,10 +557,12 @@ impl Catalog {
             false => Vec::new(),
         };
         if !why.is_empty() {
-            let at = |id: Option<_>| id.and_then(|id| added.constraints.get(&id).copied());
-            let why = why
-                .into_iter()
-                .map(|(id, w)| (at(id).unwrap_or(carrying), w));
+            let at = |id| {
+                let of = added.constraints.get(&id).copied();
+                of.or_else(|| typed_by(self.schema(), stepped, id))
+                    .unwrap_or(carrying)
+            };
+            let why = why.into_iter().map(|(id, w)| (at(id), w));
             return Err(refused_at(file, text, why.collect()));
         }
         Ok(MigratedTo {
@@ -571,7 +574,7 @@ impl Catalog {
 
     /// Returns why the rows `m.x` sees may not be left by the migration from `old`, which writes
     /// rows of the catalog and of the relations `rewritten` names, each reason with the constraint
-    /// it is of, if one. `changed` and `normal` are as [`Catalog::violations`] takes them.
+    /// it is of. `changed` and `normal` are as [`Catalog::violations`] takes them.
     fn broken<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
@@ -579,12 +582,12 @@ impl Catalog {
         rewritten: &BTreeSet<CatRelId>,
         changed: &BTreeSet<Root>,
         normal: &NormalProgram,
-    ) -> Result<Vec<(Option<CatConstraintId>, String)>, Error> {
+    ) -> Result<Vec<(CatConstraintId, String)>, Error> {
         let relations = self.schema().ids().relation_ids();
         let engine = relations.filter(|(r, _)| self.schema().is_engine(*r));
         let written = engine.map(|(_, id)| id).chain(rewritten.iter().copied());
         let mut why = self.violations(m, old, &written.collect(), changed, normal)?;
-        why.extend(self.dangling(m)?.into_iter().map(|w| (None, w)));
+        why.extend(self.dangling(m, rewritten)?);
         Ok(why)
     }
 
@@ -953,8 +956,8 @@ fn by_ctor<'a>(rows: impl IntoIterator<Item = &'a StoredRow>) -> BTreeMap<u32, V
     out
 }
 
-/// The position of the operator of a migration whose step first adds each constraint, check and
-/// unique of its result. A unique a step gives a new id as the image of uniques the migration
+/// The position of the operator of a migration whose step first adds each constraint, that of a
+/// reference too, check and unique of its result. A unique a step gives a new id as the image of uniques the migration
 /// added takes the position of the first operator that added one of them; one whose sources
 /// the migration did not add takes the position of its own step's operator.
 #[derive(Debug, Default)]
@@ -969,9 +972,11 @@ impl Added {
         let constraints = |s: &Schema| -> BTreeSet<CatConstraintId> {
             let ids = s.ids();
             let checks = ids.check_ids().map(|(_, id)| id);
+            let refs = |(rule, id)| matches!(rule, Rule::Reference(..)).then_some(id);
             ids.constraint_ids()
                 .map(|(_, id)| id)
                 .chain(checks)
+                .chain(ids.rule_ids().filter_map(refs))
                 .collect()
         };
         let mut added = Added::default();
@@ -995,6 +1000,29 @@ impl Added {
         }
         added
     }
+}
+
+/// Returns the position of the operator of `stepped`, applied to `before`, whose step first adds a
+/// field that may hold a value of the domain of id `id`.
+fn typed_by(before: &Schema, stepped: &Stepped, id: CatConstraintId) -> Option<usize> {
+    let mut a = before;
+    for (k, (_, steps)) in stepped.ops().enumerate() {
+        for (_, b) in steps {
+            let ids = b.ids();
+            let of = ids.rule_ids().find(|(_, of)| *of == id);
+            if let Some((Rule::Domain(t), _)) = of
+                && b.types.iter().flat_map(|d| d.field_refs()).any(|(f, def)| {
+                    let new = |id| a.ids().field_of(id).is_none();
+                    ids.field_id(f).is_some_and(new)
+                        && validate::holds(b, &def.ty, t, &mut BTreeSet::new())
+                })
+            {
+                return Some(k);
+            }
+            a = b;
+        }
+    }
+    None
 }
 
 /// Returns the refusal of migration `file`, whose text is `text`, for each reason of `why`,
