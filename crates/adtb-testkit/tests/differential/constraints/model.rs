@@ -145,10 +145,20 @@ pub(super) struct NoRow;
 
 type Bound = (usize, i64, Row);
 
+/// What a read of `prior` gives: the rows before the statement, or one of two misreadings a run
+/// compares with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Prior {
+    Whole,
+    WithoutDeleted,
+    WithInserted,
+}
+
 pub(super) struct Change<'a> {
     pub(super) rels: &'a [Rel],
     pub(super) before: &'a State,
     pub(super) after: &'a State,
+    pub(super) prior: Prior,
 }
 
 impl Change<'_> {
@@ -158,8 +168,18 @@ impl Change<'_> {
             When::Prior | When::Deleted => (self.before, self.after),
         };
         let whole = matches!(s.when, When::After | When::Prior);
+        let prior = |p| s.when == When::Prior && self.prior == p;
+        let moved = |(k, u): &(&i64, &Row), from: &State| from[s.rel].get(k) != Some(*u);
+        let inserted = (self.after[s.rel].iter())
+            .filter(|_| prior(Prior::WithInserted))
+            .filter(|row| moved(row, self.before));
         (of[s.rel].iter())
-            .filter(|(k, u)| s.ctors.contains(&u.ctor) && (whole || other[s.rel].get(k) != Some(u)))
+            .filter(|row| match prior(Prior::WithoutDeleted) {
+                true => !moved(row, self.after),
+                false => whole || moved(row, other),
+            })
+            .chain(inserted)
+            .filter(|(_, u)| s.ctors.contains(&u.ctor))
             .map(|(k, u)| (s.rel, *k, u.clone()))
             .collect()
     }
@@ -307,12 +327,14 @@ pub(super) enum End {
 }
 
 /// Returns how a statement of `effects` over `before` ends under `constraints`, each with its
-/// name, and the state after, and whether an action or a cascade reached a row.
+/// name, that read `prior` as `prior` says, and the state after, and whether an action or a cascade
+/// reached a row.
 pub(super) fn run(
     rels: &[Rel],
     before: &State,
     effects: &[Effect],
     constraints: &[(String, Constraint)],
+    prior: Prior,
 ) -> (End, State, BTreeSet<Action>) {
     type At = (usize, i64);
     let (mut plus, mut gone_rows) = (BTreeSet::<(At, Row)>::new(), BTreeSet::<At>::new());
@@ -405,6 +427,7 @@ pub(super) fn run(
         rels,
         before,
         after: &after,
+        prior,
     };
     for (r, rel) in rels.iter().enumerate() {
         for (f, field) in rel

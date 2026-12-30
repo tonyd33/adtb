@@ -15,10 +15,10 @@ use adtb::testing::Knobs;
 use super::*;
 use bound::within;
 use draw::{Draw, Form, GRANTS};
-use model::{Change, Constraint, Effect, End, Row, State, run};
+use model::{Change, Constraint, Effect, End, Prior, Row, State, run};
 
 /// The seeds of every run, which meet each floor sooner than the first ones do.
-const SEEDS: [u64; 3] = [340, 659, 786];
+const SEEDS: [u64; 4] = [58, 597, 701, 790];
 
 /// The seeds the nextest profile `deep` adds.
 const MORE: Range<u64> = 1000..1040;
@@ -143,6 +143,7 @@ impl World {
             rels: &self.draw.rels,
             before: &self.state,
             after: &self.state,
+            prior: Prior::Whole,
         };
         !change.broken(&d.constraint).is_ok_and(|ids| ids.is_empty())
     }
@@ -295,7 +296,16 @@ impl World {
     /// Judge `got`, how the engine ended the statement `text` of `effects`, and take its state.
     fn judge(&mut self, text: &str, got: Result<End, Error>, effects: &[Effect]) {
         let what = self.what(text);
-        let (want, after, acted) = run(&self.draw.rels, &self.state, effects, &self.constraints);
+        let under = |prior| {
+            let (rels, constraints) = (&self.draw.rels, &self.constraints);
+            run(rels, &self.state, effects, constraints, prior)
+        };
+        let (want, after, acted) = under(Prior::Whole);
+        for misread in [Prior::WithoutDeleted, Prior::WithInserted] {
+            if under(misread).0 != want {
+                self.met.meet(format!("{misread:?} ends otherwise"));
+            }
+        }
         let got = got.unwrap_or_else(|e| panic!("{what}fails with {e:?}"));
         match &want {
             End::Key => assert_ne!(End::Kept, got, "{what}"),
@@ -391,7 +401,7 @@ impl World {
 }
 
 /// The least times a run meets each.
-const FLOORS: [(&str, usize); 37] = [
+const FLOORS: [(&str, usize); 39] = [
     ("Aggregate(Count)", 1),
     ("Aggregate(Max)", 1),
     ("Aggregate(Min)", 1),
@@ -411,6 +421,8 @@ const FLOORS: [(&str, usize); 37] = [
     ("Through", 2),
     ("Transition", 5),
     ("Union", 2),
+    ("WithInserted ends otherwise", 1),
+    ("WithoutDeleted ends otherwise", 1),
     ("added in both orders", 4),
     ("added over rows", 7),
     ("admitted within the bound", 6),
