@@ -1,6 +1,7 @@
 //! Engine scripts: the scripts under `scripts/AREA/` run on the simulator, one test per area, each
-//! that shows what no script before it in its test does also through the Rust client to a server,
-//! its outcomes compared with the run's own. The directives are in the doc comment of `adtb_conformance::scripted`.
+//! also through the Rust client to a server, its outcomes compared with the run's own, but one of an
+//! area of several tests that shows nothing that no script before it in its test does. The
+//! directives are in the doc comment of `adtb_conformance::scripted`.
 
 use adtb_testkit::scratch::Scratch;
 use std::fs;

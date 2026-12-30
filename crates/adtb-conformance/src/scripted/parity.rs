@@ -18,6 +18,7 @@ use adtb_wire::wire::{self, Bind, Version};
 use crate::engine::deferrable;
 use serde_json::{Value as Json, json};
 
+use crate::parity::cover::{shape, words};
 use crate::parity::side::{OWNER, Ops, WireSide, text_op};
 use crate::parity::{
     Conn, Message, Outcome, Run, Sent, client, error_parts, failed, in_txn, open_settings,
@@ -186,6 +187,41 @@ impl Parity {
             Form::Call => call(&mut ops, step, around.log),
         })
     }
+}
+
+/// Returns what `step` shows of what a wire run sends: the shape of its head with which prefixes it
+/// has, and each type a parameter or a result it declares names.
+pub(super) fn shows(step: &Step) -> Vec<String> {
+    let Step {
+        at: _,
+        line: _,
+        via: _,
+        role,
+        txn,
+        cancelled,
+        request,
+        assert,
+        head,
+        body,
+        rows: _,
+    } = step;
+    let prefixes = [
+        role.is_some(),
+        txn.is_some(),
+        *cancelled,
+        request.is_some(),
+        assert.is_some(),
+    ];
+    let mut out = vec![format!("a step {} prefixed {prefixes:?}", shape(head))];
+    let declares = |l: &&str| ["query ", "txn ", "fn "].iter().any(|k| l.starts_with(k));
+    for line in body.lines().map(str::trim_start).filter(declares) {
+        let (params, result) = line.split_once("->").unwrap_or((line, ""));
+        let result = result.split(" =").next().unwrap_or_default();
+        for (of, part) in [("parameter", params), ("result", result)] {
+            out.extend(words(part).into_iter().map(|w| format!("a {of} of {w}")));
+        }
+    }
+    out
 }
 
 /// Returns the kind of `step` of the script `all` when it has no wire form.

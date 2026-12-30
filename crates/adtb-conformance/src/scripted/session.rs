@@ -29,7 +29,7 @@ use crate::{Compared, Difference, Directive, Found, Got, Kind, Rewrite, panic_me
 use super::Knob;
 use super::clock;
 use super::fault;
-use super::parity::{Around, Parity, unformed};
+use super::parity::{Around, Parity, shows, unformed};
 use super::read;
 use super::role::{self, Handles, OWNER, called};
 use super::shown;
@@ -1184,7 +1184,7 @@ fn wire_parity(
             ..Tally::default()
         };
     }
-    if let Some(tally) = parity::cover::left_out(&process, steps.iter().map(|s| &s.head)) {
+    if let Some(tally) = parity::cover::left_out(&process, steps.iter().flat_map(shows)) {
         return tally;
     }
     let cut = steps

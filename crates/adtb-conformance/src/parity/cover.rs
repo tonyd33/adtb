@@ -78,12 +78,12 @@ pub(crate) fn covering<T>(cover: Option<&Arc<Cover>>, place: usize, run: impl Fn
     run()
 }
 
-/// Returns the parity of the case running on this thread, observed as `run` in process from the
-/// steps `steps`, when it is not to run over the wire.
-pub(crate) fn left_out(run: &Run, steps: impl Iterator<Item = impl Debug>) -> Option<Tally> {
+/// Returns the parity of the case running on this thread, observed as `run` in process from steps
+/// that show `steps`, when it is not to run over the wire.
+pub(crate) fn left_out(run: &Run, steps: impl Iterator<Item = String>) -> Option<Tally> {
     let (cover, place) = CASE.with(|c| c.borrow().clone())?;
     let mut all = shown(run);
-    all.extend(steps.map(|s| format!("a step {}", words(&format!("{s:?}")).join(" "))));
+    all.extend(steps);
     cover.leaves_out(place, all).then(|| Tally {
         skipped: run.skipped.clone(),
         alone: Some(COVERED.to_owned()),
@@ -161,11 +161,22 @@ fn typed(item: &Item) -> Vec<String> {
     pairs.chain(formers.first().cloned()).collect()
 }
 
-/// Returns the capitalised names of `text` outside quotes.
-fn words(text: &str) -> Vec<String> {
+/// Returns the debug form of `value`, its texts and digits left out.
+pub(crate) fn shape(value: &impl Debug) -> String {
+    let mut bare = unquoted(&format!("{value:?}"));
+    bare.retain(|c| !c.is_ascii_digit());
+    bare
+}
+
+/// Returns `text` without what stands in quotes.
+fn unquoted(text: &str) -> String {
     let text = text.replace("\\\"", "");
-    let bare: String = text.split('"').step_by(2).collect::<Vec<_>>().join(" ");
-    (bare.split(|c: char| !c.is_alphanumeric()))
+    text.split('"').step_by(2).collect::<Vec<_>>().join(" ")
+}
+
+/// Returns the capitalised names of `text` outside quotes.
+pub(crate) fn words(text: &str) -> Vec<String> {
+    (unquoted(text).split(|c: char| !c.is_alphanumeric()))
         .filter(|w| w.starts_with(|c: char| c.is_ascii_uppercase()))
         .map(str::to_owned)
         .collect()

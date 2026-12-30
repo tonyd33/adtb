@@ -470,10 +470,12 @@ of a case that passed in the last export that selected it.
 The parity tests of the suite are such an export when
 `ADTB_PARITY_TRACES` names a directory by an absolute path; unset, they
 write no trace. `cargo xtask check` alone sets it, when it replays the corpus (§5).
-They export every conformance file, and each engine script that shows in
-process what no script before it in its test does: a kind of step, an
-operation with its outcome or its refusal's reason, the order of two
-operations or a nesting of a result's type. A script left out has a file of its name under `DIR/.left`, and a
+They export every conformance file and each engine script, but one of an area
+spread over several tests (`authority`, `bundles`, `catalog`, `oplog`,
+`registration` and `roles`) that shows in process nothing that no script
+before it in its test does: a form of step with its prefixes, a type a
+parameter or a result names, an operation with its outcome or its refusal's
+reason, the order of two operations or a nesting of a result's type. A script left out has a file of its name under `DIR/.left`, and a
 replay and a comparison ask no trace of it. With `ADTB_PARITY_EVERY` set, as
 `cargo xtask check --all` sets it, and under the nextest profile `deep`,
 they export every script.
