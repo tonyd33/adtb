@@ -529,7 +529,8 @@ the switch and one block sealed after it.
   relation, a migration's included, and an entry for each commit writing
   an audit row; an internal commit writing none contributes no entry.
 - An entry hashes its commit position, the count and the numbers of its
-  rows, then the hash of its rows in `seq` order, old rows encoded at the catalog version their seal records; the root is the Merkle tree hash of
+  rows, then the hash of its rows in `seq` order, encoded at the catalog version their seal records, which
+  is this build's or a finding; the root is the Merkle tree hash of
   RFC 6962 with BLAKE3-256, integers as little-endian `u64`.
 - `archive audit` through an `n` that splits an entry is refused, naming
   the greatest number below it that splits none.

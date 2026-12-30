@@ -390,8 +390,8 @@ fn file_format_cases(base: &Files) -> Vec<(String, Files, RejectReason)> {
         (
             (f - 1, f - 1),
             format!(
-                "the file is of format {} and this release opens format {f}: dump it with the \
-                 build that wrote it and restore the dump here",
+                "the file is of format {} and this release opens format {f}: the build that \
+                 wrote it opens it",
                 f - 1
             ),
         ),

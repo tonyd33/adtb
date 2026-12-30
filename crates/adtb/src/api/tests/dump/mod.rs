@@ -762,11 +762,13 @@ fn field_edits(lines: &[String]) -> Vec<Edit> {
     let log = || Answer::Damaged("log".to_owned());
     let value = |key: &str| lines[at(key)][key.len() + 1..].to_owned();
     let (edition, catalog) = (value("edition"), value("catalog_version"));
+    let (read, release) = (edition.clone(), value("release"));
+    let before = (catalog.parse::<u64>().unwrap() - 1).to_string();
     let unread = |edition: &str, dumped: &str| {
         Answer::Invalid(format!(
-            "this engine does not read a dump of edition {edition} and catalog version {dumped}: \
-             it reads catalog versions 8 to {catalog}, and refuses a dump of another development \
-             build by its catalog version"
+            "the dump is of edition {edition} and catalog version {dumped}, and this engine reads \
+             those of edition {read} and catalog version {catalog}: restore it with the build that \
+             wrote it, release {release}"
         ))
     };
     [
@@ -781,6 +783,7 @@ fn field_edits(lines: &[String]) -> Vec<Edit> {
         ("schema_version", "0".to_owned(), log()),
         ("schema_version", max.clone(), log()),
         ("catalog_version", "0".to_owned(), unread(&edition, "0")),
+        ("catalog_version", before.clone(), unread(&edition, &before)),
         ("catalog_version", max.clone(), unread(&edition, &max)),
         ("snapshot", format!("0/{lsn}"), manifest_damaged()),
         ("snapshot", format!("{max}/{lsn}"), manifest_damaged()),
@@ -1377,22 +1380,12 @@ fn decoy_edited(files: &Files, document: bool) -> Files {
     )
 }
 
-/// A `security` entry of a build before `catalog::decoy`, holding no document of it, restores and
-/// the restored file holds a decoy key; one whose document holds no row is damaged.
+/// A `security` entry holding no document of `catalog::decoy`, or one with no row, is damaged.
 #[test]
-fn a_security_entry_restores_without_a_decoy_document_and_not_with_an_empty_one() {
+fn a_security_entry_with_no_decoy_is_damaged() {
     let (files, _) = dumped();
-    let (got, _) = answered(&decoy_edited(&files, true));
-    assert_eq!(Answer::Damaged("security".to_owned()), got);
-    let mut sim = Sim::with_files(18, Config::default(), decoy_edited(&files, false));
-    process::run(&mut sim, |rt| {
-        restore_dump(&rt).unwrap();
-        let copy = open::opened(&rt, COPY, &Log::new(app_log()), &open::options(2));
-        let decoy = copy.role_authority().verifier("nobody");
-        assert!(
-            matches!(decoy, Ok(crate::Credential::Decoy(_))),
-            "{decoy:?}"
-        );
-        copy.close().unwrap();
-    });
+    for document in [true, false] {
+        let (got, _) = answered(&decoy_edited(&files, document));
+        assert_eq!(Answer::Damaged("security".to_owned()), got, "{document}");
+    }
 }

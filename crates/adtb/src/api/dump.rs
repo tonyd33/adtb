@@ -5,9 +5,7 @@ use adtb_sys::worker::{HeldWait, OwnThread};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use adtb_lang::ids::{
-    BESIDE, CatRelId, EngineRel, Stored, engine_ctor as k, engine_field, engine_rel, held_id,
-};
+use adtb_lang::ids::{CatRelId, EngineRel, Stored, engine_ctor as k, engine_rel, held_id};
 use adtb_lang::kernel::{Build, Terms};
 use adtb_lang::schema::{Committed, Generator, Schema};
 use adtb_lang::textual::{Form, Header, print, read_document};
@@ -42,9 +40,6 @@ use super::{
 #[path = "tests/dump/codec.rs"]
 mod tests;
 
-/// The catalog version whose positions name no history, the oldest a restore reads.
-pub(super) const NO_HISTORY: u64 = 8;
-
 const LOG: &str = "log";
 const IDS: &str = "ids";
 const GENERATORS: &str = "generators";
@@ -55,8 +50,7 @@ const AUDIT: &str = "audit";
 const BUNDLES: &str = "bundles/";
 /// The extension of a data entry in the Arrow form, which a restore reads.
 const ARROWS: &str = "arrows";
-/// The extension of a data entry in the text form, which a restore reads only in place of an Arrow
-/// form of catalog version 8, whose positions name no history and whose keys are in name order.
+/// The extension of a data entry in the text form, which a restore does not read.
 const TEXT: &str = "txt";
 /// The entry naming every bundle of a dump, with the owners of their families and their leases
 /// latched as expired. A bundle's name holds a `-`, so no bundle's entry takes this name.
@@ -81,13 +75,6 @@ const SECURED: [EngineRel; 5] = [
     engine_rel::GRANTS,
     engine_rel::PEER_MAPPINGS,
     engine_rel::DECOY,
-];
-/// The catalog relations of a `security` entry a build before `catalog::decoy` wrote.
-const UNDECOYED: [EngineRel; 4] = [
-    engine_rel::ROLES,
-    engine_rel::CREDENTIALS,
-    engine_rel::GRANTS,
-    engine_rel::PEER_MAPPINGS,
 ];
 /// The catalog relations whose keys the engine draws from a counter of its own.
 const DRAWN: [EngineRel; 1] = [engine_rel::AUDIT];
@@ -585,12 +572,12 @@ pub(super) fn restore_dump<R: Runtime>(
     let mut dump = storage::DumpReader::open(rt, source, phrase).map_err(dump_refused)?;
     let manifest = dump.manifest().clone();
     let e = &manifest.envelope;
-    if e.edition != EDITION || !(NO_HISTORY..=CATALOG_VERSION).contains(&e.catalog_version) {
+    if (e.edition.as_str(), e.catalog_version) != (EDITION, CATALOG_VERSION) {
         return Err(Error::invalid(format!(
-            "this engine does not read a dump of edition {} and catalog version {}: it reads \
-             catalog versions {NO_HISTORY} to {CATALOG_VERSION}, and refuses a dump of another development build \
-             by its catalog version",
-            e.edition, e.catalog_version
+            "the dump is of edition {} and catalog version {}, and this engine reads those of \
+             edition {EDITION} and catalog version {CATALOG_VERSION}: restore it with the build that \
+             wrote it, release {}",
+            e.edition, e.catalog_version, e.release
         )));
     }
     let snapshot = Position::from(manifest.snapshot);
@@ -777,24 +764,11 @@ impl<R: Runtime> Data for storage::DumpReader<R> {
         c: u32,
         each: &mut dyn FnMut(Vec<Val>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let older = self.manifest().envelope.catalog_version == NO_HISTORY;
         let mut entry = self.entry(name).map_err(dump_refused)?;
         let len = usize::try_from(entry.plain_len()).map_err(|_| damaged(name))?;
-        let mut begun = false;
         let read = arrows::each_batch(schema, r, c, &mut entry, len, |rows| {
-            begun = true;
             each(rows).map_err(Unread::Stopped)
         });
-        if older && !begun && matches!(read, Err(Unread::Ipc)) && entry.failure().is_none() {
-            drop(entry);
-            // The columns of a `Position` lack its history, and those of a composite key may be in
-            // name order. The text form holds the same rows.
-            let name = data_name(schema, r, c, TEXT);
-            let text = self.whole(&name).map_err(dump_refused)?;
-            let text = String::from_utf8(text).map_err(|_| damaged(&name))?;
-            let rows = read_document::<Val>(schema, &text).map_err(|_| damaged(&name))?;
-            return each(rows.rows.into_iter().collect());
-        }
         let failed = match read {
             Ok(()) => return Ok(()),
             Err(Unread::Ipc) => entry.failure().map_or_else(|| damaged(name), dump_refused),
@@ -1043,20 +1017,15 @@ fn settings_rows(schema: &Schema, rows: Rows) -> Result<Rows, Error> {
 }
 
 /// Returns the rows of `text`, a `security` entry, by relation of `schema`, the schema of a file
-/// holding no migration, with the id of each role. An entry a build before `catalog::decoy`
-/// wrote holds no document of it, and its rows hold none of that relation.
+/// holding no migration, with the id of each role.
 ///
 /// Fail with `DumpDamaged` naming `security` when a role, grant or decoy row is not one, its
 /// schema owner has another name, its grants hold a row of the log, or its document of
 /// `catalog::decoy` holds other than one row.
 fn security_rows(schema: &Schema, text: &str, e: &Envelope) -> Result<(Rows, Vec<i64>), Error> {
-    let rows = read_sections(schema, text, e, &SECURED)
-        .or_else(|| read_sections(schema, text, e, &UNDECOYED))
-        .ok_or_else(|| damaged(SECURITY))?;
+    let rows = read_sections(schema, text, e, &SECURED).ok_or_else(|| damaged(SECURITY))?;
     let decoy = Codec::<DecoyRow>::new(schema);
-    if rows.contains_key(&decoy.relation())
-        && decoded(schema, &decoy, &rows).map_or(true, |keys| keys.len() != 1)
-    {
+    if decoded(schema, &decoy, &rows).map_or(true, |keys| keys.len() != 1) {
         return Err(damaged(SECURITY));
     }
     let (roles, grants) = (
@@ -1135,24 +1104,7 @@ fn fill<R: Runtime>(
     let codec = Codec::<RoleGrant>::new(schema);
     let grants = codec.relation();
     let kept = paired(schema, &codec, read(grants)?, parsed.logged).ok_or_else(|| damaged(IDS))?;
-    let mut held = rows_of(schema, &KEYED, read)?;
-    if e.catalog_version == NO_HISTORY {
-        // What version 9 added: the field of `Position`, then that of `HistoryForgotten`, and each
-        // index beside one with a path.
-        let first = engine_field::POSITION_HISTORY.raw();
-        for (rel, new) in [
-            (engine_rel::FIELDS, first..first + 2),
-            (engine_rel::INDEXES, BESIDE..u64::MAX),
-        ] {
-            let old = |v: &Val| match v.fields() {
-                Ok([Val::Int(id), ..]) => !new.contains(&id.cast_unsigned()),
-                _ => true,
-            };
-            held.entry(engine_relation(schema, rel))
-                .or_default()
-                .retain(old);
-        }
-    }
+    let held = rows_of(schema, &KEYED, read)?;
     if on(&parsed.schema, schema, parsed.ids) != held {
         return Err(damaged(IDS));
     }

@@ -284,8 +284,7 @@ impl fmt::Display for OpenError {
             OpenError::FormatTooOld(format) => {
                 write!(
                     f,
-                    "the file is of the older format {format}: dump it with the build that \
-                     wrote it, and restore the dump with this one"
+                    "the file is of the older format {format}: the build that wrote it opens it"
                 )
             }
             OpenError::Log(finding) => write!(f, "{finding}"),

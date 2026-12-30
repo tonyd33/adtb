@@ -89,8 +89,8 @@ format field of a page (§2.1) numbers only the layout of its kind's
 contents. A build writes one file format
 and opens only a file whose lowest and highest formats are both that
 format: one with a newer format is refused as too new, naming it, and
-any other as too old, naming the lower and saying to dump it with the build
-that wrote it. Creating a file records the build's format as both.
+any other as too old, naming the lower and saying that the build that wrote it
+opens it. Creating a file records the build's format as both.
 
 A header copy occupies the first 4096 bytes of its page; copy 1
 starts at the page size, so a reader that finds copy 0 failing

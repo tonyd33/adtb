@@ -988,7 +988,8 @@ a chain of blocks:
   of their wire encodings ([wire.md](wire.md#4-value-encoding)), one after
   another in `seq` order, the `Commit` row, which holds the hash of the
   change set, included. Each row is encoded at the catalog version its
-  block records. The ledger keeps the hash of each entry's rows with the
+  block records; a release that does not encode that version reports the
+  block, naming the version, and judges none of its entries. The ledger keeps the hash of each entry's rows with the
   block, beside the entry's hash, so the entry's hash is checked once an
   archive has removed the rows. BLAKE3-256 is the function schema version
   hashes use.

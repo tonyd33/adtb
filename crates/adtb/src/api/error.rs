@@ -934,8 +934,8 @@ impl fmt::Display for OpenError {
             }
             OpenError::FormatTooOld { format } => write!(
                 f,
-                "the file is of format {format} and this release opens format {FILE_FORMAT}: dump it \
-                 with the build that wrote it and restore the dump here"
+                "the file is of format {format} and this release opens format {FILE_FORMAT}: the build \
+                 that wrote it opens it"
             ),
             OpenError::Corrupt { detail } => write!(f, "the file is corrupt: {detail}"),
             OpenError::Diverged { version } => {

@@ -193,8 +193,7 @@ impl DumpManifest {
         let (snapshot, parts) = rest.split_first().ok_or_else(manifest_damaged)?;
         let snapshot = snapshot
             .strip_prefix("snapshot ")
-            // An older dump names no life.
-            .and_then(|s| s.parse().or_else(|_| format!("{s}@0").parse()).ok())
+            .and_then(|s| s.parse().ok())
             .filter(|p: &Position| (1..=MAX_EPOCH).contains(&p.epoch))
             .ok_or_else(manifest_damaged)?;
         let parts = match (sealing, parts.split_first()) {

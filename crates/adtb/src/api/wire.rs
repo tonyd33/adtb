@@ -14,7 +14,6 @@ use crate::exec::{F32, F64, Val, zoned_offset};
 use crate::write::ChangeRows;
 use crate::write::ChangedRows;
 
-use super::dump::NO_HISTORY;
 use super::error::Error;
 use super::error_value::unwired;
 
@@ -340,22 +339,10 @@ pub(in crate::api) struct RowEncoding<'s> {
 }
 
 impl<'s> RowEncoding<'s> {
-    /// Returns the encoding of the rows of relation `r` of `schema` at catalog version `version`,
-    /// at [`NO_HISTORY`] with no history in a constructor's field of type `Position`.
-    pub(in crate::api) fn of(schema: &'s Schema, r: RelId, version: u64) -> RowEncoding<'s> {
+    /// Returns the encoding of the rows of relation `r` of `schema`.
+    pub(in crate::api) fn of(schema: &'s Schema, r: RelId) -> RowEncoding<'s> {
         let elem = &schema.relation(r).elem;
-        let mut wire = result_type(schema, elem);
-        if version == NO_HISTORY
-            && let Some(Type::Sum { ctors, .. }) = &mut wire
-        {
-            for f in ctors.iter_mut().flat_map(|c| &mut c.fields) {
-                if let Type::Record { name, fields } = &mut f.ty
-                    && name == "prelude::Position"
-                {
-                    fields.truncate(2);
-                }
-            }
-        }
+        let wire = result_type(schema, elem);
         RowEncoding { schema, elem, wire }
     }
 

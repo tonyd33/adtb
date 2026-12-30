@@ -18,7 +18,7 @@ use crate::write;
 
 use super::backup::CATALOG_VERSION;
 use super::cause::{corrupt, unarmed};
-use super::dump::{NO_HISTORY, sections};
+use super::dump::sections;
 use super::entered::Enters;
 use super::failed_open::failed_create;
 use super::ledger::{
@@ -106,7 +106,7 @@ fn read_closed<R: Runtime>(
         return Err(unarmed(why));
     }
     let (catalog, txns, _) = Catalog::load(rt.clone(), pager).map_err(corrupt)?;
-    let compiled = catalog.checking();
+    let compiled = catalog.compiled();
     let schema = compiled.shared_schema().clone();
     let normal = migrate::normal(compiled)?;
     let setup = setup_of(&catalog, schema.clone(), normal, pager, txns, options);
@@ -180,7 +180,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the wire encoding of `row`, a row of `catalog::audit`.
     pub(crate) fn audit_encoding(&self, row: &Val) -> Vec<u8> {
-        let encoding = audit_encoding(self.tested().schema(), CATALOG_VERSION);
+        let encoding = audit_encoding(self.tested().schema());
         encoding.row(row).expect("the row encodes")
     }
 }
@@ -451,7 +451,7 @@ fn walk(j: &Joined<'_>, start: Option<Digest>, excused: &Excused, out: &mut Vec<
     let (mut next, mut previous) = start.map_or((0, [0; 32]), |a| (a.number + 1, a.hash));
     let mut before = start.map(|a| a.last);
     let mut held = BTreeSet::new();
-    let encodings = [NO_HISTORY, CATALOG_VERSION].map(|v| (v, audit_encoding(j.schema, v)));
+    let encoding = audit_encoding(j.schema);
     for s in &j.seals {
         let b = s.number;
         if b < next {
@@ -488,10 +488,10 @@ fn walk(j: &Joined<'_>, start: Option<Digest>, excused: &Excused, out: &mut Vec<
                 s.entries.len(),
                 entries.len()
             ));
-        } else if let Some((_, encoding)) = encodings.iter().find(|(v, _)| *v == s.version) {
+        } else if s.version == CATALOG_VERSION {
             let mut uncovered = Vec::new();
             for (d, stored) in entries.iter().zip(&s.entries) {
-                uncovered.extend(entry(j, encoding, b, d, stored, excused, out));
+                uncovered.extend(entry(j, &encoding, b, d, stored, excused, out));
             }
             if let Some(first) = uncovered.iter().min() {
                 out.push(format!(
@@ -503,7 +503,7 @@ fn walk(j: &Joined<'_>, start: Option<Digest>, excused: &Excused, out: &mut Vec<
         } else {
             out.push(format!(
                 "block {b}: its rows are encoded at catalog version {}, and this release \
-                 encodes versions {NO_HISTORY} to {CATALOG_VERSION}",
+                 encodes version {CATALOG_VERSION}: the release that wrote them reads them",
                 s.version
             ));
         }
