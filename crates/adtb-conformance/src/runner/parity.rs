@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 use serde_json::{Value as Json, json};
 
+use crate::parity::cover::COVERED;
 use crate::parity::{Export, Message, Tally};
 use crate::{Compared, Found};
 
@@ -407,13 +408,22 @@ fn reach(t: &Tally) -> Option<String> {
     }
 }
 
+/// Returns whether `t` is that of a case left out of a covering run over the wire.
+pub(super) fn covered(t: &Tally) -> bool {
+    t.alone.as_deref() == Some(COVERED)
+}
+
 /// Returns the differences of `t`, the parity of `case`, as the runner reports them, with the
 /// differences listed for it when they are those `t` found.
 ///
 /// A case `parity-differs.txt` lists passes only while its differences are exactly those
 /// listed, every case only while its parity compares as far as `parity-reach.txt` states, and
-/// with `--export` only while the export leaves it out as `export-unexported.txt` states.
+/// with `--export` only while the export leaves it out as `export-unexported.txt` states. A case a
+/// covering run left out of the wire is held to none of these.
 pub(super) fn found(case: &Case, t: &Tally) -> (Vec<Found>, Vec<Listed>) {
+    if covered(t) {
+        return (Vec::new(), Vec::new());
+    }
     let at = shown(&case.root, &case.path);
     let lists = lists().ok();
     let listed: Vec<Listed> = (lists.iter().flat_map(|l| &l.differs))

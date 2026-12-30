@@ -9,6 +9,22 @@ use std::path::{Path, PathBuf};
 /// The directory of traces not yet in place, under the directory of the traces.
 const ASIDE: &str = ".partial";
 
+/// The directory that holds a file for each case left out of the wire, and so with no trace.
+const LEFT: &str = ".left";
+
+/// Record that `case` has no trace under `dir`, as it did not run over the wire.
+pub(super) fn left(dir: &Path, case: &str) -> Result<(), String> {
+    let at = dir.join(LEFT).join(case);
+    let made = at.parent().map_or(Ok(()), fs::create_dir_all);
+    (made.and_then(|()| fs::write(&at, ""))).map_err(|e| format!("{}: {e}", at.display()))
+}
+
+/// Returns whether the run that wrote the traces under `dir` left out `case`.
+#[cfg(feature = "scripts")]
+pub(crate) fn is_left(dir: &Path, case: &str) -> bool {
+    dir.join(LEFT).join(case).is_file()
+}
+
 /// Returns the directory a case's trace is written under before it is put in place under `dir`.
 pub(super) fn aside(dir: &Path) -> PathBuf {
     dir.join(ASIDE)
@@ -24,7 +40,11 @@ pub(super) fn cleared(dir: &Path, case: &str) -> Result<(), String> {
             _ => {}
         }
     }
-    Ok(())
+    let left = dir.join(LEFT).join(case);
+    match fs::remove_file(&left) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(format!("{}: {e}", left.display())),
+        _ => Ok(()),
+    }
 }
 
 /// Put the trace of `case`, written aside, in its place under `dir`.

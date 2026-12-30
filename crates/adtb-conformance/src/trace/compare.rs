@@ -32,7 +32,7 @@ pub(crate) fn observed_as(kind: &str) -> Option<&'static str> {
 
 /// The least calls whose result type the export checked against their bundle's descriptor, over the
 /// traces of every case.
-const TYPED: u64 = 233;
+pub(crate) const TYPED: u64 = 233;
 
 /// The file of a directory that makes it a trace.
 pub(crate) const TRACE: &str = "trace.json";
@@ -88,12 +88,12 @@ pub(crate) fn trace(dir: &Path) -> Result<Json, String> {
 /// Compare `observed-LANG.json` of each trace under `dir` with the trace. Returns the counts it
 /// prints and each problem: a case of `cases` with no trace in place, a trace of no case of them,
 /// a trace with no observed file or that differs at lines other than those listed, a message of the
-/// parity table no observed file sent, and with every trace compared fewer than [`TYPED`] calls
-/// whose result type the export checked.
+/// parity table no observed file sent, and fewer than `floor` calls whose result
+/// type the export checked.
 pub(crate) fn compare(
     dir: &Path,
     cases: &BTreeSet<String>,
-    whole: bool,
+    floor: u64,
     lang: &str,
 ) -> Result<(String, Vec<String>), String> {
     let error = json::error_type()?;
@@ -162,10 +162,10 @@ pub(crate) fn compare(
             m.name()
         ));
     }
-    if whole && typed < TYPED {
+    if typed < floor {
         problems.push(format!(
             "compare {lang}: the export checked the result type of {typed} calls, under the floor \
-             of {TYPED}"
+             of {floor}"
         ));
     }
     if all.is_empty() {

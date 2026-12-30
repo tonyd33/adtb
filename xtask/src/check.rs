@@ -426,9 +426,10 @@ pub(crate) fn stage(
         }),
         Stage::Sdk => sdk::run(workspace, replay),
         Stage::Tests => match replay {
-            Replay::LeftOut(_) => test::run_built(workspace, &threads, skipped, None),
+            Replay::LeftOut(_) => test::run_built(workspace, &threads, skipped, None, false),
             Replay::All | Replay::Sdks => {
-                test::run_built(workspace, &threads, skipped, Some(&sdk::traces(workspace)))
+                let (traces, every) = (sdk::traces(workspace), *replay == Replay::All);
+                test::run_built(workspace, &threads, skipped, Some(&traces), every)
                     .and_then(|()| sdk::tell_suite_passed(workspace))
             }
         },

@@ -1,6 +1,6 @@
 //! Engine scripts: the scripts under `scripts/AREA/` run on the simulator, one test per area, each
-//! also through the Rust client to a server, its outcomes compared with the run's own. The
-//! directives are in the doc comment of `adtb_conformance::scripted`.
+//! that shows what no script before it in its test does also through the Rust client to a server,
+//! its outcomes compared with the run's own. The directives are in the doc comment of `adtb_conformance::scripted`.
 
 use adtb_testkit::scratch::Scratch;
 use std::fs;
@@ -64,7 +64,7 @@ fn run_part(area: &str, part: usize) {
         "part {part} of {} holds no script",
         dir.display()
     );
-    let options = Options::suite(WORKERS);
+    let options = Options::suite(WORKERS).covering();
     let passed = runner::passes_selected(selection, &options).unwrap_or_else(|out| panic!("{out}"));
     assert_eq!(scripts, passed, "part {part} of {}", dir.display());
 }

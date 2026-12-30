@@ -18,18 +18,22 @@ mod update;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
+use adtb_testkit::profile;
 use adtb_testkit::script::{Entry, ReasonField, case_name};
 
+use crate::parity::cover::{Cover, covering};
 use crate::parity::{Export, Tally};
 use crate::{Compared, Difference, Directive, Found, Got, Kind, Rewrite, Script, parse};
 
 pub use adtb_testkit::script::shown;
 
 pub use child::{decode, encode};
+#[cfg(feature = "scripts")]
+pub(crate) use export::is_left;
 pub use parity::{Counts as ParityCounts, listed_cases as parity_listed};
 #[cfg(feature = "scripts")]
 pub(crate) use parity::{ServeLine, serve_listed, serve_questions, slow, traced};
@@ -42,6 +46,10 @@ pub const SCRIPTS: &str = "crates/adtb-sim/scripts";
 /// The variable naming the directory the suite writes each case's trace under, which
 /// `cargo xtask check` sets.
 const TRACES: &str = "ADTB_PARITY_TRACES";
+
+/// The variable whose presence sends every engine script of the suite over the wire, which
+/// `cargo xtask check --all` sets.
+const EVERY: &str = "ADTB_PARITY_EVERY";
 
 /// The directories of the scripts corpus that hold no case.
 const NOT_AREAS: [&str; 2] = ["fixtures", "probes"];
@@ -122,6 +130,9 @@ pub struct Options {
     parity: Option<Floor>,
     /// Write the trace of each case that passes under this directory, for a parity run.
     export: Option<PathBuf>,
+    /// For a parity run, send over the wire only each engine script that shows in process what no
+    /// script before it does.
+    covering: bool,
 }
 
 /// Whether a parity run fails when a message of the parity table no case sent: asserted for a
@@ -146,6 +157,7 @@ impl Options {
             isolate: None,
             parity: None,
             export: None,
+            covering: false,
         }
     }
 
@@ -177,6 +189,16 @@ impl Options {
         Options {
             export,
             ..Options::new(Sides::Engine, jobs).parity(Floor::Unasserted)
+        }
+    }
+
+    /// Returns the options that send through the client only each engine script that shows in
+    /// process what no script before it in the run does; every one under the nextest profile
+    /// `deep` or with `ADTB_PARITY_EVERY` set.
+    pub fn covering(self) -> Options {
+        Options {
+            covering: std::env::var_os(EVERY).is_none() && !profile::is("deep"),
+            ..self
         }
     }
 
@@ -374,6 +396,7 @@ pub fn run(
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let ended: Mutex<Vec<Option<Verdict>>> = Mutex::new(vec![None; cases.len()]);
+    let cover = options.covering.then(Arc::<Cover>::default);
     let counts: Mutex<ParityCounts> = Mutex::new(ParityCounts::default());
     let jobs = if options.fail_fast {
         1
@@ -392,7 +415,8 @@ pub fn run(
                         let Some(case) = cases.get(i) else {
                             return Ok(());
                         };
-                        let (verdict, tally) = verdict(case, options);
+                        let (verdict, tally) =
+                            covering(cover.as_ref(), i, || verdict(case, options));
                         if let Some((t, listing)) = tally {
                             counts.lock().expect("the counts lock").add(&t, &listing);
                         }
@@ -457,6 +481,11 @@ fn verdict(case: &Case, options: &Options) -> (Verdict, Paritied) {
         return (failed(e), None);
     }
     let (verdict, tally) = judged(case, options);
+    if tally.as_ref().is_some_and(|(t, _)| parity::covered(t))
+        && let Err(e) = export::left(dir, &at)
+    {
+        return (failed(e), tally);
+    }
     let traced =
         (tally.as_ref()).is_some_and(|(t, _)| matches!(t.export, Some(Export::Traced { .. })));
     if verdict == Verdict::Passed

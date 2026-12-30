@@ -52,13 +52,15 @@ pub(crate) fn run(workspace: &Workspace, args: &[OsString]) -> Result<(), String
 }
 
 /// Run the test binaries `build` last built with `cargo nextest run --no-fail-fast ARGS`, building
-/// none, as `run` does, but for the binaries `skipped` names by their nextest ids, the parity tests writing each
-/// case's trace under `traces` when it is one.
+/// none, as `run` does, but for the binaries `skipped` names by their nextest ids, the parity tests writing the
+/// trace of each case they send over the wire under `traces` when it is one, and sending every one
+/// when `every`.
 pub(crate) fn run_built(
     workspace: &Workspace,
     args: &[OsString],
     skipped: &[String],
     traces: Option<&Path>,
+    every: bool,
 ) -> Result<(), String> {
     let (out, mut log) = create_log(workspace)?;
     let mut nextest = suite(workspace);
@@ -70,6 +72,9 @@ pub(crate) fn run_built(
     }
     if let Some(traces) = traces {
         nextest.env(listing::PARITY_TRACES, traces);
+    }
+    if every {
+        nextest.env(listing::PARITY_EVERY, "1");
     }
     record(workspace, nextest, &out, &mut log)
 }

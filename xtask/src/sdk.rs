@@ -20,9 +20,10 @@ const ALL: &str = "--all";
 /// What a check replays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Replay {
-    /// Every trace through the Rust, the TypeScript and the Python client.
+    /// The trace of every case through the Rust, the TypeScript and the Python client.
     All,
-    /// Every trace through the TypeScript and the Python client.
+    /// The traces of the conformance files and of the engine scripts the suite sent over the wire
+    /// through the TypeScript and the Python client.
     Sdks,
     /// Nothing, and why.
     LeftOut(String),

@@ -1184,6 +1184,9 @@ fn wire_parity(
             ..Tally::default()
         };
     }
+    if let Some(tally) = parity::cover::left_out(&process, steps.iter().map(|s| &s.head)) {
+        return tally;
+    }
     let cut = steps
         .iter()
         .position(|s| unformed(s, steps).is_some_and(|k| PHYSICAL.contains(&k.as_str())));

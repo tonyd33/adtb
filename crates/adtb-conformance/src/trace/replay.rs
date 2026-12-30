@@ -20,7 +20,9 @@ use serde_json::{Value as Json, json};
 
 use crate::parity::{Conn, Message, Outcome, ended, left, refused, replied, unbroken};
 
-use super::compare::{TRACE, absent, read, trace};
+use crate::runner::is_left;
+
+use super::compare::{TRACE, read, trace};
 use super::json::{self, DescribedBundle, unhex};
 
 /// How long a server has to exit once asked to.
@@ -105,7 +107,7 @@ impl Awaited<'_> {
 /// starts over a copy of its setup, writing `observed-rust.json` beside it. With `until`, take each
 /// trace as it is put in place, until the file `until` exists. Each copy and socket lies in a
 /// directory this replay makes in the system's temporary directory and removes. Returns the counts it prints and each problem: a case
-/// whose trace is not in place, a trace it could not replay, a server not reaped and a message of
+/// whose trace is not in place and that the suite did not leave out of the wire, a trace it could not replay, a server not reaped and a message of
 /// the parity table never sent.
 pub(crate) fn replay(
     dir: &Path,
@@ -149,7 +151,8 @@ pub(crate) fn replay(
         .left
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
-    problems.extend(left.absent.iter().map(|case| absent(case)));
+    let absent = left.absent.iter().filter(|case| !is_left(dir, case));
+    problems.extend(absent.map(|case| super::compare::absent(case)));
     problems.sort();
     let sent: Vec<String> = (Message::ALL.iter())
         .map(|m| format!("{} {}", m.name(), counts.sent.get(m).copied().unwrap_or(0)))

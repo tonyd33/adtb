@@ -108,7 +108,8 @@ impl Workspace {
         command
             .env("CARGO_TARGET_DIR", &self.target)
             .env(listing::UNDER_XTASK, "1")
-            .env_remove(listing::PARITY_TRACES);
+            .env_remove(listing::PARITY_TRACES)
+            .env_remove(listing::PARITY_EVERY);
         for (name, _) in std::env::vars_os() {
             if (name.to_str())
                 .is_some_and(|n| n.starts_with("CARGO_PKG_") || n.starts_with("CARGO_MANIFEST_"))

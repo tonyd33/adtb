@@ -372,9 +372,15 @@ fn traced(run: &Run) -> Option<Result<ExitCode, String>> {
                     crate::trace::replay::replay(dir, cases, run.until.as_deref(), &a, jobs)
                 })
         }
-        (None, Some(dir), Some(lang)) => exporting(run).and_then(|cases| {
-            let whole = run.file_name.is_empty() && run.include.is_none();
-            crate::trace::compare::compare(dir, &cases, whole, lang)
+        (None, Some(dir), Some(lang)) => exporting(run).and_then(|mut cases| {
+            let exporting = cases.len();
+            cases.retain(|case| !super::is_left(dir, case));
+            let floor = match run.file_name.is_empty() && run.include.is_none() {
+                false => 0,
+                true if cases.len() == exporting => crate::trace::compare::TYPED,
+                true => 1,
+            };
+            crate::trace::compare::compare(dir, &cases, floor, lang)
         }),
         _ => return None,
     };
@@ -425,6 +431,7 @@ fn corpora(run: &Run) -> Result<ExitCode, String> {
             && std::env::var_os("NO_COLOR").is_none(),
         isolate: Some(program),
         export: run.export.clone(),
+        covering: false,
         parity: run
             .parity
             .then_some(if run.file_name.is_empty() && run.include.is_none() {

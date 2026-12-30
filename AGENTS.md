@@ -92,13 +92,16 @@ For a fresh clone, host prerequisites and optional editor setup, read
   An engine change that alters what a TypeScript or Python client sees but not what the Rust one does is so found by CI
   and not by the local check, unless it changes one of these inputs: CI passes `--all`, which uses no record, runs every node and replays the corpus through all
   three clients. When the check replays, and only then, the suite's parity tests
-  also write the trace of each case that passes under `target/sdk/traces`; a call whose result type
+  also write the trace of each case that passes, but the engine scripts left out of the wire, under `target/sdk/traces`; a call whose result type
   differs from its bundle descriptor's fails them. The `sdk` stage replays each trace as it
   appears through the TypeScript client by `sdk/typescript/test/corpus` and, beside it, the Python one by `sdk/python/tests/corpus`, and with `--all`
-  through the Rust one; without it the suite's parity alone sends each case through the Rust client, over the simulated network. Each replays against
+  through the Rust one; without it the suite's parity alone sends cases through the Rust client, over the simulated network: each conformance
+  file, and each engine script that shows in process what no script before it in its test does, a kind of step, an operation with its outcome or
+  its refusal's reason, the order of two operations or a nesting of a result's type. `--all`, by `ADTB_PARITY_EVERY`, and the `deep` profile send
+  every script. Each replays against
   `adtb serve --only-asked` children, which do no work of their own, one at a time per core, and the stage compares what each observed with the run in
   process: it fails on a difference at a line `serve-differs.txt` and `parity-differs.txt` do
-  not list, on an operation over 60 s that `replay-slow.txt` beside them does not list with why, on a message of the parity table no replay sent and, by name, on a case that exports a trace and
+  not list, on an operation over 60 s that `replay-slow.txt` beside them does not list with why, on a message of the parity table no replay sent and, by name, on a case that exports a trace, was not left out of the wire and
   left none once the suite passed. When the suite does not pass, the check kills the `sdk` stage or does not
   start it. The TypeScript client makes each `call` by the code its generator `sdk/typescript/gen` writes
   from the trace's descriptors, and `tsc` then checks all of that code; the Python one by that of `sdk/python/adtb/gen`,

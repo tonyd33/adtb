@@ -32,6 +32,8 @@
 #[cfg(feature = "scripts")]
 mod canon;
 #[cfg(feature = "scripts")]
+pub(crate) mod cover;
+#[cfg(feature = "scripts")]
 mod files;
 #[cfg(feature = "scripts")]
 mod note;
@@ -59,6 +61,21 @@ pub(crate) use wire::{
     Conn, Sent, WireLeg, call_item, client, drained, ended, failed, laid, left, refused, replied,
     type_hex, unbound, unbroken,
 };
+
+/// The cover of an engine built without the `scripts` feature, which makes no parity run.
+#[cfg(not(feature = "scripts"))]
+pub(crate) mod cover {
+    use std::sync::Arc;
+
+    #[derive(Debug, Default)]
+    pub(crate) struct Cover;
+
+    pub(crate) const COVERED: &str = "";
+
+    pub(crate) fn covering<T>(_: Option<&Arc<Cover>>, _: usize, run: impl FnOnce() -> T) -> T {
+        run()
+    }
+}
 
 /// The notes of an engine built without the `scripts` feature, which makes no parity run.
 #[cfg(not(feature = "scripts"))]
