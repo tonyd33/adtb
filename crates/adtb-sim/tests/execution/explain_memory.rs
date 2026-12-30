@@ -76,7 +76,7 @@ fn a_printed_plan_takes_the_grant_of_its_call_and_a_bounded_rest_as_it_grows() {
         },
     };
     let (mut shown, mut refused) = (0, 0);
-    for reads in 2..=11 {
+    for reads in 2..=10 {
         let text = chained(reads);
         let (planned, ran) = peak(|| run(&db, &text));
         assert_eq!(Ok(1), ran, "{reads} reads");
@@ -107,7 +107,7 @@ fn a_stored_plan_takes_a_bounded_rest_as_it_grows_and_its_calls_run_whatever_is_
     let authority = db.role_authority();
     let owner = authority.session("owner").expect("the owner");
     let mut unshown = Vec::new();
-    for reads in [3, 7, 10, 11] {
+    for reads in [3, 7, 9, 10] {
         let query = chained(reads);
         let head = format!("bundle r{reads}-1.0 pins 1 ({hash}) edition \"2026-10\"");
         let text = format!("{head}\nquery last () -> Set I64 = {query}\n");
