@@ -87,12 +87,9 @@ pub(super) fn imageless_keys(schema: &Schema, pending: &[Pending]) -> Vec<String
         .iter()
         .filter(|p| matches!(p.kind, Kind::Key { .. }) && old_key(schema, &p.kind).is_none())
         .map(|p| {
-            let holders: Vec<&str> = p.blocking.iter().map(String::as_str).collect();
             format!(
-                "pending-dropped {}, held by {}, has no image: the migration drops its relation or \
-                 a field of it",
-                p.object(),
-                holders.join(", ")
+                "pending-dropped {}, has no image: the migration drops a field of its relation",
+                p.shown()
             )
         })
         .collect()

@@ -33,7 +33,7 @@ fn readers(
             bundle: r.name.clone(),
             reason,
         };
-        let held = catalog.held_keys();
+        let held = catalog.held_drops();
         let now = Over::new(catalog.source(), &compiled, hash, &held);
         let payer = payer(r, stored).map_err(refused)?;
         let (c, source) = match pinned(&now, h, *at, &r.text, &mut pins).map_err(refused)? {

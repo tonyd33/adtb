@@ -400,7 +400,7 @@ struct Engine<R: Runtime> {
     /// The hash of each version up to the one the database is at.
     hash: stated::Hashes,
     /// The old keys of relaxing rekeys held pending as the engine was put together.
-    held_keys: catalog::HeldKeys,
+    held_drops: catalog::Held,
     /// The registered queries of the live bundles, which `explain B::q(args)` names.
     bundles: Lock<Arc<Bundles>>,
     registered: Lock<Vec<Arc<registered::Checked>>>,
@@ -1202,7 +1202,7 @@ impl<R: Runtime> Engine<R> {
             compiled: parts.compiled,
             source: catalog.source().clone(),
             hash,
-            held_keys: catalog.held_keys(),
+            held_drops: catalog.held_drops(),
             bundles: Lock::new(Arc::new(parts.bundles)),
             registered: Lock::new(parts.registered.into_iter().map(Arc::new).collect()),
             deployed: bundle::StoredLock::new(parts.deployed),
@@ -1327,7 +1327,7 @@ impl<R: Runtime> Engine<R> {
         let schema = compiled.shared_schema().clone();
         let now = micros(pager.wall());
         let hashes = opened_hashes(&catalog, regs)?;
-        let held = catalog.held_keys();
+        let held = catalog.held_drops();
         let over = registered::Over::new(catalog.source(), &compiled, &hashes, &held);
         let registered = match unapplied {
             None => registered::register(&over, regs, &stored, now, &settings)?,
@@ -1367,7 +1367,7 @@ impl<R: Runtime> Engine<R> {
         let replay = options.create.as_ref().and_then(|c| c.replay.as_ref());
         // The rows of the bundles a restore replays the log under come after.
         if replay.is_none_or(|r| r.pins.is_empty()) {
-            volatile.extend([deployed.pending_drops(&schema, &catalog)?]);
+            volatile.extend([deployed.pending_drops(&schema, catalog.pending_drops())?]);
         }
         let retained = if writable {
             Some(
@@ -1418,7 +1418,7 @@ impl<R: Runtime> Engine<R> {
 
     /// Returns the schema the database is at, with `compiled` its checked form.
     fn over<'a>(&'a self, compiled: &'a Compiled) -> registered::Over<'a> {
-        registered::Over::new(&self.source, compiled, &self.hash, &self.held_keys)
+        registered::Over::new(&self.source, compiled, &self.hash, &self.held_drops)
     }
 
     /// Returns the registered queries `explain B::q(args)` names.

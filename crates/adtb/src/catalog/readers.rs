@@ -11,7 +11,7 @@ use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 
 use super::Rot;
-use super::holds::{Object, drops, lacking, objects};
+use super::holds::{Object, drops, lacking, objects, split_ended};
 use super::ids::{
     CatConstraintId, CatCtorId, CatFieldId, CatIndexId, CatRelId, CatSetId, ctor_id, ctor_index,
     rel_id, relation, type_ctor_id,
@@ -174,6 +174,12 @@ pub(super) struct Pending {
 impl Pending {
     pub(super) fn object(&self) -> String {
         format!("{}::{}", self.module, self.name)
+    }
+
+    /// Returns the object and the bundles that hold it, as a refusal names them.
+    pub(super) fn shown(&self) -> String {
+        let holders: Vec<&str> = self.blocking.iter().map(String::as_str).collect();
+        format!("{}, held by {}", self.object(), holders.join(", "))
     }
 
     /// Returns the declaration a migration keeps for this drop, `None` for a unique or an old key.
@@ -361,7 +367,7 @@ fn owners(f: &evolve::Failed, pending: &[Pending]) -> Vec<Option<String>> {
                         (Kind::Constraint(_), false) | (Kind::Check(_), true)
                     )
             })
-            .map(Pending::object)
+            .map(Pending::shown)
     };
     let ops = r.operators.iter().map(|_| None);
     ops.chain(r.recheck.iter().map(owner)).collect()
@@ -549,9 +555,22 @@ impl Readers {
     }
 
     /// Returns the source of what [`Readers::checking`] returns at `source`.
-    fn checking_source<'a>(&'a self, source: &'a Source) -> &'a Source {
+    pub(super) fn checking_source<'a>(&'a self, source: &'a Source) -> &'a Source {
         (self.enforced.as_deref()).map_or(source, |e| &e.source)
     }
+}
+
+/// Returns `pending` in the order the drops applied, those of one migration by object.
+fn shown(pending: &[Pending]) -> Vec<PendingDrop> {
+    let mut out: Vec<PendingDrop> = (pending.iter())
+        .map(|p| PendingDrop {
+            object: p.object(),
+            dropped: p.dropped,
+            blocking: p.blocking.iter().cloned().collect(),
+        })
+        .collect();
+    out.sort_by(|a, b| (a.dropped, &a.object).cmp(&(b.dropped, &b.object)));
+    out
 }
 
 impl Catalog {
@@ -560,10 +579,18 @@ impl Catalog {
     /// Fail with [`Error::Refused`] when a reader of the same bundle is live, when its version
     /// is not one of the log's, or when an id it reads or writes names nothing at its version.
     pub(crate) fn register(&mut self, reader: Reader) -> Result<(), Error> {
-        let refused = |why: String| Err(Error::Refused(vec![why]));
         if self.readers.live.contains_key(&reader.bundle) {
-            return refused(format!("bundle {} is already live", reader.bundle));
+            let why = format!("bundle {} is already live", reader.bundle);
+            return Err(Error::Refused(vec![why]));
         }
+        let pinned = self.pinned(&reader)?;
+        self.readers.live.insert(reader.bundle, pinned);
+        Ok(())
+    }
+
+    /// Returns `reader` with what its version enforces, failing as [`Catalog::register`] does.
+    fn pinned(&self, reader: &Reader) -> Result<Pinned, Error> {
+        let refused = |why: String| Err(Error::Refused(vec![why]));
         let Some(schema) = schema_at(&self.source, reader.version) else {
             return refused(format!(
                 "bundle {} is pinned at version {}, which the log does not hold",
@@ -571,29 +598,30 @@ impl Catalog {
             ));
         };
         let mut pinned =
-            pinned(&self.source, &schema, &reader).map_err(|why| Error::Refused(vec![why]))?;
+            pinned(&self.source, &schema, reader).map_err(|why| Error::Refused(vec![why]))?;
         if let Some(source) = source_at(&self.source, reader.version) {
             pinned.objects = objects(&source, &schema)?;
+            split_ended(&mut pinned.objects, &source, &schema, self.schema());
         }
-        self.readers.live.insert(reader.bundle, pinned);
-        Ok(())
+        Ok(pinned)
+    }
+
+    /// Returns the pending drops that bundle `bundle`, pinned at `version`, holds.
+    pub(crate) fn drops_held(&self, bundle: &str, version: u64) -> Result<Vec<PendingDrop>, Error> {
+        if self.readers.pending.is_empty() {
+            return Ok(Vec::new());
+        }
+        let bundle = bundle.to_owned();
+        let pinned = self.pinned(&Reader::pinned(bundle.clone(), version))?;
+        let (mut pending, _) = self.waiting(BTreeMap::from([(bundle, pinned)]));
+        pending.retain(|p| !p.blocking.is_empty());
+        Ok(shown(&pending))
     }
 
     /// Returns the pending drops with the bundles holding each, in the order they applied,
     /// those of one migration by object.
     pub(crate) fn pending_drops(&self) -> Vec<PendingDrop> {
-        let mut out: Vec<PendingDrop> = self
-            .readers
-            .pending
-            .iter()
-            .map(|p| PendingDrop {
-                object: p.object(),
-                dropped: p.dropped,
-                blocking: p.blocking.iter().cloned().collect(),
-            })
-            .collect();
-        out.sort_by(|a, b| (a.dropped, &a.object).cmp(&(b.dropped, &b.object)));
-        out
+        shown(&self.readers.pending)
     }
 
     /// Returns the readers after `file`, the migration of `text` whose result is `next` and whose
@@ -648,8 +676,11 @@ impl Catalog {
         refused.extend(self.uniques_held(now, &changes));
         let before = objects(&self.source, self.schema())?;
         let version = next.source.version();
-        let dropped = drops(&self.readers, &before, next.schema(), version);
-        let held = self.readers.pending.iter().chain(&dropped);
+        let was = self
+            .readers
+            .left_by(&self.source, self.checking().committed(), now)?;
+        let dropped = drops(&was, &before, now, version);
+        let held = was.pending.iter().chain(&dropped);
         refused.extend(names_held(now, &changes.added, held));
         if let Some(first) = refused.iter().map(|(op, _)| *op).min() {
             return Err(refused_by(
@@ -657,7 +688,7 @@ impl Catalog {
                 refused.into_iter().map(|(_, why)| why).collect(),
             ));
         }
-        let mut pending = self.readers.pending.clone();
+        let mut pending = was.pending.clone();
         pending.extend(dropped);
         let lost = super::pending::imageless_keys(now, &pending);
         if !lost.is_empty() {
@@ -668,18 +699,22 @@ impl Catalog {
         let uniques = changes.uniques.iter().filter(|(_, id)| held(*id));
         let skipped: BTreeSet<usize> = uniques.map(|(op, _)| *op).collect();
         let mut readers = Readers {
-            live: self.readers.live.clone(),
+            live: was.live.clone(),
             pending,
             enforced: None,
         };
         if readers.pending.is_empty() {
             return Ok(readers);
         }
-        let base = self.readers.checking_source(&self.source);
+        let base = was.checking_source(&self.source);
         let kept: Vec<Kept> = readers.pending.iter().filter_map(Pending::kept).collect();
-        let objects: Vec<String> = readers.pending.iter().map(Pending::object).collect();
-        let no_image =
-            |why: &str| format!("pending-dropped {} has no image: {why}", objects.join(", "));
+        let objects: Vec<String> = readers.pending.iter().map(Pending::shown).collect();
+        let no_image = |why: &str| {
+            format!(
+                "pending-dropped {}, has no image: {why}",
+                objects.join(", and ")
+            )
+        };
         let source = base
             .migrate_keeping(&skipping(file, &skipped), text, &kept)
             .map_err(|r| {
@@ -693,7 +728,7 @@ impl Catalog {
                 let owners = owners(&r, &readers.pending);
                 super::refusal(r, |why| {
                     let line = |(i, w): (usize, &String)| match owners.get(i).cloned().flatten() {
-                        Some(o) => format!("pending-dropped {o} has no image: {w}"),
+                        Some(o) => format!("pending-dropped {o}, has no image: {w}"),
                         None => no_image(w),
                     };
                     refused_by(at, why.iter().enumerate().map(line).collect())
@@ -712,6 +747,25 @@ impl Catalog {
             return Err(Error::from(Broken::PendingRelations));
         }
         keeps_ids(enforced.schema(), &readers.pending)?;
+        let (had, has) = (
+            unique_ids(self.checking().committed()),
+            unique_ids(enforced.schema()),
+        );
+        let lost = (readers.pending.iter()).find(|p| {
+            p.unique()
+                .is_some_and(|id| had.contains(&id) && !has.contains(&id))
+        });
+        if let Some(p) = lost {
+            use OperatorKind::{Ctor, Revert};
+            let by = |k: &OperatorKind| matches!(k, Ctor(_) | Revert { .. });
+            let at = (file.operators.iter()).position(|op| by(&op.kind));
+            let why = format!(
+                "pending-dropped {}, has no image under its id: the migration applies once each \
+                 bundle is released",
+                p.shown()
+            );
+            return Err(refused_by(at.unwrap_or_default(), vec![why]));
+        }
         readers.enforced = Some(Arc::new(enforced));
         Ok(readers)
     }
@@ -787,6 +841,9 @@ impl Catalog {
             let Some(&op) = changes.lost_uniques.get(&id) else {
                 continue;
             };
+            if relation(next, rel_id(self.schema(), r)).is_none() {
+                continue;
+            }
             if kept.contains(&id) || changes.uniques.iter().any(|(_, u)| *u == id) {
                 continue;
             }
@@ -828,27 +885,32 @@ pub(crate) enum Stale {
     Dropped(String),
 }
 
-/// The old keys of relaxing rekeys held pending, each by its relation and its fields.
-pub(crate) type HeldKeys = BTreeSet<(CatRelId, Vec<CatFieldId>)>;
+/// The drops held pending.
+#[derive(Debug, Default)]
+pub(crate) struct Held(Vec<Kind>);
+
+impl Held {
+    pub(crate) const fn none() -> Held {
+        Held(Vec::new())
+    }
+}
 
 impl Catalog {
-    /// Returns the old keys of relaxing rekeys held pending.
-    pub(crate) fn held_keys(&self) -> HeldKeys {
-        (self.readers.pending.iter())
-            .filter_map(|p| match &p.kind {
-                Kind::Key {
-                    relation, fields, ..
-                } => Some((*relation, fields.clone())),
-                Kind::Constraint(_) | Kind::Check(_) | Kind::Unique(_) => None,
-            })
-            .collect()
+    pub(crate) fn held_drops(&self) -> Held {
+        Held(
+            self.readers
+                .pending
+                .iter()
+                .map(|p| p.kind.clone())
+                .collect(),
+        )
     }
 }
 
 /// Returns the constructor `reader` would read that is enabled now and absent at its
 /// version, under the rules by which a live reader blocks its enable, else the object of its
 /// version [`dropped_since`] returns, `source` holding the log, `now` its current schema
-/// keeping every pending drop and `held` the old keys held pending.
+/// keeping every pending drop and `held` those drops.
 ///
 /// Fail with [`Error::Refused`] when the reader's version is not one of the log's or an id it
 /// reads or writes names nothing at its version.
@@ -856,7 +918,7 @@ pub(crate) fn stale(
     source: &Source,
     now: &Schema,
     reader: &Reader,
-    held: &HeldKeys,
+    held: &Held,
 ) -> Result<Option<Stale>, Error> {
     let refused = |why: String| Error::Refused(vec![why]);
     let schema = schema_at(source, reader.version).ok_or_else(|| {
@@ -887,15 +949,14 @@ pub(crate) fn stale(
 }
 
 /// Returns the name, after its kind, of a constraint or check of the version `reader` pins that
-/// `now`, the schema keeping every pending drop, lacks, else the relation and clause of such a
-/// unique of a relation `now` holds, else the relation and clause of the key it gives a relation
-/// whose key `now` relaxes and that no key of `held` implies: an object whose drop has taken effect
-/// since that version.
+/// `now`, the schema keeping the pending drops `held`, lacks, else the relation and clause of such a
+/// unique or key of a relation `now` holds, that no drop of `held` holds: an object whose drop has
+/// taken effect since that version.
 fn dropped_since(
     source: &Source,
     now: &Schema,
     reader: &Reader,
-    held: &HeldKeys,
+    held: &Held,
 ) -> Result<Option<String>, Error> {
     let pinned = source_at(source, reader.version).ok_or_else(|| {
         Error::Refused(vec![format!(
@@ -909,8 +970,10 @@ fn dropped_since(
             ds.into_iter().map(|d| d.diag).collect(),
         ))
     })?;
-    let lost = lacking(&objects(&pinned, &schema)?, now);
-    let held = |o: &Object| (held.iter()).any(|(r, key)| o.is_key_of(*r, key));
+    let mut relied = objects(&pinned, &schema)?;
+    split_ended(&mut relied, &pinned, &schema, now);
+    let lost = lacking(&relied, now);
+    let held = |o: &Object| held.0.iter().any(|kind| o.is_held_by(kind));
     Ok(lost.into_iter().find(|o| !held(o)).map(|o| {
         let verb = match o.kind {
             Kind::Constraint(_) => "constraint ",
@@ -1161,15 +1224,13 @@ fn names_held<'p>(
             } else {
                 return None;
             };
-            let holders: Vec<&str> = p.blocking.iter().map(String::as_str).collect();
             Some((
                 op,
                 format!(
-                    "adding {added} {} is refused: pending-dropped {held} {}, held by {}, keeps \
-                     its name until its drop takes effect",
+                    "adding {added} {} is refused: pending-dropped {held} {}, keeps its name until \
+                     its drop takes effect",
                     p.object(),
-                    p.object(),
-                    holders.join(", ")
+                    p.shown()
                 ),
             ))
         })

@@ -61,7 +61,7 @@ impl<'e, R: Runtime> Calls<'e, R> {
                 &self.e.source,
                 &self.e.compiled,
                 &self.e.hash,
-                &self.e.held_keys,
+                &self.e.held_drops,
             );
             registered::reread(&over, text, &held)
                 .map(Arc::new)

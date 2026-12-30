@@ -2,12 +2,38 @@ use super::model::Replay;
 use super::*;
 use crate::canon;
 use crate::elab::FileRef;
+use crate::ids::{CatConstraintId, Obj, Space};
 
 impl Source {
     /// Returns the names of each declaration, by span in its file of [`Source::files`], declaration `i`
     /// at index `i`.
     pub fn names(&self) -> Result<Vec<Names>, Vec<FileDiag>> {
         Ok(self.names_in(&self.schema()?))
+    }
+
+    /// Returns the relation variables each constraint of `schema`, this source's, names itself or
+    /// through the functions it calls.
+    pub fn constrained(&self, schema: &Schema) -> BTreeMap<CatConstraintId, BTreeSet<CatRelId>> {
+        let (names, ids) = (self.names_in(schema), schema.ids());
+        let reached = |file: FileId| {
+            let (mut out, mut seen, mut todo) = (BTreeSet::new(), BTreeSet::new(), vec![file]);
+            while let Some(file) = todo.pop() {
+                let named = names.get(file.get() as usize).filter(|_| seen.insert(file));
+                for Obj { space, id } in named.into_iter().flat_map(Names::ids) {
+                    if space == Space::Shared {
+                        let of = ids.relation_ids().map(|(_, r)| r);
+                        out.extend(of.filter(|r| r.raw() == id));
+                    } else if space == Space::Function {
+                        let of = ids.function_ids().filter(|(_, f)| f.raw() == id);
+                        todo.extend(of.map(|(f, _)| schema.function(f).file));
+                    }
+                }
+            }
+            out
+        };
+        (ids.constraint_ids())
+            .map(|(c, id)| (id, reached(schema.constraint(c).file)))
+            .collect()
     }
 
     pub(super) fn names_in(&self, schema: &Schema) -> Vec<Names> {

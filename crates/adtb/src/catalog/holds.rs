@@ -2,6 +2,7 @@
 //! version has and the current one lacks, the last drop.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use adtb_lang::evolve::Source;
 use adtb_lang::schema::Schema;
@@ -12,9 +13,9 @@ use adtb_store::storage::Pager;
 
 use super::ids::{CatFieldId, CatRelId, rel_id, relation};
 use super::pending::{held_key_index, key_fields};
-use super::readers::{Kind, Pending, Pinned, Readers, rule_ids, schema_at, unique_ids};
+use super::readers::{Kind, Pending, Pinned, Readers, enforcing, rule_ids, schema_at, unique_ids};
 use super::rows::ElementTexts;
-use super::{Catalog, Error, Rot};
+use super::{Broken, Catalog, Error, Rot};
 
 /// Returns whether the key `new` of a relation implies its key `old`.
 fn implies(new: &[CatFieldId], old: &[CatFieldId]) -> bool {
@@ -34,20 +35,20 @@ pub(super) struct Object {
     pub(super) module: String,
     /// That of a unique or a key is its relation followed by its clause.
     pub(super) name: String,
-    /// The relation of a unique or a key.
+    /// The relation of a check, a unique or a key.
     relation: Option<CatRelId>,
     pub(super) kind: Kind,
 }
 
 impl Object {
     /// Returns whether this is a key of relation `id` that its key `key` implies.
-    pub(super) fn is_key_of(&self, id: CatRelId, key: &[CatFieldId]) -> bool {
+    fn is_key_of(&self, id: CatRelId, key: &[CatFieldId]) -> bool {
         matches!(&self.kind, Kind::Key { relation, fields, .. }
             if *relation == id && implies(key, fields))
     }
 
     /// Returns whether what `kind` names, held, enforces this object.
-    fn is_held_by(&self, kind: &Kind) -> bool {
+    pub(super) fn is_held_by(&self, kind: &Kind) -> bool {
         match kind {
             Kind::Key {
                 relation, fields, ..
@@ -72,7 +73,12 @@ pub(super) fn objects(source: &Source, schema: &Schema) -> Result<Vec<Object>, E
     });
     let checks = ids.check_ids().map(|(i, id)| {
         let c = schema.check(i);
-        on(c.module, c.name.clone(), None, Kind::Check(id))
+        on(
+            c.module,
+            c.name.clone(),
+            Some(rel_id(schema, c.relation)),
+            Kind::Check(id),
+        )
     });
     let mut out: Vec<Object> = constraints.chain(checks).collect();
     let uniques = unique_ids(schema);
@@ -98,6 +104,30 @@ pub(super) fn objects(source: &Source, schema: &Schema) -> Result<Vec<Object>, E
     Ok(out)
 }
 
+/// Take out of `of`, what `schema`, the schema of `source`, enforces, what `now` has no row left
+/// for: a check, a unique or a key of a relation it lacks, and a constraint over only such relations.
+/// Returns them.
+pub(super) fn split_ended(
+    of: &mut Vec<Object>,
+    source: &Source,
+    schema: &Schema,
+    now: &Schema,
+) -> Vec<Object> {
+    let here = |r: &CatRelId| relation(now, *r).is_some();
+    if schema.ids().relation_ids().all(|(_, id)| here(&id)) {
+        return Vec::new();
+    }
+    let over = source.constrained(schema);
+    of.extract_if(.., |o| match (&o.kind, &o.relation) {
+        (_, Some(r)) => !here(r),
+        (Kind::Constraint(id), None) => {
+            (over.get(id)).is_some_and(|over| !over.is_empty() && !over.iter().any(here))
+        }
+        _ => false,
+    })
+    .collect()
+}
+
 /// Returns those of `of` that `now` does not enforce, though it has the relation of each unique and
 /// key.
 pub(super) fn lacking(of: &[Object], now: &Schema) -> Vec<Object> {
@@ -111,6 +141,38 @@ pub(super) fn lacking(of: &[Object], now: &Schema) -> Vec<Object> {
         } => !keeps_key(now, *relation, fields),
     });
     lacked.cloned().collect()
+}
+
+impl Readers {
+    /// Returns these readers after a migration of `source` to `now`, holding nothing it leaves no row
+    /// for, as [`split_ended`] tells of `held`, the schema held before it.
+    pub(super) fn left_by(
+        &self,
+        source: &Source,
+        held: &Schema,
+        now: &Schema,
+    ) -> Result<Readers, Error> {
+        if self.live.is_empty() {
+            return Ok(self.clone());
+        }
+        let base = self.checking_source(source);
+        let ended = split_ended(&mut objects(base, held)?, base, held, now);
+        if ended.is_empty() {
+            return Ok(self.clone());
+        }
+        let stays = |kind: &Kind| match kind {
+            Kind::Key { relation: r, .. } => relation(now, *r).is_some(),
+            kind => ended.iter().all(|o| o.kind != *kind),
+        };
+        let mut live = self.live.clone();
+        for p in live.values_mut() {
+            p.objects.retain(|o| stays(&o.kind));
+        }
+        let mut pending = self.pending.clone();
+        pending.retain(|p| stays(&p.kind));
+        let enforced = enforcing(source, &pending)?.map(Arc::new);
+        Ok(Readers::new(live, pending, enforced))
+    }
 }
 
 /// Returns the drops of `before`, what the version before `version` enforces, that `after`, the
@@ -146,12 +208,33 @@ pub(super) fn drops(
     pending.split_off(readers.pending.len())
 }
 
+/// Returns why an object is not held again where `e` says so: rows break it, the version it was
+/// dropped in or a later one leaves it no image, or its relation is quarantined.
+///
+/// Fail with any other `e`.
+fn unheld_for(e: Error) -> Result<String, Error> {
+    match e {
+        Error::Refused(why) | Error::RefusedBy { why, .. } | Error::Unaccepted(_, why) => {
+            Ok(why.join("; "))
+        }
+        Error::Quarantined(_, what) => Ok(format!("{what} is quarantined")),
+        Error::Corrupt(rot @ Rot::UniqueNotDropped { .. }) => Ok(rot.to_string()),
+        Error::Internal(b) if matches!(*b, Broken::KeptConstraint(..) | Broken::Unchecked(..)) => {
+            Ok(b.to_string())
+        }
+        e => Err(e),
+    }
+}
+
 impl Catalog {
-    /// Returns the pending drops with the live readers each waits for: those whose version has the
-    /// object and that rely on no later drop of it; and the readers whose version has an object the
-    /// current one lacks and no pending drop holds, with only those objects.
-    fn waiting(&self) -> (Vec<Pending>, BTreeMap<String, Pinned>) {
-        let mut lacked = self.readers.live.clone();
+    /// Returns the pending drops with the readers of `live` each waits for: those whose version has
+    /// the object and that rely on no later drop of it; and the readers whose version has an object
+    /// the current one lacks and no pending drop holds, with only those objects.
+    pub(super) fn waiting(
+        &self,
+        live: BTreeMap<String, Pinned>,
+    ) -> (Vec<Pending>, BTreeMap<String, Pinned>) {
+        let mut lacked = live;
         for p in lacked.values_mut() {
             p.objects = lacking(&p.objects, self.schema());
         }
@@ -200,7 +283,7 @@ impl Catalog {
     ) -> Result<BTreeMap<String, String>, Error> {
         let (mut lapsed, writes) = (BTreeMap::new(), !pager.opens_unwritten());
         loop {
-            let (mut pending, unheld) = self.waiting();
+            let (mut pending, unheld) = self.waiting(self.readers.live.clone());
             if unheld.is_empty() {
                 match writes {
                     true => self.unhold(pager, txns, pending)?,
@@ -223,10 +306,7 @@ impl Catalog {
             pending.push(last);
             let why = match self.unhold(pager, txns, pending) {
                 Ok(()) => continue,
-                Err(
-                    Error::Refused(why) | Error::RefusedBy { why, .. } | Error::Unaccepted(_, why),
-                ) => why.join("; "),
-                Err(e) => return Err(e),
+                Err(e) => unheld_for(e)?,
             };
             for bundle in gone {
                 self.readers.live.remove(&bundle);

@@ -2,33 +2,38 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::time::Duration;
 
+use adtb::runtime::{Clock, Instant};
 use adtb::{
-    ArchiveTarget, CallOptions, Database, Error, Log, OpenError, Registration, RejectReason,
-    RestorePoint, restore_in,
+    ArchiveTarget, CallOptions, Database, Error, Log, OpenError, OpenOptions, Registration,
+    RejectReason, RestorePoint, compact_in, restore_in,
 };
 use adtb_lang::evolve::Source;
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::{api, open};
 use adtb_testkit::Rng;
+use adtb_testkit::common::sleep;
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, count, draw_until};
 
 const FILE: &str = "app.adt";
 const COPY: &str = "copy.adt";
+const HOUR: Duration = Duration::from_secs(3600);
 const FIRST: &str = "module app
 add module app
 add type X0 = { id: I64, h: I64, k: I64 }
 add type X1 = { id: I64, h: I64, k: I64 }
-add type X2 = { id: I64, h: I64, k: I64 }
+add type X2 { id: I64, h: I64, k: I64 } = A { z: I64 } | B
 add relation a0 : X0 key id
   unique (h)
 add constraint low0 = from x in a0 where x.k > 2 select x.id
 add relation a1 : X1 key id
 add relation a2 : X2 key id
+  unique (h) in A
 ";
-const KEYS: [&[&str]; 6] = [&["id"], &["k"], &["id", "k"], &["h", "k"], &["id"], &["id"]];
+const KEYS: [&[&str]; 4] = [&["id"], &["k"], &["id", "k"], &["h", "k"]];
 
 /// A relation as a version has it.
 #[derive(Clone, Debug)]
@@ -39,6 +44,22 @@ struct Rel {
     /// The version that added its unique, and that of its constraint.
     unique: Option<u64>,
     rule: Option<u64>,
+    /// The constructor its rows and its unique are of, when its type has two.
+    ctor: Option<String>,
+}
+
+impl Rel {
+    /// Returns the clause of its unique.
+    fn clause(&self) -> String {
+        let of = self.ctor.as_ref().map(|c| format!(" in {c}"));
+        format!("unique (h){}", of.unwrap_or_default())
+    }
+
+    /// Returns what its rows are inserted into.
+    fn target(&self) -> String {
+        let of = self.ctor.as_ref().map(|c| format!(".{c}"));
+        format!("{}{}", self.name, of.unwrap_or_default())
+    }
 }
 
 /// A bundle a role registered, live in the file, at the version it pins.
@@ -47,6 +68,8 @@ struct Live {
     name: String,
     pins: u64,
     late: bool,
+    /// When its lease and the grace run out.
+    until: Option<Instant>,
 }
 
 /// What a version enforces of a relation.
@@ -70,16 +93,24 @@ struct Hold {
 fn operator(rng: &mut Rng, rel: &Rel, version: u64) -> (Option<Rel>, String) {
     let mut to = rel.clone();
     let Rel { id, name, .. } = rel;
-    let text = match rng.below(9) {
+    let drawn = match rel.ctor {
+        Some(_) if rng.below(2) == 0 => *rng.pick(&[4, 9]),
+        Some(_) | None => rng.below(11),
+    };
+    let text = match drawn {
         0..=3 => {
-            to.key = rng.pick(&KEYS);
+            to.key = match rel.key {
+                ["id"] => rng.pick(&KEYS),
+                _ if rng.below(2) == 0 => &["id"],
+                _ => rng.pick(&KEYS),
+            };
             let key = to.key.join(", ");
             format!("rekey relation {name} key ({key})")
         }
         4 | 5 => {
             let verb = rel.unique.map_or("add", |_| "drop");
             to.unique = rel.unique.is_none().then_some(version);
-            format!("{verb} unique (h) in {name}")
+            format!("{verb} unique (h) in {}", rel.target())
         }
         6 if rel.rule.is_some() => {
             to.rule = None;
@@ -92,6 +123,18 @@ fn operator(rng: &mut Rng, rel: &Rel, version: u64) -> (Option<Rel>, String) {
         7 => {
             to.name = format!("a{id}v{version}");
             format!("rename relation {name} to {}", to.name)
+        }
+        9 | 10 if rel.ctor.is_some() => {
+            let from = rel.ctor.as_deref().expect("a constructor");
+            let into = format!("A{version}");
+            let text = format!(
+                "split constructor X{id}.{from} into {into} {{ z: I64 }}\n  by match\n    \
+                 | {from} {{ z }} -> {into} {{ z: z }}"
+            );
+            to.ctor = Some(into);
+            // The unique takes a new id with its new constructor.
+            to.unique = rel.unique.map(|_| version);
+            text
         }
         _ => return (None, format!("drop relation {name}")),
     };
@@ -127,7 +170,7 @@ fn held(versions: &[Vec<Rel>], live: &[Live]) -> BTreeSet<Hold> {
             };
             if old.unique.is_some() {
                 lacks(&|r| r.unique == old.unique, &|r| {
-                    (Object::Unique, format!("{} unique (h)", r.name))
+                    (Object::Unique, format!("{} {}", r.name, r.clause()))
                 });
             }
             if old.rule.is_some() {
@@ -181,7 +224,7 @@ fn run(db: &Database<SimRuntime>, text: &str) -> Result<(), Error> {
 }
 
 /// Returns bundle `name` pinned at the last version of `log`.
-fn bundle(name: &str, log: &[String]) -> Registration {
+fn bundle(name: &str, log: &[String], lease: &str) -> Registration {
     let mut source = Source::default();
     for text in log {
         let file = parse_migration(text, Options::default()).ok().unwrap();
@@ -192,8 +235,9 @@ fn bundle(name: &str, log: &[String]) -> Registration {
         write!(hash, "{b:02x}").unwrap();
     }
     let pins = log.len();
-    let text =
-        format!("bundle {name} pins {pins} ({hash}) edition \"2026-10\"\nquery q () -> I64 = 1\n");
+    let text = format!(
+        "bundle {name} pins {pins} ({hash}) edition \"2026-10\"{lease}\nquery q () -> I64 = 1\n"
+    );
     Registration::bundle(text).unwrap()
 }
 
@@ -210,6 +254,13 @@ struct Reached {
     several: usize,
     kept: usize,
     broken: usize,
+    /// How many copies were of a file with a bundle that ran out and whose version has an object
+    /// dropped since.
+    ran_out: usize,
+    split: usize,
+    /// How many splits were refused beside a held drop of the unique they give another id.
+    barred: usize,
+    compacted: usize,
 }
 
 /// A drawn database: each version, its log, the live bundles and the rows of each relation.
@@ -217,12 +268,22 @@ struct World {
     versions: Vec<Vec<Rel>>,
     log: Vec<String>,
     live: Vec<Live>,
+    /// The bundles whose lease ran out, that nobody retired.
+    expired: Vec<Live>,
     rows: Vec<Vec<Row>>,
+    /// The names of the bundles live as each version was made.
+    then: Vec<BTreeSet<String>>,
 }
 
 impl World {
     fn last(&self) -> &[Rel] {
         self.versions.last().expect("a version")
+    }
+
+    /// Take out of the live bundles those whose lease and grace ran out at `now`.
+    fn expire(&mut self, now: Instant) {
+        let gone = |l: &mut Live| l.until.is_some_and(|t| t <= now);
+        self.expired.extend(self.live.extract_if(.., gone));
     }
 
     /// Returns the file opened, or the panic naming `label`, `log` and the live bundles.
@@ -257,7 +318,10 @@ impl World {
         let named = |object| match object {
             Object::Key([one]) => format!("app::{}.key {one}", r.name),
             Object::Key(key) => format!("app::{}.key ({})", r.name, key.join(", ")),
-            Object::Unique => format!("app::{}.unique(h)", r.name),
+            Object::Unique => {
+                let of = r.ctor.as_ref().map(|c| format!(" in {c}"));
+                format!("app::{}.unique(h){}", r.name, of.unwrap_or_default())
+            }
             Object::Rule => format!("app::low{}", r.id),
         };
         let unique = r.unique.map(|_| Object::Unique);
@@ -271,8 +335,12 @@ impl World {
         let of_holds = of_holds.filter(|o| !admits(*o, rows, row)).map(named);
         let every: BTreeSet<String> = own.iter().cloned().chain(of_holds).collect();
         let text = format!(
-            "insert {} {{ id: {}, h: {}, k: {} }}",
-            r.name, row[0], row[1], row[2]
+            "insert {} {{ id: {}, h: {}, k: {}{} }}",
+            r.target(),
+            row[0],
+            row[1],
+            row[2],
+            r.ctor.as_ref().map_or("", |_| ", z: 0"),
         );
         let broke = match run(db, &text) {
             Ok(()) => None,
@@ -301,123 +369,159 @@ fn register(db: &Database<SimRuntime>, reg: &Registration) -> Result<(), Error> 
     authority.register(&owner, reg).map(drop)
 }
 
-/// Run on `rt` drawn migrations and sessions that register, retire and insert, each over the file
-/// opened anew, then dump the file, restore it and hold the copy to the same model.
-fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
-    let mut rng = Rng::new(seed);
-    let rel = |id| Rel {
-        id,
-        name: format!("a{id}"),
-        key: &["id"],
-        unique: (id == 0).then_some(1),
-        rule: (id == 0).then_some(1),
-    };
-    let mut w = World {
-        versions: vec![(0..3).map(rel).collect()],
-        log: vec![FIRST.to_owned()],
-        live: Vec::new(),
-        rows: vec![Vec::new(); 3],
-    };
-    // The names of the bundles registered once each version was the last.
-    let mut then: Vec<BTreeSet<String>> = vec![BTreeSet::new()];
-    for step in 0..14 {
-        let label = format!("seed {seed}, step {step}");
-        let now = w.last().to_vec();
-        let version = w.versions.len() as u64;
-        if rng.below(2) == 0 {
-            let mut text = "module app\n".to_owned();
-            let mut next = Vec::new();
-            for r in &now {
-                let drawn = (rng.below(2) == 0).then(|| operator(&mut rng, r, version + 1));
-                let Some((to, op)) = drawn else {
-                    next.push(r.clone());
-                    continue;
-                };
-                if to.is_none() {
-                    let db = w.checked(
-                        open::open(rt, FILE, &Log::new(&w.log), &open::options(2)),
-                        &label,
-                    );
-                    run(&db, &format!("delete x in {} where true", r.name)).unwrap();
-                    db.close().unwrap();
-                    w.rows[r.id].clear();
-                }
-                next.extend(to);
-                text = format!("{text}{op}\n");
-            }
-            w.log.push(text);
-            match open::open(rt, FILE, &Log::new(&w.log), &open::options(2)) {
-                Ok(db) => {
-                    db.close().unwrap();
-                    w.versions.push(next);
-                    then.push(w.live.iter().map(|l| l.name.clone()).collect());
-                }
-                Err(OpenError::MigrationRefused { .. }) => drop(w.log.pop()),
-                Err(e) => panic!("{label}: {e:?}"),
-            }
+/// Apply to the file on `rt` a drawn migration, which may be refused.
+fn migrated(w: &mut World, rt: &SimRuntime, rng: &mut Rng, label: &str, reached: &mut Reached) {
+    let now = w.last().to_vec();
+    let version = w.versions.len() as u64;
+    let mut text = "module app\n".to_owned();
+    let mut next = Vec::new();
+    for r in &now {
+        let drawn = (rng.below(2) == 0).then(|| operator(rng, r, version + 1));
+        let Some((to, op)) = drawn else {
+            next.push(r.clone());
             continue;
+        };
+        if to.is_none() {
+            let db = w.checked(
+                open::open(rt, FILE, &Log::new(&w.log), &open::options(2)),
+                label,
+            );
+            run(&db, &format!("delete x in {} where true", r.name)).unwrap();
+            db.close().unwrap();
+            w.rows[r.id].clear();
         }
-        let db = w.checked(
-            open::open(rt, FILE, &Log::new(&w.log), &open::options(2)),
-            &label,
-        );
-        let holds = Vec::from_iter(held(&w.versions, &w.live));
-        for act in 0..4 {
-            match rng.below(5) {
-                0 | 1 if w.live.len() < 3 => {
-                    let of_live = w.live.first().map(|l| l.pins).filter(|_| rng.below(2) == 0);
-                    let pins = of_live.unwrap_or_else(|| rng.below(version) + 1);
-                    let late = pins < version;
-                    let name = format!("b{step}x{act}-1.0");
-                    let reg = bundle(&name, &w.log[..pins as usize]);
-                    let new = Live { name, pins, late };
-                    let needs = held(&w.versions, std::slice::from_ref(&new));
-                    let is = |need: &Hold, by: &Hold| {
-                        need.rel == by.rel
-                            && match (need.object, by.object) {
-                                (Object::Key(old), Object::Key(key)) => implies(key, old),
-                                (need, by) => need == by,
-                            }
-                    };
-                    let kept = needs.iter().all(|n| holds.iter().any(|h| is(n, h)));
-                    match register(&db, &reg) {
-                        Ok(()) if kept => w.live.push(new),
-                        Err(Error::Rejected {
-                            reason: RejectReason::BundleStale { .. },
-                        }) if !kept => reached.refused += 1,
-                        got => panic!("{label}: {new:?} needs {needs:?} of {holds:?}: {got:?}"),
+        next.extend(to);
+        text = format!("{text}{op}\n");
+    }
+    w.log.push(text);
+    match open::open(rt, FILE, &Log::new(&w.log), &open::options(2)) {
+        Ok(db) => {
+            db.close().unwrap();
+            w.versions.push(next);
+            let split = |r: &Rel| {
+                r.ctor
+                    .as_ref()
+                    .is_some_and(|c| *c == format!("A{}", version + 1))
+            };
+            reached.split += usize::from(w.last().iter().any(split));
+            w.then.push(w.live.iter().map(|l| l.name.clone()).collect());
+            return;
+        }
+        Err(OpenError::MigrationRefused { .. }) => {}
+        Err(e) => panic!("{label}: {e:?}"),
+    }
+    let tried = w.log.pop().expect("the migration refused");
+    let holds = held(&w.versions, &w.live);
+    let barred = |h: &Hold| h.rel == 2 && h.object == Object::Unique;
+    let split = tried.lines().any(|l| l.starts_with("split constructor"));
+    reached.barred += usize::from(split && holds.iter().any(barred));
+}
+
+/// Register, retire and insert in one session of the file on `rt`, opened by step `step`.
+fn session(
+    w: &mut World,
+    rt: &SimRuntime,
+    rng: &mut Rng,
+    (step, label): (usize, &str),
+    reached: &mut Reached,
+) {
+    let version = w.versions.len() as u64;
+    let db = w.checked(
+        open::open(rt, FILE, &Log::new(&w.log), &open::options(2)),
+        label,
+    );
+    let holds = Vec::from_iter(held(&w.versions, &w.live));
+    for act in 0..4 {
+        match rng.below(5) {
+            0 | 1 if w.live.len() < 3 => {
+                let of_live = w.live.first().map(|l| l.pins).filter(|_| rng.below(2) == 0);
+                let pins = of_live.unwrap_or_else(|| rng.below(version) + 1);
+                let late = pins < version;
+                let name = format!("b{step}x{act}-1.0");
+                let leased = rng.below(3) == 0;
+                let lease = if leased { " lease 5h" } else { "" };
+                let reg = bundle(&name, &w.log[..pins as usize], lease);
+                let new = Live {
+                    name,
+                    pins,
+                    late,
+                    until: leased.then(|| rt.now() + 6 * HOUR),
+                };
+                let needs = held(&w.versions, std::slice::from_ref(&new));
+                let is = |need: &Hold, by: &Hold| {
+                    need.rel == by.rel
+                        && match (need.object, by.object) {
+                            (Object::Key(old), Object::Key(key)) => implies(key, old),
+                            (need, by) => need == by,
+                        }
+                };
+                let kept = needs.iter().all(|n| holds.iter().any(|h| is(n, h)));
+                match register(&db, &reg) {
+                    Ok(()) if kept => {
+                        let own = needs.iter().filter(|n| {
+                            holds
+                                .iter()
+                                .any(|h| (&h.row.0, h.row.1) == (&n.row.0, n.row.1))
+                        });
+                        let own: BTreeSet<_> = own.map(|n| n.row.clone()).collect();
+                        let shown = pending(&db);
+                        assert!(own.is_subset(&shown), "{label}: {own:?} of {shown:?}");
+                        w.live.push(new);
                     }
-                }
-                2 if !w.live.is_empty() => {
-                    let gone = w.live.remove(0);
-                    run(&db, &format!("retire bundle {}", gone.name)).unwrap();
-                }
-                _ => {
-                    let broken = w.insert(&mut rng, &db, &holds, &label);
-                    reached.broken += usize::from(broken);
+                    Err(Error::Rejected {
+                        reason: RejectReason::BundleStale { .. },
+                    }) if !kept => reached.refused += 1,
+                    got => panic!("{label}: {new:?} needs {needs:?} of {holds:?}: {got:?}"),
                 }
             }
-        }
-        db.close().unwrap();
-        for h in held(&w.versions, &w.live) {
-            let first = &then[h.row.1 as usize - 1];
-            reached.outlived += usize::from(!w.live.iter().any(|l| first.contains(&l.name)));
+            2 if !w.live.is_empty() => {
+                let gone = w.live.remove(0);
+                run(&db, &format!("retire bundle {}", gone.name)).unwrap();
+            }
+            _ => {
+                let broken = w.insert(rng, &db, &holds, label);
+                reached.broken += usize::from(broken);
+            }
         }
     }
-    let label = format!("seed {seed}, the copy");
+    db.close().unwrap();
+    for h in held(&w.versions, &w.live) {
+        let first = &w.then[h.row.1 as usize - 1];
+        reached.outlived += usize::from(!w.live.iter().any(|l| first.contains(&l.name)));
+    }
+}
+
+/// Dump the file on `rt`, restore it or compact it, and hold the copy to the same model.
+fn copied(w: &mut World, rt: &SimRuntime, rng: &mut Rng, label: &str, reached: &mut Reached) {
     let source = w.checked(
         open::open(rt, FILE, &Log::new(&w.log), &open::options(2)),
-        &label,
+        label,
     );
+    if rng.below(2) == 0 {
+        sleep(rt, 8 * HOUR);
+        w.expire(rt.now());
+    }
+    let ran_out = held(&w.versions, &w.expired).len();
+    reached.ran_out += usize::from(ran_out > 0);
     run(&source, "dump to \"d\"").unwrap();
     source.close().unwrap();
     let archive = ArchiveTarget::path("d").unwrap();
     let options = open::options(2);
-    restore_in(rt.clone(), &archive, COPY, RestorePoint::Latest, &options)
-        .unwrap_or_else(|e| panic!("{label}: {e:?}, {:#?}, {:?}", w.log, w.live));
+    let of = || format!("{label}: {:#?}, {:?}, {:?}", w.log, w.live, w.expired);
+    if rng.below(3) == 0 {
+        let existing = OpenOptions {
+            create: None,
+            ..options
+        };
+        compact_in(rt.clone(), FILE, COPY, &existing).unwrap_or_else(|e| panic!("{e:?}: {}", of()));
+        reached.compacted += 1;
+    } else {
+        restore_in(rt.clone(), &archive, COPY, RestorePoint::Latest, &options)
+            .unwrap_or_else(|e| panic!("{e:?}: {}", of()));
+    }
     let copy = w.checked(
         open::open(rt, COPY, &Log::new(&w.log), &open::options(2)),
-        &label,
+        label,
     );
     let holds = Vec::from_iter(held(&w.versions, &w.live));
     for r in w.last() {
@@ -433,11 +537,16 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
         assert_eq!(rows, got, "{label}: {}", r.name);
     }
     for _ in 0..8 {
-        let broken = w.insert(&mut rng, &copy, &holds, &label);
+        let broken = w.insert(rng, &copy, &holds, label);
         reached.broken += usize::from(broken);
     }
     copy.close().unwrap();
     reached.kept += usize::from(!holds.is_empty());
+}
+
+/// Count in `reached` what the bundles live at the end of a case were registered over.
+fn tallied(w: &World, reached: &mut Reached) {
+    let holds = held(&w.versions, &w.live);
     for l in &w.live {
         reached.several += usize::from(holds.iter().filter(|h| h.row.2 == l.name).count() > 1);
         let since = &w.versions[l.pins as usize - 1..];
@@ -455,15 +564,56 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
     }
 }
 
+/// Run on `rt` drawn migrations and sessions, each over the file opened anew, then copy the file.
+fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
+    let mut rng = Rng::new(seed);
+    let rel = |id| Rel {
+        id,
+        name: format!("a{id}"),
+        key: &["id"],
+        unique: (id != 1).then_some(1),
+        rule: (id == 0).then_some(1),
+        ctor: (id == 2).then(|| "A".to_owned()),
+    };
+    let mut w = World {
+        versions: vec![(0..3).map(rel).collect()],
+        log: vec![FIRST.to_owned()],
+        live: Vec::new(),
+        expired: Vec::new(),
+        rows: vec![Vec::new(); 3],
+        then: vec![BTreeSet::new()],
+    };
+    let grace = "set setting LeaseGrace = { grace: 1h }";
+    let db = open::opened(rt, FILE, &Log::new(&w.log), &open::options(2));
+    run(&db, grace).unwrap();
+    db.close().unwrap();
+    for step in 0..14 {
+        let label = format!("seed {seed}, step {step}");
+        if rng.below(4) == 0 {
+            sleep(rt, 4 * HOUR);
+        }
+        w.expire(rt.now());
+        if rng.below(2) == 0 {
+            migrated(&mut w, rt, &mut rng, &label, reached);
+        } else {
+            session(&mut w, rt, &mut rng, (step, &label), reached);
+        }
+    }
+    let label = format!("seed {seed}, the copy");
+    copied(&mut w, rt, &mut rng, &label, reached);
+    tallied(&w, reached);
+}
+
 /// Contract: no order of migrating, registering and retiring leaves a file an open refuses; each open,
-/// and one of a file restored from a dump, holds for each live bundle the last drop of each constraint,
-/// unique and key that its version has and the last one lacks, whenever the bundle was registered. A
-/// write is refused exactly when it breaks what the version or a held drop enforces, and a
+/// and one of a file restored from a dump or compacted, holds for each live bundle the last drop of
+/// each constraint, unique and key that its version has and the last one lacks, whenever the bundle
+/// was registered, and none for one whose lease ran out. A write is refused exactly when it breaks what the version or a held drop enforces, and a
 /// registration when a drop its version lies before has taken effect.
 ///
-/// Space: 14 drawn steps, each a migration of up to three relations by a rekey, a unique or a constraint
-/// added or dropped, a rename or a drop, or a session of four acts: the registration of a bundle
-/// pinned at any version, up to three live at once, the retirement of the one registered first or an insert.
+/// Space: 14 drawn steps, some after 4 hours, each a migration of up to three relations by a rekey, a
+/// unique or a constraint added or dropped, a rename, a split or a drop, or a session of four acts:
+/// the registration of a bundle pinned at any version, some for a lease of 5 hours, up to three live
+/// at once, the retirement of the one registered first or an insert.
 #[test]
 fn a_file_opens_and_holds_the_drops_its_live_bundles_rely_on_and_no_others() {
     let mut reached = Reached::default();
@@ -473,7 +623,18 @@ fn a_file_opens_and_holds_the_drops_its_live_bundles_rely_on_and_no_others() {
         process::run(&mut sim, |rt| case(&rt, seed, &mut reached));
         let r = &reached;
         let least = [
-            r.outlived, r.refused, r.dropped, r.renamed, r.returned, r.several, r.kept, r.broken,
+            r.outlived,
+            r.refused,
+            r.dropped,
+            r.renamed,
+            r.returned,
+            r.several,
+            r.kept,
+            r.broken,
+            r.ran_out,
+            r.split,
+            r.barred,
+            r.compacted,
         ];
         least.contains(&0)
     });
@@ -493,4 +654,11 @@ fn a_file_opens_and_holds_the_drops_its_live_bundles_rely_on_and_no_others() {
     floor("a bundle that holds several drops", reached.several);
     floor("a copy that holds a drop", reached.kept);
     floor("a write only a held drop refuses", reached.broken);
+    floor(
+        "a copy while a bundle that ran out pins a drop",
+        reached.ran_out,
+    );
+    floor("a split", reached.split);
+    floor("a split of a held unique refused", reached.barred);
+    floor("a compaction", reached.compacted);
 }

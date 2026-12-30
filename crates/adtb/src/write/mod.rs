@@ -778,6 +778,12 @@ impl<R: Runtime> Database<R> {
         self.archive.get_or_init(|| archive);
     }
 
+    /// Hold `rows` too as rows of volatile relation `rel` from now on.
+    pub(crate) fn add_volatile(&self, rel: RelId, rows: BTreeSet<Val>) {
+        let mut held = self.volatile.lock(&self.rt);
+        held.entry(rel).or_default().extend(rows);
+    }
+
     /// Hold `rows` as the rows of volatile relation `rel` from now on.
     pub(crate) fn set_volatile(&self, rel: RelId, rows: BTreeSet<Val>) {
         self.volatile.lock(&self.rt).insert(rel, rows);

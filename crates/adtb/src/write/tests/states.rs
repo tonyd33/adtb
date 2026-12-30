@@ -492,7 +492,7 @@ fn blockers(seed: u64, add: &str, enable: &str, named: &[Named]) -> [Vec<String>
         let registration = readers
             .iter()
             .filter(|r| {
-                crate::catalog::stale(catalog.source(), catalog.schema(), r, &catalog.held_keys())
+                crate::catalog::stale(catalog.source(), catalog.schema(), r, &catalog.held_drops())
                     .expect("the reader resolves")
                     .is_some()
             })

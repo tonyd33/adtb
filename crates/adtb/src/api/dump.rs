@@ -32,10 +32,11 @@ use super::compact::settled;
 use super::entered::Enters;
 use super::error::{FatalReason, RejectReason};
 use super::server::DecoyRow;
+use super::settings::Settings;
 use super::statements::Refusal;
 use super::{
     CallOptions, CreateOptions, Database, Engine, Entered, Error, Log, OWNER_ID, OpenError,
-    OpenOptions, Position, Registration, Replay, registered,
+    OpenOptions, Position, Registration, Replay, micros, registered,
 };
 
 #[cfg(test)]
@@ -282,12 +283,14 @@ struct TextEntry {
 }
 
 /// Returns the entry of each bundle of `rows`, rows of [`BUNDLED`], holding its registration mark
-/// of `d` and its rows, then the [`INDEX`] entry.
+/// of `d` and its rows, then the [`INDEX`] entry, which names as expired each lease latched or
+/// `ran_out`.
 fn bundle_entries(
     e: &Envelope,
     schema: &Schema,
     rows: &Rows,
     d: &Deployed,
+    ran_out: impl Fn(&bundle::Row) -> bool,
 ) -> Result<Vec<TextEntry>, Rot> {
     let b = Bundled::new(schema);
     let (mut index, mut out) = (header_line(e), Vec::new());
@@ -311,7 +314,8 @@ fn bundle_entries(
             text.push_str(&document(schema, r, rows, ""));
         }
         index.push_str(&format!("bundle {name}\n"));
-        if let Some(renewed) = d.expired.get(n) {
+        let ran_out = ran_out(&bundle).then_some(&bundle.renewed);
+        if let Some(renewed) = d.expired.get(n).or(ran_out) {
             index.push_str(&format!("expired {n} {renewed}\n"));
         }
         out.push(TextEntry {
@@ -438,7 +442,8 @@ impl Decode for FeedMemberRow {
 }
 
 /// Returns the rows of every bundle the [`INDEX`] entry names, by relation of `schema`, the
-/// schema of a file holding no migration, and the deployment facts of the dump.
+/// schema of a file holding no migration, and the deployment facts of the dump; `live` tells
+/// whether a bundle of no latched lease is.
 ///
 /// Fail with `DumpDamaged` naming the first entry under `bundles/` that does not decode, that the
 /// index names and `entries` lacks, that the index does not name, or whose mark names a role
@@ -450,6 +455,7 @@ fn read_bundles<'t>(
     roles: &BTreeSet<i64>,
     entry: impl Fn(&str) -> Result<&'t str, Error>,
     entries: impl Iterator<Item = &'t String>,
+    live: impl Fn(&bundle::Row) -> bool,
 ) -> Result<ReadBundles, Error> {
     let (mut rows, mut facts, mut named, mut index) =
         (Rows::new(), Vec::new(), BTreeSet::new(), Vec::new());
@@ -496,7 +502,7 @@ fn read_bundles<'t>(
             .ok_or_else(|| damaged(name))?;
         ids.insert(row.id);
         let latched = index.contains(&Fact::Expired(row.id, row.renewed));
-        if mark.is_some() && row.state == bundle::State::Active && !latched {
+        if mark.is_some() && live(&row) && !latched {
             pins.insert(row.header.name, row.header.pins);
         }
         families.insert(row.header.family);
@@ -929,15 +935,16 @@ fn build_entries<R: Runtime>(
         .map(|_| security_rows(&schema, entry(SECURITY)?, e));
     let (security, ids) = security.transpose()?.unwrap_or_default();
     let roles = ids.into_iter().chain([OWNER_ID]).collect();
-    let ReadBundles { rows, facts, pins } =
-        read_bundles(&schema, e, &roles, entry, entries.keys())?;
     let settings = section(SETTINGS, &[engine_rel::SETTINGS])?;
     let requests = (entries.get(REQUESTS))
         .map(|_| section(REQUESTS, &[engine_rel::REQUESTS]))
         .transpose()?;
-    let deployed = settings_rows(&schema, settings)?
-        .into_iter()
-        .chain(requests.into_iter().flatten());
+    let (settings, in_effect) = settings_rows(&schema, settings)?;
+    let now = micros(rt.wall());
+    let live = |row: &bundle::Row| row.live(now, &in_effect);
+    let ReadBundles { rows, facts, pins } =
+        read_bundles(&schema, e, &roles, entry, entries.keys(), live)?;
+    let deployed = (settings.into_iter()).chain(requests.into_iter().flatten());
     let (audit, ledger) =
         super::ledger::read_ledger_text(entry(AUDIT)?).ok_or_else(|| damaged(AUDIT))?;
     let audit =
@@ -1076,7 +1083,7 @@ fn reregistered<R: Runtime>(e: &Engine<R>) -> Result<(), OpenError> {
     )?;
     let now = e.clock();
     let regs = super::commanded(&[], &stored, now, &s)?;
-    let over = registered::Over::new(&e.source, &e.compiled, &e.hash, &e.held_keys);
+    let over = registered::Over::new(&e.source, &e.compiled, &e.hash, &e.held_drops);
     registered::register(&over, &regs, &stored, now, &s).map(drop)
 }
 
@@ -1084,7 +1091,7 @@ fn reregistered<R: Runtime>(e: &Engine<R>) -> Result<(), OpenError> {
 ///
 /// Fail with `DumpDamaged` naming `settings` when they hold two rows of one setting, or no row of
 /// a setting.
-fn settings_rows(schema: &Schema, rows: Rows) -> Result<Rows, Error> {
+fn settings_rows(schema: &Schema, rows: Rows) -> Result<(Rows, Settings), Error> {
     let codec = Codec::<SettingRow>::new(schema);
     let read = decoded(schema, &codec, &rows).map_err(|_| damaged(SETTINGS))?;
     let ctors: BTreeSet<_> = read.iter().map(|(s, _)| s.ctor()).collect();
@@ -1097,7 +1104,7 @@ fn settings_rows(schema: &Schema, rows: Rows) -> Result<Rows, Error> {
             "setting {setting} does not take effect in this engine yet"
         )));
     }
-    Ok(rows)
+    Ok((rows, Settings::of(&read)))
 }
 
 /// Returns the rows of `text`, a `security` entry, by relation of `schema`, the schema of a file
@@ -1678,7 +1685,11 @@ impl<'e, R: Runtime> Entered<'e, R> {
         let deployed = self.db.deployed(tx, &self.deployment);
         let deployed = deployed.map_err(|e| self.met(id, e.into()))?;
         let bundled = rows_of(schema, &BUNDLED, rows)?;
-        let bundles = bundle_entries(&envelope, schema, &bundled, &deployed).map_err(rotten)?;
+        let (now, settings) = (self.clock(), *self.settings.lock(&self.rt));
+        let ran_out =
+            |row: &bundle::Row| row.state == bundle::State::Active && !row.live(now, &settings);
+        let bundles =
+            bundle_entries(&envelope, schema, &bundled, &deployed, ran_out).map_err(rotten)?;
         for TextEntry { name, text } in bundles {
             sink.whole(&name, text.as_bytes())?;
         }

@@ -200,7 +200,7 @@ impl Row {
 
     /// Returns whether the bundle is live at `now` under the file settings `s`: neither retired,
     /// superseded nor expired.
-    fn live(&self, now: i64, s: &Settings) -> bool {
+    pub(super) fn live(&self, now: i64, s: &Settings) -> bool {
         self.state == State::Active && !self.expired(now, s)
     }
 
@@ -285,14 +285,14 @@ pub(super) struct Stored {
 }
 
 impl Stored {
-    /// Returns `sys::pending_drops` of `schema` and its rows: each drop `catalog` holds pending,
-    /// once with each bundle holding it.
+    /// Returns `sys::pending_drops` of `schema` and its rows: each drop of `drops`, once with each
+    /// bundle holding it.
     ///
     /// Fail as corrupt when a bundle holding a drop has no row of `catalog::bundles`.
     pub(super) fn pending_drops(
         &self,
         schema: &Schema,
-        catalog: &Catalog,
+        drops: Vec<catalog::PendingDrop>,
     ) -> Result<(RelId, BTreeSet<Val>), OpenError> {
         let layout = write::EngineRow::new(
             schema,
@@ -305,7 +305,7 @@ impl Stored {
         )
         .map_err(corrupt)?;
         let mut rows = BTreeSet::new();
-        for d in catalog.pending_drops() {
+        for d in drops {
             for bundle in d.blocking {
                 let Some(row) = self.bundles.get(&bundle) else {
                     let object = d.object;

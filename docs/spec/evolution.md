@@ -1356,12 +1356,20 @@ drop took effect, as an earlier release could leave it, holds the
 object again; when rows break it, or it has no image, the bundle is expired (§7.3) and a `Structure`
 finding of `sys::verify_findings` names it. A file restored from a dump or built by a compaction holds, for each live bundle, the
 last drop of each such object that the bundle's version has and the dumped
-version, though it has its relation, lacks.
+version, though it has a relation of it, lacks. A dump, and so a compaction, judges as it is taken
+which bundles are live: one whose lease and grace have run out is expired in the
+copy and holds nothing.
 
 Until its drop takes effect, a pending-dropped constraint is a schema
 object for carrying (§6.2) and recheck (§3.2): later structural
 operators rewrite it, and one that leaves it without an image is
-refused, naming it. A migration that adds a constraint or check under
+refused, naming it and the bundles that hold it. So is one that gives a pending-dropped unique
+another id, as a split, a merge or a nest that re-scopes it does
+([catalog.md §1.2](catalog.md#12-identity-of-catalog-objects)). The drop of a relation is not
+refused for a pending-dropped unique, old key or check on it, or for a constraint that names no
+other relation, itself or through a function: no row is left for them to
+speak of, and their drops take effect with it. A constraint that names a relation that stays is
+refused as one without an image. A migration that adds a constraint or check under
 the name of a pending-dropped constraint or check is refused, naming
 the drop and the bundles holding it; once the drop takes effect the
 name is free, and a constraint added under it is a new one, validated

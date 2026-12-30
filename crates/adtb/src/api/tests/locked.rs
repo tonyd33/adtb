@@ -27,9 +27,9 @@ drop unique (h) in xs
 rekey relation xs key (id, k)
 ";
 
-fn bundle() -> Registration {
-    let file = parse_migration(APP, Options::default()).ok().unwrap();
-    let source = Source::default().migrate(&file, APP).unwrap();
+fn bundle(first: &str) -> Registration {
+    let file = parse_migration(first, Options::default()).ok().unwrap();
+    let source = Source::default().migrate(&file, first).unwrap();
     let hash = version_hash(&source).unwrap();
     let hash: String = hash.iter().map(|b| format!("{b:02x}")).collect();
     let head = format!("bundle api-1.0 pins 1 ({hash}) edition \"2026-10\"");
@@ -59,6 +59,43 @@ fn pending(db: &Database<SimRuntime>) -> Vec<String> {
     api::query(db, "from d in sys::pending_drops select d.object")
 }
 
+/// Make `api-1.0`, pinned at 1, live in the file on `rt`, as a build that let drops after its pin take
+/// effect left it. Mark `mark` quarantined.
+fn registered_late(
+    rt: &SimRuntime,
+    api: &Registration,
+    mark: impl FnOnce(&Catalog) -> Option<Quarantine>,
+) {
+    let options = storage::Options::new(FILE);
+    let (pager, opening) = Pager::open(rt.clone(), &options).unwrap();
+    let (catalog, txns, mut reading) = Catalog::open(rt.clone(), &pager).unwrap();
+    let (mut stored, _) = deployed_state(&catalog, &mut reading, &pager, &txns).unwrap();
+    let now = micros(pager.wall());
+    record(
+        &catalog,
+        &pager,
+        &txns,
+        &mut stored,
+        &[api.header().unwrap()],
+        now,
+    )
+    .unwrap();
+    let row = Fact::Registered(
+        stored.bundles["api-1.0"].id,
+        Mark {
+            role: OWNER_ID,
+            origin: Origin::Command,
+            text: api.text().to_owned(),
+        },
+    );
+    catalog.deploy_with(&pager, &txns, &[], &[row]).unwrap();
+    if let Some(mark) = mark(&catalog) {
+        pager.plant_mark(mark, &opening).unwrap();
+    }
+    drop((catalog, txns));
+    pager.close();
+}
+
 /// Write to the device of `rt` the file as a build left it that let the drops of [`DROPS`] take
 /// effect while `api-1.0`, pinned before them, was live: with the row of `id` 1, `h` 1 and `k` 1, and
 /// `more`. Mark the database quarantined when `marked`.
@@ -71,33 +108,7 @@ fn locked(rt: &SimRuntime, more: Option<[i64; 3]>, marked: bool) {
         run(&db, &format!("insert xs {{ id: {id}, h: {h}, k: {k} }}")).unwrap();
     }
     db.close().unwrap();
-    let options = storage::Options::new(FILE);
-    let (pager, opening) = Pager::open(rt.clone(), &options).unwrap();
-    let (catalog, txns, mut reading) = Catalog::open(rt.clone(), &pager).unwrap();
-    let (mut stored, _) = deployed_state(&catalog, &mut reading, &pager, &txns).unwrap();
-    let api = bundle();
-    let now = micros(pager.wall());
-    record(
-        &catalog,
-        &pager,
-        &txns,
-        &mut stored,
-        &[api.header().unwrap()],
-        now,
-    )
-    .unwrap();
-    let mark = Mark {
-        role: OWNER_ID,
-        origin: Origin::Command,
-        text: api.text().to_owned(),
-    };
-    let fact = Fact::Registered(stored.bundles["api-1.0"].id, mark);
-    catalog.deploy_with(&pager, &txns, &[], &[fact]).unwrap();
-    if marked {
-        pager.plant_mark(Quarantine::Database, &opening).unwrap();
-    }
-    drop((catalog, txns));
-    pager.close();
+    registered_late(rt, &bundle(APP), |_| marked.then_some(Quarantine::Database));
 }
 
 fn on_locked(more: Option<[i64; 3]>, marked: bool, body: impl FnOnce(&SimRuntime)) {
@@ -166,7 +177,7 @@ fn a_locked_file_whose_rows_break_what_its_bundle_relies_on_opens_and_names_the_
                 query: String::new(),
             };
             let owner = db.role_authority().session("owner").unwrap();
-            let again = db.role_authority().register(&owner, &bundle());
+            let again = db.role_authority().register(&owner, &bundle(APP));
             assert_eq!(Err(Error::Rejected { reason: expired }), again.map(drop));
             run(&db, "dump to \"d\"").unwrap();
             run(&db, "retire bundle api-1.0").unwrap();
@@ -180,5 +191,80 @@ fn a_locked_file_whose_rows_break_what_its_bundle_relies_on_opens_and_names_the_
         let db = open::opened(rt, FILE, &log(), &open::options(2));
         run(&db, "dump to \"d\"").unwrap();
         db.close().unwrap();
+    });
+}
+
+/// Contract: a file so locked opens where the relation of what the live bundle relies on is quarantined:
+/// the bundle expires, named with why, and the file dumps the rest and retires it.
+#[test]
+fn a_locked_file_with_a_quarantined_relation_opens_and_names_the_bundle() {
+    let mut sim = Sim::new(3, Config::default());
+    process::run(&mut sim, |rt| {
+        locked(&rt, None, false);
+        registered_late(&rt, &bundle(APP), |catalog| {
+            let schema = catalog.compiled().committed().clone();
+            let xs = schema.ids().relation_ids().map(|(r, _)| r);
+            let xs = xs
+                .into_iter()
+                .find(|r| schema.relation(*r).name == "xs")
+                .unwrap();
+            Some(Quarantine::Heap(catalog.heap(xs, 0).id().get()))
+        });
+        for _ in 0..2 {
+            let db = open::opened(&rt, FILE, &log(), &open::options(2));
+            assert_eq!(Vec::<String>::new(), pending(&db));
+            let found = "from f in sys::verify_findings.Structure select f.where";
+            let found = api::query(&db, found);
+            let named = found
+                .iter()
+                .filter(|f| f.contains("bundle api-1.0 is expired: app::"));
+            assert_eq!(1, named.count(), "{found:?}");
+            db.close().unwrap();
+        }
+        let db = open::opened(&rt, FILE, &log(), &open::options(2));
+        run(&db, "retire bundle api-1.0").unwrap();
+        db.close().unwrap();
+    });
+}
+
+/// Contract: a file whose live bundle holds a unique that a split since gave another id opens, holds it
+/// over an open, and lets it go once the bundle is retired.
+#[test]
+fn a_file_locked_by_a_split_of_a_held_unique_opens_and_holds_it() {
+    const SUM: &str = "module app
+add module app
+add type S { id: I64 } = A { m: I64 } | B
+add relation ss : S key id
+  unique (m) in A
+";
+    const SPLIT: &str = "module app
+split constructor S.A into A1 { m: I64 }
+  by match
+    | A { m } -> A1 { m: m }
+";
+    let mut sim = Sim::new(4, Config::default());
+    process::run(&mut sim, |rt| {
+        let log = || Log::new([SUM, "module app\ndrop unique (m) in ss.A\n", SPLIT]);
+        let db = open::opened(&rt, FILE, &Log::new([SUM]), &open::options(2));
+        db.close().unwrap();
+        let db = open::opened(&rt, FILE, &log(), &open::options(2));
+        run(&db, "insert ss.A1 { id: 1, m: 1 }").unwrap();
+        db.close().unwrap();
+        registered_late(&rt, &bundle(SUM), |_| None);
+        for _ in 0..3 {
+            let db = open::opened(&rt, FILE, &log(), &open::options(2));
+            assert_eq!(["\"app::ss unique (m) in A\""], *pending(&db));
+            assert_eq!(
+                "app::ss.unique(m) in A1",
+                breaks(&db, "insert ss.A1 { id: 2, m: 1 }")
+            );
+            assert_eq!(Vec::<String>::new(), api::query(&db, "verify"));
+            db.close().unwrap();
+        }
+        let db = open::opened(&rt, FILE, &log(), &open::options(2));
+        run(&db, "retire bundle api-1.0").unwrap();
+        db.close().unwrap();
+        let db = open::opened(&rt, FILE, &log(), &open::options(2));
+        run(&db, "insert ss.A1 { id: 2, m: 1 }").unwrap();
     });
 }

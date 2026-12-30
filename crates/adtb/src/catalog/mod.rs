@@ -127,7 +127,7 @@ pub use oplog::chained;
 pub use oplog::version_hash;
 pub(crate) use oplog::{Hash, VersionHash, chained_last};
 use read::{Snapshot, delete_keyed, delete_rows};
-pub(crate) use readers::{HeldKeys, Read, Reader, Stale, source_at, stale};
+pub(crate) use readers::{Held, PendingDrop, Read, Reader, Stale, source_at, stale};
 pub(crate) use root::Changing;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use root::Unbegun;

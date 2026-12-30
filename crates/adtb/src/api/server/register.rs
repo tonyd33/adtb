@@ -8,6 +8,7 @@ use crate::write::Txn;
 
 use super::super::bundle::{self, BundleWriter, Claim, Registrant, Stored};
 use super::super::error::RejectReason;
+use super::super::migrate::lifted;
 use super::super::registered::{self, Checked, Over, Owed, Registration};
 use super::super::text::{DynRows, Payer, Prepared};
 use super::super::{Engine, Entered, Error, OWNER_ID, OWNER_ROLE};
@@ -71,6 +72,7 @@ impl<R: Runtime> Entered<'_, R> {
         let family_owner = stored.deployed.families.get(family).copied();
         drop(stored);
         let checked = Arc::new(checked);
+        let mut held = None;
         let body = &mut |e: &Entered<'_, R>, tx: &Txn, id, changes: &mut store::Changes| {
             let t = Tables::new(e.schema(), id, None);
             confirm(&t, e, tx)?;
@@ -126,6 +128,14 @@ impl<R: Runtime> Entered<'_, R> {
             );
             let planned = planned.map_err(|err| e.write_error(id, err))?;
             let header = &claim.row.header;
+            let drops = (e.catalog)
+                .drops_held(&header.name, header.pins)
+                .map_err(|err| e.catalog_error(id, err))?;
+            if !drops.is_empty() {
+                let mut after = Stored::clone(&deployed);
+                claim.record(&mut after);
+                held = Some(after.pending_drops(e.schema(), drops).map_err(lifted)?);
+            }
             t.audit_register(e, changes, by_name, &header.name, header.pins)?;
             let w = tx
                 .catalog_writer()
@@ -139,6 +149,9 @@ impl<R: Runtime> Entered<'_, R> {
             planned.install(&[&checked], h, at);
             serve(writer, checked.clone(), &claim);
         })?;
+        if let Some((relation, rows)) = held {
+            e.db.add_volatile(relation, rows);
+        }
         Ok(e.bundle_rows(&claim.row))
     }
 }
@@ -207,7 +220,7 @@ fn decide<R: Runtime>(
     }
     let now = e.clock();
     let s = *e.settings.lock(&e.rt);
-    let over = Over::new(&e.source, &e.compiled, &e.hash, &e.held_keys);
+    let over = Over::new(&e.source, &e.compiled, &e.hash, &e.held_drops);
     let checked = registered::registration(
         &over,
         bundle,

@@ -152,7 +152,7 @@ impl Settings {
     /// Returns the settings `rows` state.
     ///
     /// Precondition: `rows` holds a row of every setting.
-    fn of(rows: &[SettingRow]) -> Settings {
+    pub(super) fn of(rows: &[SettingRow]) -> Settings {
         let mut out = Settings {
             lease: 0,
             grace: 0,

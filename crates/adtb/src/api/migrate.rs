@@ -352,7 +352,7 @@ impl<R: Runtime> Engine<R> {
 /// a divergence and a refused program as `Invalid`, a refused migration or bundle as its
 /// refusal, a missing host function as `MissingFunction` and a file that does not open or read
 /// as `Storage`.
-fn lifted(e: OpenError) -> Error {
+pub(super) fn lifted(e: OpenError) -> Error {
     match e {
         OpenError::Diverged { version } => Error::invalid(format!(
             "migration {version} differs from version {version} of the log: the log has diverged"

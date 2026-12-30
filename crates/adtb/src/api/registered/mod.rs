@@ -578,20 +578,20 @@ pub(super) struct Over<'a> {
     pub(super) compiled: &'a Compiled,
     /// The hash of each version up to the one `source` is at.
     hash: &'a Hashes,
-    held: &'a catalog::HeldKeys,
+    held: &'a catalog::Held,
 }
 
-/// The old keys a pin's own version holds pending: none.
-static NONE_HELD: catalog::HeldKeys = catalog::HeldKeys::new();
+/// The drops a pin's own version holds pending: none.
+static NONE_HELD: catalog::Held = catalog::Held::none();
 
 impl<'a> Over<'a> {
     /// Returns the schema `source` builds, checked as `compiled`, with the hash of each version
-    /// and the old keys `held` pending.
+    /// and the drops `held` pending.
     pub(super) fn new(
         source: &'a Source,
         compiled: &'a Compiled,
         hash: &'a Hashes,
-        held: &'a catalog::HeldKeys,
+        held: &'a catalog::Held,
     ) -> Over<'a> {
         Over {
             source,
@@ -795,7 +795,7 @@ pub(super) fn downgrade(
     regs: &[Registration],
     stored: &Stored,
 ) -> Result<(), OpenError> {
-    let held = catalog.held_keys();
+    let held = catalog.held_drops();
     let now = Over::new(catalog.source(), catalog.compiled(), hash, &held);
     let version = catalog.source().version();
     for r in regs {
