@@ -31,6 +31,8 @@ pub(super) enum Form {
     Transition,
     Through,
     Sides,
+    /// A field fixed by a constant, which may be all that fixes a row.
+    Constant,
 }
 
 pub(super) struct Draw {
@@ -61,6 +63,8 @@ impl Draw {
             ctors: vec!["RoleGrant"],
             fields: Vec::new(),
             unique: false,
+            pair: false,
+            by_n: false,
             retag: 0,
         }];
         let mut made = 0;
@@ -108,9 +112,14 @@ impl Draw {
                 name: format!("r{r}"),
                 ctors: ctors[r].clone(),
                 fields,
-                unique: rng.below(5) == 0,
+                unique: false,
+                pair: rng.below(4) > 0,
+                by_n: rng.below(4) > 0,
                 retag: 0,
             });
+        }
+        for rel in rels.iter_mut().skip(1) {
+            rel.unique = rel.pair && rng.below(4) == 0;
         }
         Draw {
             rng,
@@ -140,11 +149,16 @@ impl Draw {
                 })
                 .collect();
             out += &format!(
-                "add type T{r} {{ id: I64{} }} = {}\nadd relation {} : T{r} key id {} (g, n) index (n)\n",
+                "add type T{r} {{ id: I64{} }} = {}\nadd relation {} : T{r} key id{}{}\n",
                 record(None),
                 ctors.join(" | "),
                 rel.name,
-                if rel.unique { "unique" } else { "index" },
+                match (rel.unique, rel.pair) {
+                    (true, _) => " unique (g, n)",
+                    (_, true) => " index (g, n)",
+                    _ => "",
+                },
+                if rel.by_n { " index (n)" } else { "" },
             );
         }
         out
@@ -242,6 +256,10 @@ impl Draw {
                     conds.push(Cond::SameKey(0, 1, false));
                 }
             }
+        }
+        if self.one_in(4) {
+            let x = self.rng.below(vars.len() as u64) as usize;
+            conds.push(self.fixed(x));
         }
         for _ in 0..=self.rng.below(2) {
             let x = self.rng.below(vars.len() as u64) as usize;
@@ -350,6 +368,13 @@ impl Draw {
         *self.rng.pick(&[Op::Eq, Op::Ne, Op::Lt, Op::Gt])
     }
 
+    /// Returns a condition that fixes a field of the row of variable `x` by a constant.
+    fn fixed(&mut self, x: usize) -> Cond {
+        self.forms.insert(Form::Constant);
+        let on = *(self.rng).pick(&[Num::Field(x, 0), Num::Field(x, 1), Num::Id(x)]);
+        Cond::Cmp(on, Op::Eq, Num::Lit(self.rng.below(3) as i64))
+    }
+
     /// Returns a condition on the row of variable `x`.
     fn local(&mut self, vars: &mut Vec<Var>, x: usize, depth: usize) -> Cond {
         let followed: Vec<usize> = (self.reach(&vars[x]).iter())
@@ -433,6 +458,10 @@ impl Draw {
         let linked = first.back.is_some();
         self.bind(first, &mut gens, vars);
         let mut near = at;
+        let constant = !linked && self.one_in(8);
+        if constant || self.one_in(4) {
+            conds.push(self.fixed(at));
+        }
         if self.one_in(4) {
             self.forms.insert(Form::NestedJoin);
             let to = self.linked(&vars[at]);
@@ -444,7 +473,7 @@ impl Draw {
             }
             conds.push(self.link(vars, at, at + 1));
         }
-        if !linked {
+        if !linked && !constant {
             conds.push(self.link(vars, near, x));
         }
         for _ in 0..self.rng.below(3) {

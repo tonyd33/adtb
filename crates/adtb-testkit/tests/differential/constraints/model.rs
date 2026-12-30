@@ -33,6 +33,9 @@ pub(super) struct Rel {
     pub(super) fields: Vec<Field>,
     /// Whether no two rows share `g` and `n`.
     pub(super) unique: bool,
+    /// Whether an index or a unique leads with `g`, and whether an index does with `n`.
+    pub(super) pair: bool,
+    pub(super) by_n: bool,
     /// The constructor every `retag` action gives, its own fields optional references.
     pub(super) retag: usize,
 }

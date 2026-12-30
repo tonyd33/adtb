@@ -3,6 +3,7 @@
 //! constraint added over rows is admitted when they keep it. A model of its own judges each, over
 //! drawn schemas of two to five relations that reference one another, themselves and grants.
 
+mod bound;
 mod draw;
 mod model;
 
@@ -12,17 +13,18 @@ use adtb::Value as Val;
 use adtb::testing::Knobs;
 
 use super::*;
+use bound::within;
 use draw::{Draw, Form, GRANTS};
 use model::{Change, Constraint, Effect, End, Row, State, run};
 
 /// The seeds of every run, which meet each floor sooner than the first ones do.
-const SEEDS: [u64; 3] = [58, 104, 386];
+const SEEDS: [u64; 3] = [554, 581, 652];
 
 /// The seeds the nextest profile `deep` adds.
 const MORE: Range<u64> = 1000..1040;
 
 /// The constraints drawn once a schema holds rows.
-const CONSTRAINTS: usize = 8;
+const CONSTRAINTS: usize = 6;
 
 /// The statements before the constraints are added, and after.
 const STATEMENTS: [usize; 2] = [10, 38];
@@ -82,6 +84,8 @@ struct Drawn {
     /// of its own.
     flipped: Option<String>,
     forms: BTreeSet<Form>,
+    /// Whether the indexes declared put it within the bound of admission.
+    within: bool,
 }
 
 /// A database, the log it is opened with and what the model holds of it.
@@ -152,6 +156,7 @@ impl World {
                 self.drawn += 1;
                 let (constraint, [text, flipped]) = self.draw.constraint();
                 Drawn {
+                    within: within(&self.draw.rels, &constraint),
                     name: format!("c{}", self.drawn),
                     constraint,
                     flipped: (flipped != text).then_some(flipped),
@@ -176,6 +181,9 @@ impl World {
                 for d in drawn {
                     assert!(!self.breaks(&d), "{what}the rows break {}", d.name);
                     self.met.meet("added over rows");
+                    if d.within {
+                        self.met.meet("admitted within the bound");
+                    }
                     if d.flipped.is_some() {
                         self.met.meet("added in both orders");
                     }
@@ -209,6 +217,9 @@ impl World {
             let named = |d: &Drawn, how: &str| told(&d.name, how);
             let unadmitted = |d: &Drawn| named(d, "is not admitted: ");
             let form = drawn.iter().any(unadmitted);
+            for d in drawn.iter().filter(|d| unadmitted(d)) {
+                assert!(!d.within, "{what}{} is within the bound: {why}", d.name);
+            }
             assert!(!why.contains("read under"), "{what}{why}");
             for d in &drawn {
                 let told = named(d, "is violated by ");
@@ -362,41 +373,43 @@ impl World {
 }
 
 /// The least times a run meets each.
-const FLOORS: [(&str, usize); 34] = [
+const FLOORS: [(&str, usize); 36] = [
     ("Aggregate(Count)", 1),
     ("Aggregate(Max)", 1),
     ("Aggregate(Min)", 1),
-    ("Aggregate(Sum)", 1),
+    ("Aggregate(Sum)", 2),
     ("Backlink", 2),
     ("Cascade", 4),
-    ("Clear", 3),
-    ("Exists", 2),
-    ("Join", 3),
+    ("Clear", 2),
+    ("Constant", 4),
+    ("Exists", 3),
+    ("Join", 2),
     ("Narrow", 1),
     ("NestedJoin", 2),
-    ("NotExists", 4),
+    ("NotExists", 2),
     ("Retag", 1),
-    ("Sides", 1),
-    ("Through", 1),
-    ("Transition", 4),
-    ("Union", 3),
-    ("added in both orders", 6),
+    ("Sides", 3),
+    ("Through", 2),
+    ("Transition", 5),
+    ("Union", 2),
+    ("added in both orders", 4),
     ("added over rows", 7),
+    ("admitted within the bound", 6),
     ("broken by rows", 1),
-    ("constraint broken", 8),
-    ("faulted", 1),
-    ("kept", 48),
-    ("key broken", 6),
-    ("not admitted", 3),
-    ("reference broken", 8),
-    ("refused in both orders", 1),
-    ("revoke", 2),
+    ("constraint broken", 10),
+    ("faulted", 2),
+    ("kept", 50),
+    ("key broken", 4),
+    ("not admitted", 2),
+    ("reference broken", 6),
+    ("refused in both orders", 2),
+    ("revoke", 1),
     ("revoke in the log", 1),
     ("revoke in the log refused", 1),
     ("revoke refused", 1),
-    ("statements", 72),
-    ("statements of several writes", 40),
-    ("unique broken", 3),
+    ("statements", 73),
+    ("statements of several writes", 45),
+    ("unique broken", 2),
 ];
 
 #[test]
