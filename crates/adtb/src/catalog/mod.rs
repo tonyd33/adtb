@@ -10,6 +10,7 @@ mod deployment;
 mod described;
 mod grants;
 mod history;
+mod holds;
 mod hosts;
 mod ids;
 mod indexed;
@@ -104,6 +105,7 @@ pub(crate) use described::{
     IndexCtorRow, IndexRow, NamedSetRow, RelationRow, SetMemberRow, TypeRow, ValueStateRow,
 };
 pub use grants::Dormant;
+pub(crate) use holds::holds;
 pub(crate) use hosts::ExecFailure;
 use hosts::classify;
 pub(crate) use ids::engine_relation;

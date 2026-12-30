@@ -7,8 +7,9 @@ use adtb_lang::check::Compiled;
 use adtb_lang::limit::Account;
 use adtb_lang::norm::{self, NormalProgram};
 use adtb_lang::parse::parse_migration;
+use adtb_lang::signature;
 
-use crate::catalog::{self, Catalog, Reader};
+use crate::catalog::{self, Catalog};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::write::{self, Met};
@@ -26,6 +27,8 @@ use super::{
 /// at the first refused one or the first across which a bundle of `live` has no translation. A
 /// migration failing on damage that marks the database, a constructor relation or an index is
 /// refused with the quarantine of what that damage marks.
+///
+/// A replay holds the drops the bundles it pins hold at the last version of `log`.
 pub(super) fn migrate<R: Runtime>(
     catalog: &mut Catalog,
     pager: &Pager<R>,
@@ -36,14 +39,21 @@ pub(super) fn migrate<R: Runtime>(
     replay: Option<&Replay>,
 ) -> Result<(), OpenError> {
     let stored = catalog.source().log().len();
+    let pins = replay.map(|r| &r.pins);
+    let pins = pins.filter(|p| p.values().any(|&v| v < log.migrations.len() as u64));
+    // The migration at which a log does not fold refuses it below.
+    let mut holds = pins
+        .and_then(|pins| {
+            let log = log.migrations.iter().map(String::as_str);
+            Some(catalog::holds(&signature::replay(log).ok()?, pins))
+        })
+        .unwrap_or_default();
     let deployed = catalog.committed_deployed(pager, txns).map_err(corrupt)?;
     for (at, text) in log.migrations.iter().enumerate().skip(stored) {
         let version = catalog.source().version() + 1;
         let refused = move |reason| OpenError::MigrationRefused { version, reason };
-        let pins = replay.iter().flat_map(|r| &r.pins);
-        for (bundle, &pinned) in pins.filter(|(_, v)| **v + 1 == version) {
-            let holds = Reader::holding(bundle.clone(), pinned);
-            catalog.register(holds).map_err(corrupt)?;
+        if pins.is_some() {
+            catalog.hold(holds.remove(&version).unwrap_or_default());
         }
         let decls = catalog.source().decls().iter().map(|d| d.text.as_str());
         let new = replay

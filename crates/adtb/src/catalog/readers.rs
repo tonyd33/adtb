@@ -11,6 +11,7 @@ use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 
 use super::Rot;
+use super::holds::keeps_key;
 use super::ids::{
     CatConstraintId, CatCtorId, CatFieldId, CatIndexId, CatRelId, CatSetId, ctor_id, ctor_index,
     rel_id, relation, type_ctor_id,
@@ -32,19 +33,6 @@ pub(crate) struct Reader {
     /// The constructor relations its queries and transactions can write into, each a relation
     /// and a constructor of it.
     pub writes: Vec<(CatRelId, CatCtorId)>,
-}
-
-impl Reader {
-    /// Returns a reader that reads and writes nothing and holds the drops after `version`.
-    pub(crate) fn holding(bundle: String, version: u64) -> Reader {
-        Reader {
-            bundle,
-            version,
-            hides_new: true,
-            reads: Vec::new(),
-            writes: Vec::new(),
-        }
-    }
 }
 
 /// One thing a reader reads.
@@ -86,8 +74,8 @@ type Reference = (
     Option<(CatFieldId, Option<CatRelId>)>,
 );
 
-/// A reader pinned in the schema of its version.
-#[derive(Clone, Debug)]
+/// A reader pinned in the schema of its version. The default one blocks nothing.
+#[derive(Clone, Debug, Default)]
 pub(super) struct Pinned {
     version: u64,
     hides_new: bool,
@@ -98,11 +86,11 @@ pub(super) struct Pinned {
     /// The constructors that exist at `version`.
     ctors: BTreeSet<CatCtorId>,
     /// The constraints and checks that exist at `version`.
-    constraints: BTreeSet<CatConstraintId>,
+    pub(super) constraints: BTreeSet<CatConstraintId>,
     /// The uniques that exist at `version`.
-    uniques: BTreeSet<CatIndexId>,
+    pub(super) uniques: BTreeSet<CatIndexId>,
     /// The relations that exist at `version`.
-    relations: BTreeSet<CatRelId>,
+    pub(super) relations: BTreeSet<CatRelId>,
 }
 
 /// What a pending drop holds.
@@ -312,12 +300,7 @@ impl Changes {
                 self.value_enabled.entry(id).or_insert(op);
             }
         }
-        let kept: BTreeSet<CatConstraintId> = b
-            .ids()
-            .constraint_ids()
-            .map(|(_, id)| id)
-            .chain(b.ids().check_ids().map(|(_, id)| id))
-            .collect();
+        let kept = rule_ids(b);
         let kept_uniques = unique_ids(b);
         for id in unique_ids(a).difference(&kept_uniques) {
             self.lost_uniques.entry(*id).or_insert(op);
@@ -1061,8 +1044,8 @@ pub(crate) fn stale(
 /// Returns the name, after its kind, of a constraint or check of the version `reader` pins that
 /// `now`, the schema keeping every pending drop, lacks, else the relation and clause of such a
 /// unique of a relation `now` holds, else the relation and clause of the key it gives a relation
-/// whose key `now` relaxes and that `held` lacks: an object whose drop has taken effect since
-/// that version.
+/// whose key `now` relaxes and that no key of `held` implies: an object whose drop has taken effect
+/// since that version.
 fn dropped_since(
     source: &Source,
     now: &Schema,
@@ -1082,9 +1065,7 @@ fn dropped_since(
         ))
     })?;
     let ids = now.ids();
-    let kept_checks: BTreeSet<CatConstraintId> = (ids.constraint_ids().map(|(_, id)| id))
-        .chain(ids.check_ids().map(|(_, id)| id))
-        .collect();
+    let kept_checks = rule_ids(now);
     let named = |m, name: &str| format!("{}::{name}", schema.module(m).name);
     let pinned_ids = schema.ids();
     for (i, id) in pinned_ids.constraint_ids() {
@@ -1111,12 +1092,11 @@ fn dropped_since(
     }
     for (r, id) in pinned_ids.relation_ids() {
         let rel = schema.relation(r);
-        let (Some(at), Some(old)) = (relation(now, id), key_fields(&schema, r, &rel.key)) else {
+        let Some(old) = key_fields(&schema, r, &rel.key).filter(|_| relations.contains(&id)) else {
             continue;
         };
-        let new = key_fields(now, at, &now.relation(at).key);
-        if new.is_none_or(|new| !new.iter().all(|f| old.contains(f))) && !held.contains(&(id, old))
-        {
+        let implied = |f: &Vec<CatFieldId>| f.iter().all(|f| old.contains(f));
+        if !keeps_key(now, id, &old) && !held.iter().any(|(r, f)| *r == id && implied(f)) {
             let spec = super::IndexSpec::key(&schema, r, held_key_index(&[]), rel.key.clone());
             return Ok(Some(format!(
                 "{} {}",
@@ -1129,7 +1109,7 @@ fn dropped_since(
 }
 
 /// Returns the schema of the version `v` of `source`'s log.
-fn schema_at(source: &Source, v: u64) -> Option<Schema> {
+pub(super) fn schema_at(source: &Source, v: u64) -> Option<Schema> {
     source_at(source, v)?.schema().ok()
 }
 
@@ -1150,12 +1130,7 @@ fn pinned(source: &Source, schema: &Schema, reader: &Reader) -> Result<Pinned, S
         fields: BTreeSet::new(),
         writes: BTreeSet::new(),
         ctors: schema.ids().ctor_ids().map(|(_, id)| id).collect(),
-        constraints: schema
-            .ids()
-            .constraint_ids()
-            .map(|(_, id)| id)
-            .chain(schema.ids().check_ids().map(|(_, id)| id))
-            .collect(),
+        constraints: rule_ids(schema),
         uniques: unique_ids(schema),
         relations: schema.ids().relation_ids().map(|(_, id)| id).collect(),
     };
@@ -1323,6 +1298,15 @@ fn uniques(schema: &Schema, texts: &ElementTexts) -> BTreeMap<CatIndexId, (RelId
         .into_values()
         .filter(|s| declared.contains(&s.id))
         .map(|s| (s.id, (s.relation, s.clause)))
+        .collect()
+}
+
+/// Returns the catalog id of each constraint and check of `schema`.
+pub(super) fn rule_ids(schema: &Schema) -> BTreeSet<CatConstraintId> {
+    let ids = schema.ids();
+    let constraints = ids.constraint_ids().map(|(_, id)| id);
+    constraints
+        .chain(ids.check_ids().map(|(_, id)| id))
         .collect()
 }
 
