@@ -1,63 +1,14 @@
 use super::model::Replay;
 use super::*;
-use crate::ast::FieldOperator;
 use crate::canon;
 use crate::elab::FileRef;
-use crate::ids::{CatConstraintId, CatIndexId};
-use crate::norm::Root;
+use crate::meaning::{Meanings, Promise, Same};
 
 impl Source {
     /// Returns the names of each declaration, by span in its file of [`Source::files`], declaration `i`
     /// at index `i`.
     pub fn names(&self) -> Result<Vec<Names>, Vec<FileDiag>> {
         Ok(self.names_in(&self.schema()?))
-    }
-
-    /// Returns each constraint, check, unique and index that a `redefine` of a function or computed
-    /// field past version `since` of the log, or a `revert` that makes one, takes to another meaning.
-    pub fn redefined(&self, since: u64) -> Replaying<Vec<Redefined>> {
-        let mut out = Vec::new();
-        for l in self.log.iter().filter(|l| l.number() > since) {
-            let ops = l.operators().iter().enumerate();
-            for (operator, _) in ops.filter(|(_, op)| self.redefines(op)) {
-                let (mut at, steps) = l.stepped(operator)?;
-                for s in steps {
-                    let after = s.after.source().clone();
-                    let redeclares = match &s.applied {
-                        Some(r) => matches!(
-                            r.op,
-                            Resolved::Body(ResolvedBody::RedefineFn { .. })
-                                | Resolved::Field(ResolvedField::RedefineComputed { .. })
-                        ),
-                        // A revert states no operator for what it declares again under its ids.
-                        None => s.maps.is_empty() && after.ids == at.ids,
-                    };
-                    if redeclares {
-                        let (rules, indexes) = differing(&at, &after)?;
-                        out.push(Redefined {
-                            version: l.number(),
-                            operator,
-                            rules,
-                            indexes,
-                        });
-                    }
-                    at = after;
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    /// Returns whether `op` redefines a function or a computed field, or reverts a migration of the log
-    /// an operator of which does.
-    fn redefines(&self, op: &Operator) -> bool {
-        match &op.kind {
-            OperatorKind::RedefineFn(_)
-            | OperatorKind::Field(FieldOperator::RedefineComputed { .. }) => true,
-            OperatorKind::Revert { migration, .. } => (self.logged_at(migration))
-                .is_some_and(|k| self.log[k].operators().iter().any(|op| self.redefines(op))),
-            _ => false,
-        }
     }
 
     /// Returns the id of every constructor a `remove constructor` of the log removed.
@@ -98,48 +49,6 @@ impl Source {
     }
 }
 
-/// What one operator of a log takes to another meaning without dropping it.
-#[derive(Clone, Debug)]
-pub struct Redefined {
-    pub version: u64,
-    /// The position of the operator in its migration.
-    pub operator: usize,
-    pub rules: BTreeSet<CatConstraintId>,
-    pub indexes: BTreeSet<CatIndexId>,
-}
-
-/// Returns the constraints and checks, and the uniques and indexes, of `after` whose bodies mean
-/// otherwise at `before`: every one of them where one of the two does not check.
-fn differing(
-    before: &Source,
-    after: &Source,
-) -> Replaying<(BTreeSet<CatConstraintId>, BTreeSet<CatIndexId>)> {
-    let (Ok(before), Ok(compiled)) = (before.check(), after.check()) else {
-        let schema = after.schema().map_err(|ds| {
-            let ds: Vec<Diag> = ds.into_iter().map(|d| d.diag).collect();
-            ds
-        })?;
-        let ids = schema.ids();
-        return Ok((
-            (ids.constraint_ids().map(|(_, id)| id))
-                .chain(ids.check_ids().map(|(_, id)| id))
-                .collect(),
-            ids.index_ids().map(|(_, id)| id).collect(),
-        ));
-    };
-    let ids = compiled.schema().ids();
-    let (mut rules, mut indexes) = (BTreeSet::new(), BTreeSet::new());
-    for root in crate::depends::changed(&before, &compiled) {
-        match root {
-            Root::Constraint(c) => rules.extend(ids.constraint_id(c)),
-            Root::Check(c) => rules.extend(ids.check_id(c)),
-            Root::IndexField(r, i, _) => indexes.extend(ids.index_id(r, i)),
-            _ => {}
-        }
-    }
-    Ok((rules, indexes))
-}
-
 impl Logged {
     /// Returns the names of this migration's text, by span.
     ///
@@ -156,9 +65,48 @@ impl Logged {
         Ok(self.resolution()?.1)
     }
 
-    /// Returns the source before this migration's first operator and after each.
-    pub fn states(&self) -> Replaying<Vec<Source>> {
-        Ok(model::replay(self)?.states())
+    /// Returns each of `of` this migration takes to another meaning, with the position of the
+    /// operator from which on it differs.
+    ///
+    /// A step that changes the types carries what it rewrites, so it takes none of them.
+    pub fn taken(&self, of: &BTreeSet<Promise>) -> Replaying<BTreeMap<Promise, usize>> {
+        let mut replay = model::replay(self)?;
+        let m = model::logged_file(self);
+        let mut out = BTreeMap::new();
+        let before = self.before().check().map_err(|ds| {
+            let ds: Vec<Diag> = ds.into_iter().map(|d| d.diag).collect();
+            ds
+        })?;
+        let (mut last, mut folded) = (before.clone(), false);
+        for (k, steps) in replay.got.op_steps(&m).into_iter().enumerate() {
+            for step in steps? {
+                let Ok(now) = step.after.source().check() else {
+                    folded = true;
+                    continue;
+                };
+                let (whole, one) = (Meanings::new(&before, &now), Meanings::new(&last, &now));
+                for &p in of {
+                    let differs = match whole.same(p) {
+                        Same::Yes => {
+                            out.remove(&p);
+                            false
+                        }
+                        Same::No => true,
+                        Same::Unclear => match one.same(p) {
+                            Same::Yes => false,
+                            Same::No => true,
+                            Same::Unclear => folded,
+                        },
+                    };
+                    if differs {
+                        out.entry(p).or_insert(k);
+                    }
+                }
+                drop((whole, one));
+                (last, folded) = (now, false);
+            }
+        }
+        Ok(out)
     }
 
     /// Returns the source before operator `k` of this migration and the steps operator `k` takes

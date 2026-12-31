@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::FnBody;
 use crate::check::{AsSchema, Compiled, Judge, Program};
-use crate::kernel::{Agg, Kind, Tm, alpha_equal_under};
+use crate::kernel::{Itself, Named, Tm, alpha_equal_under};
 use crate::norm::{Root, RootBody};
 use crate::schema::Schema;
-use crate::types::{DenialIdx, FnId, RelId, RelRef, Ty, TypeId};
+use crate::types::{DenialIdx, FnId, RelId, Ty, TypeId};
 
 #[cfg(test)]
 #[path = "tests/depends.rs"]
@@ -25,8 +25,6 @@ pub fn changed(old: &Compiled<impl AsSchema>, new: &Compiled<impl AsSchema>) -> 
     let judge = Judge::new(new);
     let (old, new) = (old.program(), new.program());
     let at = Positions::new(a, b);
-    let kind = |k: &Kind| at.kind(k);
-    let ty = |t: &Ty| at.ty(t);
     let (before, after) = (by_root(old), by_root(new));
     let mut differs: BTreeSet<Root> = after
         .iter()
@@ -36,7 +34,11 @@ pub fn changed(old: &Compiled<impl AsSchema>, new: &Compiled<impl AsSchema>) -> 
                 .is_some_and(|us| {
                     us.len() == ts.len()
                         && us.iter().zip(ts).all(|(&u, &t)| {
-                            alpha_equal_under(old.terms(), u, new.terms(), t, &kind, &ty)
+                            alpha_equal_under(
+                                old.terms().at(u, &at),
+                                new.terms().at(t, &Itself),
+                                &|_, _| true,
+                            )
                         })
                 });
             !same
@@ -77,7 +79,7 @@ pub fn changed(old: &Compiled<impl AsSchema>, new: &Compiled<impl AsSchema>) -> 
         .collect()
 }
 
-fn by_root(p: &Program) -> BTreeMap<Root, Vec<Tm>> {
+pub(crate) fn by_root(p: &Program) -> BTreeMap<Root, Vec<Tm>> {
     let mut out: BTreeMap<Root, Vec<Tm>> = BTreeMap::new();
     for RootBody { root, body: t, .. } in p.bodies() {
         out.entry(root).or_default().push(t);
@@ -94,6 +96,24 @@ struct Positions {
     aggregates: BTreeMap<usize, usize>,
     relations: BTreeMap<RelId, RelId>,
     types: BTreeMap<TypeId, TypeId>,
+}
+
+impl Named for Positions {
+    fn function(&self, f: FnId) -> Option<FnId> {
+        self.functions.get(&f).copied()
+    }
+
+    fn aggregate(&self, i: u32) -> Option<u32> {
+        self.aggregates.get(&(i as usize)).map(|&i| i as u32)
+    }
+
+    fn relation(&self, r: RelId) -> Option<RelId> {
+        self.relations.get(&r).copied()
+    }
+
+    fn def(&self, t: TypeId) -> Option<TypeId> {
+        self.types.get(&t).copied()
+    }
 }
 
 impl Positions {
@@ -133,161 +153,11 @@ impl Positions {
             types,
         }
     }
-
-    /// Returns `k` with each object it names by position taken to its image; `None` when one
-    /// has none.
-    fn kind(&self, k: &Kind) -> Option<Kind> {
-        let rel = |r: &RelId| self.relations.get(r).copied();
-        Some(match k {
-            Kind::Call {
-                func,
-                type_args,
-                args,
-                site,
-            } => Kind::Call {
-                func: *self.functions.get(func)?,
-                type_args: type_args
-                    .iter()
-                    .map(|t| self.ty(t))
-                    .collect::<Option<_>>()?,
-                args: args.clone(),
-                site: *site,
-            },
-            Kind::Agg {
-                op: Agg::User(i),
-                nonempty,
-                var,
-                source,
-                body,
-            } => Kind::Agg {
-                op: Agg::User(*self.aggregates.get(&(*i as usize))? as u32),
-                nonempty: *nonempty,
-                var: *var,
-                source: *source,
-                body: *body,
-            },
-            Kind::KeyOf(r, t) => Kind::KeyOf(rel(r)?, *t),
-            Kind::Rel(r, s) => Kind::Rel(rel(r)?, s.clone()),
-            Kind::Transition(x, r, s) => Kind::Transition(*x, rel(r)?, s.clone()),
-            Kind::Fresh(g, r) => Kind::Fresh(*g, rel(r)?),
-            Kind::Placeholder {
-                occurrence,
-                generator,
-                rel: r,
-                scope,
-            } => Kind::Placeholder {
-                occurrence: *occurrence,
-                generator: *generator,
-                rel: rel(r)?,
-                scope: scope.clone(),
-            },
-            Kind::Insert(r, t) => Kind::Insert(rel(r)?, *t),
-            Kind::Delete(r, t) => Kind::Delete(rel(r)?, *t),
-            Kind::Replace(r, t, u) => Kind::Replace(rel(r)?, *t, *u),
-            Kind::Upsert {
-                rel: r,
-                rows,
-                on,
-                old,
-                new,
-                otherwise,
-                single,
-            } => Kind::Upsert {
-                rel: rel(r)?,
-                rows: *rows,
-                on: *on,
-                old: *old,
-                new: *new,
-                otherwise: *otherwise,
-                single: *single,
-            },
-            Kind::Rejects { into, insert } => Kind::Rejects {
-                into: rel(into)?,
-                insert: *insert,
-            },
-            Kind::Agg { .. }
-            | Kind::Var(_)
-            | Kind::Const(_)
-            | Kind::Prim(..)
-            | Kind::Record(_)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::Case { .. }
-            | Kind::If(..)
-            | Kind::Let(..)
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Caller
-            | Kind::Key(_)
-            | Kind::Deref { .. }
-            | Kind::Tag(_)
-            | Kind::Try(_)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(_)
-            | Kind::Exists(_)
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Only(_)
-            | Kind::At { .. }
-            | Kind::AtApart { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(_)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Par(_)
-            | Kind::Fail(_)
-            | Kind::LetBang(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => k.clone(),
-        })
-    }
-
-    /// Returns `t` with each type and relation it names taken to its image; `None` when one has
-    /// none.
-    fn ty(&self, t: &Ty) -> Option<Ty> {
-        let boxed = |x: &Ty| self.ty(x).map(Box::new);
-        let fields = |fs: &crate::types::Fields| fs.try_map(|t| self.ty(t).ok_or(())).ok();
-        Some(match t {
-            Ty::Data { def, args, ctors } => Ty::Data {
-                def: *self.types.get(def)?,
-                args: args.iter().map(|a| self.ty(a)).collect::<Option<_>>()?,
-                ctors: ctors.clone(),
-            },
-            Ty::Key {
-                rel: RelRef::Declared(r),
-                ctors,
-            } => Ty::Key {
-                rel: RelRef::Declared(*self.relations.get(r)?),
-                ctors: ctors.clone(),
-            },
-            Ty::Key {
-                rel: RelRef::Ahead(_),
-                ..
-            }
-            | Ty::Open(_) => return None,
-            Ty::Set(x) => Ty::Set(boxed(x)?),
-            Ty::NonEmpty(x) => Ty::NonEmpty(boxed(x)?),
-            Ty::Tag(x) => Ty::Tag(boxed(x)?),
-            Ty::Group(x, y) => Ty::Group(boxed(x)?, boxed(y)?),
-            Ty::Fn(x, y) => Ty::Fn(boxed(x)?, boxed(y)?),
-            Ty::Record(fs) => Ty::Record(fields(fs)?),
-            Ty::Sum { ctors, sel } => Ty::Sum {
-                ctors: ctors.try_map(|t| self.ty(t).ok_or(())).ok()?,
-                sel: sel.clone(),
-            },
-            Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => t.clone(),
-        })
-    }
 }
 
 /// Returns whether host or Wasm body `x` names the same code as `y`. Two Wasm bodies never do:
 /// the schema holds no hash of a module's bytes.
-fn same_code(x: &FnBody, y: &FnBody) -> bool {
+pub(crate) fn same_code(x: &FnBody, y: &FnBody) -> bool {
     match (x, y) {
         (
             FnBody::Host {

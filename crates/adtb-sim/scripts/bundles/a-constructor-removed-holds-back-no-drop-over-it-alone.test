@@ -23,13 +23,13 @@ migrate
   deprecate ss.C
   deprecate ts.C
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop constraint low", detail: "`drop constraint low` is refused: bundle web-1.0, pinned at version 1, reads or writes ss, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop constraint low", detail: "`drop constraint low` is refused: bundle web-1.0, pinned at version 1, reads or writes ss, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
   module app
   drop constraint low
 
 reopen
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop constraint two", detail: "`drop constraint two` is refused: bundle web-1.0, pinned at version 1, reads or writes ts, which the dropped constraint app::two ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop constraint two", detail: "`drop constraint two` is refused: bundle web-1.0, pinned at version 1, reads or writes ts, which the dropped constraint app::two ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
   module app
   drop unique (n) in ss.C
   drop constraint low
@@ -56,7 +56,7 @@ migrate
   drop constraint two
   remove constructor S.C
 
-migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "drop unique (m) in ss.A", detail: "`drop unique (m) in ss.A` is refused: bundle web-1.1, pinned at version 1, reads or writes ss, which the dropped app::ss unique (m) in A ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "drop unique (m) in ss.A", detail: "`drop unique (m) in ss.A` is refused: bundle web-1.1, pinned at version 1, reads or writes ss, which the dropped app::ss unique (m) in A ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
   module app
   drop unique (m) in ss.A
 

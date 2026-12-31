@@ -74,6 +74,7 @@
   "analysis",
   "check",
   "depends",
+  "meaning",
   "reads",
   "evolve",
   "signature",

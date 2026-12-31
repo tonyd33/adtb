@@ -28,7 +28,9 @@ add module app
 define fn bad0 (k: I64) -> Bool = k > 2
 define fn bad1 (k: I64) -> Bool = k > 2
 define fn bad2 (k: I64) -> Bool = k > 2
-add type X0 = { id: I64, h: I64, k: I64 }
+define fn over (k: I64) -> Bool = k > 3
+add type Age = new I64 where not over(self)
+add type X0 = { id: I64, h: I64, k: I64, a: Age }
 add type H = { id: I64 }
 add relation hs : H key id
 add type X1 = { id: I64, h: Key hs, k: I64 }
@@ -53,8 +55,10 @@ struct Rel {
     /// The version that added its unique, and that of its constraint.
     unique: Option<u64>,
     rule: Option<u64>,
-    /// The greatest `k` its constraint allows, and the version that made it so.
-    limit: (u64, u64),
+    /// The greatest `k` its constraint allows.
+    limit: u64,
+    /// The greatest `Age` there is, which each row of relation 0 holds its `k` as.
+    age: u64,
     /// The constructor its rows and its unique are of, when its type has two.
     ctor: Option<String>,
 }
@@ -104,6 +108,9 @@ impl Rel {
         } else if self.rule.is_some() && new.limit != self.limit {
             out.insert(("changed", low));
         }
+        if self.id == 0 && new.age != self.age {
+            out.insert(("changed", "domain of app::Age".to_owned()));
+        }
         if !implies(new.key, self.key) {
             out.insert(("dropped", shown.key_shown()));
         }
@@ -126,8 +133,11 @@ impl Rel {
             let of = of.unwrap_or_default();
             out.insert(format!("app::{}.unique(h){of}", self.name));
         }
-        if self.rule.is_some() && row[2] > self.limit.0 {
+        if self.rule.is_some() && row[2] > self.limit {
             out.insert(format!("app::low{}", self.id));
+        }
+        if self.id == 0 && row[2] > self.age {
+            out.insert("app::Age.domain".to_owned());
         }
         out
     }
@@ -192,8 +202,9 @@ fn entry(rel: &Rel, how: Use) -> String {
         ),
         Use::Other => format!("query q{id} () -> Set I64 = from x in {empty} select x.id"),
         Use::Insert => format!(
-            "txn q{id} (i: I64) -> I64 = transact\n    insert {empty} {{ id: i, h: {}, k: 0 }}\n    return 0",
-            rel.field(0)
+            "txn q{id} (i: I64) -> I64 = transact\n    insert {empty} {{ id: i, h: {}, k: 0{} }}\n    return 0",
+            rel.field(0),
+            if *id == 0 { ", a: Age(0)" } else { "" },
         ),
         Use::Delete => format!(
             "txn q{id} (i: I64) -> I64 = transact\n    delete x in {empty} where x.id == i\n    return 0"
@@ -230,9 +241,25 @@ fn operator(rng: &mut Rng, rel: &Rel, version: u64) -> (Option<Rel>, String) {
             format!("add constraint low{id} = from x in {name} where bad{id}(x.k) select x.id")
         }
         6 | 7 => {
-            to.limit = (if rel.limit.0 == 2 { 3 } else { 2 }, version);
-            let limit = to.limit.0;
-            format!("redefine fn bad{id} (k: I64) -> Bool = k > {limit}")
+            let (of, limit, held) = if *id == 0 && rng.below(2) == 0 {
+                ("over".to_owned(), 7 - rel.age, &mut to.age)
+            } else {
+                (format!("bad{id}"), 5 - rel.limit, &mut to.limit)
+            };
+            let body = |limit: u64| format!("fn {of} (k: I64) -> Bool = k > {limit}");
+            let was = *held;
+            match rng.below(4) {
+                0 => format!("redefine {}\nredefine {}", body(limit), body(was)),
+                1 => format!("drop fn {of}\ndefine {}", body(was)),
+                how => {
+                    *held = limit;
+                    if how == 2 {
+                        format!("redefine {}", body(limit))
+                    } else {
+                        format!("drop fn {of}\ndefine {}", body(limit))
+                    }
+                }
+            }
         }
         8 | 9 => {
             to.name = format!("a{id}v{version}");
@@ -266,15 +293,9 @@ fn reverted(versions: &[Vec<Rel>]) -> Option<Vec<Rel>> {
     let back = |was: Option<u64>, is: Option<u64>| if was == is { is } else { was.map(|_| made) };
     let of = |old: &Rel| {
         let new = last.iter().find(|r| r.id == old.id)?;
-        let limit = if new.limit == old.limit {
-            old.limit
-        } else {
-            (old.limit.0, made)
-        };
         (new.ctor == old.ctor).then(|| Rel {
             unique: back(old.unique, new.unique),
             rule: back(old.rule, new.rule),
-            limit,
             ..old.clone()
         })
     };
@@ -359,6 +380,8 @@ struct Reached {
     unopened: usize,
     renamed: usize,
     split: usize,
+    /// The functions stated again as they were beside a live bundle.
+    kept: usize,
     /// The rows live bundles read back through a version before the last.
     answered: usize,
     restored: usize,
@@ -494,7 +517,11 @@ impl World {
             row[0],
             r.field(row[1]),
             row[2],
-            r.ctor.as_ref().map_or("", |_| ", z: 0"),
+            match r.id {
+                0 => format!(", a: Age({})", row[2]),
+                2 => ", z: 0".to_owned(),
+                _ => String::new(),
+            },
         );
         let broke = match run(db, &text) {
             Ok(()) => None,
@@ -731,6 +758,17 @@ fn applied(w: &mut World, m: Drawn, label: &str, reached: &mut Reached) {
     reached.renamed += usize::from(!w.live.is_empty() && m.next.iter().any(renamed));
     let split = |r: &Rel| was(r).is_some_and(|n| n.ctor != r.ctor);
     reached.split += usize::from(m.next.iter().any(split));
+    let text = w.log.last().expect("its text");
+    let restated = ["define fn bad", "define fn over"]
+        .iter()
+        .any(|f| text.contains(f));
+    let limits = |rels: &[Rel]| {
+        rels.iter()
+            .map(|r| (r.id, r.limit, r.age))
+            .collect::<Vec<_>>()
+    };
+    let same = limits(w.last()) == limits(&m.next);
+    reached.kept += usize::from(restated && same && !w.live.is_empty());
     w.versions.push(m.next);
 }
 
@@ -754,7 +792,7 @@ fn refused(w: &World, m: &Drawn, detail: &str, label: &str, reached: &mut Reache
     }
     assert_eq!(m.lost, named, "{}", shown());
     for (bundle, ((how, object), relation)) in &named {
-        let mut kinds = ["constraint", " unique ", " key "].into_iter();
+        let mut kinds = ["constraint", " unique ", " key ", "domain"].into_iter();
         let kind = kinds.find(|k| object.contains(k)).expect("a kind");
         *reached.refused.entry((how, kind)).or_default() += 1;
         let l = w.live.iter().find(|l| l.name == *bundle);
@@ -775,10 +813,26 @@ fn session(w: &mut World, rt: &SimRuntime, rng: &mut Rng, label: &str, reached: 
     if w.live.len() < 4 && rng.below(3) == 0 {
         let new = w.draw(rng, rt.now(), true);
         let options = w.options(rng, Some(&new.reg));
+        // A split since is an enabled constructor to a bundle that reads the relation whole.
+        let of = |r: &&Rel| {
+            let was = w.at(new.pins, r.id).expect("a relation of its version");
+            new.uses.get(&r.id) == Some(&Use::Read) && r.ctor != was.ctor
+        };
+        let split = w.last().iter().find(of).map(|r| {
+            let (Live { name, pins, .. }, ctor) = (&new, r.ctor.as_ref().expect("a constructor"));
+            format!(
+                "bundle {name}, pinned at version {pins}, reads {}.{ctor}, enabled since",
+                r.name
+            )
+        });
         let got = match open::open(rt, FILE, &Log::new(&w.log), &options) {
             Ok(db) => {
                 db.close().unwrap();
                 Ok(())
+            }
+            Err(OpenError::DowngradeRefused { cause }) => {
+                assert_eq!(split, Some(cause), "{label}: {new:#?}");
+                return;
             }
             Err(OpenError::RegistrationRefused { bundle, reason }) => {
                 assert_eq!(new.name, bundle);
@@ -855,7 +909,8 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
         key: &["id"],
         unique: Some(1),
         rule: (id == 0).then_some(1),
-        limit: (2, 1),
+        limit: 2,
+        age: 3,
         ctor: (id == 2).then(|| "A".to_owned()),
     };
     let mut w = World {
@@ -891,23 +946,25 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
 }
 
 /// The seeds of every run, which meet each floor sooner than the first ones do.
-const SEEDS: [u64; 3] = [9, 97, 175];
+const SEEDS: [u64; 3] = [151, 196, 334];
 
 /// The seeds the nextest profile `deep` adds.
 const MORE: Range<u64> = 0..30;
 
-/// Contract: a migration that drops or changes a constraint, a unique or a key is refused exactly
-/// while a live bundle pinned at a version that has it uses its relation, and names each such bundle
-/// and object; a registration is refused exactly when its version has such an object since dropped or
-/// changed. So every open succeeds, a restored and a compacted file's too, and what a live bundle
-/// reads satisfies every rule of the version it pins.
+/// Contract: a migration that drops a constraint, a unique or a key, or by whose end a constraint or
+/// the domain of a newtype means otherwise, is refused exactly while a live bundle pinned at a
+/// version that has it uses its relation, and names each such bundle and object; a registration is
+/// refused exactly when its version has such an object since dropped or changed. So every open
+/// succeeds, a restored and a compacted file's too, and what a live bundle reads satisfies every
+/// rule of the version it pins.
 ///
-/// Space: 12 drawn steps, some after 8 hours, each a migration of up to three relations by a rekey, a
-/// unique or a constraint added or dropped, the redefinition of the function a constraint calls, a
-/// rename, a split or a drop, or a revert of the last migration; or a session of four acts: the
-/// registration of a bundle pinned at any version that reads, inserts into, deletes from or ignores
-/// each relation, by a role, some for a lease of 5 hours, or by the open, up to four live at once, the
-/// retirement of the one registered first, or an insert. An open now and then ships a bundle no more.
+/// Space: 12 drawn steps, some after 8 hours, each a migration of up to three relations by a rekey,
+/// a unique or a constraint added or dropped, the function a constraint or a domain calls redefined,
+/// or dropped and defined again, to another body or the same, a rename, a split or a drop, or a
+/// revert of the last migration; or a session of four acts: the registration of a bundle pinned at
+/// any version that reads, inserts into, deletes from or ignores each relation, by a role, some for
+/// a lease of 5 hours, or by the open, up to four live at once, the retirement of the one registered
+/// first, or an insert. An open now and then ships a bundle no more.
 #[test]
 fn a_drop_is_refused_exactly_while_a_live_bundle_uses_what_it_ranges_over() {
     let mut reached = Reached::default();
@@ -934,6 +991,8 @@ fn floors(r: &Reached) -> Vec<(&'static str, usize)> {
             refused("dropped", "constraint"),
         ),
         ("a redefinition refused", refused("changed", "constraint")),
+        ("one of a domain refused", refused("changed", "domain")),
+        ("a redefinition back beside a live bundle", r.kept),
         ("a refusal naming several bundles", r.several),
         ("a refusal for a bundle that only inserts", r.writers),
         ("one that only deletes", r.deleters),

@@ -298,7 +298,7 @@ every failure, not only the first:
 | References to the catalog | the reference of a user relation is violated, since a row references a row of a relation of the catalog the migration removes, as a `revoke` removes the row of a grant; whatever the action of the reference, a migration deletes and clears no row its text does not name |
 | Admission | a constraint or stored view at the new version has no index-bounded incremental check ([constraints.md](constraints.md#5-admission), [derived.md §2.2](derived.md#22-admission)) |
 | Grants | a merge needs grants it does not state, or a bundle owner no longer holds the grants a live bundle uses (§6.5) |
-| Live bundles | a query or transaction of a live bundle cannot be served at its pinned version across the migration (§7.2), or the migration drops or changes a constraint, check, unique or key that such a bundle relies on (§6.4) |
+| Live bundles | a query or transaction of a live bundle cannot be served at its pinned version across the migration (§7.2), or the migration drops or changes a constraint, check, unique, key or domain that such a bundle relies on (§6.4) |
 | Readers-first | an `enable` has a reader that forbids it (§8.1) |
 | Lifecycle | a `remove` meets a constructor that is not deprecated or not empty (§4.4); a `disable` meets one that has rows or a live writer, or a `deprecate` one that is not enabled (§4.3) |
 | Expansion | a constructor relation of the schema's own modules whose row expands to more than 16 times the type nodes the schema declares. A type node is each record, sum, constructor, field, scalar and key and each other type written, each constructor of a sum holding the sum's shared fields. A row is its constructor with its fields; expanded, each named type counts as its definition does, and each key also counts its target's key type. The schema declares the nodes of the type definitions of its own modules and of each engine type that they, or the element types of its own relation variables, name, directly or through another. The check runs once typing passes; the report lists each such relation as `constructor relation R.C expands its row to N type nodes, over 16 times the D the schema declares`, blames no operator and lists no other failure |
@@ -465,15 +465,15 @@ with their inverses; §5 states what an inverse is.
 | `drop field T.C.f` | `add field T.C.f: U fill e` | no: values of `f` are lost |
 | `move field T.C.f to T fill e` | `move field T.f to T.C` | yes for rows of `C` (§4.9) |
 | `move field T.f to T.(C \| D)` | `move field ... to T fill e` | no for the other constructors |
-| `add unique ...`, `drop unique ...` | each other | yes; a drop waits for readers (§6.4) |
-| `rekey relation r key (...)` | `rekey` to the old key | yes; a relaxing rekey waits for readers (§6.4) |
+| `add unique ...`, `drop unique ...` | each other | yes; a drop is refused while a live bundle relies on it (§6.4) |
+| `rekey relation r key (...)` | `rekey` to the old key | yes; a relaxing rekey is refused while a live bundle relies on the key (§6.4) |
 | `add index ...`, `drop index ...` | each other | yes |
 | `add default ...`, `drop default ...` | each other | yes |
 | `define fn`, `drop fn` | each other | yes |
 | `redefine fn f ...` | `redefine fn f` with the previous body | yes |
 | `define aggregate`, `drop aggregate` | each other | yes ([interop.md §10](interop.md#10-user-defined-aggregates)) |
 | `add constraint`, `add check` | `drop constraint`, `drop check` | yes |
-| `drop constraint`, `drop check` | `add constraint`, `add check` | yes, validated as an add (§6.3); a drop waits for readers (§6.4) |
+| `drop constraint`, `drop check` | `add constraint`, `add check` | yes, validated as an add (§6.3); a drop is refused while a live bundle relies on it (§6.4) |
 | `store f`, `unstore f` | each other | yes ([derived.md §2](derived.md#2-stored-views)) |
 | `add computed`, `drop computed` | each other | yes ([derived.md §5](derived.md#5-computed-fields)) |
 | `redefine computed` | `redefine computed` with the previous expression | yes |
@@ -1343,42 +1343,58 @@ the constraint fails at call time as an ordinary constraint violation.
 
 ### 6.4 Dropping a constraint
 
-Every reader sees data that satisfies every constraint, check, unique
-and key of the version it reads that ranges over a relation it uses. A
+Every reader sees data that satisfies every constraint, check, unique,
+key and domain of a newtype of the version it reads that ranges over a
+relation it uses. A
 bundle uses each relation that one of its queries or transactions
 ranges over, follows a reference to, inserts into, updates or deletes
 from, itself or through the functions, stored views and computed fields
 it names. An object ranges over a relation when it is a check, a unique
-or a key of it, or a constraint whose query ranges over it or follows a
-reference to it, in the same way. A bundle is promised nothing of an
+or a key of it, a constraint whose query ranges over it or follows a
+reference to it, in the same way, or the domain of a newtype a value of
+which its rows can hold. A bundle is promised nothing of an
 object over relations it does not use: rows may come to break it, and
 the bundle reads none of them.
 
-A migration that takes such an object from the schema is refused while
-a live bundle that uses a relation the object ranges over is pinned at
-a version that has the object. These take one:
+A migration that drops such an object or changes what it means is
+refused while a live bundle that uses a relation the object ranges over
+is pinned at a version that has the object. What it means is compared
+before the migration's first operator and after its last, by the ids of
+what it names and with the functions, aggregates, computed fields and
+named sets it uses resolved to what they state, over the constructors
+both versions have:
 
-- a `drop constraint`, `drop check` or `drop unique`, a `rekey` whose
-  key has a field outside the old one (§4.10), and a `revert` that makes
-  one of them;
-- a drop with an add alike in the same migration: the added object is
-  another;
-- a `redefine fn` or `redefine computed` of what the object uses, itself
-  or through another function, or a `revert` that makes one, whether the
-  new body allows more or less.
+- an object whose id the schema no longer holds is dropped, one added
+  alike in the same migration being another; so is a key whose `rekey`
+  names a field outside it (§4.10);
+- an object is changed when it no longer means the same, whether it
+  allows more or less, and whichever operators did it: a `redefine`, a
+  drop and a definition under the old name, or a `revert`;
+- an object that means at the end what it meant at the start is
+  neither, whatever was dropped, redefined or renamed between.
+
+What a structural operator carries over (§6.2) means what it did. When
+a migration both restructures a type an object names and redefines what
+the object uses, the object counts as changed, though a later operator
+of the migration may have undone the redefinition.
 
 The refusal names each such bundle and object, and the operator. It is
 the refusal every change a live reader could not bear gets (§3.2): the
-migration applies when presented again once the bundles are released
-(§8), or once a release of each that pins a later version supersedes
-it. An object over only
+migration applies when presented again once no such bundle is live (§8).
+That is so once each is retired or its lease has run out, or superseded
+by a release that uses none of the relations: a release registered by
+command can pin only a version of the log, which has the object until
+the migration applies. A program that ships its bundles with its log can
+instead ship, with the migration, a release of each that pins the
+version the migration makes. An object over only
 constructors that a `remove constructor` of the log, or of the same
 migration, removed is no longer relied on: no row is left for it to
 speak of. A lease that has run out as a migration is judged is ended for
 good: no clock set back makes its bundle live again (§7.3).
 
-A bundle pinned at a version before an applied drop or change of an
-object it would rely on does not register: it is stale
+A bundle does not register at a version that has an object it would
+rely on which the current version lacks or gives another meaning: it is
+stale
 ([applications.md §4.1](applications.md#41-registration)). An object
 added again under the name of a dropped one is a new one, validated as
 an add (§6.3).
@@ -1534,9 +1550,9 @@ when:
 - the bundle reads a field whose type reaches a sum that has gained,
   after `v`, a constructor since enabled (§8.1), whether or not it
   declares `hide new constructors`;
-- a constraint, check, unique or key of version `v` over a relation the
-  bundle uses has been dropped or changed since, so the bundle could
-  read data its version excludes (§6.4).
+- the current version lacks a constraint, check, unique, key or domain
+  of version `v` over a relation the bundle uses, or gives it another
+  meaning, so the bundle could read data its version excludes (§6.4).
 
 Otherwise the registration starts a new lease, and from then on the
 bundle holds back later migrations as any live bundle does
@@ -1677,8 +1693,9 @@ rows and its rows may be moved out.
 
 ### 8.3 Dropping a constraint
 
-A drop is refused while a reader that relies on the constraint is
-pinned at a version that has it (§6.4).
+A drop, and a change of what the constraint means, is refused while a
+reader that relies on the constraint is pinned at a version that has it
+(§6.4).
 
 ### 8.4 Embedded databases
 

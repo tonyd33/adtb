@@ -145,7 +145,6 @@
 "crates/adtb-exec/src/plan/terms.rs" = 1
 "crates/adtb-lang/src/analysis/aggregate.rs" = 1
 "crates/adtb-lang/src/capability.rs" = 1
-"crates/adtb-lang/src/depends.rs" = 1
 "crates/adtb-lang/src/elab/query.rs" = 2
 "crates/adtb-lang/src/norm/fix.rs" = 4
 "crates/adtb-lang/src/norm/mod.rs" = 1

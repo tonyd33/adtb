@@ -16,6 +16,8 @@ mod build;
 mod ends;
 #[path = "kernel_frees.rs"]
 mod frees;
+#[path = "kernel_named.rs"]
+mod named;
 #[path = "kernel_prim.rs"]
 mod prim_ty;
 pub(crate) use prim_ty::is_integer;
@@ -31,6 +33,7 @@ pub use access::Form;
 pub use build::Build;
 pub use ends::{Kept, Write};
 pub use frees::{Frees, Vars};
+pub use named::{Compared, Itself, Named};
 pub(crate) use prim_ty::{Bounds, fixed_operands, prim_ty};
 pub(crate) use sets::{TmMap, TmSet};
 
@@ -1397,29 +1400,31 @@ impl Kind {
 /// their variables: alike in kind, type and every subterm, each variable of one standing for
 /// exactly one of the other.
 pub fn alpha_equal(xs: &Terms, x: Tm, ys: &Terms, y: Tm) -> bool {
-    alpha_equal_under(xs, x, ys, y, &|k| Some(k.clone()), &|t| Some(t.clone()))
+    alpha_equal_under(xs.at(x, &Itself), ys.at(y, &Itself), &|_, _| true)
 }
 
-/// Returns whether term `x` of `xs` and term `y` of `ys` are the same term up to the names of
-/// their variables, as [`alpha_equal`] decides, each kind and type of `x` first taken to its image
-/// under `kind` and `ty`; `None` from either is a difference.
+/// Returns whether `a` and `b` are the same term up to the names of their variables, as
+/// [`alpha_equal`] decides of their images, and `alike` holds of the kinds of every two terms
+/// compared.
 pub fn alpha_equal_under(
-    xs: &Terms,
-    x: Tm,
-    ys: &Terms,
-    y: Tm,
-    kind: &dyn Fn(&Kind) -> Option<Kind>,
-    ty: &dyn Fn(&Ty) -> Option<Ty>,
+    a: Compared<'_>,
+    b: Compared<'_>,
+    alike: &dyn Fn(&Kind, &Kind) -> bool,
 ) -> bool {
+    let (xs, ys) = (a.terms, b.terms);
+    let typed = |x: &Ty, y: &Ty| match (a.by.ty(x), b.by.ty(y)) {
+        (Some(x), Some(y)) => x.alike(&y),
+        _ => false,
+    };
     let mut there = BTreeMap::new();
     let mut back = BTreeMap::new();
-    let mut stack = vec![(x, y)];
+    let mut stack = vec![(a.term, b.term)];
     while let Some((x, y)) = stack.pop() {
         let (nx, ny) = (xs.node(x), ys.node(y));
-        let (Some(kx), Some(tx)) = (kind(&nx.kind), ty(&nx.ty)) else {
+        let (Some(kx), Some(ky)) = (a.by.named(xs, x), b.by.named(ys, y)) else {
             return false;
         };
-        if !tx.alike(&ny.ty) {
+        if !typed(&nx.ty, &ny.ty) || !alike(&nx.kind, &ny.kind) {
             return false;
         }
         let (mut vx, mut vy) = (Vec::new(), Vec::new());
@@ -1430,7 +1435,7 @@ pub fn alpha_equal_under(
             });
             k.with_children(&vec![Tm(0); k.children().len()])
         };
-        let same = match (blank(&kx, &mut vx), blank(&ny.kind, &mut vy)) {
+        let same = match (blank(&kx, &mut vx), blank(&ky, &mut vy)) {
             (
                 Kind::Call {
                     func: f,
@@ -1456,11 +1461,11 @@ pub fn alpha_equal_under(
             if *there.entry(a).or_insert(b) != b || *back.entry(b).or_insert(a) != a {
                 return false;
             }
-            if !ty(&xs.var_info(a).ty).is_some_and(|t| t.alike(&ys.var_info(b).ty)) {
+            if !typed(&xs.var_info(a).ty, &ys.var_info(b).ty) {
                 return false;
             }
         }
-        stack.extend(nx.kind.children().into_iter().zip(ny.kind.children()));
+        stack.extend(kx.children().into_iter().zip(ky.children()));
     }
     true
 }

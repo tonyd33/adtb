@@ -1,15 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use adtb_lang::check::{AsSchema, Compiled};
 use adtb_lang::evolve::Source;
+use adtb_lang::meaning::Promise;
+use adtb_lang::norm::Root;
 use adtb_lang::schema::{Schema, Stage};
 use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 
 use super::ids::{
-    CatConstraintId, CatCtorId, CatFieldId, CatIndexId, CatRelId, CatSetId, ctor_id, ctor_index,
-    rel_id, relation, type_ctor_id,
+    CatConstraintId, CatCtorId, CatFieldId, CatIndexId, CatRelId, CatSetId, CatTypeId, ctor_id,
+    ctor_index, rel_id, relation, type_ctor_id,
 };
-use super::relied::{Object, lacking, lost, objects};
+use super::relied::{Object, changing, lacking, lost, objects};
 use super::steps::Stepped;
 use super::{Catalog, Checked, Error, ctor_count};
 
@@ -79,6 +82,8 @@ pub(super) enum Kind {
     Constraint(CatConstraintId),
     Check(CatConstraintId),
     Unique(CatIndexId),
+    /// The domain of a newtype.
+    Domain(CatTypeId),
     /// The key of `relation`, over `fields`.
     Key {
         relation: CatRelId,
@@ -239,7 +244,8 @@ impl Catalog {
     }
 
     /// Refuse the migration of `text`, whose result is `next` and whose operators take `stepped`,
-    /// where a live reader does, naming each such reader.
+    /// where a live reader does, naming each such reader. `changed` holds the roots
+    /// [`adtb_lang::depends::changed`] finds changed.
     ///
     /// Fail with [`Error::RefusedBy`], naming the first operator whose step one refuses.
     pub(super) fn readable(
@@ -247,7 +253,11 @@ impl Catalog {
         text: &str,
         next: &Checked,
         stepped: &Stepped,
+        changed: &BTreeSet<Root>,
     ) -> Result<(), Error> {
+        if self.readers.is_empty() {
+            return Ok(());
+        }
         let changes = changes(self.schema(), stepped);
         let operators: Vec<String> = stepped
             .ops()
@@ -283,7 +293,7 @@ impl Catalog {
                 refused.extend(self.writing(now, r, c, verb).into_iter().map(at(op)));
             }
         }
-        refused.extend(self.losing(next, text, stepped)?);
+        refused.extend(self.losing(next, text, stepped, changed)?);
         if let Some(first) = refused.iter().map(|(op, _)| *op).min() {
             return Err(refused_by(
                 first,
@@ -360,13 +370,16 @@ impl Catalog {
         next: &Checked,
         text: &str,
         stepped: &Stepped,
+        changed: &BTreeSet<Root>,
     ) -> Result<Vec<(usize, String)>, Error> {
-        let now = next.schema();
+        let of = self.reaching(next.schema(), changed);
+        let changing = changing(&self.compiled, &next.source, &next.compiled, of)?;
         let mut out = Vec::new();
         for (bundle, p) in &self.readers {
-            for l in lost(&next.source, now, p, self.source.version())? {
-                let at = match l.redefined {
-                    Some((_, op)) => op,
+            for l in lost(&next.source, &next.compiled, p, Some(&changing))? {
+                let taken = l.object.promise().filter(|_| l.changed);
+                let at = match taken.and_then(|x| changing.get(&x)) {
+                    Some(&op) => op,
                     None => losing_op(self.schema(), stepped, &l.object),
                 };
                 let ops = stepped.ops().nth(at);
@@ -374,7 +387,7 @@ impl Catalog {
                 let current = objects(&self.source, self.schema())?;
                 let current = current.iter().find(|o| o.is(&l.object));
                 let shown = current.unwrap_or(&l.object).shown();
-                let how = l.redefined.map_or("dropped", |_| "changed");
+                let how = if l.changed { "changed" } else { "dropped" };
                 let reads = format!(
                     "reads or writes {}, which the {how} {shown} ranges over",
                     l.over.join(", ")
@@ -382,11 +395,33 @@ impl Catalog {
                 let why = blocked(&op, bundle, p, &reads);
                 out.push((
                     at,
-                    format!("{why}: ship a release of it that pins a later version, or retire it"),
+                    format!("{why}: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes"),
                 ));
             }
         }
         Ok(out)
+    }
+
+    /// Returns what the live readers' versions promise that may mean otherwise in `next`: each unique,
+    /// and each constraint, check and domain whose body is among `changed`, or every one when the key
+    /// of a relation is another.
+    fn reaching(&self, next: &Schema, changed: &BTreeSet<Root>) -> BTreeSet<Promise> {
+        let ids = next.ids();
+        let named = |r: &Root| match *r {
+            Root::Constraint(c) => ids.constraint_id(c).map(Promise::Denial),
+            Root::Check(c) => ids.check_id(c).map(Promise::Denial),
+            Root::Domain(t) => ids.type_id(t).map(Promise::Domain),
+            _ => None,
+        };
+        let touched: BTreeSet<Promise> = changed.iter().filter_map(named).collect();
+        let rekeyed = ids.relation_ids().any(|(r, id)| {
+            relation(self.schema(), id)
+                .is_some_and(|was| self.schema().relation(was).key != next.relation(r).key)
+        });
+        let held = self.readers.values().flat_map(|p| &p.objects);
+        held.filter_map(Object::promise)
+            .filter(|p| rekeyed || matches!(p, Promise::Unique(_)) || touched.contains(p))
+            .collect()
     }
 }
 
@@ -421,8 +456,8 @@ fn blocked(op: &str, bundle: &str, p: &Pinned, reads: &str) -> String {
 pub(crate) enum Stale {
     /// A constructor it would read, enabled since its version, as `relation.Ctor` or `Type.Ctor`.
     Enabled(String),
-    /// A constraint, check, unique or key of its version dropped or redefined since, a constraint or
-    /// check after its kind.
+    /// A constraint, check, unique, key or domain of its version dropped since or of another meaning
+    /// now, a constraint, check or domain after its kind.
     Dropped(String),
 }
 
@@ -460,18 +495,18 @@ fn enabled(now: &Schema, p: &Pinned) -> Option<String> {
 }
 
 /// Returns why the version of `reader` is too old: the constructor [`enabled_since`] returns, else a
-/// constraint, check, unique or key of it that a live reader would refuse the drop or
-/// redefinition of, failing as that does.
+/// constraint, check, unique, key or domain of it over a relation it uses that `now`, the program
+/// of the current version, lacks or has in another meaning, failing as that does.
 pub(crate) fn stale(
     source: &Source,
-    now: &Schema,
+    now: &Compiled<impl AsSchema>,
     reader: &Reader,
 ) -> Result<Option<Stale>, Error> {
     let p = pinned(source, reader)?;
-    if let Some(ctor) = enabled(now, &p) {
+    if let Some(ctor) = enabled(now.schema(), &p) {
         return Ok(Some(Stale::Enabled(ctor)));
     }
-    let lost = lost(source, now, &p, reader.version)?.into_iter().next();
+    let lost = lost(source, now, &p, None)?.into_iter().next();
     Ok(lost.map(|l| Stale::Dropped(l.object.shown())))
 }
 

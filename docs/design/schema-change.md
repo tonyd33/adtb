@@ -303,7 +303,7 @@ not by `Catalog::migrate`, over these calls:
 
 ```text
 catalog::source_at(source, v) -> Option<Source>
-catalog::stale(source, now, &reader) -> Result<Option<ctor>, Error>
+catalog::stale(source, now, &reader) -> Result<Option<Stale>, Error>
 catalog.committed_rows(&pager, &txns, relation) -> [(ctor, row)]
 catalog.deploy(&pager, &txns, &[Rewrite { relation, deleted, inserted }]) -> Result<(), Error>
 ```
@@ -321,12 +321,13 @@ Postconditions:
 - `source_at(source, v)` returns the source of version `v` of the log
   `source` holds, `None` for version 0 and for a version past
   `source`'s.
-- `stale(source, now, reader)`, with `now` the schema of `source`,
+- `stale(source, now, reader)`, with `now` the program of `source`,
   returns a constructor, written `r.C` for a constructor relation or
   `T.C` for a value-level sum, whose write state in `now` is not
   `Declared`, absent at the reader's version, and that the reader
   would read under the rules by which a live reader blocks its `enable`
-  (§2.1); `None` when there is none. It refuses a reader `register`
+  (§2.1), or an object of its version it relies on that `now` lacks or
+  gives another meaning; `None` when there is none. It refuses a reader `register`
   refuses for its version or ids.
 - `committed_rows` returns the rows of the relation the latest commit
   holds.
@@ -338,7 +339,7 @@ Obligations of the registrant, for every bundle it serves:
 - It checks each query and transaction at the bundle's pinned version,
   the source `source_at` returns, and refuses the bundle when the
   pinned hash differs from the hash `version_hash()` gives for the
-  pinned version or when `stale` names a constructor.
+  pinned version or when `stale` names a constructor or an object.
 - A live bundle is a reader of the catalog (`Catalog::register`)
   whenever `migrate` runs, except one the running open recorded and has
   not yet registered, and it is released once the bundle is retired,
@@ -376,18 +377,26 @@ Postconditions of `Catalog::migrate` with live readers:
   is refused, changing nothing; each reason names the blocking bundle. A
   reference a field holds is judged by the type the field has after the
   migration, and by the sets where the field is gone or none holds it.
-- A migration whose result lacks a constraint, check, unique or key of a
-  live reader's version, or that redefines a function or computed field
-  the object's body reaches, is refused, naming the bundle and the
-  object, when the reader uses a relation the object ranges over. An
-  object is the same one while its catalog id is, a key while the new key
-  has no field outside it. The relations are those of `reads::stored`
+- A migration whose result lacks a constraint, check, unique, key or
+  domain of a live reader's version, or in which it means otherwise than
+  before the migration, is refused, naming the bundle and the object,
+  when the reader uses a relation the object ranges over. An object is
+  the same one while its catalog id is, a key while the new key has no
+  field outside it. `Meanings::same` compares the checked bodies of the
+  two versions, each object they name by its catalog id, each function
+  and aggregate by its body, and each choice of constructors by those
+  both versions have. Where they differ and the types do too,
+  `Logged::taken` compares step by step, and trusts a step that changes
+  the types to carry what it rewrites. The result is compared once a
+  migration, for the objects whose body `depends::changed` names, and
+  the walk runs only for those that differ. A domain ranges over each
+  relation a row of which can hold a value of its newtype. The relations are those of `reads::stored`
   over the body, checked at the reader's version, whose passed limit
   counts as every relation. An object over only constructors a `remove
   constructor` removed and relations the result lacks refuses nothing.
 
-`stale` finds the pin of a registration too old by the same judgement, over
-every migration since the pin. So what a live reader's version enforces
+`stale` finds the pin of a registration too old by the same comparison, of
+the pinned version with the current one. So what a live reader's version enforces
 over a relation it uses is enforced now, in the file and in a copy of it.
 
 A replay of a log, a restore's or a compaction's, has no reader and judges no

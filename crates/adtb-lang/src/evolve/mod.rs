@@ -58,7 +58,6 @@ pub use grant::{
 };
 pub use grant_text::GrantNames;
 pub use logged::Logged;
-pub use names::Redefined;
 pub use recorded::{Migrated, Recorded};
 pub use resolved::{
     ArmTarget, Clause, Code, Function, IndexKind, Place, Resolved, ResolvedBody, ResolvedCtor,

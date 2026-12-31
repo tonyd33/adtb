@@ -711,8 +711,9 @@ add constraint balanced = ...
 
 ### 9.3 Dropping a constraint
 
-A `drop constraint`, a `drop unique`, a `drop check` and a `rekey`
-that relaxes a key are each refused while a live bundle that uses a
+A `drop constraint`, a `drop unique`, a `drop check`, a `rekey`
+that relaxes a key and a change of what a constraint, a domain among
+them, means are each refused while a live bundle that uses a
 relation the constraint ranges over is pinned to a version that has it,
 for a `rekey` the stricter key, naming the bundles
 ([evolution.md §6.4](evolution.md#64-dropping-a-constraint),

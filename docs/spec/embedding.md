@@ -173,8 +173,8 @@ A program that ships a bundle an earlier open registered, with a log that
 goes on to drop or change what the bundle relies on, does not open:
 step 8 fails with `MigrationRefused` naming the bundle
 ([evolution.md §6.4](evolution.md#64-dropping-a-constraint)). It opens
-once it ships a release of the bundle that pins a later version, or once
-the bundle is retired.
+once it ships a release of the bundle that pins the version the drop or
+change makes, or a later one, or once the bundle is retired.
 
 ```rust
 let db = adtb::open("app.adt", &schema::LOG, &[&queries::BUNDLE], OpenOptions::default())?;

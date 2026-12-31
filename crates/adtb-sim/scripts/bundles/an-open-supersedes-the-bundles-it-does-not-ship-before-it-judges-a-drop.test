@@ -15,7 +15,7 @@ reopen
 bundle web-1.0 pins 1 edition "2026-10"
   import app
   query q () -> Set I64 = from x in xs select x.k
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop constraint low", detail: "`drop constraint low` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: ship a release of it that pins a later version, or retire it" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop constraint low", detail: "`drop constraint low` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
   module app
   drop constraint low
 

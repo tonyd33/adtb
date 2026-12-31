@@ -1,0 +1,146 @@
+# A constraint, a check, a unique or a domain that means otherwise after a migration than before it is
+# refused while a live bundle uses a relation it ranges over, whether a function, a computed field or
+# a named set it uses, itself or through another function, was redefined, dropped and declared again,
+# or put back by a revert, beside a rename or not. One that means what it did is not, and neither is
+# one over a relation the bundle does not use.
+migrate
+  module app
+  add module app
+  define fn base (n: I64) -> I64 = n
+  define fn bad (n: I64) -> Bool = base(n) > 100
+  define fn free (n: I64) -> I64 = n
+  define fn part (n: I64) -> I64 = n
+  define fn of_ys (n: I64) -> Bool = n > 100
+  define fn ok (n: I64) -> Bool = n < 1000
+  add type Age = new I64 where ok(self)
+  add type X { id: I64, k: I64 } = A { a: Age } | B
+  add relation xs : X key id
+    unique (part(k))
+  define fn view () -> Set I64 = from x in xs where x.k > 300 select x.id
+  add set W of xs = A | B
+  add constraint low = from x in xs where bad(x.k) select x.id
+  add constraint in_set = from x in xs.W where x.k > 400 select x.id
+  add constraint viewed = from v in view() select v
+  add constraint aged = from x in xs.A where x.a == Age(5) and bad(x.k) select x.id
+  add type Y = { id: I64, k: I64 }
+  add relation ys : Y key id
+  add constraint far = from y in ys where of_ys(y.k) select y.id
+  add computed xs.more: I64 = self.k + 1
+  add constraint less = from x in xs where x.more > 200 select x.id
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.k
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "redefine fn base (n: I64) -> I64 = n - 1", detail: "`redefine fn base (n: I64) -> I64 = n - 1` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes\n`redefine fn base (n: I64) -> I64 = n - 1` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed constraint app::aged ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+  module app
+  redefine fn base (n: I64) -> I64 = n - 1
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "define fn base (n: I64) -> I64 = n - 1", detail: "`define fn base (n: I64) -> I64 = n - 1` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes\n`define fn base (n: I64) -> I64 = n - 1` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed constraint app::aged ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+  module app
+  drop fn base
+  define fn base (n: I64) -> I64 = n - 1
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "define fn bad (n: I64) -> Bool = base(n) > 90", detail: "`define fn bad (n: I64) -> Bool = base(n) > 90` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes\n`define fn bad (n: I64) -> Bool = base(n) > 90` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed constraint app::aged ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+  module app
+  rename field X.k to kk
+  drop fn bad
+  add constructor X.C { c: I64 }
+  define fn bad (n: I64) -> Bool = base(n) > 90
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "redefine fn part (n: I64) -> I64 = n * n", detail: "`redefine fn part (n: I64) -> I64 = n * n` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed app::xs unique (app::part ( k )) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+  module app
+  redefine fn part (n: I64) -> I64 = n * n
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "redefine computed xs.more: I64 = self.k", detail: "`redefine computed xs.more: I64 = self.k` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed constraint app::less ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+  module app
+  redefine computed xs.more: I64 = self.k
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add computed xs.more: I64 = 0", detail: "`add computed xs.more: I64 = 0` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed constraint app::less ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+  module app
+  drop computed xs.more
+  add computed xs.more: I64 = 0
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add set W of xs = A", detail: "`add set W of xs = A` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed constraint app::in_set ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+  module app
+  drop set W of xs
+  add set W of xs = A
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "define fn view () -> Set I64 = from x in xs where x.k > 500 select x.id", detail: "`define fn view () -> Set I64 = from x in xs where x.k > 500 select x.id` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed constraint app::viewed ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+  module app
+  drop fn view
+  define fn view () -> Set I64 = from x in xs where x.k > 500 select x.id
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "redefine fn ok (n: I64) -> Bool = n < 2000", detail: "`redefine fn ok (n: I64) -> Bool = n < 2000` is refused: bundle web-1.0, pinned at version 1, reads or writes xs, which the changed domain of app::Age ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+  module app
+  redefine fn ok (n: I64) -> Bool = n < 2000
+
+reopen
+
+migrate
+  module app
+  redefine fn free (n: I64) -> I64 = n + 1
+  redefine fn of_ys (n: I64) -> Bool = n > 1000
+  redefine fn base (m: I64) -> I64 = m
+  redefine fn ok (n: I64) -> Bool = n < 2000
+  rename type Age to Years
+  drop fn part
+  define fn part (p: I64) -> I64 = p
+  drop set W of xs
+  add set W of xs = B | A
+  redefine fn ok (n: I64) -> Bool = n < 1000
+
+command
+  retire bundle web-1.0
+----
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0xb96878d812b50d25893fbd558808e2c4d553fe1c624553fb077328a59eee1ef9, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.013934Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:03.908834Z } }
+
+migrate
+  module app
+  redefine fn base (n: I64) -> I64 = n - 1
+
+register web-1.1 pins 1 edition "2026-10" error BundleStale { bundle: "web-1.1", ctor: "constraint app::low" }
+  import app
+  query q () -> Set I64 = from x in xs select x.k
+
+register web-1.2 pins 3 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.k
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "revert 0003", detail: "`revert 0003` is refused: bundle web-1.2, pinned at version 3, reads or writes xs, which the changed constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes\n`revert 0003` is refused: bundle web-1.2, pinned at version 3, reads or writes xs, which the changed constraint app::aged ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+  module app
+  revert 0003
+
+reopen
+
+command
+  retire bundle web-1.2
+----
+Bundle { id: bundles.key(2), name: "web-1.2", family: "web", owner: "owner", pins: migrations.key(3), hash: 0xc93a76d0148a66d6849de54c164120c192cc40c727e108f35e25a57932d66865, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:04.025349Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:04.419797Z } }
+
+migrate
+  module app
+  revert 0003
+
+register web-1.3 pins 1 edition "2026-10"
+  import app
+  query q () -> Set I64 = from x in xs select x.k
+
+call web-1.3 1
+----
