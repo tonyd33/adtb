@@ -12,6 +12,9 @@ error PositionNotOnHistory { position: Position { epoch: 1, lsn: 268174, history
 error PositionNotOnHistory { position: Position { epoch: 0, lsn: 268174, history: 5078570653385552175 } }
   at commit Position { epoch: 0, lsn: ($first).lsn, history: ($first).history } { from i in items select i.name }
 
+error Invalid { detail: "field `history` of `Position` is missing" }
+  at commit Position { epoch: ($first).epoch, lsn: ($first).lsn } { from i in items select i.name }
+
 query
   exists c in sys::commit_times where c.position == $first
 ----

@@ -57,8 +57,6 @@ pub enum KeyForm {
 pub struct Named {
     fields: Vec<(String, Form)>,
     printed: Vec<usize>,
-    /// How many of the last fields text may leave out, each an integer that then is 0.
-    pub(super) elided: usize,
 }
 
 impl Named {
@@ -67,7 +65,6 @@ impl Named {
         Named {
             printed: (0..fields.len()).collect(),
             fields,
-            elided: 0,
         }
     }
 
@@ -83,7 +80,6 @@ impl Named {
         Named {
             fields: held.iter().map(|&w| fields[w].clone()).collect(),
             printed,
-            elided: 0,
         }
     }
 
@@ -109,7 +105,6 @@ fn fields_of(schema: &Schema, fs: &Fields) -> Named {
             .map(|(n, t)| (n.clone(), Form::of(schema, t)))
             .collect(),
         printed: fs.written().map(|(at, _)| at).collect(),
-        elided: 0,
     }
 }
 
@@ -136,18 +131,14 @@ impl Form {
                             .iter()
                             .map(|c| Ctor {
                                 name: c.name.clone(),
-                                fields: Named {
-                                    // A build of format 11 wrote a position with no history.
-                                    elided: usize::from(*def == schema.prelude().position()),
-                                    ..Named::new(
-                                        (header.iter().chain(&c.fields))
-                                            .map(|f| {
-                                                let ty = f.ty.subst(args);
-                                                (f.name.clone(), Form::of(schema, &ty))
-                                            })
-                                            .collect(),
-                                    )
-                                },
+                                fields: Named::new(
+                                    (header.iter().chain(&c.fields))
+                                        .map(|f| {
+                                            let ty = f.ty.subst(args);
+                                            (f.name.clone(), Form::of(schema, &ty))
+                                        })
+                                        .collect(),
+                                ),
                             })
                             .collect(),
                         allowed: ctors.clone(),

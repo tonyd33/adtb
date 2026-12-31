@@ -547,7 +547,7 @@ impl<'s> Reader<'s> {
         self.field_list(forms, "}")
     }
 
-    /// Read `f: v, ...` up to and including `close`, with every field of `forms` but the elided
+    /// Read `f: v, ...` up to and including `close`, with every field of `forms`
     /// once, in any order, and returns the values in the order of `forms`.
     fn field_list<'f, V: Textual>(
         &mut self,
@@ -578,12 +578,8 @@ impl<'s> Reader<'s> {
         forms
             .iter()
             .zip(got)
-            .enumerate()
-            .map(|(i, ((n, _), v))| match v {
+            .map(|((n, _), v)| match v {
                 Some(v) => Ok((n.as_str(), v)),
-                None if i + forms.elided >= forms.len() => {
-                    Ok((n.as_str(), V::of_scalar(Scalar::Int(0), Base::I64)))
-                }
                 None => self.fail(format!("field `{n}` is missing")),
             })
             .collect()
