@@ -938,7 +938,11 @@ impl Validator<'_> {
                 ) | Ty::Param(_)
             ),
             Const::Decimal(_) => matches!(ty, Ty::Base(Base::Decimal(_))),
-            Const::Float(_) => matches!(ty, Ty::Base(Base::F32 | Base::F64)),
+            Const::Float(f) => match ty {
+                Ty::Base(Base::F64) => true,
+                Ty::Base(Base::F32) => f64::from(*f as f32) == *f,
+                _ => false,
+            },
             Const::Text(_) => *ty == Ty::Base(Base::Text),
             Const::Duration(_) => *ty == Ty::Base(Base::Duration),
         };

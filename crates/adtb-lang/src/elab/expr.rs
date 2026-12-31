@@ -4,6 +4,7 @@ use crate::ast::{BinOp, Expr, ExprKind, Lit, UnOp};
 use crate::kernel::{Const, Prim};
 use crate::limit::{self, Pass};
 use crate::schema::{FN_FIELD, FN_SET_ELEMENT};
+use crate::textual::read_float;
 use crate::types::decimal_in_range;
 
 pub(super) fn is_literal(e: &Expr) -> bool {
@@ -343,68 +344,17 @@ impl Checker<'_> {
             self.is_num(t) || !matches!(lit, Lit::Int(_) | Lit::Decimal(_) | Lit::Float(_))
         });
         match lit {
-            Lit::Int(digits) => {
-                let ty = expected.cloned().unwrap_or(Ty::Base(Base::I64));
-                let value = digits_value(digits)
-                    .ok_or_else(|| diag(e.span, "integer literal out of range"))?;
-                let value = if neg { -value } else { value };
-                self.number(value, 0, &ty, e.span)
-            }
-            Lit::Decimal(text) => {
-                let (whole, frac) = text.split_once('.').expect("a decimal has a point");
-                let scale = frac.len();
-                if scale > 38 {
-                    return Err(diag(e.span, "a decimal has at most 38 fractional digits"));
-                }
-                let ty = expected
-                    .cloned()
-                    .unwrap_or(Ty::Base(Base::Decimal(scale as u8)));
-                if is_int(&ty) {
-                    return Err(diag(
-                        e.span,
-                        format!(
-                            "a fractional literal does not check against {}",
-                            self.show(&ty)
-                        ),
-                    ));
-                }
-                let digits = format!("{whole}{frac}");
-                let value = digits_value(&digits)
-                    .ok_or_else(|| diag(e.span, "decimal literal out of range"))?;
-                let value = if neg { -value } else { value };
-                self.number(value, scale as u8, &ty, e.span)
-            }
-            Lit::Float(text) => {
-                let ty = expected.cloned().unwrap_or(Ty::Base(Base::F64));
-                let v: f64 = text
-                    .parse()
-                    .map_err(|_| diag(e.span, "malformed float literal"))?;
-                let v = if neg { -v } else { v };
-                match ty {
-                    Ty::Base(Base::F64) if v.is_finite() => Ok(self.constant(Const::Float(v), ty)),
-                    Ty::Base(Base::F32) if (v as f32).is_finite() => {
-                        Ok(self.constant(Const::Float(f64::from(v as f32)), ty))
-                    }
-                    Ty::Base(Base::F32 | Base::F64) => Err(diag(
-                        e.span,
-                        format!("literal out of range of {}", self.show(&ty)),
-                    )),
-                    _ => Err(diag(
-                        e.span,
-                        format!("a float literal does not check against {}", self.show(&ty)),
-                    )),
-                }
+            Lit::Int(text) | Lit::Decimal(text) | Lit::Float(text) => {
+                self.number(lit, text, neg, expected, e.span)
             }
             Lit::Text(t) => Ok(self.constant(Const::Text(t.clone()), Ty::Base(Base::Text))),
             Lit::Duration { amount, unit } => {
                 let Some(per) = ast::duration_unit(unit) else {
                     return Err(diag(e.span, format!("`{unit}` is not a duration unit")));
                 };
-                let micros = i64::try_from(*amount)
-                    .ok()
-                    .and_then(|a| a.checked_mul(per))
-                    .ok_or_else(|| diag(e.span, "duration out of range"))?;
-                let micros = if neg { -micros } else { micros };
+                let micros = i128::from(*amount) * i128::from(per);
+                let micros = i64::try_from(if neg { -micros } else { micros })
+                    .map_err(|_| diag(e.span, "duration out of range"))?;
                 Ok(self.constant(Const::Duration(micros), Ty::Base(Base::Duration)))
             }
             Lit::Bool(b) => {
@@ -419,51 +369,62 @@ impl Checker<'_> {
         }
     }
 
-    /// A numeric literal `value * 10^-scale` at `ty`.
-    fn number(&mut self, value: i128, scale: u8, ty: &Ty, span: Span) -> R<Out> {
-        let range_err = || diag(span, format!("literal out of range of {}", self.show(ty)));
-        match ty {
-            Ty::Base(b) if b.int_range().is_some() => {
-                if scale != 0 {
-                    return Err(diag(
-                        span,
-                        format!(
-                            "a fractional literal does not check against {}",
-                            self.show(ty)
-                        ),
-                    ));
-                }
-                if b.fit_int(value).is_none() {
-                    return Err(range_err());
-                }
-                Ok(self.constant(Const::Int(value), ty.clone()))
-            }
-            Ty::Base(Base::Decimal(s)) => {
-                if scale > *s {
-                    return Err(diag(
-                        span,
-                        format!(
-                            "a literal with {scale} fractional digits does not check against {}",
-                            self.show(ty)
-                        ),
-                    ));
-                }
-                let unscaled = value
-                    .checked_mul(SCALES[(*s - scale) as usize])
-                    .filter(|v| decimal_in_range(*v))
-                    .ok_or_else(range_err)?;
-                Ok(self.constant(Const::Decimal(unscaled), ty.clone()))
-            }
-            Ty::Base(Base::F32 | Base::F64) => {
-                let v = value as f64 / SCALES[scale as usize] as f64;
-                Ok(self.constant(Const::Float(v), ty.clone()))
-            }
-            Ty::Param(_) if scale == 0 => Ok(self.constant(Const::Int(value), ty.clone())),
-            _ => Err(diag(
-                span,
-                format!("a numeric literal does not check against {}", self.show(ty)),
-            )),
+    /// Returns numeric literal `lit`, whose token is `text`, negated when `neg`, at type `expected`.
+    fn number(
+        &mut self,
+        lit: &Lit,
+        text: &str,
+        neg: bool,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> R<Out> {
+        let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
+        let ty = expected.cloned().unwrap_or(Ty::Base(match lit {
+            Lit::Int(_) => Base::I64,
+            Lit::Decimal(_) => Base::Decimal(u8::try_from(frac.len()).unwrap_or(u8::MAX)),
+            _ => Base::F64,
+        }));
+        let refused = |why: String| Err(diag(span, why));
+        let out_of_range = || diag(span, format!("literal out of range of {}", self.show(&ty)));
+        if let Ty::Base(b @ (Base::F32 | Base::F64)) = ty {
+            let v = read_float(neg, text, b).ok_or_else(out_of_range)?;
+            return Ok(self.constant(Const::Float(v), ty));
         }
+        if matches!(lit, Lit::Float(_)) {
+            let ty = self.show(&ty);
+            return refused(format!("a float literal does not check against {ty}"));
+        }
+        if is_int(&ty) && !frac.is_empty() {
+            let ty = self.show(&ty);
+            return refused(format!("a fractional literal does not check against {ty}"));
+        }
+        if frac.len() > 38 {
+            return refused("a decimal has at most 38 fractional digits".into());
+        }
+        let value = digits_value(&format!("{whole}{frac}")).ok_or_else(out_of_range)?;
+        let value = if neg { -value } else { value };
+        let c = match &ty {
+            Ty::Base(Base::Decimal(s)) => {
+                let Some(more) = usize::from(*s).checked_sub(frac.len()) else {
+                    return refused(format!(
+                        "a literal with {} fractional digits does not check against {}",
+                        frac.len(),
+                        self.show(&ty)
+                    ));
+                };
+                (value.checked_mul(SCALES[more]))
+                    .filter(|v| decimal_in_range(*v))
+                    .map(Const::Decimal)
+            }
+            Ty::Base(b) if b.int_range().is_some() => b.fit_int(value).map(|_| Const::Int(value)),
+            Ty::Param(_) if frac.is_empty() => Some(Const::Int(value)),
+            _ => {
+                let ty = self.show(&ty);
+                return refused(format!("a numeric literal does not check against {ty}"));
+            }
+        };
+        let c = c.ok_or_else(out_of_range)?;
+        Ok(self.constant(c, ty))
     }
 
     fn name(&mut self, q: &ast::QName) -> R<Out> {
@@ -613,7 +574,9 @@ impl Checker<'_> {
 
     fn unary(&mut self, op: UnOp, x: &Expr, e: &Expr) -> R<Out> {
         match op {
-            UnOp::Neg if is_literal(x) => self.literal(e, None),
+            UnOp::Neg if is_literal(x) || matches!(x.kind, ExprKind::Lit(Lit::Duration { .. })) => {
+                self.literal(e, None)
+            }
             UnOp::Neg => {
                 let o = self.synth(x)?;
                 let ok = match &o.ty {

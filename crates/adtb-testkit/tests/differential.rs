@@ -41,6 +41,8 @@ mod memory;
 mod migration_searches;
 #[path = "differential/migrations.rs"]
 mod migrations;
+#[path = "differential/numbers.rs"]
+mod numbers;
 #[path = "differential/pinned.rs"]
 mod pinned;
 #[path = "differential/pinned_sets.rs"]

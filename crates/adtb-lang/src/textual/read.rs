@@ -55,25 +55,19 @@ pub fn parse_uuid(t: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Returns `f` with `-0.0` made `0.0` and every NaN made the one NaN.
-fn canon64(f: f64) -> f64 {
-    if f.is_nan() {
-        f64::NAN
-    } else if f == 0.0 {
-        0.0
-    } else {
-        f
-    }
-}
-
-fn canon32(f: f32) -> f32 {
-    if f.is_nan() {
-        f32::NAN
-    } else if f == 0.0 {
-        0.0
-    } else {
-        f
-    }
+/// Returns the value of float type `b` nearest to the number the token `digits` writes, ties to
+/// even, negated when `neg`, a zero never `-0.0`. Returns `None` past the greatest value of `b`, or
+/// where `b` is no float type.
+///
+/// Preconditions:
+/// - `digits` is an `INT`, `DECIMAL` or `FLOAT` token.
+pub fn read_float(neg: bool, digits: &str, b: Base) -> Option<f64> {
+    let x = match b {
+        Base::F32 => f64::from(digits.parse::<f32>().ok()?),
+        Base::F64 => digits.parse::<f64>().ok()?,
+        _ => return None,
+    };
+    x.is_finite().then_some(if neg { 0.0 - x } else { x })
 }
 
 pub(super) struct Reader<'s> {
@@ -250,7 +244,7 @@ impl<'s> Reader<'s> {
         Ok(if neg { -v } else { v })
     }
 
-    fn float(&mut self) -> P<f64> {
+    fn float(&mut self, b: Base) -> P<f64> {
         self.ws();
         if self.glued("NaN") {
             return Ok(f64::NAN);
@@ -276,37 +270,11 @@ impl<'s> Reader<'s> {
             }
             self.some_digits()?;
         }
-        let f: f64 = self.src[num_start..self.pos]
-            .parse()
-            .map_err(|_| ParseError {
-                offset: start,
-                message: "expected a number".into(),
-            })?;
-        if f.is_infinite() {
+        let Some(f) = read_float(neg, &self.src[num_start..self.pos], b) else {
             self.pos = start;
             return self.fail("a number out of range of its type");
-        }
-        Ok(if neg { -f } else { f })
-    }
-
-    fn float32(&mut self) -> P<f32> {
-        self.ws();
-        let start = self.pos;
-        let f = self.float()?;
-        if !f.is_finite() {
-            return Ok(f as f32);
-        }
-        let text: String = self.src[start..self.pos]
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect();
-        match text.parse::<f32>() {
-            Ok(g) if g.is_finite() => Ok(g),
-            _ => {
-                self.pos = start;
-                self.fail("a number out of range of its type")
-            }
-        }
+        };
+        Ok(f)
     }
 
     fn text(&mut self) -> P<String> {
@@ -506,8 +474,8 @@ impl<'s> Reader<'s> {
         let s = match b {
             Base::I8 | Base::I16 | Base::I32 | Base::I64 => Scalar::Int(self.integer(b)?),
             Base::Decimal(s) => Scalar::Decimal(self.decimal(s)?),
-            Base::F64 => Scalar::F64(canon64(self.float()?)),
-            Base::F32 => Scalar::F32(canon32(self.float32()?)),
+            Base::F64 => Scalar::F64(self.float(b)?),
+            Base::F32 => Scalar::F32(self.float(b)? as f32),
             Base::Text => {
                 text = self.text()?;
                 Scalar::Text(&text)

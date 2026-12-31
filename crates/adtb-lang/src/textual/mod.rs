@@ -11,7 +11,7 @@ pub use crate::schema::{key_field_ty, key_names};
 pub use document::{Document, Header, print_document, read_document};
 pub use form::{Ctor, Form, KeyForm, Named};
 pub use print::{PrintError, print, to_text};
-pub use read::{ParseError, parse, parse_uuid};
+pub use read::{ParseError, parse, parse_uuid, read_float};
 
 use std::collections::btree_set;
 use std::slice;

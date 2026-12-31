@@ -2,6 +2,8 @@
 //! calls may hold.
 
 use adtb_lang::ast::{Expr, ExprKind, Lit, RecordExpr};
+use adtb_lang::textual::read_float;
+use adtb_lang::types::Base;
 
 use crate::write::Share;
 
@@ -41,7 +43,7 @@ fn fraction(e: &Expr) -> Result<f64, Error> {
         ExprKind::Lit(Lit::Decimal(t) | Lit::Float(t) | Lit::Int(t)) => Some(t),
         _ => None,
     };
-    text.and_then(|t| t.parse::<f64>().ok())
+    text.and_then(|t| read_float(false, t, Base::F64))
         .filter(|m| *m > 0.0 && *m <= 1.0)
         .ok_or_else(|| {
             Error::invalid("a bundle's budget `memory` is a fraction above 0 and at most 1")

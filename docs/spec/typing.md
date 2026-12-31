@@ -489,6 +489,8 @@ A numeric literal takes the numeric type its context expects:
   the decimal rules of [model.md](model.md#33-decimals) apply.
 - A literal that does not fit the expected type, or a fractional
   literal against an integer type, is a compile error.
+- At `F32` and `F64` a literal is the nearest value of the type, ties
+  to even; one that rounds past the greatest value does not fit.
 - With no expected type, an integer literal is `I64`.
 
 With no expected type, a fractional literal is `Decimal k` with `k`
