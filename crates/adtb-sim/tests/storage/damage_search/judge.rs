@@ -86,7 +86,8 @@ pub(super) struct Case<'a> {
 
 /// A write to the log the device lost: the LSN it starts at, whether it was the log's last
 /// batch, no later write of the run starting past it, whether the file header names a
-/// checkpoint at or past it, and the numbers of the write-outs its process submitted after it.
+/// checkpoint at or past it or says the log was forced past it, and the numbers of the write-outs
+/// its process submitted after it.
 #[derive(Clone, Debug)]
 pub(super) struct LostLog {
     pub lsn: u64,

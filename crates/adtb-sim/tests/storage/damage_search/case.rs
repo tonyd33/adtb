@@ -648,7 +648,7 @@ fn lost(ran: &Ran) -> Option<judge::LostLog> {
     let tail = ran.log[at + 1..]
         .first()
         .is_none_or(|next| next.lsn <= w.lsn);
-    let named = ledger::checkpoint(&ran.files).is_some_and(|c| c >= w.lsn);
+    let named = ledger::names_log_past(&ran.files, w.lsn);
     let end = ran
         .processes
         .iter()

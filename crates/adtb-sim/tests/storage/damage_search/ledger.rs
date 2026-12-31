@@ -64,6 +64,7 @@ struct Header {
     block: usize,
     segment: u64,
     checkpoint: u64,
+    forced: u64,
     marks: Pid,
     list: Pid,
 }
@@ -103,6 +104,7 @@ fn header(data: &[u8]) -> Option<Header> {
                 block: u32_at(b, 44) as usize,
                 segment: u64_at(b, 48),
                 checkpoint: u64_at(b, 64),
+                forced: u64_at(b, 2088),
                 marks: Pid::from_raw(u64_at(b, 80)),
                 list: Pid::from_raw(u64_at(b, 1024)),
             };
@@ -546,7 +548,8 @@ pub(super) fn in_progress(image: &[u8], reserved: u64, bound: u64) -> bool {
     })
 }
 
-/// Returns the LSN of the checkpoint the file header names.
-pub(super) fn checkpoint(files: &Files) -> Option<u64> {
-    header(world::DATA.bytes(files)).map(|h| h.checkpoint)
+/// Returns whether the file header names a checkpoint at or past `lsn`, or says that the log was
+/// forced past it.
+pub(super) fn names_log_past(files: &Files, lsn: u64) -> bool {
+    header(world::DATA.bytes(files)).is_some_and(|h| h.checkpoint >= lsn || h.forced > lsn)
 }
