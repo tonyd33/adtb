@@ -1372,6 +1372,9 @@ impl<'a> Normaliser<'a> {
             return self.then(v, k);
         }
         match f {
+            Val::Tm(t) if self.out.kind(t).is_unreachable() => {
+                Ok(Val::Tm(self.b().unreachable(k.ty().clone())))
+            }
             Val::Tm(_) => Err(Cause::Stuck(
                 "an application of a function that normalisation cannot resolve",
             )),

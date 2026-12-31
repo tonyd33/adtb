@@ -1,0 +1,47 @@
+# A function an arm gives under a pattern nested to any depth, binding, literal, guarded or an
+# alternative, is applied to its argument whatever constructor the arm tests.
+schema
+  module app
+  type R = Lo | Mi { n: I64 } | Hi { n: I64, t: Text }
+  type U = { id: Key us, n: I64, boss: Option (Key us), r: R }
+  relation us : U key id generate sequence
+  fn ap (f: I64 -> I64, x: I64) -> I64 = f(x)
+  fn ap2 (f: I64 -> I64 -> I64, x: I64, y: I64) -> I64 = ap(f(x), y)
+  fn add_of (u: U) -> I64 -> I64 = match u
+    | U { r: Lo } -> fn (x: I64) -> x
+    | U { r: Mi { n } } -> fn (x: I64) -> x + n
+    | U { r: Hi { n, t: "a" } } -> fn (x: I64) -> x * n
+    | U { r: Hi h } if h.n > 7 -> fn (x: I64) -> 0 - h.n
+    | U { r: Hi _ } -> fn (x: I64) -> 0
+  fn boss_of (u: U) -> I64 -> I64 = match u
+    | U { boss: Some { value: b } } -> fn (x: I64) -> x + us.key(value(b)).n
+    | U { boss: None } -> fn (x: I64) -> 0 - x
+  fn either (u: U) -> I64 -> I64 -> I64 = match u
+    | U { r: Mi { n } } | U { r: Hi { n } } -> fn (x: I64) -> fn (y: I64) -> x * n + y
+    | U { r: Lo, n: k } -> fn (x: I64) -> fn (y: I64) -> k
+run
+  insert us from [
+    U { id: us.key(1), n: 1, boss: None, r: Lo },
+    U { id: us.key(2), n: 2, boss: Some { value: us.key(1) }, r: Mi { n: 5 } },
+    U { id: us.key(3), n: 3, boss: Some { value: us.key(2) }, r: Hi { n: 6, t: "a" } },
+    U { id: us.key(4), n: 4, boss: None, r: Hi { n: 8, t: "b" } },
+    U { id: us.key(5), n: 5, boss: None, r: Hi { n: 7, t: "b" } }]
+
+query rowsort
+  from u in us select { u: u.n, a: ap(add_of(u), 10), b: ap(boss_of(u), 10), c: ap2(either(u), 10, 3) }
+----
+{ u: 1, a: 10, b: -10, c: 1 }
+{ u: 2, a: 15, b: 11, c: 53 }
+{ u: 3, a: 60, b: 12, c: 63 }
+{ u: 4, a: -8, b: -10, c: 83 }
+{ u: 5, a: 0, b: -10, c: 73 }
+
+query rowsort
+  from u in us
+  select ap(if u.n < 3 then (match u | U { r: Mi m } -> fn (x: I64) -> x + m.n | U _ -> fn (x: I64) -> x) else fn (x: I64) -> u.n, 1)
+----
+1
+3
+4
+5
+6
