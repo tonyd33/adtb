@@ -743,7 +743,10 @@ in two ways:
   constraint ([constraints.md](constraints.md#61-reading-the-change));
   a `match` arm on such a row; a row bound by `let` from a write; and
   a value of a type with a self `Key r` field. Its type is `Key r.S` for the
-  constructor set `x` belongs to. Elsewhere `key x` is refused.
+  constructor set `x` belongs to. Elsewhere `key x` is refused. Following
+  the key of a value whose row is of another constructor now faults with
+  `NoSuchRow`, where the value's own field, `x.id`, is a `Key r` and
+  claims no constructor.
 - `r.key(v)` builds the key of `r` from the value of its key field,
   and `r.key(f: v, g: w)` from the values of the fields of a composite
   key. Its type is `Key r`. For a `sequence` key `v` is an `I64`; for
