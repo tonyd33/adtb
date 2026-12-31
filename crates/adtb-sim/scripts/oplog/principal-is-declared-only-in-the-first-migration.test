@@ -1,41 +1,13 @@
 # Past the first migration no operator gives a schema a type `Principal`: not an `add type`, not
-# a `rename type`, not a revert of a migration that took one away. A stored log in which each did
-# replays and opens. A revert puts back the one version 1 declares, whether a migration dropped or
+# a `rename type`. A revert puts back the one version 1 declares, whether a migration dropped or
 # renamed it.
-migrate stored
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add type Principal = EndUser { uid: Text } | Service { name: Text } | Anonymous", detail: "`Principal` is declared only in the schema's first migration\n`Principal` is declared only in the schema's first migration" } } }
   module club
   add module club
-  add type Member = { id: Key members, name: Text }
-  add relation members : Member key id generate sequence
-  add type Caller = EndUser { uid: Text } | Service { name: Text } | Anonymous
   add type Other = EndUser { uid: Text } | Service { name: Text } | Anonymous
-  module club
-  add type Principal = EndUser { member: Key members } | Service { name: Text } | Anonymous
-  module club
-  drop type Principal
-  module club
-  rename type Caller to Principal
-  module club
-  drop type Principal
-  module club
-  revert 0005
-  module club
-  drop type Principal
-
-migrate refused MigrationRefused { version: 8, reason: Rejected { reason: SchemaRefused { operator: "add type Principal = EndUser { uid: Text } | Service { name: Text } | Anonymous", detail: "`Principal` is declared only in the schema's first migration\n`Principal` is declared only in the schema's first migration\n`Principal` is declared only in the schema's first migration" } } }
   module club
   add type Principal = EndUser { uid: Text } | Service { name: Text } | Anonymous
   rename type Other to Principal
-  revert 0007
-
-reopen
-
-query rowsort
-  from t in catalog::types where t.name == "Principal" and t.module == "club" select t.dropped
-----
-Some { value: migrations.key(3) }
-Some { value: migrations.key(5) }
-Some { value: migrations.key(7) }
 
 schema
   module club

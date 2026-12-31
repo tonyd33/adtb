@@ -24,37 +24,14 @@ pub(super) struct ArmOf {
 
 impl Model {
     /// Returns constructor `name` of the type of the rows of relation variable `r`, whichever
-    /// module declares that type, or, in text the log holds, that of the first user type its
-    /// element type names, which the log may name.
-    ///
-    /// Refuse new text naming a constructor of both, at `at`, as the log would hold the second.
-    pub(super) fn row_ctor(
-        &self,
-        r: u64,
-        name: &str,
-        new_text: bool,
-        at: Span,
-    ) -> Res<Option<u64>> {
-        let logged = self.relation_type(r).and_then(|t| self.ctor_named(t, name));
-        if !new_text && logged.is_some() {
-            return Ok(logged);
-        }
+    /// module declares that type.
+    pub(super) fn row_ctor(&self, r: u64, name: &str) -> Res<Option<u64>> {
         let (built, def) = self.row_type(r)?;
         let schema = built.schema();
         let ty = schema.ty(def);
         let found = ty.ctor_refs().zip(ty.ctors()).find(|(_, c)| c.name == name);
         let id = found.and_then(|(c, _)| schema.ids().ctor_id(c));
-        let id = id.map(CatCtorId::raw);
-        match (id, logged) {
-            (Some(c), Some(l)) if c != l => refuse_at(
-                at,
-                format!(
-                    "`{name}` names a constructor of the rows of `{}` and one of a type argument of theirs; rename the second",
-                    self.relations[&r].name
-                ),
-            ),
-            _ => Ok(id),
-        }
+        Ok(id.map(CatCtorId::raw))
     }
 
     /// Returns the type of the rows of relation variable `r`, whichever module declares it, in

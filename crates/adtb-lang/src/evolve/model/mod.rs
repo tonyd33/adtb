@@ -755,12 +755,11 @@ pub(super) fn migrated(
     src: &Source,
     m: &MigrationFile,
     text: &str,
-    new_text: bool,
     naming: bool,
 ) -> Result<Migrated, crate::span::Diag> {
     of(src)
         .map_err(|e| fault(format!("the source does not lift: {e}")))?
-        .migrate(m, text, new_text, naming)
+        .migrate(m, text, naming)
         .map_err(fault)
 }
 

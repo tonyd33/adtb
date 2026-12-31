@@ -20,7 +20,7 @@ fn a_migration_is_refused_for_its_allowance_alone_under_each_below_the_least_it_
     let mut reasons = BTreeSet::new();
     let mut refused = |allowed: usize| {
         let _spend = Spend::of(allowed);
-        let r = match start.accept(&m, TEXT) {
+        let r = match start.migrate(&m, TEXT) {
             Ok(_) => return false,
             Err(Failed::Broken(d)) => panic!("{allowed}: {}", d.message),
             Err(Failed::Refused(r)) => r,

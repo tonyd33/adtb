@@ -177,30 +177,19 @@ impl Source {
     /// Apply a migration, numbered one past the current version, and recheck the result.
     /// Refuse an operator whose steps over the rows fail.
     pub fn migrate(&self, m: &MigrationFile, text: &str) -> Result<Source, Failed> {
-        self.migrating(m, text, false, false)
+        self.migrating(m, text, false)
             .map(|Migrating { source: s, .. }| s)
     }
 
-    /// Apply migration text the log does not hold yet as [`Source::migrate`] does, and refuse
-    /// what only new text may not state: a `revert` fill no inverse takes, a split carrying a check
-    /// that reads a field the split does not hold whole under one name, and an operator giving a
-    /// type the name `Principal` past the first migration but a `revert` putting back the first's.
-    pub fn accept(&self, m: &MigrationFile, text: &str) -> Result<Source, Failed> {
-        self.migrating(m, text, true, false)
-            .map(|Migrating { source: s, .. }| s)
-    }
-
-    /// Apply migration `m` as [`Source::migrate`] does, refusing as [`Source::accept`]
-    /// does when `new_text`, naming its text when `naming`. Returns the source it leaves,
-    /// checked, and the migration as the model applied it.
+    /// Apply migration `m` as [`Source::migrate`] does, naming its text when `naming`. Returns the
+    /// source it leaves, checked, and the migration as the model applied it.
     pub(super) fn migrating(
         &self,
         m: &MigrationFile,
         text: &str,
-        new_text: bool,
         naming: bool,
     ) -> Result<Migrating, Failed> {
-        let mut got = model::migrated(self, m, text, new_text, naming).map_err(Failed::Broken)?;
+        let mut got = model::migrated(self, m, text, naming).map_err(Failed::Broken)?;
         let refusals = got.refusals(m);
         let mut next = got.source();
         next.settled();

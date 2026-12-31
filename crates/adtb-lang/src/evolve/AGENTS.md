@@ -52,10 +52,12 @@ its refusals and its revert is [evolution.md](../../../../docs/spec/evolution.md
 - A value held on a `Logged` derives only from that `Logged`'s own fields, or is what its one
   application gave, as `resolved_as` takes: every source whose log holds the migration shares it. It assumes no `limit::Limit` a `testing` build holds changes
   while it lives.
-- Every open replays the stored log through `Source::migrate`, so a refusal added for new text
-  applies only where `Run::is_new_text` holds; the engine script
-  `crates/adtb-sim/scripts/oplog/a-stored-log-of-every-structural-shape-reopens-keeping-each-check-as-written.test`
-  stores each structural shape and reopens.
+- Every open replays the stored log through `Source::migrate`, which refuses what it refuses of a new
+  one: a migration refused now and admitted by an earlier build needs a new catalog version. An operator an inverse applies
+  again, while the model's `replaying` holds, may meet names a later migration gave or took, so a
+  refusal over those applies only while it does not; the engine script
+  `crates/adtb-sim/scripts/oplog/a-log-of-every-structural-shape-reopens-keeping-each-check.test`
+  applies each structural shape and reopens.
 - A finding the migration search can draw but no fix has met is held off by a boolean switch
   in `crates/adtb-testkit/src/schemas/mod.rs`; the fix deletes its switch.
 

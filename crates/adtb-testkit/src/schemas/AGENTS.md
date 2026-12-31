@@ -25,13 +25,10 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
   `Reach::kinds` gives it, applies it with no engine, and fails unless each is refused for the
   reason its shape states, or leaves the declarations its model predicts and each migration
   after it in its shape commits or is refused as stated: each way `shapes.txt` states to draw a
-  shape as a kind, once by default, eight times under deep, and each way that commits or that
-  `REPLAYED` lists named at least once. A broken shape its `REPLAYED` lists, refused only as new text, must also
-  apply and check through `Source::migrate`, as an open replays a log holding it, keeping the
-  predicate the operator adding the check writes. A shape that commits or that `REPLAYED`
-  lists also goes, as drawn, in
-  `crates/adtb-sim/scripts/oplog/a-stored-log-of-every-structural-shape-reopens-keeping-each-check-as-written.test`,
-  numbered in its header; `the_stored_log_script_holds_each_shape_that_commits_or_replays` fails
+  shape as a kind, once by default, eight times under deep, and each way that commits
+  named at least once. A shape that commits also goes, as drawn, in
+  `crates/adtb-sim/scripts/oplog/a-log-of-every-structural-shape-reopens-keeping-each-check.test`,
+  numbered in its header; `the_script_of_shapes_holds_each_that_commits` fails
   on a shape it misses and on a number naming no shape.
   Under deep the engine search draws the shapes its `STRUCTURAL` lists, in four slots after each case's others.
 - A known finding the search can draw is held off by a boolean switch in `mod.rs` set false,

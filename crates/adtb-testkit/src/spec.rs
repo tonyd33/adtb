@@ -375,7 +375,7 @@ pub fn prepare(b: &Block, part: &[Entry], prelude: &[Entry]) -> Result<Prepared,
         }
     };
     for m in &migrations {
-        match src.accept(m, &b.text) {
+        match src.migrate(m, &b.text) {
             Ok(next) => src = next,
             Err(Failed::Broken(d)) => {
                 errs.push(at(b, d.span, &d.message));

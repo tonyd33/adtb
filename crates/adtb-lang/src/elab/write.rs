@@ -5,7 +5,6 @@ use crate::ast::{
 };
 use crate::capability::{self, Reach};
 use crate::kernel::{Conflict, Const, Prim, is_pattern};
-use crate::limit;
 use crate::schema::OnDelete;
 
 /// Where a constructor value becomes a row of `rel`: omitted fields are filled from the relation, and from `old` for an update.
@@ -854,11 +853,7 @@ impl Checker<'_> {
                 ),
             ));
         }
-        // A stored text keeps the meaning it was admitted with.
-        if several
-            && limit::charging()
-            && !self.schema.relation(into).key.iter().any(|f| f == "source")
-        {
+        if several && !self.schema.relation(into).key.iter().any(|f| f == "source") {
             return Err(diag(
                 j.span(),
                 format!(

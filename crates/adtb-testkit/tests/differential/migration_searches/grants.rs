@@ -219,7 +219,7 @@ fn steered(walk: &Walk, k: u64, kind: Kind, steer: bool) -> Option<Migration> {
         let text = m.text();
         let next = parsed(&text)
             .ok()
-            .and_then(|file| walk.source.record(&file, &text, true).ok());
+            .and_then(|file| walk.source.record(&file, &text).ok());
         if let Some(Migrated { source: next, .. }) = next
             && carried(&walk.source, &next)
                 .iter()

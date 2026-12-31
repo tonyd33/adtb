@@ -32,7 +32,8 @@
 //!   appended to the log, after its first V - 1 when `at V`, and the file reopened with it;
 //!   `at V` with no body reopens the file with the first V - 1.
 //! - `migrate stored [refused VALUE]`: as `migrate`, the open applying the body's migrations as a restore
-//!   replays a dump's log, as stored text, never judged as new text.
+//!   replays a dump's log: whether this build admits its constraints is not judged, and a grant to
+//!   a role that does not exist is dormant.
 //! - `reopen [reading] [refused VALUE]`: the file reopened with the same log, with `reading` as
 //!   `adtb verify` and `adtb dump` open it, over a constraint this build does not admit too.
 //! - `close [REFUSAL]`: the database closed, failing with REFUSAL as a `commit`'s, or

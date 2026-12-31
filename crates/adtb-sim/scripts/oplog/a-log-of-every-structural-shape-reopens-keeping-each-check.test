@@ -1,23 +1,19 @@
-# Each migration below is stored as a restore replays a dump's log, never judged as new text, as
-# a log an earlier release wrote holds it: each structural shape the migration search draws that
-# commits or is refused only as new text, with the migrations after it that commit, each over a
-# relation of its own, and a revert with a fill no inverse takes. A split carrying a check that
-# reads a field its routing computes, and that revert, are refused as new text. Every open
-# replays the log, each check keeps the text its migration left and each reference the type its
-# migration gave it. The shapes, by the number in their names:
-# 1 MergeBy as Merge, 2 MergeByConstant as Merge, 3 SplitGuarded as Split, 4 SplitIfRouted as Split,
-# 5 MergeCheckWhole as Merge, 6 NestUnnestUnique as Unnest, 7 RevertAfterProductRename as Unnest,
-# 8 UnnestHeaderCheck as Unnest, 9 ReadsUnjudged as Split, 10 RenameAfterCarry as Merge,
-# 11 RenameAfterCarry as Nest, 12 RenameAfterCarry as RenameField, 13 SplitRenamedCheck as Split,
-# 14 SplitCheckComputed as Split, 15 SplitCheckFnComputed as Split,
-# 16 UnnestRevertChecked as Unnest, 17 EveryCtorCheck as Split, 18 EveryCtorCheck as Split,
-# 19 EveryCtorCheck as Merge, 20 EveryCtorCheck as Nest, 21 EveryCtorCheck as Unnest,
-# 22 SplitFixedNested as Split, 23 WiderSelection as Merge, 24 WiderSelection as Merge,
-# 25 WiderSelection as Merge, 26 WiderSelection as Merge, 27 WiderSelection as Nest,
-# 28 FieldIntoWaiting as AddField, 29 DefaultsShared as AddDefault, 30 NestUnnestUnique as Unnest.
+# Each structural shape the migration search draws that commits, with the migrations after it that
+# commit, each over a relation of its own. Every open replays the log, each check keeps the text
+# its migration left and each reference the type its migration gave it.
+# The shapes, by the number in their names:
+# 1 MergeBy as Merge, 2 MergeByConstant as Merge, 3 SplitGuarded as Split, 4 SplitIfRouted as
+# Split, 5 MergeCheckWhole as Merge, 6 NestUnnestUnique as Unnest, 7 RevertAfterProductRename as
+# Unnest, 8 UnnestHeaderCheck as Unnest, 10 RenameAfterCarry as Merge, 11 RenameAfterCarry as Nest,
+# 12 RenameAfterCarry as RenameField, 13 SplitRenamedCheck as Split, 16 UnnestRevertChecked as
+# Unnest, 17 EveryCtorCheck as Split, 18 EveryCtorCheck as Split, 19 EveryCtorCheck as Merge, 20
+# EveryCtorCheck as Nest, 21 EveryCtorCheck as Unnest, 22 SplitFixedNested as Split, 23
+# WiderSelection as Merge, 24 WiderSelection as Merge, 25 WiderSelection as Merge, 26
+# WiderSelection as Merge, 27 WiderSelection as Nest, 28 FieldIntoWaiting as AddField, 29
+# DefaultsShared as AddDefault, 30 NestUnnestUnique as Unnest.
 seed 1
 
-migrate stored
+migrate
   module app
   add module app
   module app
@@ -82,19 +78,6 @@ migrate stored
   unnest constructor T8.N
   drop type K8
   module app
-  add type K9 = A | B
-  add type T9 { id: Key r9, n: I64 } = A { x: I64, z: I64 } | B { x: I64 } | C { y: I64 }
-  add relation r9 : T9 key id generate sequence
-  define fn g9 (t: T9) -> I64 = match t | A _ -> 1 | B _ -> 2 | C _ -> 3
-  add check c9 on r9.(A | B) (x != 5 or exists t in r9 where t.id == id and g9(t) == 3)
-  split constructor T9.C into C1 { y: I64 } | C2 { y: I64 }
-    by match
-      | C { y } -> if y > 1 then C1 { y: y } else C2 { y: y }
-  split constructor T9.A into A1 { x: I64 } | A2 { x: I64 }
-    by match
-      | A { x, z } -> if z > 1 then A1 { x: x } else A2 { x: x }
-  redefine fn g9 (t: T9) -> I64 = match t | A1 _ -> 1 | A2 _ -> 1 | B _ -> 2 | C1 _ -> 3 | C2 _ -> 3
-  module app
   add type K10 = A | B
   add type T10 { id: Key r10, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
   add relation r10 : T10 key id generate sequence
@@ -135,46 +118,8 @@ migrate stored
   add relation us : U key id generate sequence
   module app
   add check cu on us (a >= 0)
-
-migrate refused MigrationRefused { version: 18, reason: Rejected { reason: SchemaRefused { operator: "split constructor T14.S into G { sub: I64 } | F { sub: I64 }", detail: "check `c14` has no image under the split: the routing does not carry `S.sub` whole" } } }
   module app
-  add type K14 = G | F
-  add type T14 { id: Key r14, n: I64 } = S { p: K14, sub: I64 } | E { e: I64 }
-  add relation r14 : T14 key id generate sequence
-  add check c14 on r14.S (sub >= (-2))
-  split constructor T14.S into G { sub: I64 } | F { sub: I64 }
-    by match
-      | S { p: G, sub } -> G { sub: sub + 1 }
-      | S { p: F, sub } -> F { sub: sub }
-
-migrate refused MigrationRefused { version: 18, reason: Rejected { reason: SchemaRefused { operator: "revert 0017", detail: "no inverse of migration 0017 needs `fill U.a`" } } }
-  module app
-  revert 0017
-    fill U.a = 0
-
-migrate stored
-  module app
-  revert 0017
-    fill U.a = 0
-  module app
-  add type K14 = G | F
-  add type T14 { id: Key r14, n: I64 } = S { p: K14, sub: I64 } | E { e: I64 }
-  add relation r14 : T14 key id generate sequence
-  add check c14 on r14.S (sub >= (-2))
-  split constructor T14.S into G { sub: I64 } | F { sub: I64 }
-    by match
-      | S { p: G, sub } -> G { sub: sub + 1 }
-      | S { p: F, sub } -> F { sub: sub }
-  module app
-  add type K15 = G | F
-  add type T15 { id: Key r15, n: I64 } = S { p: K15, sub: I64 } | E { e: I64 }
-  add relation r15 : T15 key id generate sequence
-  define fn g15 (k: Key r15) -> Set I64 = from x in r15.S where x.id == k select x.sub
-  add check c15 on r15.S (exists v in g15(id) where v >= (-2))
-  split constructor T15.S into G { sub: I64 } | F { sub: I64 }
-    by match
-      | S { p: G, sub } -> G { sub: sub + 1 }
-      | S { p: F, sub } -> F { sub: sub }
+  revert 0016
   module app
   add type K16 = B { x: I64 } | C { y: I64 }
   module app
@@ -184,7 +129,7 @@ migrate stored
   module app
   unnest constructor T16.N
   module app
-  revert 0023
+  revert 0020
   module app
   add type T17 { id: Key r17, n: I64 } = A { x: I64 } | B { x: I64 }
   add relation r17 : T17 key id generate sequence
@@ -194,7 +139,7 @@ migrate stored
       | A { x } if x > 0 -> P { x: x }
       | A { x } -> Q { x: x }
   module app
-  revert 0025
+  revert 0022
   module app
   add type T18 { id: Key r18, n: I64 } = A { x: I64 }
   add relation r18 : T18 key id generate sequence
@@ -204,7 +149,7 @@ migrate stored
       | A { x } if x > 0 -> P { x: x }
       | A { x } -> Q { x: x }
   module app
-  revert 0027
+  revert 0024
   module app
   add type K19 = A | B
   add type T19 { id: Key r19, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
@@ -215,7 +160,7 @@ migrate stored
       | A a -> M { k: A, x: a.x }
       | B b -> M { k: B, x: b.x }
   module app
-  revert 0029
+  revert 0026
   module app
   add type K20 = B | C
   add type T20 { id: Key r20, n: I64 } = A { x: I64 } | B | C
@@ -223,7 +168,7 @@ migrate stored
   add check c20 on r20.(A | B | C) (n >= (-2))
   nest constructor T20.(B | C) into N { k: K20 }
   module app
-  revert 0031
+  revert 0028
   module app
   add type K21 = B { x: I64 } | C { y: I64 }
   add type T21 { id: Key r21, n: I64 } = A { x: I64 } | N { inner: K21 }
@@ -232,7 +177,7 @@ migrate stored
   unnest constructor T21.N
   drop type K21
   module app
-  revert 0033
+  revert 0030
   module app
   add type K22 a = J { v: a } | L
   add type T22 { id: Key r22, n: I64 } = A { x: I64, w: Option (K22 Bool) } | C { x: I64, u: K22 (Option Bool) }
@@ -250,7 +195,7 @@ migrate stored
       | C { x, u: J { v: None } } -> F { x: x }
       | C { x, u: L } -> G { x: x }
   module app
-  revert 0035
+  revert 0032
   module app
   add type K23 = A | B
   add type T23 { id: Key r23, n: I64 } = A { q: Option (Key r23.(A | B | C)) on delete clear } | B { q: Option (Key r23.(A | B | C)) on delete clear } | C { y: I64 } | D { z: I64 }
@@ -303,12 +248,9 @@ query rowsort
 "check c11 on r11.N (match k | A { w: x } -> (x >= (-2)) | B { x } -> true)"
 "check c12 on r12.M (match k | A -> true | B -> w >= (-2))"
 "check c13 on r13.(G | F) (gid >= (-2))"
-"check c14 on r14.(G | F) (sub >= (-2))"
-"check c15 on r15.(G | F) (exists v in g15(id) where v >= (-2))"
 "check c16 on r16.N (n >= (-2))"
 "check c5 on r5.(M | C) (x >= (-2))"
 "check c8 on r8.(B | C) (n >= (-2))"
-"check c9 on r9.(A1 | A2 | B) (x != 5 or exists t in r9 where t.id == id and g9(t) == 3)"
 "key id"
 "q: Option (Key r23.(M | C))"
 "q: Option (Key r24.(M | C))"
@@ -337,12 +279,9 @@ query rowsort
 "check c11 on r11.N (match k | A { w: x } -> (x >= (-2)) | B { x } -> true)"
 "check c12 on r12.M (match k | A -> true | B -> w >= (-2))"
 "check c13 on r13.(G | F) (gid >= (-2))"
-"check c14 on r14.(G | F) (sub >= (-2))"
-"check c15 on r15.(G | F) (exists v in g15(id) where v >= (-2))"
 "check c16 on r16.N (n >= (-2))"
 "check c5 on r5.(M | C) (x >= (-2))"
 "check c8 on r8.(B | C) (n >= (-2))"
-"check c9 on r9.(A1 | A2 | B) (x != 5 or exists t in r9 where t.id == id and g9(t) == 3)"
 "key id"
 "q: Option (Key r23.(M | C))"
 "q: Option (Key r24.(M | C))"

@@ -15,8 +15,8 @@ use super::{CreateOptions, Database, Engine};
 
 impl CreateOptions {
     /// Returns the options under which an open applies the migrations of its log past the
-    /// file's own as a restore replays a dump's log: as stored text, not judged as new text, each
-    /// grant to a role that does not exist dormant.
+    /// file's own as a restore replays a dump's log: whether this build admits its constraints
+    /// not judged, each grant to a role that does not exist dormant.
     pub fn replaying() -> CreateOptions {
         CreateOptions {
             after: None,

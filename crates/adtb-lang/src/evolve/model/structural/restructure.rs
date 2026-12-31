@@ -127,7 +127,7 @@ impl Model {
         let mut rewrite = self.clause_images(built, image, !r.stated.is_empty())?;
         let (first, replaced_at) =
             self.stated_clauses(built, t, products, &r.stated, &mut rewrite)?;
-        if run.is_new_text() {
+        if self.replaying.is_none() {
             self.stated_refused(&r, first)?;
         }
         let (arm_edits, written) = self.arm_writes(run, built, t, sources, sources, &r.arms)?;

@@ -109,7 +109,7 @@ fn an_operator_is_refused_as_its_declaration_is_in_the_schema_checked_whole() {
         let m = parse_migration(&text, Options::default()).ok();
         let m = m.expect("a drawn migration parses");
         let start = Source::new(Vec::new()).expect("an empty source builds");
-        let got = checking_every_hit(|| start.accept(&m, &text));
+        let got = checking_every_hit(|| start.migrate(&m, &text));
         let mut got = match got {
             Ok(_) => Vec::new(),
             Err(Failed::Refused(r)) => {

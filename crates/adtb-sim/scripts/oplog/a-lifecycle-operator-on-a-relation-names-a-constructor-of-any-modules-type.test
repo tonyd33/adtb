@@ -1,8 +1,9 @@
 # `r.C` moves the write state of a constructor of a user's relation variable whichever module
 # declares its type: a relation over types of `catalog`, and over a prelude type at a type of the
-# user's. The state refuses writes, is shown by `catalog::ctor_states`, outlives a reopen, and a
-# revert moves it back; a revert of the drop of the relation restores it. `T.C` over a type of
-# the engine's is refused, naming the type, and so is a constructor of a type argument.
+# user's. The state refuses writes, is shown by `catalog::ctor_states`, outlives a reopen and a
+# restore, and a revert moves it back; a revert of the drop of the relation restores it. `T.C` over
+# a type of the engine's is refused, naming the type, and so is a constructor of a type argument;
+# one named as a constructor of the rows too is that of the rows.
 migrate
   module app
   add module app
@@ -16,11 +17,15 @@ migrate
   deprecate keyed.IndexCtor
   disable members.SetMember
   deprecate spans.Span
+  deprecate clash.Span
 
 error NotOpen { ctor: "spans.Span", stage: "Deprecated" }
   insert spans { start: Low, end: High }
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "deprecate keyed.IndexCtor", detail: "`deprecate` applies only to an enabled constructor; `keyed.IndexCtor` is deprecated\nthe rows of `keyed` have no constructor `Zz`\ntype `catalog::IndexCtor` is the engine's, which no migration changes\ntype `Option` is the engine's, which no migration changes\ntype `Principal` is the engine's, which no migration changes\nthe rows of `spans` have no constructor `Low`\n`Span` names a constructor of the rows of `clash` and one of a type argument of theirs; rename the second" } } }
+run
+  dump to "d"
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "deprecate keyed.IndexCtor", detail: "`deprecate` applies only to an enabled constructor; `keyed.IndexCtor` is deprecated\nthe rows of `keyed` have no constructor `Zz`\ntype `catalog::IndexCtor` is the engine's, which no migration changes\ntype `Option` is the engine's, which no migration changes\ntype `Principal` is the engine's, which no migration changes\nthe rows of `spans` have no constructor `Low`" } } }
   module app
   deprecate keyed.IndexCtor
   deprecate keyed.Zz
@@ -28,14 +33,16 @@ migrate refused MigrationRefused { version: 3, reason: Rejected { reason: Schema
   disable Option.None
   disable Principal.Anonymous
   deprecate spans.Low
-  deprecate clash.Span
+
+restore d to copy.adt
+----
 
 reopen
 
 query rowsort
   from s in catalog::ctor_states where s.relation.module == "app" and s.relation.dropped == None select { r: s.relation.name, c: s.ctor.name, s: s.stage }
 ----
-{ r: "clash", c: "Span", s: Enabled }
+{ r: "clash", c: "Span", s: Deprecated }
 { r: "keyed", c: "IndexCtor", s: Deprecated }
 { r: "members", c: "SetMember", s: Declared }
 { r: "spans", c: "Span", s: Deprecated }

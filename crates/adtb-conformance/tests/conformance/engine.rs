@@ -87,7 +87,7 @@ fn spelled(body: &str) -> Result<bool, String> {
             source: next,
             recorded,
             ..
-        }) = source.record(&m, &text, true)
+        }) = source.record(&m, &text)
         else {
             return Ok(false);
         };
@@ -239,7 +239,7 @@ fn replayed(body: &str) -> Result<Replayed, String> {
             .ok()
             .map_err(|ds| format!("{text}\ndoes not parse: {ds:?}"))?;
         source = source
-            .accept(&m, &text)
+            .migrate(&m, &text)
             .map_err(|f| format!("{text}\nrefused: {f:?}"))?;
     }
     Ok(accepted(

@@ -247,7 +247,7 @@ impl Source {
 /// on it.
 pub(in crate::evolve) fn replay(logged: &Logged) -> Replaying<Replay> {
     let m = logged_file(logged);
-    let got = migrated(logged.before(), &m, logged.text(), false, true).map_err(Failed::Broken)?;
+    let got = migrated(logged.before(), &m, logged.text(), true).map_err(Failed::Broken)?;
     let refused: Vec<Diag> = got.refusals(&m).into_iter().map(|(_, d)| d).collect();
     if !refused.is_empty() || got.ops().iter().any(Result::is_err) {
         return Err(Failed::Refused(refused));
@@ -319,7 +319,6 @@ impl Model {
                 text: run.text(),
                 span: run.span(),
                 copying: true,
-                new_text: run.is_new_text(),
                 replaying: self.replaying.is_some(),
             };
             let failed = std::cell::RefCell::new(None);
@@ -677,7 +676,7 @@ impl Model {
                 ));
             }
         };
-        let mut sub = Run::new(&m, &full).new_text(run.is_new_text()).nested();
+        let mut sub = Run::new(&m, &full).nested();
         let n = m.operators.len();
         for (k, op) in m.operators.iter().enumerate() {
             sub.begin(k, op.span);

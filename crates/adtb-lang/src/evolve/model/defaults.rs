@@ -223,23 +223,13 @@ impl Model {
     }
 
     /// Returns the user's type of the rows of relation variable `r`, whose field `field`, of
-    /// `ctor` when named, a default operator names. In text the log holds, and for a relation
-    /// variable that has a default, it is the first user type its element type names, which the
-    /// log took it for.
+    /// `ctor` when named, a default operator names.
     ///
     /// Refuse a type the engine declares, whose fields are the engine's.
-    fn defaulted_type(
-        &self,
-        run: &Run,
-        r: u64,
-        ctor: Option<&ast::Ident>,
-        field: &ast::Ident,
-    ) -> Res<u64> {
+    fn defaulted_type(&self, r: u64, ctor: Option<&ast::Ident>, field: &ast::Ident) -> Res<u64> {
         let rel = &self.relations[&r];
         if let Some(t) = self.relation_type(r)
-            && (!run.is_new_text()
-                || !rel.defaults.0.is_empty()
-                || rel.ty.starts_with(Space::Shared.obj(t)))
+            && rel.ty.starts_with(Space::Shared.obj(t))
         {
             return Ok(t);
         }
@@ -306,7 +296,7 @@ impl Model {
         field: &ast::Ident,
         value: Term,
     ) -> Res<Applied> {
-        let t = self.defaulted_type(run, r, ctor, field)?;
+        let t = self.defaulted_type(r, ctor, field)?;
         let fields = self.default_targets(t, ctor, &field.text)?;
         let Some(&first) = fields.first() else {
             return refuse_at(
@@ -393,7 +383,7 @@ impl Model {
         ctor: Option<&ast::Ident>,
         field: &ast::Ident,
     ) -> Res<Applied> {
-        let t = self.defaulted_type(run, r, ctor, field)?;
+        let t = self.defaulted_type(r, ctor, field)?;
         let named = self.default_targets(t, ctor, &field.text)?;
         let rel = &self.relations[&r];
         let dropped: Vec<u64> = named

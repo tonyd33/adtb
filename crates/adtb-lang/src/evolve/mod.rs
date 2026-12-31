@@ -433,10 +433,8 @@ struct Cx<'a> {
     span: Span,
     /// Whether the text it copies into the inverse is recorded as copies of `text`.
     copying: bool,
-    /// Whether the revert is new text to its run; a fill no inverse takes is then refused.
-    new_text: bool,
     /// Whether the revert is among the operators of a logged migration an inverse applies again;
-    /// it then applies without its dependency gate.
+    /// it then applies without its dependency gate, and leaves out a fill no inverse takes.
     replaying: bool,
 }
 

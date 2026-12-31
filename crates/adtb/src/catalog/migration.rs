@@ -231,9 +231,8 @@ impl Catalog {
             Ok(f) => f,
             Err(ds) => return refused(ds.into_iter().map(|d| d.message).collect()),
         };
-        let new = account.is_new();
         let held = self.source.clone();
-        let record = || self.source.record(&file, text, new);
+        let record = || self.source.record(&file, text);
         let Migrated {
             source: next,
             compiled,

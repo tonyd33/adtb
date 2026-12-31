@@ -212,7 +212,7 @@ fn recorded(src: &Source, text: &str) -> Recorded {
     let m = parse_migration(text, Options::default())
         .ok()
         .expect("the migration parses");
-    src.record(&m, text, false)
+    src.record(&m, text)
         .map(|m| {
             m.source
                 .decls
@@ -341,7 +341,7 @@ fn a_rekey_to_a_key_no_field_holds_is_refused_at_the_recheck() {
     let m = parse_migration(text, Options::default())
         .ok()
         .expect("the migration parses");
-    let Err(Failed::Refused(refusal)) = src.record(&m, text, false).map(|_| ()) else {
+    let Err(Failed::Refused(refusal)) = src.record(&m, text).map(|_| ()) else {
         panic!("the rekey is refused");
     };
     assert_eq!(

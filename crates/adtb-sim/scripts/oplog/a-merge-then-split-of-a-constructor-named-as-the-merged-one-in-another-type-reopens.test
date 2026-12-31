@@ -1,9 +1,9 @@
-# A stored log whose migration merges a constructor `B` of one type and then splits a constructor
-# `B` of another, whose product field selects `B`, opens and reopens with the split's products in
+# A migration that merges a constructor `B` of one type and then splits a constructor
+# `B` of another, whose product field selects `B`, commits and reopens with the split's products in
 # that selection.
 seed 1
 
-migrate stored
+migrate
   module app
   add module app
   add type K = B | X

@@ -634,6 +634,7 @@ scripts/oplog/a-split-is-refused-when-an-index-over-several-constructors-names-a
 scripts/oplog/a-split-routing-is-checked-exhaustive-and-typed.test: in process only: no step has a wire form
 scripts/oplog/a-split-whose-pattern-binds-inside-a-field-has-no-inverse.test: in process only: no step has a wire form
 scripts/oplog/a-split-whose-pattern-wildcards-an-uncarried-field-has-no-inverse.test: in process only: no step has a wire form
+scripts/oplog/a-type-is-renamed-to-no-name-its-declaration-could-not-take.test: in process only: no step has a wire form
 scripts/oplog/add-constructor-refuses-what-it-cannot-add.test: in process only: no step has a wire form
 scripts/oplog/alter-field-is-refused-on-a-field-that-is-not-a-reference.test: in process only: no step has a wire form
 scripts/oplog/an-added-declaration-must-check.test: in process only: no step has a wire form

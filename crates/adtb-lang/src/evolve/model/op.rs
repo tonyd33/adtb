@@ -571,8 +571,6 @@ pub(super) struct Resolving<'a> {
     module: &'a str,
     /// The migration's text.
     text: &'a str,
-    /// Whether the log does not hold the text yet.
-    new_text: bool,
     /// The ranges of the text the operator copies into the declarations.
     copied: RefCell<Vec<Range<usize>>>,
     /// The object each name resolved so far names, by its span.
@@ -591,7 +589,6 @@ impl<'a> Resolving<'a> {
             model,
             module,
             text: "",
-            new_text: false,
             copied: RefCell::default(),
             ties: RefCell::default(),
         }
@@ -603,7 +600,6 @@ impl<'a> Resolving<'a> {
             model,
             module: run.module(),
             text: run.text(),
-            new_text: run.is_new_text(),
             copied: RefCell::default(),
             ties: RefCell::default(),
         }
@@ -804,7 +800,7 @@ impl<'a> Resolving<'a> {
                 let Some(CtorSel::One(c)) = &rr.sel else {
                     return refuse_at(rr.span, malformed);
                 };
-                let found = self.model.row_ctor(r, &c.text, self.new_text, c.span)?;
+                let found = self.model.row_ctor(r, &c.text)?;
                 let Some(k) = found else {
                     let mut sets = self.model.sets_of(r).into_iter();
                     if sets.any(|s| self.model.sets[&s].name == c.text) {

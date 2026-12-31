@@ -271,11 +271,10 @@ impl Model {
     /// the fields of other constructors read there, under their one name; `None` when there is
     /// none.
     ///
-    /// Where `run` is new text, refuse when a route does not carry whole a source field the check
-    /// reads, directly or through the functions it calls, when the products hold one under
-    /// different names or under another name than a constructor beside the source in the check's
-    /// scope, and when the check's reads could not be judged and some source field is not carried
-    /// whole. Otherwise return `None` for each of those. Returns `None` for an unnest.
+    /// Refuse when a route does not carry whole a source field the check reads, directly or
+    /// through the functions it calls, when the products hold one under different names or under
+    /// another name than a constructor beside the source in the check's scope, and when the
+    /// check's reads could not be judged and some source field is not carried whole. Returns `None` for an unnest.
     fn split_reads(
         &self,
         run: &mut Run,
@@ -289,18 +288,13 @@ impl Model {
         if image.op() == Structural::Unnest {
             return Ok(None);
         }
-        // Only text the log does not hold is refused: a stored split these rules refuse replays
-        // with the check's predicate as written.
-        let read = run
-            .is_new_text()
-            .then(|| self.check_reads(run, pruned, schema, refs, chk.file, image.ty()));
-        let read = read.as_ref().map(|r| r.as_ref().map_err(String::as_str));
-        let no_image = |why: String| match read {
-            Some(_) => refuse(format!(
+        let read = self.check_reads(run, pruned, schema, refs, chk.file, image.ty());
+        let read = read.as_ref().map_err(String::as_str);
+        let no_image = |why: String| -> Res<Option<Carried>> {
+            refuse(format!(
                 "check `{}` has no image under the split: {why}",
                 chk.name
-            )),
-            None => Ok(None),
+            ))
         };
         let whole =
             |f: u64| -> Option<Vec<u64>> { image.routes().iter().map(|r| r.carries(f)).collect() };
@@ -328,7 +322,7 @@ impl Model {
         }
         let def = def_in(schema, image.ty());
         let src_ix: Vec<u32> = sources.iter().map(|&c| ctor_in(schema, c)).collect();
-        for (fr, _) in schema.ty(def).field_refs().filter(|_| read.is_some()) {
+        for (fr, _) in schema.ty(def).field_refs() {
             if !fr.ctor().is_some_and(|c| src_ix.contains(&c)) {
                 continue;
             }
@@ -336,8 +330,8 @@ impl Model {
                 return broken("a field of a split constructor without an id");
             };
             match (read, whole(f)) {
-                (Some(Ok(r)), None) if r.contains(&fr) => return no_image(uncarried(f)),
-                (Some(Err(why)), None) => {
+                (Ok(r), None) if r.contains(&fr) => return no_image(uncarried(f)),
+                (Err(why), None) => {
                     return no_image(format!("its reads could not be judged, as {why}"));
                 }
                 _ => {}

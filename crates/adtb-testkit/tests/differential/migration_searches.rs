@@ -129,7 +129,7 @@ impl Walk {
             source: next,
             compiled,
             recorded,
-        }) = self.source.record(&file, text, true)
+        }) = self.source.record(&file, text)
         else {
             return Ok(None);
         };

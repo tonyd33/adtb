@@ -257,16 +257,7 @@ impl Model {
         }));
         naming.made.extend(made.iter().cloned());
         if let Ok((built, _)) = self.built(&[], &run.ahead(self)) {
-            let new_text = run.is_new_text();
-            self.name_pending(
-                &mut naming,
-                &built,
-                &placed,
-                &printed,
-                &made,
-                false,
-                new_text,
-            );
+            self.name_pending(&mut naming, &built, &placed, &printed, &made, false);
         } else {
             naming.pending.iter_mut().for_each(|p| p.stale = true);
         }
@@ -300,7 +291,7 @@ impl Model {
     }
 
     /// Name the copies still unnamed in the declarations the migration leaves.
-    pub(super) fn name_late(&mut self, new_text: bool) {
+    pub(super) fn name_late(&mut self) {
         if self.naming.pending.is_empty() {
             return;
         }
@@ -314,7 +305,7 @@ impl Model {
         let mut naming = Arc::unwrap_or_clone(std::mem::take(&mut self.naming));
         match self.built(&[], &[]) {
             Ok((built, _)) => {
-                self.name_pending(&mut naming, &built, &placed, &printed, &[], true, new_text);
+                self.name_pending(&mut naming, &built, &placed, &printed, &[], true);
             }
             Err(_) => naming
                 .missing
@@ -331,9 +322,9 @@ impl Model {
     /// Name each pending copy of `naming` whose declaration `built` resolves every name of, or
     /// every one when `last`, and hold for the others the names `built` resolves in them, naming
     /// a copy of `made` by them too. Name each `placed` lacks by the names held for it, noting it
-    /// as missing when none are. When `new_text`, note as missing each copy `built` resolves a
-    /// name of that no piece copying the migration's text prints, the declarations printed as
-    /// `printed`. But for `last`, leave each copy that is not stale as it is held.
+    /// as missing when none are. Note as missing each copy `built` resolves a name of that no
+    /// piece copying the migration's text prints, the declarations printed as `printed`. But for
+    /// `last`, leave each copy that is not stale as it is held.
     fn name_pending(
         &self,
         naming: &mut Naming,
@@ -342,7 +333,6 @@ impl Model {
         printed: &BTreeMap<FileId, Printed>,
         made: &[Range<usize>],
         last: bool,
-        new_text: bool,
     ) {
         let mut kept = Vec::new();
         for p in std::mem::take(&mut naming.pending) {
@@ -386,7 +376,7 @@ impl Model {
             let mut held = Names::default();
             harvest(&mut held, &names, &fine, &from);
             let h = format!("module {}\n", self.decls[file.get() as usize].module).len();
-            if new_text && unnamed(&names, &printed[&file], h, &from) {
+            if unnamed(&names, &printed[&file], h, &from) {
                 let why = "an operator rewrote a name of this operand's text in the declarations without the text it copies, so its names do not resolve";
                 naming
                     .missing

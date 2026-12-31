@@ -579,9 +579,7 @@ impl Model {
                         format!("module `{module}` already declares type `{to}`"),
                     );
                 }
-                if run.is_new_text()
-                    && let Some(why) = schema::type_name_taken(&to)
-                {
+                if let Some(why) = schema::type_name_taken(&to) {
                     return refuse_at(at, why);
                 }
                 self.schema_now(run)?;

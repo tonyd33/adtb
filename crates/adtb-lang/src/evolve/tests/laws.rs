@@ -827,7 +827,7 @@ fn token_form(text: &str) -> String {
 /// - Each refusal of an operator lies within that operator's span.
 fn lawful(src: &Source, text: &str, seen: &mut Seen) -> Option<Source> {
     let m = parse_migration(text, Options::default()).ok().ok()?;
-    match src.record(&m, text, false) {
+    match src.record(&m, text) {
         Ok(Migrated {
             source: next,
             recorded,

@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use super::op::{Kind, Res, refuse};
-use super::run::Run;
 use super::{AheadM, Item, Model};
 use crate::ast::OperatorKind;
 use crate::ids::PRINCIPAL;
@@ -10,14 +9,10 @@ use crate::schema::{AheadKind, KeyKind};
 impl Model {
     /// Refuse operator `op`, which left this model from `before`, when it makes a module declare
     /// `Principal` past the first migration, except a `revert` in a log whose first version
-    /// declares it. Refuse nothing in the text of a logged migration.
-    pub(super) fn principal_holds(&self, before: &Model, run: &Run, op: &OperatorKind) -> Res<()> {
+    /// declares it.
+    pub(super) fn principal_holds(&self, before: &Model, op: &OperatorKind) -> Res<()> {
         let restores = || matches!(op, OperatorKind::Revert { .. }) && before.declared_first();
-        if self.version == 1
-            || !run.is_new_text()
-            || self.principals().is_subset(&before.principals())
-            || restores()
-        {
+        if self.version == 1 || self.principals().is_subset(&before.principals()) || restores() {
             return Ok(());
         }
         refuse("`Principal` is declared only in the schema's first migration")

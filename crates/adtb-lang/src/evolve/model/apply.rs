@@ -286,18 +286,16 @@ pub(super) struct OperatorGave {
 }
 
 impl Model {
-    /// Apply migration `m`, whose text is `text`, numbered one past the model's version, with a
-    /// `revert` refusing a fill no inverse takes when `new_text`; naming its text
-    /// when `naming`.
+    /// Apply migration `m`, whose text is `text`, numbered one past the model's version,
+    /// naming its text when `naming`.
     pub(in crate::evolve) fn migrate(
         &self,
         m: &MigrationFile,
         text: &str,
-        new_text: bool,
         naming: bool,
     ) -> Result<Migrated, String> {
         let module = m.module.text.as_str();
-        let mut run = Run::new(m, text).new_text(new_text);
+        let mut run = Run::new(m, text);
         let mut model = self.clone();
         model.version += 1;
         model.lifted.clear();
@@ -323,7 +321,7 @@ impl Model {
                 next.images.clear();
                 let applied = next.operator_as(&mut run, &op.kind).and_then(|x| {
                     next.indexes_hold(&model)?;
-                    next.principal_holds(&model, &run, &op.kind)?;
+                    next.principal_holds(&model, &op.kind)?;
                     if renames(&op.kind) {
                         next.faithful(&model, &mut run)?;
                     }
@@ -427,7 +425,7 @@ impl Model {
             });
         }
         let names = (naming && checks).then(|| {
-            model.name_late(run.is_new_text());
+            model.name_late();
             let copied = Arc::unwrap_or_clone(std::mem::take(&mut model.naming)).into_names()?;
             let mut names = run.take_noted();
             names.extend(copied);
@@ -710,7 +708,8 @@ impl Model {
 
     /// Resolve operator `op` and apply it. Returns it resolved.
     ///
-    /// Apply a refusal for new text only where `run.is_new_text()` holds.
+    /// Apply a refusal that a logged operator an inverse applies again could meet for what a later
+    /// migration changed only where the model is not `replaying`.
     pub(super) fn operator(&mut self, run: &mut Run, op: &OperatorKind) -> Res<(ResolvedOp, Maps)> {
         self.operator_as(run, op)
             .map(|OperatorRun { op: r, maps: m, .. }| (r, m))

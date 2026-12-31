@@ -128,24 +128,21 @@ fn a_feed_names_no_volatile_relation() {
     );
 }
 
-/// A text checked under a spend is new, and one checked with none is one a database holds.
 #[test]
-fn only_a_new_text_is_refused_a_load_of_several_files_with_rejects_keyed_without_their_file() {
+fn a_load_of_several_files_with_rejects_keyed_without_their_file_is_refused() {
     let extra = "type G = { n: I64, label: Text }\n";
     for (path, refused) in [("g/*.csv", true), ("g?.csv", true), ("g.csv", false)] {
         let text = format!(
             "insert counters from (from r in read_csv({path:?}, G) select Counter {{ n: r.n, label: r.label }}) rejects into google_rejects"
         );
         let extra = format!("{WRITES}{extra}");
-        adhoc_over(&extra, &text).unwrap_or_else(|e| panic!("{text}\nheld, refused: {e:?}"));
-        let _spend = limit::Spend::of_tokens(limit::tokens(&text));
-        let new = adhoc_over(&extra, &text).map(drop);
+        let got = adhoc_over(&extra, &text).map(drop);
         let want = "`rejects into` a relation keyed without `source` takes no load of files a pattern names, since each file numbers its records from 1; declare `google_rejects` with `key (load, source, line)`";
         let want = if refused {
             Err(vec![want.to_owned()])
         } else {
             Ok(())
         };
-        assert_eq!(want, new, "{text}");
+        assert_eq!(want, got, "{text}");
     }
 }

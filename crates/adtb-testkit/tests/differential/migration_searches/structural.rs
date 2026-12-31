@@ -19,13 +19,6 @@ fn wanted() -> usize {
     profile::count(1) as usize
 }
 
-/// The broken shapes refused only as new text: an open replaying a log that holds one applies it.
-const REPLAYED: [(Kind, Reach); 3] = [
-    (Kind::Split, Reach::SplitCheckComputed),
-    (Kind::Split, Reach::SplitCheckFnComputed),
-    (Kind::Split, Reach::ReadsUnjudged),
-];
-
 /// Returns why the names of the last migration of `source`'s log do not resolve.
 fn named(source: &Source) -> Result<(), String> {
     let last = (source.log().last()).ok_or("the log holds no migration")?;
@@ -34,47 +27,12 @@ fn named(source: &Source) -> Result<(), String> {
         .map_err(|e| format!("its logged names do not resolve: {e:?}"))
 }
 
-/// Returns why migration `text`, refused over `source` as new text, does not apply, check and
-/// name its text as an open replays it from the log, or leaves a check it adds with a predicate
-/// other than the one its `add check` writes.
-fn replayed(source: &Source, text: &str) -> Result<(), String> {
-    let file = super::parsed(text)?;
-    let next = (source.migrate(&file, text))
-        .map_err(|e| format!("refused as an open replays it from the log: {e:?}"))?;
-    next.check()
-        .map_err(|ds| format!("does not check as an open replays it: {ds:?}"))?;
-    named(&next).map_err(|e| format!("as an open replays it, {e}"))?;
-    let added = text
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("add check "));
-    let mut judged = 0;
-    for add in added {
-        let (name, rest) = add
-            .split_once(" on ")
-            .ok_or(format!("`{add}` names no scope"))?;
-        let at = rest
-            .find(" (")
-            .ok_or(format!("`{add}` writes no predicate"))?;
-        let (head, predicate) = (format!("check {name} on "), &rest[at..]);
-        let kept = next.decls().iter().find(|d| d.text.starts_with(&head));
-        match kept {
-            Some(d) if d.text.ends_with(predicate) => judged += 1,
-            Some(d) => return Err(format!("replays `{add}` as `{}`", d.text)),
-            None => return Err(format!("replays `{add}` as no check")),
-        }
-    }
-    if judged == 0 {
-        return Err("adds no check".into());
-    }
-    Ok(())
-}
-
-/// Returns the source migration `text` leaves over `source`, recorded as the engine records new
-/// text, or the messages it is refused for. Fail when it applies but its names do not resolve,
+/// Returns the source migration `text` leaves over `source`, recorded as the engine records
+/// it, or the messages it is refused for. Fail when it applies but its names do not resolve,
 /// as it records it or as its log entry gives them.
 pub(super) fn applied(source: &Source, text: &str) -> Result<Result<Source, Vec<String>>, String> {
     let file = super::parsed(text)?;
-    match source.record(&file, text, true) {
+    match source.record(&file, text) {
         Ok(Migrated {
             source: next,
             recorded: r,
@@ -100,12 +58,7 @@ fn judged(source: &Source, m: &Migration) -> Result<bool, String> {
             reasons::stated(op, &why, &[]).map_err(|want| {
                 format!("refused for another reason: wants {want}, gives {why:?}")
             })?;
-            return match op.reach() {
-                Some(r) if REPLAYED.contains(&(op.kind(), r)) => {
-                    replayed(source, &m.text()).map(|()| true)
-                }
-                _ => Ok(false),
-            };
+            return Ok(false);
         }
         (Some(b), Ok(_)) => return Err(format!("admits broken `{}`", m.ops()[b].text())),
         (None, Err(why)) => {
@@ -191,7 +144,7 @@ fn each_structural_shape_applies_as_predicted() {
                     }
                 }
                 reached.insert(name.clone(), hits);
-                if commits || REPLAYED.contains(&(kind, reach)) {
+                if commits {
                     named.insert(name, names);
                 }
             }
@@ -205,19 +158,19 @@ fn each_structural_shape_applies_as_predicted() {
     for (name, &n) in &named {
         profile::assert_reached(&format!("{name}, named"), n, 1);
     }
-    profile::assert_reached("ways that commit or replay", named.len(), 1);
+    profile::assert_reached("ways that commit", named.len(), 1);
 }
 
-/// The engine script storing each shape that commits or that `REPLAYED` lists as a log an
-/// earlier release wrote, each numbered in its header and drawn with names ending in its number.
-const STORED: &str = concat!(
+/// The engine script applying each shape that commits, each numbered in its header and drawn with
+/// names ending in its number.
+const APPLIED: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../adtb-sim/scripts/oplog/a-stored-log-of-every-structural-shape-reopens-keeping-each-check-as-written.test"
+    "/../adtb-sim/scripts/oplog/a-log-of-every-structural-shape-reopens-keeping-each-check.test"
 );
 
 #[test]
-fn the_stored_log_script_holds_each_shape_that_commits_or_replays() {
-    let script = std::fs::read_to_string(STORED).unwrap_or_else(|e| panic!("{STORED}: {e}"));
+fn the_script_of_shapes_holds_each_that_commits() {
+    let script = std::fs::read_to_string(APPLIED).unwrap_or_else(|e| panic!("{APPLIED}: {e}"));
     let header: Vec<&str> = (script.lines())
         .skip_while(|l| !l.ends_with("by the number in their names:"))
         .skip(1)
@@ -230,7 +183,7 @@ fn the_stored_log_script_holds_each_shape_that_commits_or_replays() {
         .collect();
     let (mut missing, mut held) = (Vec::new(), 0);
     for (reach, kind, commits, ops, then) in schemas::stated() {
-        if !commits && !REPLAYED.contains(&(kind, reach)) {
+        if !commits {
             continue;
         }
         let label = format!("{reach:?} as {kind:?}");
@@ -268,6 +221,6 @@ fn the_stored_log_script_holds_each_shape_that_commits_or_replays() {
         .iter()
         .map(|(n, l)| format!("{n} {l}: no shape of `shapes.txt`"));
     missing.extend(unlisted);
-    assert!(missing.is_empty(), "{STORED}:\n{}", missing.join("\n"));
-    assert!(held > 0, "{STORED} holds no shape");
+    assert!(missing.is_empty(), "{APPLIED}:\n{}", missing.join("\n"));
+    assert!(held > 0, "{APPLIED} holds no shape");
 }

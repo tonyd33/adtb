@@ -136,7 +136,7 @@ fn migrate(src: &Source, text: &str) -> Result<Source, Vec<String>> {
     let m = parse_migration(text, Options::default())
         .ok()
         .unwrap_or_else(|e| panic!("{text}\ndoes not parse: {e:?}"));
-    src.accept(&m, text).map_err(|f| {
+    src.migrate(&m, text).map_err(|f| {
         let Failed::Refused(r) = f else {
             panic!("{text}\nthe model fails: {f:?}");
         };
@@ -838,11 +838,10 @@ add index (z) in ts.S",
         0,
     );
     assert_eq!(
-        [Some(want.clone()), Some(want.clone()), Some(want)],
+        [Some(want.clone()), Some(want)],
         [
-            src.accept(&m, text).err().map(refused),
             src.migrate(&m, text).err().map(refused),
-            src.record(&m, text, true).err().map(refused),
+            src.record(&m, text).err().map(refused),
         ]
     );
 }
