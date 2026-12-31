@@ -474,21 +474,33 @@ fn former_refusals() -> Vec<(&'static str, Build)> {
     ]
 }
 
-/// Returns the refusals of dereferences admitting other constructors than their key's.
-fn deref_refusals() -> Vec<(&'static str, Build)> {
+/// Returns the refusals of an own key narrowed off a value that is no row, of another field
+/// narrowed, and of a dereference typed narrower than what it admits.
+fn key_refusals() -> Vec<(&'static str, Build)> {
     vec![
         (
-            "the admitted constructors are not within those of `Key ts.A`",
+            "the own key `id` of a value that is no row of the snapshot is narrowed",
             |fx, terms| {
-                let k = terms.var("k", key(fx.ts, Some(vec![0])));
-                let read = terms.add(Kind::Var(k), key(fx.ts, Some(vec![0])));
-                let deref = Kind::Deref {
-                    key: read,
-                    reference: false,
-                    admits: Some(vec![0, 1]),
-                };
-                let t = terms.add(deref, fx.row(Some(vec![0, 1])));
-                (t, vec![k], t)
+                let n = one(terms);
+                let id = terms.add(Kind::KeyOf(fx.ts, n), key(fx.ts, None));
+                let fields = vec![("id".into(), id), ("x".into(), n)];
+                let built = terms.add(Kind::Ctor { ctor: 0, fields }, fx.row(Some(vec![0])));
+                let (r, read) = row_var(fx, terms, Some(vec![0]));
+                let own = Kind::Field(read, "id".into());
+                let own = terms.add(own, key(fx.ts, Some(vec![0])));
+                let t = terms.add(Kind::Let(r, built, own), key(fx.ts, None));
+                (t, vec![], own)
+            },
+        ),
+        (
+            "field `k` is `Key ts.A`, narrower than declared",
+            |fx, terms| {
+                let ty = Ty::Record(Fields::new([("k".into(), key(fx.ts, None))]));
+                let r = terms.var("r", ty.clone());
+                let read = terms.add(Kind::Var(r), ty);
+                let narrowed = Kind::Field(read, "k".into());
+                let t = terms.add(narrowed, key(fx.ts, Some(vec![0])));
+                (t, vec![r], t)
             },
         ),
         (
@@ -851,7 +863,7 @@ fn shape_refusals() -> Vec<(&'static str, Build)> {
             alone(terms, ctor, Ty::Tag(Box::new(int())))
         }),
         (
-            "the kind's type is `Key ts.A`, not a subtype of `Key ts.B`",
+            "the own key is `Key ts.A`, not a subtype of `Key ts.B`",
             |fx, terms| {
                 let (r, read) = row_var(fx, terms, Some(vec![0]));
                 let field = Kind::Field(read, "id".into());
@@ -1214,7 +1226,7 @@ fn validate_refuses_each_broken_invariant_at_the_node_that_breaks_it() {
         binding_refusals(),
         data_refusals(),
         value_refusals(),
-        deref_refusals(),
+        key_refusals(),
         kind_refusals(),
         generator_refusals(),
         group_refusals(),
@@ -1238,7 +1250,7 @@ fn validate_refuses_each_broken_invariant_at_the_node_that_breaks_it() {
         }
     }
     assert_eq!(Vec::<String>::new(), differ);
-    assert_eq!(93, cases.len());
+    assert_eq!(94, cases.len());
 }
 
 /// Returns each primitive with the number of operands it takes.

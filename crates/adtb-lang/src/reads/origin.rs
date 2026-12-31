@@ -447,6 +447,24 @@ impl<'t> Flows<'t> {
         }
     }
 
+    /// Returns what `t`, the key of `x`, holds: a key the own key field of `x` declares where `x` may
+    /// be no stored row.
+    fn key(&mut self, bodies: &mut Bodies, t: Tm, x: Tm) -> Flow {
+        let schema = bodies.schema;
+        if let Ty::Key { rel, .. } = self.terms.ty(t)
+            && let Some(r) = declared(schema, *rel)
+            && let [k] = schema.relation(r).key.as_slice()
+            && schema.self_key(r, k)
+            && self.flow(bodies, x).loose
+        {
+            return self.field(bodies, x, k);
+        }
+        Flow {
+            keys: BTreeSet::from([KeySource::Row]),
+            ..Flow::built()
+        }
+    }
+
     /// Returns what field `name` of `x` holds: the keys the field declares, and those `x` holds where
     /// a parameter types the field or it declares none.
     fn field(&mut self, bodies: &mut Bodies, x: Tm, name: &str) -> Flow {
@@ -508,10 +526,7 @@ impl<'t> Flows<'t> {
             | Kind::KeyOf(..)
             | Kind::Fresh(..)
             | Kind::Placeholder { .. } => Flow::built().given(),
-            Kind::Key(..) => Flow {
-                keys: BTreeSet::from([KeySource::Row]),
-                ..Flow::built()
-            },
+            Kind::Key(x) => self.key(bodies, t, *x),
             Kind::Tag(..) | Kind::IsEmpty(..) | Kind::Exists(..) | Kind::Lam(..) => Flow::built(),
             Kind::EmptySet | Kind::Reject(..) | Kind::Unreachable | Kind::Skip | Kind::Fail(..) => {
                 Flow::default()

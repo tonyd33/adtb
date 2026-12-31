@@ -42,6 +42,8 @@ scripts/past/vacuum-keeps-what-window-keeps.test: differs at line 13: CallText: 
 scripts/past/vacuum-keeps-what-window-keeps.test: differs at line 19: CallText: 1 results in process, refused "Rejected" "PositionNotOnHistory" over the wire
 scripts/past/vacuum-keeps-what-window-keeps.test: differs at line 27: CallText: 1 results in process, refused "Rejected" "PositionNotOnHistory" over the wire
 scripts/past/writer-running-publishes-no-marker.test: differs at line 23: CallText: 1 results in process, refused "Rejected" "PositionNotOnHistory" over the wire
+scripts/registered/the-own-key-of-a-value-that-is-no-row-reads-every-constructor.test: differs at line 79: CallText: 1 results in process, refused "Rejected" "PositionNotOnHistory" over the wire
+scripts/registered/the-own-key-of-a-value-that-is-no-row-reads-every-constructor.test: differs at line 85: CallText: 1 results in process, refused "Rejected" "PositionNotOnHistory" over the wire
 scripts/roles/merge-of-one-relation-at-two-states-reads-every-field.test: differs at line 20: CallText: 1 results in process, refused "Rejected" "PositionNotOnHistory" over the wire
 scripts/past/position-names-its-history.test: differs at line 3: CallText: 1 results in process, refused "Rejected" "PositionNotOnHistory" over the wire
 scripts/past/position-names-its-history.test: differs at line 18: CallText: result 1: rows [2()] in process, [1()] over the wire

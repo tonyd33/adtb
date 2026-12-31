@@ -1,9 +1,10 @@
-use std::cell::Cell;
-use std::collections::HashSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+use super::build::own_key_ty;
 use super::prim_ty::{Bounds, prim_ty};
-use super::{Agg, Apart, Build, Const, Frees, Kind, Prim, Terms, Tm, TmSet, Var};
+use super::{Agg, Apart, Build, Const, Frees, Kind, Prim, Terms, Tm, TmSet, Transition, Var};
 use crate::ast::FnBody;
 use crate::kernel::CaseArm;
 use crate::schema::{
@@ -381,6 +382,7 @@ pub fn validate_node(schema: &Schema, terms: &Terms, t: Tm) -> Result<(), Invali
         terms,
         bounds: Bounds::Unknown,
         misfit: Cell::default(),
+        sources: RefCell::default(),
     }
     .checked(t)
 }
@@ -397,6 +399,7 @@ fn typed(
         terms,
         bounds,
         misfit: Cell::default(),
+        sources: RefCell::default(),
     };
     let mut seen = TmSet::default();
     let mut todo: Vec<Tm> = roots.collect();
@@ -416,6 +419,9 @@ struct Validator<'a> {
     bounds: Bounds<'a>,
     /// Whether the last type that did not fit would but for the constructors of a key.
     misfit: Cell<bool>,
+    /// What each variable bound above the nodes being checked takes its value, or as an element of
+    /// what set, from.
+    sources: RefCell<BTreeMap<Var, Tm>>,
 }
 
 fn expect(holds: bool, what: impl FnOnce() -> String) -> Checked {
@@ -562,9 +568,14 @@ impl Validator<'_> {
         let ty = self.ty(t);
         self.well_formed(ty)?;
         let kind = self.terms.kind(t);
+        self.bind(kind);
         if let Some(want) = Build::computed(self.schema, self.terms, kind)? {
             if Build::retypes(kind) {
                 self.same("the node", ty, &want)?;
+            } else if let Kind::Field(e, l) = kind
+                && !self.sub(&want, ty)
+            {
+                self.own_key(*e, l, ty)?;
             } else if !matches!(kind, Kind::Group { .. } | Kind::Agg { .. }) {
                 self.within("the kind's type", &want, ty)?;
             }
@@ -576,6 +587,7 @@ impl Validator<'_> {
             | Kind::Fresh(..)
             | Kind::Tag(_)
             | Kind::Try(_)
+            | Kind::Deref { .. }
             | Kind::Unreachable
             | Kind::Rejects { .. }
             | Kind::Skip => Ok(()),
@@ -615,7 +627,6 @@ impl Validator<'_> {
             ),
             Kind::Only(_) => Err("an `Only` is never produced".into()),
             Kind::Key(e) => self.key(*e, ty),
-            Kind::Deref { key, admits, .. } => self.deref(*key, admits),
             Kind::Rel(r, s) | Kind::Transition(_, r, s) => {
                 (s.iter()).try_for_each(|s| self.ctor_set(s, self.rel_ctors(*r)))
             }
@@ -704,6 +715,34 @@ impl Validator<'_> {
         }
     }
 
+    /// Record what each variable `kind` binds to a value or an element takes it from.
+    fn bind(&self, kind: &Kind) {
+        let mut sources = self.sources.borrow_mut();
+        match kind {
+            Kind::Let(x, s, _)
+            | Kind::LetBang(x, s, _)
+            | Kind::For(x, s, _)
+            | Kind::Agg {
+                var: x, source: s, ..
+            }
+            | Kind::Group {
+                var: x, source: s, ..
+            }
+            | Kind::Top {
+                var: x, source: s, ..
+            }
+            | Kind::Present {
+                var: x, source: s, ..
+            } => {
+                sources.insert(*x, *s);
+            }
+            Kind::Case { scrutinee, arms } => {
+                sources.extend(arms.iter().map(|a| (a.var, *scrutinee)));
+            }
+            _ => {}
+        }
+    }
+
     fn ordered(&self, keys: &[(Tm, bool)]) -> Checked {
         for (k, _) in keys {
             let kt = self.ty(*k);
@@ -782,24 +821,61 @@ impl Validator<'_> {
         Ok(())
     }
 
-    fn deref(&self, key: Tm, admits: &Option<CtorSet>) -> Checked {
-        let Ty::Key {
-            rel: RelRef::Declared(r),
-            ctors: KeyCtors::Only(named),
-        } = self.ty(key)
-        else {
-            return Ok(());
+    /// Check that `ty`, narrower than the type `e` declares for its field `l`, is that of the own
+    /// key of `e`, and that no binder shows `e` to be other than a row of the snapshot.
+    fn own_key(&self, e: Tm, l: &str, ty: &Ty) -> Checked {
+        let row = self.ty(e);
+        let own = match (ty, row) {
+            (
+                Ty::Key {
+                    rel: RelRef::Declared(r),
+                    ..
+                },
+                Ty::Data { def, .. },
+            ) if self.schema.relation(*r).elem_def == *def && self.schema.self_key(*r, l) => *r,
+            _ => {
+                return Err(format!(
+                    "field `{l}` is `{}`, narrower than declared",
+                    self.schema.show_ty(ty)
+                ));
+            }
         };
-        let row = |s: Option<CtorSet>| Build::row(self.schema, *r, s);
-        expect(
-            self.sub(&row(admits.clone()), &row(Some(named.clone()))),
-            || {
-                format!(
-                    "the admitted constructors are not within those of `{}`",
-                    self.schema.show_ty(self.ty(key))
-                )
-            },
-        )
+        expect(!self.made(e), || {
+            format!("the own key `{l}` of a value that is no row of the snapshot is narrowed")
+        })?;
+        self.within("the own key", &own_key_ty(row, own), ty)
+    }
+
+    /// Returns whether the binders above `t` show that it is a value built at hand, a row a write
+    /// proposes or a row of another state.
+    fn made(&self, mut t: Tm) -> bool {
+        loop {
+            t = match self.terms.kind(t) {
+                Kind::Var(x) => match self.sources.borrow().get(x) {
+                    Some(s) => *s,
+                    None => return false,
+                },
+                Kind::Singleton(e)
+                | Kind::Restrict(e, _)
+                | Kind::Top { source: e, .. }
+                | Kind::Present { source: e, .. }
+                | Kind::Let(_, _, e)
+                | Kind::For(_, _, e) => *e,
+                kind => {
+                    return matches!(
+                        kind,
+                        Kind::Ctor { .. }
+                            | Kind::Record(_)
+                            | Kind::At { .. }
+                            | Kind::AtApart { .. }
+                            | Kind::Transition(Transition::Deleted | Transition::Prior, ..)
+                            | Kind::Replace(..)
+                            | Kind::Upsert { .. }
+                            | Kind::Rejects { .. }
+                    );
+                }
+            };
+        }
     }
 
     fn union(&self, a: Tm, b: Tm, ty: &Ty) -> Checked {

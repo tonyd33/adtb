@@ -181,6 +181,13 @@ impl Provenance {
 }
 
 impl Out {
+    /// Returns the relation a row is of as the statement's snapshot holds it, so that its key names
+    /// a row of its constructors there.
+    fn held(&self) -> Option<RelId> {
+        self.rows
+            .filter(|_| matches!(self.provenance, Provenance::Snapshot | Provenance::Deleted))
+    }
+
     fn of(tm: Tm, ty: Ty) -> Out {
         Out {
             tm,
@@ -319,6 +326,8 @@ struct Local {
     ty: Ty,
     rows: Option<RelId>,
     provenance: Provenance,
+    /// How many `at` bodies its binder stands in.
+    at: u32,
     group: Option<Rc<GroupInfo>>,
 }
 
@@ -559,10 +568,21 @@ impl<'a> Checker<'a> {
                 ty,
                 rows,
                 provenance,
+                at: self.at_bodies,
                 group: None,
             },
         );
         var
+    }
+
+    /// Returns `from`, where a value bound in `at` nested `at` bodies came from, as this place sees
+    /// it: a body reads another snapshot than the binders around it.
+    fn seen_here(&self, at: u32, from: Provenance) -> Provenance {
+        if at == self.at_bodies {
+            from
+        } else {
+            Provenance::Built
+        }
     }
 
     fn fresh(&mut self, ty: Ty) -> Var {

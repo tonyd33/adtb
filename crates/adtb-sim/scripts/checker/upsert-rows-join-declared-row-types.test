@@ -29,7 +29,7 @@ Transact(Tm(0), TxnOptions { retry: None, read_only: false, deferrable: false, d
 . . . . . . . . Var(e10): Identity.EmailPass
 . . . . . . . Lam(e11, Tm(0)): Identity.EmailPass -> Identity
 . . . . . . . . Ctor { ctor: 2, fields: [("id", Tm(0)), ("sub", Tm(1)), ("user", Tm(2))] }: Identity.Apple
-. . . . . . . . . Field(Tm(0), "id"): Key identities.EmailPass
+. . . . . . . . . Field(Tm(0), "id"): Key identities
 . . . . . . . . . . Var(e11): Identity.EmailPass
 . . . . . . . . . Var(g3): Text
 . . . . . . . . . Field(Tm(0), "user"): Key users

@@ -290,7 +290,7 @@ impl<'s> Totality<'s> {
                 let whole = |s| {
                     matches!(terms.ty(*key), Ty::Key { rel, ctors } if match ctors {
                         KeyCtors::All | KeyCtors::Late(_) => self.schema.covers(*rel, s),
-                        KeyCtors::Only(cs) => s == cs,
+                        KeyCtors::Only(cs) => cs.iter().all(|c| s.contains(c)),
                     })
                 };
                 let narrowed = admits.as_ref().is_some_and(|s| !whole(s));

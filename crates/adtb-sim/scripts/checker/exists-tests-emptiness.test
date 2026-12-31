@@ -16,7 +16,7 @@ Lam(u0, Tm(0)): User -> Bool
 . . . . . Prim(Eq, [Tm(0), Tm(1)]): Bool
 . . . . . . Field(Tm(0), "user"): Key users
 . . . . . . . Var(ξ2): Identity
-. . . . . . Field(Tm(0), "id"): Key users
+. . . . . . Key(Tm(0)): Key users
 . . . . . . . Var(u0): User
 . . . . . Singleton(Tm(0)): Set Identity
 . . . . . . Var(ξ2): Identity

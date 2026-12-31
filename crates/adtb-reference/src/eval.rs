@@ -765,7 +765,7 @@ impl Run<'_, '_> {
                     _ => Ok(it.key_of(*rel, &v)),
                 }
             }
-            Kind::Deref { key, .. } => self.deref(h, *key, &self.ty(h, t), env),
+            Kind::Deref { key, admits, .. } => self.deref(h, *key, admits, env),
             Kind::Tag(x) => {
                 let v = self.eval(h, *x, env)?;
                 let Some(c) = v.tag() else {
@@ -1013,21 +1013,17 @@ impl Run<'_, '_> {
     }
 
     /// Returns the row `key` is the key of, among the constructors `ty` admits.
-    fn deref(&self, h: &Here, key: Tm, ty: &Ty, env: &Env) -> R<Value> {
+    fn deref(&self, h: &Here, key: Tm, admits: &Option<CtorSet>, env: &Env) -> R<Value> {
         let k = self.eval(h, key, env)?;
         let Ty::Key {
             rel: RelRef::Declared(rel),
-            ctors,
+            ..
         } = self.ty(h, key)
         else {
             return internal("`deref` follows a key");
         };
-        let ctors = match ty {
-            Ty::Data { ctors: Some(s), .. } => Some(s.clone()),
-            _ => ctors.committed().cloned(),
-        };
         let it = self.it;
-        it.rows(it.db, rel, &ctors)
+        it.rows(it.db, rel, admits)
             .into_iter()
             .find(|row| it.key_of(rel, row) == k)
             .ok_or(Abort::Fault(Fault::NoSuchRow))

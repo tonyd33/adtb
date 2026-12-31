@@ -1,0 +1,107 @@
+# A path or a match through the own key of a value that no read of the snapshot gave reads the row
+# the key names under any constructor: a value a client sends or a query builds, one a function is
+# given, one read at an earlier commit and followed now, one read now and
+# followed at an earlier commit, and one a write proposes, held in a record, given to a function
+# or its key held in a constructor. `key` of a value still has the type of its constructor.
+seed 910
+migrate
+  module app
+  add module app
+  add type O { id: Key os, amt: I64 } = Web { url: Text } | Shop { q: I64 }
+  add relation os : O key id generate sequence
+  add type L = { id: Key ls, ord: Key os.Shop }
+  add relation ls : L key id generate sequence
+  add type S = { k: I64, n: I64 }
+  add relation ss : S key k
+  add type Held = Held { k: Key os }
+  define fn note (o: O) -> I64 = match o | Web w -> w.id.amt | Shop s -> s.id.amt
+  define fn follow (k: Key os) -> I64 = k.amt
+
+bundle web-1 pins 1 edition "2026-10"
+  import app
+  query amt_now (o: O.Web) -> I64 = o.id.amt
+  query amt_of (o: O) -> I64 = match o | Web w -> w.id.amt | Shop s -> s.id.amt
+  query fields_of (o: O) -> I64 = match o | Web { id: k } -> k.amt | Shop { id: k } -> k.amt
+  query header (o: O) -> I64 = o.id.amt
+
+reopen
+
+run
+  set setting RetentionWindow = { length: 1h }
+run
+  insert os from [Web { id: os.key(1), amt: 7, url: "a" }, Web { id: os.key(2), amt: 1, url: "b" }]
+begin w
+in w run
+  insert os.Shop { id: os.key(3), amt: 3, q: 0 }
+commit w position before
+run
+  update o in os where o.id == os.key(2) set Shop { amt: 8, q: 1 }
+call web-1 1
+  Web { id: os.key(2), amt: 0, url: "b" }
+----
+8
+
+call web-1 2
+  Web { id: os.key(2), amt: 0, url: "b" }
+----
+8
+
+call web-1 3
+  Web { id: os.key(2), amt: 0, url: "b" }
+----
+8
+
+call web-1 4
+  Web { id: os.key(2), amt: 0, url: "b" }
+----
+8
+
+query
+  note(Web { id: os.key(2), amt: 0, url: "b" })
+----
+8
+
+query
+  Web { id: os.key(2), amt: 0, url: "b" }.id.amt
+----
+8
+
+query
+  L { id: ls.key(1), ord: key Shop { id: os.key(2), amt: 1, q: 1 } }
+----
+L { id: ls.key(1), ord: os.key(2) }
+
+query
+  match Web { id: os.key(2), amt: 0, url: "b" }.id | Web w -> 1 | Shop s -> 2
+----
+2
+
+query rowsort
+  from o in (at commit $before { from o in os.Web select o }) select { k: value(o.id), n: o.id.amt }
+----
+{ k: 1, n: 7 }
+{ k: 2, n: 8 }
+
+query rowsort
+  from s in os.Shop, w in (at commit $before { from o in os where o.id == s.id select { a: o.amt, b: s.id.amt } }) select w
+----
+{ a: 1, b: 1 }
+{ a: 3, b: 3 }
+
+run
+  transact
+    let w = update o in os.Web set Shop { amt: 9, q: 2 }
+    insert ss from (from x in w select { k: 1, n: note(x) })
+    insert ss from (from x in w select { k: 2, n: { r: x }.r.id.amt })
+    insert ss from (from x in w select { k: 3, n: match Held { k: key x } | Held { k } -> k.amt })
+    insert ss from (from x in w select { k: 4, n: follow(key x) })
+    insert ss from (from y in (from x in w select { r: x }) select { k: 5, n: y.r.id.amt })
+
+query rowsort
+  from s in ss select s
+----
+S { k: 1, n: 7 }
+S { k: 2, n: 7 }
+S { k: 3, n: 7 }
+S { k: 4, n: 7 }
+S { k: 5, n: 7 }

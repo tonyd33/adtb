@@ -32,12 +32,12 @@ impl Checker<'_> {
         (self.open_fields(ty)).unwrap_or_else(|| schema::fields(self.schema, ty))
     }
 
-    /// The relation whose single key field is a `Key` of itself declared in `def`, with that field.
-    pub(super) fn self_key(&self, def: TypeId) -> Option<(RelId, String)> {
+    /// The relation whose single key field is a `Key` of itself declared in `def`.
+    pub(super) fn self_key(&self, def: TypeId) -> Option<RelId> {
         self.schema.relations.iter().enumerate().find_map(|(i, r)| {
             let rel = RelId(i as u32);
             match r.key.as_slice() {
-                [k] if r.elem_def == def && self.schema.self_key(rel, k) => Some((rel, k.clone())),
+                [k] if r.elem_def == def && self.schema.self_key(rel, k) => Some(rel),
                 _ => None,
             }
         })

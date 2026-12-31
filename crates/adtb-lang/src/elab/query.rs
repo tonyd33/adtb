@@ -348,6 +348,7 @@ impl Checker<'_> {
                     ty: zeta_ty,
                     rows: None,
                     provenance: Provenance::Built,
+                    at: self.at_bodies,
                     group: Some(Rc::new(GroupInfo {
                         value: read,
                         shared,

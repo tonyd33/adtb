@@ -11,7 +11,7 @@ Lam(u0, Tm(0)): User -> Set Session
 . . . . Field(Tm(0), "owner"): Option (Key users)
 . . . . . Var(ξ1): Session
 . . . . Ctor { ctor: 1, fields: [("value", Tm(0))] }: Option (Key users)
-. . . . . Field(Tm(0), "id"): Key users
+. . . . . Key(Tm(0)): Key users
 . . . . . . Var(u0): User
 . . . Singleton(Tm(0)): Set Session
 . . . . Var(ξ1): Session

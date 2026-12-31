@@ -1,7 +1,8 @@
 # The own key of a row a write binds: a delete binds rows as the snapshot held them, so a path or a
 # match through the key of one reads the constructors its type names, and a role that reads those
 # alone runs it. An update, an insert or an upsert binds rows the snapshot may hold under another
-# constructor or lack, so the same path reads every constructor and that role is refused.
+# constructor or lack, so the same path reads every constructor and that role is refused. A row read
+# from the snapshot is as a deleted one, and one given to a function as an updated one.
 seed 812
 migrate
   module app
@@ -10,6 +11,7 @@ migrate
   add relation os : O key id generate sequence
   add type S = { k: I64, n: I64 }
   add relation ss : S key k
+  define fn note (o: O) -> I64 = o.id.amt
 role web
 grant
   grant adhoc to web
@@ -38,6 +40,20 @@ migrate
 
 run
   insert app::os from [Web { id: app::os.key(1), amt: 1 }, Web { id: app::os.key(2), amt: 2 }, Gift { id: app::os.key(3), amt: 3 }]
+as web query rowsort
+  from o in os.Web select { n: o.id.amt, m: match o.id | Web a -> a.amt | Shop _ -> 0 | Gift _ -> 0 }
+----
+{ n: 1, m: 1 }
+{ n: 2, m: 2 }
+
+as web query
+  from o in os.Web select o order by o.id.amt desc
+----
+Web { id: os.key(2), amt: 2 }
+Web { id: os.key(1), amt: 1 }
+
+as web error Denied { detail: "role `web` reads os.Shop and lacks read" }
+  from o in os.Web select note(o)
 as web run
   transact
     let w = delete o in os.Web where o.amt == 1

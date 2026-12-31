@@ -82,14 +82,19 @@ impl<'a> Build<'a> {
     }
 
     /// Returns `kind` built with the type its children give, or at `given` when its typing rule
-    /// leaves the type open or `kind` is a `Group`, whose key may be wider than its `by`.
+    /// leaves the type open, or `kind` is a `Group`, whose key may be wider than its `by`, or the own
+    /// key of a row, typed at the constructors of the row.
     ///
     /// Preconditions:
     /// - The children of `kind` are terms of this arena.
     pub(crate) fn rebuilt(&mut self, kind: Kind, given: &Ty) -> Tm {
         match Self::computed(self.schema, self.terms, &kind) {
             Ok(ty) => {
-                let ty = ty.filter(|_| !matches!(kind, Kind::Group { .. }));
+                let marked = |t: &Ty| {
+                    matches!((&kind, given), (Kind::Field(..), Ty::Key { .. }))
+                        && crate::schema::fits(self.schema, given, t)
+                };
+                let ty = ty.filter(|t| !matches!(kind, Kind::Group { .. }) && !marked(t));
                 self.put(kind, ty.unwrap_or_else(|| given.clone()))
             }
             Err(reason) => self.untypable(kind, reason),
@@ -97,8 +102,7 @@ impl<'a> Build<'a> {
     }
 
     /// Returns `kind` at `checked`, except that a `Var`, `Rel`, `Transition` or `Tag` takes the type
-    /// its children give, a `Case` drops the arms of constructors its scrutinee's type excludes, and a
-    /// `Deref` admits only constructors its key's type names.
+    /// its children give, and a `Case` drops the arms of constructors its scrutinee's type excludes.
     ///
     /// Preconditions:
     /// - `checked` is the type of the node `kind` rebuilds.
@@ -106,21 +110,6 @@ impl<'a> Build<'a> {
         match kind {
             kind if Self::retypes(&kind) => self.typed(kind),
             Kind::Case { scrutinee, arms } => self.kept_case(scrutinee, arms, checked.clone()),
-            Kind::Deref {
-                key,
-                reference,
-                admits,
-            } => {
-                let admits = self.within_key(key, admits);
-                self.put(
-                    Kind::Deref {
-                        key,
-                        reference,
-                        admits,
-                    },
-                    checked.clone(),
-                )
-            }
             _ => self.put(kind, checked.clone()),
         }
     }
@@ -437,24 +426,11 @@ impl<'a> Build<'a> {
     }
 
     fn field_ty(schema: &Schema, row: &Ty, l: &str) -> Result<Ty, String> {
-        let Some(ft) = held_field(schema, row, l) else {
-            return Err(format!(
+        held_field(schema, row, l).ok_or_else(|| {
+            format!(
                 "`{}` has no field `{l}` every constructor holds",
                 schema.show_ty(row)
-            ));
-        };
-        Ok(match (&ft, row) {
-            (
-                Ty::Key {
-                    rel: RelRef::Declared(r),
-                    ctors: KeyCtors::All,
-                },
-                Ty::Data { def, ctors, .. },
-            ) if schema.relation(*r).elem_def == *def && schema.self_key(*r, l) => Ty::Key {
-                rel: RelRef::Declared(*r),
-                ctors: KeyCtors::of_row(ctors.clone()),
-            },
-            _ => ft,
+            )
         })
     }
 
@@ -489,6 +465,17 @@ impl<'a> Build<'a> {
     /// Returns the empty record, typed `Unit`.
     pub fn unit(&mut self) -> Tm {
         self.put(Kind::Record(Vec::new()), Ty::Unit)
+    }
+
+    /// Returns the own key `l` of `row`, typed at the constructors of `row`, where [`Self::field`]
+    /// types it as declared.
+    ///
+    /// Preconditions:
+    /// - `row` is a row of `rel` that the snapshot its key is followed in holds.
+    /// - `Schema::self_key(rel, l)`.
+    pub(crate) fn own_key(&mut self, row: Tm, l: &str, rel: RelId) -> Tm {
+        let ty = own_key_ty(self.terms.ty(row), rel);
+        self.put(Kind::Field(row, l.into()), ty)
     }
 
     pub fn field(&mut self, e: Tm, l: impl Into<String>) -> Tm {
@@ -793,5 +780,17 @@ impl<'a> Build<'a> {
 
     pub fn transact(&mut self, b: Tm, options: TxnOptions, ty: Ty) -> Tm {
         self.put(Kind::Transact(b, options), ty)
+    }
+}
+
+/// Returns the type of the own key of a row of `rel` of type `row`: at the constructors of `row`.
+pub(crate) fn own_key_ty(row: &Ty, rel: RelId) -> Ty {
+    let ctors = match row {
+        Ty::Data { ctors, .. } => ctors.clone(),
+        _ => None,
+    };
+    Ty::Key {
+        rel: RelRef::Declared(rel),
+        ctors: KeyCtors::of_row(ctors),
     }
 }

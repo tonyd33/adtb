@@ -107,12 +107,12 @@ struct Selected {
     body: Tm,
 }
 
-/// A term under match, its type and where the value it is of came from.
+/// A term under match, its type and, of a row as the snapshot has it, its relation.
 #[derive(Clone, Copy)]
 struct Scrutinee<'t> {
     tm: Tm,
     ty: &'t Ty,
-    provenance: Provenance,
+    held: Option<RelId>,
 }
 
 /// Where matching continues: `k` on a match, `f` otherwise.
@@ -380,7 +380,7 @@ impl Checker<'_> {
         let whole = Scrutinee {
             tm: self.var_tm(xi),
             ty: &sty,
-            provenance: s.provenance,
+            held: s.held(),
         };
         let selected: Vec<Option<Selected>> = irs
             .iter()
@@ -524,6 +524,7 @@ impl Checker<'_> {
                     ty,
                     rows: origin.relation(),
                     provenance: origin.provenance(),
+                    at: self.at_bodies,
                     group: None,
                 },
             ));
@@ -1495,9 +1496,9 @@ impl Checker<'_> {
                 .map(|(_, t)| t.clone())
                 .expect("a field of the constructor");
             let fy = Scrutinee {
-                tm: self.field_term(y, name, &fty, s.provenance),
+                tm: self.field_term(y, name, s.held),
                 ty: &fty,
-                ..s
+                held: None,
             };
             out = self.compile(fy, sub, cx, Cont { k: out, f: cont.f });
         }

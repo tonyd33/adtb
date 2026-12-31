@@ -435,7 +435,9 @@ impl Checker<'_> {
                     return Err(diag(q.span(), why.clone()));
                 }
                 if let Some(g) = &local.group {
-                    return Ok(self.group_as_set(local.var, g));
+                    let mut o = self.group_as_set(local.var, g);
+                    o.provenance = self.seen_here(local.at, o.provenance);
+                    return Ok(o);
                 }
                 if let Some(RowField {
                     def,
@@ -450,7 +452,7 @@ impl Checker<'_> {
                     tm,
                     ty: local.ty,
                     rows: local.rows,
-                    provenance: local.provenance,
+                    provenance: self.seen_here(local.at, local.provenance),
                 });
             }
             if text == "caller" {
@@ -626,19 +628,15 @@ impl Checker<'_> {
     }
 
     pub(super) fn key_of(&mut self, o: Out, span: Span) -> R<Out> {
-        let ctors = KeyCtors::of_row(Self::ctors_of(&o.ty));
-        if let Some(rel) = o.rows
-            && matches!(o.ty, Ty::Data { .. })
-        {
+        let rel = match &o.ty {
+            Ty::Data { def, .. } => o.rows.or_else(|| self.self_key(*def)),
+            _ => None,
+        };
+        if let Some(rel) = rel {
+            let ctors = KeyCtors::of_row(Self::ctors_of(&o.ty));
             let tm = self.b().key(o.tm, rel);
             let rel = RelRef::Declared(rel);
             return Ok(Out::of(tm, Ty::Key { rel, ctors }));
-        }
-        if let Ty::Data { def, .. } = &o.ty
-            && let Some((rel, field)) = self.self_key(*def)
-        {
-            let rel = RelRef::Declared(rel);
-            return Ok(Out::of(self.b().field(o.tm, field), Ty::Key { rel, ctors }));
         }
         Err(diag(
             span,
@@ -1020,7 +1018,7 @@ impl Checker<'_> {
                 Provenance::Built
             };
             return Ok(Out {
-                tm: self.field_term(o.tm, &f.text, &fty, o.provenance),
+                tm: self.field_term(o.tm, &f.text, o.held()),
                 ty: fty,
                 rows: None,
                 provenance,
