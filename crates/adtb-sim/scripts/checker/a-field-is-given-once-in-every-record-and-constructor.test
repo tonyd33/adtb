@@ -1,8 +1,11 @@
 # A field given twice is refused at its second place, in a record, a declared constructor, an
-# inferred one and one built at a written sum.
+# inferred one and one built at a written sum, an update of a record and of a constructor, and a key
+# call.
 migrate
   module app
   add module app
+  add type M = { usr: I64, n: I64 }
+  add relation ms : M key (usr, n)
   define fn shape (n: I64) -> Q | P { n: I64 } = if n > 0 then P { n: n } else Q
 
 error Invalid { detail: "field `x` is given twice" }
@@ -22,3 +25,15 @@ error Invalid { detail: "field `n` is given twice" }
 
 error Invalid { detail: "field `n` is given twice" }
   app::shape(1) == P { n: 1, n: 2 }
+
+error Invalid { detail: "field `b` is given twice" }
+  { { a: 1, b: 0 } with b: 1, b: 2 }
+
+error Invalid { detail: "field `n` is given twice" }
+  from m in app::ms select M { m with n: 1, n: 2 }
+
+error Invalid { detail: "field `usr` is given twice" }
+  app::ms.key(usr: 1, usr: 2, n: 1).n
+
+error Invalid { detail: "field `n` is given twice" }
+  update m in app::ms set M { m with n: 1, n: 1 }

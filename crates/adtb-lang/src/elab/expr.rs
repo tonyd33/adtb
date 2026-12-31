@@ -52,6 +52,23 @@ pub(super) fn every_ctor(ty: &Ty) -> Ty {
     }
 }
 
+/// Refuse a field `r` gives twice.
+pub(super) fn given_once(r: &ast::RecordExpr) -> R<()> {
+    match r {
+        ast::RecordExpr::Fields(fs, _) | ast::RecordExpr::With(_, fs, _) => each_once(fs),
+        ast::RecordExpr::Elided(_) => Ok(()),
+    }
+}
+
+/// Refuse a field `fs` gives twice.
+fn each_once(fs: &[(ast::Ident, Expr)]) -> R<()> {
+    let mut given = BTreeSet::new();
+    match fs.iter().find(|(n, _)| !given.insert(n.text.as_str())) {
+        Some((n, _)) => Err(diag(n.span, format!("field `{}` is given twice", n.text))),
+        None => Ok(()),
+    }
+}
+
 /// The fractional digits of a numeric literal, absent for a float literal.
 fn literal_scale(e: &Expr) -> Option<u8> {
     match &e.kind {
@@ -1310,6 +1327,9 @@ impl Checker<'_> {
         let Some(rel) = self.relation_name(x) else {
             return Err(diag(x.span, "`.key(...)` follows a relation name"));
         };
+        if let ast::KeyArgs::Named(ns) = args {
+            each_once(ns)?;
+        }
         let vty = schema::key_value_ty(self.schema, rel).map_err(|e| diag(span, e))?;
         let value = match (args, &vty) {
             (ast::KeyArgs::Value(_), Ty::Record(_)) => {

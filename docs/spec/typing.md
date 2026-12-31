@@ -394,6 +394,8 @@ Rulings: lang/record-poly/nominal, model/nominal
   type, or against a constructor row type `T.C`, constructs that
   record or constructor. Otherwise it is an anonymous record whose
   type is its fields' types.
+- A record, a constructor, an update by `with` and `r.key(f: v, ...)`
+  each give a field once; a field given twice is a type error.
 - A constructor of an anonymous result sum is only checked, never
   synthesized: it must appear where the result sum is expected, such
   as the arms of a `match` whose type is fixed by the signature.
