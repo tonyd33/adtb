@@ -443,7 +443,7 @@ with a `Let` binding a variable of a narrower type than its value.
 | `Caller` | `τ` is the type `Principal` names |
 | `Key(e)` | `ty(e)` is a row type of a declared sum whose relation `r` is statically known; `τ = Key r.S`, `S` the row type's set |
 | `KeyOf(r, e)` | `ty(e)` is `r`'s key value type (§6); `τ = Key r` |
-| `Deref { key, reference, admits }` | `ty(key) = Key r.S`; `admits` is a set `S'` of constructors of `r` (`None` for a key of the relation itself); `τ` is `r`'s row type at `S'`; a key naming no row of `S'` faults `NoSuchRow`, as a key naming no row does; the checker builds `S'` equal to `S`, and a key a pass puts in place of the one checked, of a narrower type, leaves `S'` as it is; translation for a bundle hiding new constructors builds the constructors of the pin; `reference` holds when `key` is a reference field of a row, so a valid state has a row of `S` |
+| `Deref { key, reference, admits }` | `ty(key) = Key r.S`; `admits` is a set `S'` of constructors of `r` (`None` for a key of the relation itself); `τ` is `r`'s row type at `S'`; a key naming no row of `S'` faults `NoSuchRow`, as a key naming no row does; the checker builds `S'` equal to `S`, and a key a pass puts in place of the one checked, of a narrower type, leaves `S'` as it is unless it is the marked own key of a row, whose set `S'` is then cut to; translation for a bundle hiding new constructors builds the constructors of the pin; `reference` holds when `key` is a reference field of a row, so a valid state has a row of `S` |
 | `Tag(e)` | `ty(e)` is a declared sum or a row type of one; `τ = Tag N` |
 | `Try(e)` | `τ = Result ty(e) Fault` |
 | `Rel(r, S)` | `τ = Set` of `r`'s row type at `S` |

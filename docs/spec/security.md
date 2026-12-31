@@ -479,6 +479,12 @@ implicitly with any `read` on the relation.
 
 ### 3.4 Grants are exhaustive over the granted set
 
+The own key of a row read from `r.S` names a row of `S`, so a path or
+a `match` through it follows into the constructors of `S` alone. The
+key of a row given to a function, held in a record or a group, or
+bound by a pattern, may name a row of any constructor of `r`:
+following it needs `read` on each of them.
+
 A query that ranges over, follows a reference into, tests the
 existence of, or aggregates over a constructor relation the role is
 not granted is refused. A role granted part of a sum ranges over the

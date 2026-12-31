@@ -102,7 +102,9 @@ impl<'a> Build<'a> {
     }
 
     /// Returns `kind` at `checked`, except that a `Var`, `Rel`, `Transition` or `Tag` takes the type
-    /// its children give, and a `Case` drops the arms of constructors its scrutinee's type excludes.
+    /// its children give, a `Case` drops the arms of constructors its scrutinee's type excludes, and
+    /// a `Deref` of the marked own key of a row admits only the constructors of the row. Another
+    /// key put in place of the one checked leaves what a `Deref` admits.
     ///
     /// Preconditions:
     /// - `checked` is the type of the node `kind` rebuilds.
@@ -110,8 +112,29 @@ impl<'a> Build<'a> {
         match kind {
             kind if Self::retypes(&kind) => self.typed(kind),
             Kind::Case { scrutinee, arms } => self.kept_case(scrutinee, arms, checked.clone()),
+            Kind::Deref {
+                key,
+                reference,
+                admits,
+            } if self.marked(key) => {
+                let admits = self.within_key(key, admits);
+                let kind = Kind::Deref {
+                    key,
+                    reference,
+                    admits,
+                };
+                self.put(kind, checked.clone())
+            }
             _ => self.put(kind, checked.clone()),
         }
+    }
+
+    /// Returns whether `key` is the own key of a row, typed at the constructors of the row.
+    fn marked(&self, key: Tm) -> bool {
+        self.terms.kind(key).as_field().is_some_and(|(row, l)| {
+            let declared = held_field(self.schema, self.terms.ty(row), l);
+            declared.is_some_and(|t| !crate::schema::fits(self.schema, &t, self.terms.ty(key)))
+        })
     }
 
     /// Returns whether `kept` builds a node of `kind` at the type its children give.

@@ -1,0 +1,44 @@
+# A name qualified by a module is the declared one where a binder of its spelling is in scope: a
+# generator, a parameter of a function and of a lambda, a pattern's binder and a `fix` binder, over a
+# relation and over a function, in ad hoc text and in a declared body.
+schema
+  module test
+  type N = { id: Key ns, v: I64 }
+  relation ns : N key id generate sequence
+  fn add (x: I64) -> I64 = x + 100
+  fn mapped (f: I64 -> I64) -> Set I64 = from n in ns select f(n.v)
+  fn within (add: I64, ns: I64) -> I64 = test::add(add) + count(n for n in test::ns) + ns
+run
+  insert ns from [N { id: ns.key(1), v: 1 }, N { id: ns.key(2), v: 2 }]
+query rowsort
+  from ns in ns, m in test::ns select { a: ns.v, b: m.v, c: test::ns.key(1) == key ns }
+----
+{ a: 1, b: 1, c: True }
+{ a: 1, b: 2, c: True }
+{ a: 2, b: 1, c: False }
+{ a: 2, b: 2, c: False }
+query rowsort
+  from add in [1, 2] select test::add(add)
+----
+101
+102
+query
+  within(5, 7)
+----
+114
+query rowsort
+  mapped(fn (add: I64) -> test::add(add) * add)
+----
+101
+204
+query rowsort
+  from n in ns select match n | N { v: add } -> test::add(add)
+----
+101
+102
+query rowsort
+  fix ns = (from n in test::ns select n.v) union (from v in ns where v < 3 select v + 1) in from v in ns select v + count(n for n in test::ns)
+----
+3
+4
+5

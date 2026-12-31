@@ -181,13 +181,6 @@ impl Provenance {
 }
 
 impl Out {
-    /// Returns the relation a row is of as the statement's snapshot holds it, so that its key names
-    /// a row of its constructors there.
-    fn held(&self) -> Option<RelId> {
-        self.rows
-            .filter(|_| matches!(self.provenance, Provenance::Snapshot | Provenance::Deleted))
-    }
-
     fn of(tm: Tm, ty: Ty) -> Out {
         Out {
             tm,
@@ -573,6 +566,19 @@ impl<'a> Checker<'a> {
             },
         );
         var
+    }
+
+    /// Returns the relation whose snapshot row `o` is, so that its key names a row of its
+    /// constructors there: that of its type where the rows of several origins met, since a type
+    /// with a key of its own is the element type of one relation.
+    fn held(&self, o: &Out) -> Option<RelId> {
+        if !matches!(o.provenance, Provenance::Snapshot | Provenance::Deleted) {
+            return None;
+        }
+        o.rows.or_else(|| match &o.ty {
+            Ty::Data { def, .. } => self.self_key(*def),
+            _ => None,
+        })
     }
 
     /// Returns `from`, where a value bound in `at` nested `at` bodies came from, as this place sees

@@ -1,0 +1,146 @@
+# The rows of a backlink are rows of the snapshot: a role that reads one constructor follows their own
+# keys, in a comprehension, an aggregate and an `exists`, as it does those of the rows of a set
+# literal, and the plan looks up that constructor alone, as it does where a pattern binds the key.
+# The key of a row given to a function, held in a record or a group, or bound by a pattern may name a
+# row of any constructor, so the role is refused.
+seed 1
+migrate
+  module app
+  add module app
+  add type U = { id: Key us, n: I64 }
+  add relation us : U key id generate sequence
+  add type O { id: Key os, user: Key us, amt: I64 } = Web { url: Text } | Shop { q: I64 } | Gift
+  add relation os : O key id generate sequence
+  define fn amt (w: O.Web) -> I64 = w.id.amt
+role web
+grant
+  grant adhoc to web
+  grant read catalog::types to web
+  grant read catalog::constructors to web
+  grant read catalog::ctor_states to web
+  grant read catalog::value_states to web
+  grant read catalog::fields to web
+  grant read catalog::relations to web
+  grant read catalog::named_sets to web
+  grant read catalog::set_members to web
+  grant read catalog::indexes to web
+  grant read catalog::index_ctors to web
+  grant read catalog::constraints to web
+  grant read catalog::functions to web
+  grant read catalog::defaults to web
+  grant read catalog::computed to web
+  grant read catalog::grants to web
+migrate
+  module app
+  grant read us to web
+  grant read os.Web to web
+  grant call fn amt to web
+run
+  insert us { id: us.key(1), n: 1 }
+run
+  insert os from [Web { id: os.key(1), user: us.key(1), amt: 7, url: "a" }, Shop { id: os.key(2), user: us.key(1), amt: 8, q: 1 }]
+as web query
+  from u in us, w in u.<os.Web.user select w.id.amt
+----
+7
+
+as web query
+  from u in us select sum(w.id.amt for w in u.<os.Web.user)
+----
+7
+
+as web query
+  from u in us where exists w in u.<os.Web.user where w.id.amt == 7 select u.n
+----
+1
+
+as web query
+  from w in os.Web, x in [w] select x.id.amt
+----
+7
+
+as web error Denied { detail: "role `web` reads os.Shop and lacks read" }
+  from w in os.Web select amt(w)
+as web error Denied { detail: "role `web` reads os.Shop and lacks read" }
+  from r in (from w in os.Web select { w: w }) select r.w.id.amt
+as web error Denied { detail: "role `web` reads os.Shop and lacks read" }
+  from w in os.Web group w by w.amt into g from x in g select x.id.amt
+as web error Denied { detail: "role `web` reads os.Shop and lacks read" }
+  from w in os.Web select match w | Web { id } -> id.amt
+
+probe plan
+  explain from u in us, w in u.<os.Web.user select w.id.amt
+----
+Set total
+  reads us.U, os.Web, os.Shop, os.Gift, os (id)
+  Build #0
+    Pipeline
+      Scan os.Web
+      Emit
+  Pipeline
+    Scan us.U
+    Probe build #0, 1 key
+    Bind
+      Let
+        Lookup os (id)
+          pruned Shop at compile, Gift at compile
+          Web ->
+            Fetch os.Web
+        Compute
+    Emit
+
+probe plan
+  explain from w in os select match w | Web { id } -> id.amt | Shop _ | Gift _ -> 0
+----
+Set
+  reads os.Web, os.Shop, os.Gift, os (id)
+  Union
+    Pipeline
+      Scan os.Web
+      Bind
+        Route by constructor
+          Web ->
+            Let
+              Lookup os (id)
+                pruned Shop at compile, Gift at compile
+                Web ->
+                  Fetch os.Web
+              Compute
+          Shop ->
+            Compute
+          Gift ->
+            Compute
+      Emit
+    Pipeline
+      Scan os.Shop
+      Bind
+        Route by constructor
+          Web ->
+            Let
+              Lookup os (id)
+                pruned Shop at compile, Gift at compile
+                Web ->
+                  Fetch os.Web
+              Compute
+          Shop ->
+            Compute
+          Gift ->
+            Compute
+      Emit
+    Pipeline
+      Scan os.Gift
+      Bind
+        Route by constructor
+          Web ->
+            Let
+              Lookup os (id)
+                pruned Shop at compile, Gift at compile
+                Web ->
+                  Fetch os.Web
+              Compute
+          Shop ->
+            Compute
+          Gift ->
+            Compute
+      Emit
+

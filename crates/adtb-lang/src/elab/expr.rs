@@ -1034,8 +1034,9 @@ impl Checker<'_> {
             } else {
                 Provenance::Built
             };
+            let held = self.held(&o);
             return Ok(Out {
-                tm: self.field_term(o.tm, &f.text, o.held()),
+                tm: self.field_term(o.tm, &f.text, held),
                 ty: fty,
                 rows: None,
                 provenance,
@@ -1320,6 +1321,7 @@ impl Checker<'_> {
         let tm = self.b().for_(xi, source.tm, body, set_ty);
         let mut out = self.out(tm);
         out.rows = Some(rel);
+        out.provenance = Provenance::Snapshot;
         Ok(out)
     }
 

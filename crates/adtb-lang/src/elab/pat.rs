@@ -380,7 +380,7 @@ impl Checker<'_> {
         let whole = Scrutinee {
             tm: self.var_tm(xi),
             ty: &sty,
-            held: s.held(),
+            held: self.held(&s),
         };
         let selected: Vec<Option<Selected>> = irs
             .iter()
