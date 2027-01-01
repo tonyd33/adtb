@@ -104,6 +104,13 @@ pub enum Error {
     /// The schema has a constraint without an index-bounded incremental check; each constraint
     /// refused, with why.
     Refused(Vec<(String, String)>),
+    /// A file scan fails at record `line` of `source`, 0 for the file itself. Apart from the
+    /// `reject` of a term that reads the scan, which a load takes for a fault of its own record.
+    Unscanned {
+        source: String,
+        line: i64,
+        detail: String,
+    },
     /// The files a path names differ from those an earlier scan of it in the transaction read.
     FileChanged(String),
     /// The engine closed while the statement waited for a transaction.

@@ -115,7 +115,7 @@ pub(super) fn rewrite(schema: &Schema, terms: &mut Terms, root: Tm) -> (Tm, BTre
 /// Returns `schema` with its constructors named as version `v` of `source`, the log `schema`
 /// is a version of, names them, for the scan of `path`.
 ///
-/// Errors: `Rejected` naming `path` when the log holds no version `v` whose schema builds.
+/// Errors: `Unscanned` naming `path` when the log holds no version `v` whose schema builds.
 pub(super) fn named_at(
     schema: &Committed,
     source: &Source,
@@ -124,12 +124,10 @@ pub(super) fn named_at(
 ) -> Result<Committed, Error> {
     let at = catalog::source_at(source, v)
         .and_then(|s| s.schema().ok())
-        .ok_or_else(|| {
-            Error::Exec(exec::Error::Rejected {
-                source: path.to_owned(),
-                line: 0,
-                detail: format!("the scan pins version {v}, which the log does not hold"),
-            })
+        .ok_or_else(|| Error::Unscanned {
+            source: path.to_owned(),
+            line: 0,
+            detail: format!("the scan pins version {v}, which the log does not hold"),
         })?;
     Ok(schema.named_at(&at))
 }
@@ -308,11 +306,11 @@ impl From<adtb_file::Error> for Error {
             adtb_file::Error::Outside(file) => {
                 Error::Denied(format!("file `{file}` is outside file_roots"))
             }
-            adtb_file::Error::Unreadable { source, detail } => Error::Exec(exec::Error::Rejected {
+            adtb_file::Error::Unreadable { source, detail } => Error::Unscanned {
                 source,
                 line: 0,
                 detail,
-            }),
+            },
             adtb_file::Error::Changed(path) => Error::FileChanged(path),
             adtb_file::Error::NotYet(what) => {
                 Error::Exec(exec::Error::Unsupported(what.to_owned()))

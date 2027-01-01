@@ -140,3 +140,52 @@ query rowsort
 { line: 3, raw: "3,\"cy\"x", byte: 26 }
 { line: 4, raw: "4,d\"e", byte: 31 }
 { line: 5, raw: "5,\"fay", byte: 36 }
+# A second file the body reads fails the whole statement, naming that file, where it is missing, is no file or holds a record that does not convert, with rejects or without. No record of the source is taken for bad.
+run
+  delete j in out_rejects
+  delete o in outs
+error BadInput { source: "data/scan/missing.csv", line: 0 }
+  insert outs from (
+    from r in read_csv("data/scan/by-name.csv", Small)
+    where count(s for s in read_csv("data/scan/missing.csv", Small) where s.id == r.id) == 0
+    select r)
+  rejects into out_rejects
+error BadInput { source: "data/scan/missing.csv", line: 0 }
+  insert outs from (
+    from r in read_csv("data/scan/by-name.csv", Small)
+    where count(s for s in read_csv("data/scan/missing.csv", Small) where s.id == r.id) == 0
+    select r)
+error BadInput { source: "data/scan/logs", line: 0 }
+  insert outs from (
+    from r in read_csv("data/scan/by-name.csv", Small)
+    where count(s for s in read_csv("data/scan/logs", Small) where s.id == r.id) == 0
+    select r)
+  rejects into out_rejects
+error BadInput { source: "data/scan/logs", line: 0 }
+  insert outs from (
+    from r in read_csv("data/scan/by-name.csv", Small)
+    where count(s for s in read_csv("data/scan/logs", Small) where s.id == r.id) == 0
+    select r)
+error BadInput { source: "data/scan/second-bad.csv", line: 2 }
+  insert outs from (
+    from r in read_csv("data/scan/by-name.csv", Small)
+    where count(s for s in read_csv("data/scan/second-bad.csv", Small) where s.id == r.id) == 0
+    select r)
+  rejects into out_rejects
+error BadInput { source: "data/scan/second-bad.csv", line: 2 }
+  insert outs from (
+    from r in read_csv("data/scan/by-name.csv", Small)
+    where count(s for s in read_csv("data/scan/second-bad.csv", Small) where s.id == r.id) == 0
+    select r)
+error BadInput { source: "data/scan/missing.csv", line: 0 }
+  temp relation stage : Small key id
+  insert stage { id: 1, name: "ann" }
+  insert outs from (
+    from s in stage
+    where count(r for r in read_csv("data/scan/missing.csv", Small)) == 0
+    select s)
+  rejects into out_rejects
+query
+  count(o for o in outs) + count(j for j in out_rejects)
+----
+0

@@ -149,7 +149,8 @@ impl Reason {
             Rejection::KeyChanged { relation } => Reason::KeyChanged { relation },
             Rejection::NotOpen { ctor, .. } => Reason::NotOpen { ctor },
             Rejection::UserError { message } => Reason::UserError { message },
-            Rejection::BadInput { source, line, .. } => Reason::BadInput { source, line },
+            Rejection::BadInput { source, line, .. }
+            | Rejection::Unscanned { source, line, .. } => Reason::BadInput { source, line },
             Rejection::Invalid { .. } | Rejection::KeyTooLarge { .. } => return None,
         })
     }

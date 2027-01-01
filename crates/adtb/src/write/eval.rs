@@ -680,7 +680,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     }
 
     /// Returns the rows of the file scan `v` stands for, read once, `None` when it stands for none.
-    /// Fail with `BadInput` when a record does not convert.
+    /// Fail with `Unscanned` when a record does not convert.
     fn scanned(&self, v: Var) -> Result<Option<Val>, Error> {
         match self.scans.borrow().get(&v) {
             Some((_, None)) => {}
@@ -688,7 +688,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         }
         let mut rows: Held<BTreeSet<Val>> = self.rows_in.held();
         self.scan(v, &mut |r| {
-            let row = r.row.map_err(|detail| exec::Error::Rejected {
+            let row = r.row.map_err(|detail| Error::Unscanned {
                 source: r.source.to_owned(),
                 line: r.line,
                 detail,
@@ -732,7 +732,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             &flat,
             &path,
             &mut |r| match each(r) {
-                Err(e @ Error::Exec(exec::Error::Rejected { .. })) => {
+                Err(e @ (Error::Unscanned { .. } | Error::Exec(exec::Error::Rejected { .. }))) => {
                     failed = Err(e);
                     Ok(false)
                 }

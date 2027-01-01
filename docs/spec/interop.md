@@ -666,6 +666,11 @@ other load. A load of several files that names them by a computed path,
 or that a bundle registered before this rule holds, is as before: two
 rejects of one number fail it with `KeyViolation`.
 
+A record is rejected for its own faults alone. Another file that the
+load reads, and that fails to read or holds a record that does not
+convert (§3.1), fails the statement with the `BadInput` naming that
+file, with a rejects relation too.
+
 The rejects are inserted in the same change set as the load. Every
 other row is loaded. A constraint violation is not a reject: it aborts
 the whole statement with `Rejected { reason: Violated {..} }`, or

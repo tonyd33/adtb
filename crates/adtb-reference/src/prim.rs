@@ -273,7 +273,7 @@ fn read_file(it: &Interpreter, format: FileFormat, path: &Value, ty: &Ty) -> R<V
         .into_iter()
         .map(|r| {
             r.row.map_err(|detail| {
-                Abort::Reject(Rejection::BadInput {
+                Abort::Reject(Rejection::Unscanned {
                     source: r.source,
                     line: r.line,
                     detail,

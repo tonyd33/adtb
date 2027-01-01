@@ -516,6 +516,11 @@ fn refusal(a: Abort) -> AbortReason {
                 source,
                 line,
                 detail,
+            }
+            | Rejection::Unscanned {
+                source,
+                line,
+                detail,
             } => (
                 "BadInput",
                 format!(

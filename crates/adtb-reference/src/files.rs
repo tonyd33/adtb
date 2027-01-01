@@ -39,7 +39,7 @@ pub type Records = BTreeMap<String, Vec<Record>>;
 impl Files for Records {
     fn records(&self, _: &Committed, _: FileFormat, path: &str, _: &Ty) -> R<Vec<Record>> {
         self.get(path).cloned().ok_or_else(|| {
-            Abort::Reject(Rejection::BadInput {
+            Abort::Reject(Rejection::Unscanned {
                 source: path.to_owned(),
                 line: 0,
                 detail: "no such file".to_owned(),

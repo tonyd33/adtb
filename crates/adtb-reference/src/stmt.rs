@@ -44,6 +44,12 @@ pub enum Rejection {
         line: i64,
         detail: String,
     },
+    /// A file scan fails, as `BadInput` does, apart from the `reject` of a term that reads it.
+    Unscanned {
+        source: String,
+        line: i64,
+        detail: String,
+    },
     /// A row of the type a file scan names has no form in a file.
     Invalid {
         detail: String,

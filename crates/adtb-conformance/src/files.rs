@@ -73,7 +73,7 @@ impl Files for Folder {
         match read {
             Ok(_) => Ok(records),
             Err(Failed(adtb_file::Error::Unreadable { source, detail })) => {
-                Err(Abort::Reject(Rejection::BadInput {
+                Err(Abort::Reject(Rejection::Unscanned {
                     source,
                     line: 0,
                     detail,

@@ -248,6 +248,20 @@ fn outcome_rows() -> Vec<Row> {
             }),
         ),
         row(
+            write::Error::Unscanned {
+                source: "f".into(),
+                line: 2,
+                detail: "d".into(),
+            },
+            Class::Reject,
+            false,
+            reject(RejectReason::BadInput {
+                source: "f".into(),
+                line: 2,
+                detail: "d".into(),
+            }),
+        ),
+        row(
             write::Error::FileChanged("f".into()),
             Class::Retry,
             true,
@@ -773,7 +787,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 96;
+const SLOTS: usize = 97;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -803,6 +817,7 @@ fn slot(e: &write::Error) -> usize {
         write::Error::SequenceExhausted => 11,
         write::Error::Refused(_) => 12,
         write::Error::FileChanged(_) => 13,
+        write::Error::Unscanned { .. } => 96,
         write::Error::Serialization { .. } => 91,
         write::Error::Closed => 14,
         write::Error::Blocked { .. } => 15,

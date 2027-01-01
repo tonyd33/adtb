@@ -16,6 +16,7 @@ impl Error {
         match self {
             Error::FileChanged(_) | Error::Serialization { .. } => Class::Retry,
             Error::Rejected(_)
+            | Error::Unscanned { .. }
             | Error::Denied(_)
             | Error::Spent(_)
             | Error::SequenceExhausted
@@ -51,6 +52,7 @@ impl Error {
             | Error::SequenceExhausted
             | Error::Internal(_)
             | Error::Refused(_)
+            | Error::Unscanned { .. }
             | Error::FileChanged(_)
             | Error::Serialization { .. }
             | Error::Closed

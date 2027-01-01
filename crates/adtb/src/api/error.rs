@@ -553,6 +553,15 @@ impl Error {
             write::Error::Blocked { .. } => Error::of_exec(txn, exec::Error::Overloaded, |on| {
                 named(schema, relation, on)
             }),
+            write::Error::Unscanned {
+                source,
+                line,
+                detail,
+            } => Error::rejected(RejectReason::BadInput {
+                source,
+                line,
+                detail,
+            }),
             write::Error::FileChanged(path) => Error::Retry {
                 reason: RetryReason::FileChanged { path },
             },
