@@ -9,6 +9,9 @@ use adtb_sys::runtime::{Completion, Op};
 pub trait Host {
     type Error: From<Error>;
 
+    /// The most bytes one read takes, a whole number of the device's blocks.
+    const BLOCK: usize = 256 << 10;
+
     /// Run `op` to completion. Fail, running none but a `Close`, when the read is to stop.
     fn run(&mut self, op: Op) -> Result<Completion, Self::Error>;
 

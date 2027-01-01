@@ -101,7 +101,9 @@ version = "0.1.0"
 dependencies = [
  "adtb-heap-cap",
  "adtb-lang",
+ "adtb-reference",
  "adtb-sys",
+ "adtb-testkit",
  "blake3",
  "unicode-normalization",
 ]

@@ -16,7 +16,7 @@ use adtb::{
 use adtb_sim::{Action, Match, Plan, SimRuntime};
 
 use adtb_simkit::open::options;
-use api::{failure, in_txn, in_txn_results, printed, result, results, sorted};
+use api::{failure, in_txn, in_txn_results, result, results, sorted};
 
 const SCHEMA: &str = r"module test
 add module test
@@ -103,26 +103,6 @@ fn strings(xs: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn a_missing_column_is_bad_input_naming_the_file_row_and_column() {
-    let root = dir("missing", &[("s.csv", "id\n1\n")]);
-    with_db(&root, |_, db| {
-        let (source, line, detail) = bad_input(failure(db, r#"read_csv("s.csv", Small)"#));
-        assert_eq!(("s.csv", 1), (source.as_str(), line));
-        assert!(detail.contains("`name`"), "{detail}");
-    });
-}
-
-#[test]
-fn a_cell_that_does_not_convert_is_bad_input_naming_its_row_and_column() {
-    let root = dir("bad-cell", &[("s.csv", "id,name\n1,ann\nx,bo\n")]);
-    with_db(&root, |_, db| {
-        let (source, line, detail) = bad_input(failure(db, r#"read_csv("s.csv", Small)"#));
-        assert_eq!(("s.csv", 2), (source.as_str(), line));
-        assert!(detail.contains("`id`"), "{detail}");
-    });
-}
-
-#[test]
 fn a_listing_an_open_or_a_read_the_device_fails_fails_the_scan() {
     let root = dir("faults", &[("s.csv", "id,name\n1,ann\n")]);
     with_db(&root, |rt, db| {
@@ -158,82 +138,6 @@ fn a_file_is_read_within_the_grant_of_its_statement() {
             },
         };
         assert_eq!(Err(Error::Rejected { reason: limit }), bounded("long.csv"));
-    });
-}
-
-#[test]
-fn a_file_that_cannot_be_read_is_bad_input_naming_it_at_line_zero() {
-    let root = dir("unreadable", &[]);
-    with_db(&root, |_, db| {
-        let (source, line, _) = bad_input(failure(db, r#"read_csv("nope.csv", Small)"#));
-        assert_eq!(("nope.csv", 0), (source.as_str(), line));
-    });
-}
-
-#[test]
-fn a_scan_whose_path_is_a_parameter_reads_that_file() {
-    let root = dir("param", &[("s.csv", "id,name\n1,ann\n")]);
-    with_db(&root, |_, db| {
-        let got = db
-            .query_text(
-                "from r in read_csv(p, Small) select r.name",
-                &[(
-                    "p",
-                    adtb_lang::types::Ty::Base(adtb_lang::types::Base::Text),
-                    adtb::Value::text("s.csv"),
-                )],
-                &CallOptions::default(),
-            )
-            .expect("the scan runs");
-        assert_eq!(
-            strings(&[r#""ann""#]),
-            printed(got.items.into_iter().next().expect("a result"))
-        );
-    });
-}
-
-#[test]
-fn a_load_without_rejects_fails_with_bad_input_on_a_failed_record() {
-    let root = dir("no-rejects", &[("s.csv", "id,name\n1,ann\nx,bo\n")]);
-    with_db(&root, |_, db| {
-        let (source, line, _) = bad_input(failure(
-            db,
-            r#"insert outs from (from r in read_csv("s.csv", Small) select r)"#,
-        ));
-        assert_eq!(("s.csv", 2), (source.as_str(), line));
-        assert_eq!(strings(&["0"]), rows(db, "(count(o for o in outs))"));
-    });
-}
-
-#[test]
-fn a_reject_in_a_load_without_rejects_fails_with_bad_input_naming_its_line() {
-    let root = dir("reject-line", &[("s.csv", "id,name\n1,ann\n2,\n")]);
-    with_db(&root, |_, db| {
-        let (source, line, detail) = bad_input(failure(
-            db,
-            r#"insert outs from (
-                 from r in read_csv("s.csv", Small)
-                 select Small { id: r.id, name: if r.name == "" then reject "no name" else r.name })"#,
-        ));
-        assert_eq!(
-            ("s.csv", 2, "no name"),
-            (source.as_str(), line, detail.as_str())
-        );
-    });
-}
-
-#[test]
-fn a_line_that_is_not_json_does_not_convert() {
-    let root = dir(
-        "ndjson-bad",
-        &[(
-            "s.ndjson",
-            "{\"id\": \"1\", \"name\": \"ann\"}\n{\"id\": \n",
-        )],
-    );
-    with_db(&root, |_, db| {
-        let (source, line, _) = bad_input(failure(db, r#"read_ndjson("s.ndjson", Small)"#));
-        assert_eq!(("s.ndjson", 2), (source.as_str(), line));
     });
 }
 
@@ -334,44 +238,6 @@ fn a_file_a_failed_statement_read_stays_pinned_for_its_transaction() {
             assert_file_changed(&fails(scan), "s.csv");
         });
     }
-}
-
-#[test]
-fn a_temp_relation_key_is_checked() {
-    let root = dir("temp-key", &[]);
-    with_db(&root, |_, db| {
-        let e = failure(
-            db,
-            r#"temp relation stage : Small key id
-               insert stage { id: 1, name: "ann" }
-               insert stage { id: 1, name: "bo" }"#,
-        );
-        match e {
-            Error::Rejected {
-                reason: RejectReason::KeyViolation { relation, key },
-            } => assert_eq!(
-                ("temp::stage", "stage.key(1)"),
-                (relation.as_str(), key.as_str())
-            ),
-            other => panic!("{other:?}"),
-        }
-        let e = failure(
-            db,
-            r"temp relation stage : Small key id
-              insert stage from (from u in users select Small { id: 1, name: u.name })",
-        );
-        let taken = Error::Rejected {
-            reason: RejectReason::KeyViolation {
-                relation: "temp::stage".to_owned(),
-                key: "stage.key(1)".to_owned(),
-            },
-        };
-        adtb_testkit::refused_as(
-            Err::<(), _>(e),
-            &taken,
-            "`temp::stage` would hold two rows with key `stage.key(1)`",
-        );
-    });
 }
 
 #[test]

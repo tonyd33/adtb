@@ -185,6 +185,9 @@ error BadInput { source: "data/scan/missing.csv", line: 0 }
     where count(r for r in read_csv("data/scan/missing.csv", Small)) == 0
     select s)
   rejects into out_rejects
+# Without rejects a record that does not convert fails the load.
+error BadInput { source: "data/scan/second-bad.csv", line: 2 }
+  insert outs from (from r in read_csv("data/scan/second-bad.csv", Small) select r)
 query
   count(o for o in outs) + count(j for j in out_rejects)
 ----

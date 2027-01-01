@@ -14,7 +14,7 @@ const FLIPS: u64 = 64;
 const WRITES: u64 = 1_000_000;
 
 /// Returns a new directory under the workspace's `target/tmp`.
-fn scratch(label: &str) -> PathBuf {
+pub(crate) fn scratch(label: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/adtb-file");
     fs::create_dir_all(&parent).expect("the scratch parent");
@@ -108,11 +108,12 @@ fn a_confined_write_lands_inside_its_export_root_while_a_directory_flips_to_a_sy
     fs::remove_dir_all(&base).expect("the scratch directory removed");
 }
 
-/// The files of the host, in memory without bound, and what runs once after the first listing.
-struct Reader(OsRuntime, Option<Box<dyn FnOnce()>>);
+/// The files of the host, in memory without bound, and what runs once after the first op
+/// of a kind.
+pub(crate) struct Reader(OsRuntime, pub(crate) Option<(OpKind, Box<dyn FnOnce()>)>);
 
 impl Reader {
-    fn new(base: &Path) -> Reader {
+    pub(crate) fn new(base: &Path) -> Reader {
         Reader(OsRuntime::new(base, Backend::Pool { threads: 1 }), None)
     }
 }
@@ -120,8 +121,10 @@ impl Reader {
 impl Host for Reader {
     type Error = Error;
 
+    const BLOCK: usize = 512;
+
     fn run(&mut self, op: Op) -> Result<Completion, Error> {
-        let lists = op.kind() == OpKind::List;
+        let kind = op.kind();
         let mut io = self.0.io();
         io.submit(op);
         let done = loop {
@@ -130,7 +133,7 @@ impl Host for Reader {
                 None => self.0.park(),
             }
         };
-        if lists && let Some(then) = self.1.take() {
+        if let Some((_, then)) = self.1.take_if(|(after, _)| *after == kind) {
             then();
         }
         Ok(done)
@@ -242,7 +245,7 @@ fn a_root_replaced_by_a_link_stays_the_directory_first_opened() {
         };
         let inside = Ok("inside".to_owned());
         if after_listing {
-            host.1 = Some(Box::new(replace));
+            host.1 = Some((OpKind::List, Box::new(replace)));
         } else {
             assert_eq!(inside, text(&mut host, &disk, true, "root/f.csv"));
             assert_eq!(Ok(()), export("root/before.txt"));

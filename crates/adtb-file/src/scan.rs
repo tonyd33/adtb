@@ -24,7 +24,7 @@ pub struct Record<'r, V> {
 }
 
 /// The BLAKE3 checksum of a file's bytes.
-pub type Sum = [u8; 32];
+pub(crate) type Sum = [u8; 32];
 
 /// The name of a file a path names, and its checksum, `None` when it was not read to its end.
 pub type Seen = (String, Option<Sum>);
@@ -125,8 +125,8 @@ struct Window<'w, H> {
 
 impl<'w, H: Host> Window<'w, H> {
     fn new(host: &'w mut H, open: &'w Open) -> Result<Self, H::Error> {
-        const MOST: u64 = 256 << 10;
-        let size = (open.len.min(MOST - 1) as usize + 1).next_multiple_of(AlignedBuf::ALIGN);
+        let size =
+            (open.len.min(H::BLOCK as u64 - 1) as usize + 1).next_multiple_of(AlignedBuf::ALIGN);
         host.take(size)?;
         Ok(Window {
             host,
@@ -263,7 +263,7 @@ enum End {
     Unclosed(usize),
 }
 
-impl<E> Scan<'_, E> {
+impl<E: From<Error>> Scan<'_, E> {
     /// Give `each` the records of `open`, until one fails. Returns the file's checksum.
     ///
     /// A quoted cell that nothing closes is known only at the end of the file, where the lines
@@ -432,3 +432,7 @@ impl<E> Scan<'_, E> {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "tests/scan.rs"]
+mod tests;
