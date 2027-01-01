@@ -13,6 +13,7 @@ use super::super::arrow::{self, ArrowField, ArrowSchema, RecordBatch};
 use super::super::error_value::unwired;
 use super::super::wire::{Unencoded, Unwired};
 use super::super::{Error, Position, TxnId};
+use super::activity::Facts;
 
 /// The form a task's result batches take.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -177,8 +178,13 @@ impl ResultBatch {
     pub fn release(self) {}
 }
 
-/// The memory grant of a call that failed, given back once dropped.
-pub type Kept = Arc<Grant>;
+/// The memory grant of a call that failed, given back once dropped. The call is in `sys::calls`
+/// until then.
+#[derive(Debug)]
+pub struct Kept {
+    pub(super) _grant: Arc<Grant>,
+    pub(super) _call: Option<Arc<Facts>>,
+}
 
 /// How a task ended.
 #[derive(Clone, Debug, PartialEq, Eq)]

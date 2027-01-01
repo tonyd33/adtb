@@ -230,7 +230,7 @@ Postconditions of a connection:
   the grants of their calls bound. A call that violated a constraint
   keeps its grant until its Error is framed, or until its client has kept the
   stream waiting for the idle limit, from when on the Error is in the
-  count. A request is refused `Overloaded` when the
+  count. What keeps the grant keeps the call's row of `sys::calls`. A request is refused `Overloaded` when the
   requests waiting and it pass the bound on one message, and a connection
   whose count outside the grants passes four times that bound is closed
   without a reply. Bytes that wait for credit pause no reading, since the

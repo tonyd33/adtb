@@ -1879,7 +1879,10 @@ A call runs only when its grant fits: the sum of the grants of running
 calls must never exceed the query memory budget. A call keeps its grant
 until its client has taken its result, or the Error of a violated
 constraint, or the stream idle limit ends the wait
-([wire.md](wire.md#58-stream-idle-limit)). An ad hoc text that holds
+([wire.md](wire.md#58-stream-idle-limit)). It is in `sys::calls` until
+then. One that only keeps its grant for such an Error has ended: its
+state is `Waiting`, `cancel call` stops nothing of it, and `terminate
+session` of its session frees the grant. An ad hoc text that holds
 only `cancel call` and `terminate session`, each naming its call or
 session by a value, asks for no grant and waits for none, and joins the
 queue past its bounds, one such text at a time for a session.

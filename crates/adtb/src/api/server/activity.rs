@@ -208,6 +208,8 @@ pub(super) enum Wait {
     Drain,
     /// The end of the requests of its interactive transaction received before it.
     Claim,
+    /// Nothing more of the engine's: it has ended, and its report holds its grant.
+    Report,
 }
 
 /// The reason a call waits, as `sys::WaitReason` names it.
@@ -233,6 +235,7 @@ impl Wait {
             Wait::Capacity => internal("capacity for its next batch"),
             Wait::Drain => internal("the acknowledgement of its output's drain"),
             Wait::Claim => internal("the earlier requests of its transaction"),
+            Wait::Report => internal("its client to take its report"),
         }
     }
 }

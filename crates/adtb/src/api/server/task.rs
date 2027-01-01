@@ -149,7 +149,7 @@ impl<R: Runtime> std::fmt::Debug for Task<R> {
     }
 }
 
-/// The calls of role sessions that have not ended.
+/// The calls of role sessions that have not ended or whose report holds their grant.
 pub(in super::super) struct Running<R: Runtime> {
     next: i64,
     calls: BTreeMap<i64, (Weak<Facts>, Arc<Stopper<R>>)>,
@@ -173,7 +173,7 @@ impl<R: Runtime> Default for Running<R> {
     }
 }
 
-/// A call that has not ended, with its key and what it shares with its handle.
+/// A call of a role session, with its key and what it shares with its handle.
 pub(super) struct LiveCall<R: Runtime> {
     pub(super) key: i64,
     pub(super) facts: Arc<Facts>,
@@ -192,8 +192,8 @@ impl<R: Runtime> Running<R> {
 
     /// Returns the session of call `id`, unless the call has ended.
     pub(in super::super) fn session(&self, id: i64) -> Option<u64> {
-        let (facts, _) = self.calls.get(&id)?;
-        facts.upgrade().map(|f| f.session().id())
+        let call = self.live().find(|l| l.key == id && !l.shared.reports())?;
+        Some(call.facts.session().id())
     }
 
     /// Stop call `id` as its owner's request `r` does, unless the call has ended.
@@ -211,12 +211,12 @@ impl<R: Runtime> Running<R> {
     /// Returns the keys of the calls of session `session` that have not ended.
     pub(super) fn of(&self, session: u64) -> Vec<i64> {
         self.live()
-            .filter(|l| l.facts.session().id() == session)
+            .filter(|l| l.facts.session().id() == session && !l.shared.reports())
             .map(|LiveCall { key: id, .. }| id)
             .collect()
     }
 
-    /// Returns each call that has not ended, with its key and what it shares with its handle.
+    /// Returns each call, with its key and what it shares with its handle.
     pub(super) fn live(&self) -> impl Iterator<Item = LiveCall<R>> + '_ {
         self.calls.iter().filter_map(|(id, (f, s))| {
             Some(LiveCall {
@@ -482,6 +482,7 @@ pub(super) fn launch<R: Runtime, D: Doing<R = R>>(
         let id = t.on_cancel(Waker::from(stopper.clone()));
         (t, id)
     });
+    shared.state.lock(rt).facts = Arc::downgrade(&facts);
     let call = make(shared.clone(), opts);
     let queued = match e.activity.add_call(&facts, stopper.clone()) {
         Ok(id) => match &place {

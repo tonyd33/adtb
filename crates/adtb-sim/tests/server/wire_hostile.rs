@@ -1,6 +1,8 @@
 //! Clients that take no reply, beside a second client whose calls are answered within a stated
 //! time.
 
+use std::sync::Mutex;
+
 use adtb_simkit::api::query;
 
 use super::credit::param;
@@ -297,19 +299,56 @@ fn a_role_without_the_right_is_denied_before_what_it_sent_is_read() {
     );
 }
 
+/// Returns `db` open again with a constraint no customer keeps, whose report names each five times.
+fn low(rt: &SimRuntime, db: Database<SimRuntime>) -> Database<SimRuntime> {
+    const LOW: &str = "module shop
+add constraint low = from c in customers select { x: c, a: c.name, b: c.name, d: c.name, e: c.name }
+";
+    db.close().expect("it closes");
+    let log = Log::new([SCHEMA, GRANTS, LOW]);
+    open::opened(rt, "wire.adt", &log, &open::options(WORKERS))
+}
+
+/// Contract: a call whose report its client has not taken is in `sys::calls` with its grant until it
+/// has, waits, and is none that a stop of it or of its session stops.
+#[test]
+fn a_call_is_listed_with_its_grant_until_its_client_has_its_report() {
+    let slot = Arc::new(Mutex::new(None));
+    let kept = slot.clone();
+    let low = move |rt: &SimRuntime, db| {
+        let db = low(rt, db);
+        *kept.lock().expect("unpoisoned") = Some(db.clone());
+        db
+    };
+    served_to(53, 0, Ending::Shutdown, low, move |rt, addr| {
+        let db = slot.lock().expect("unpoisoned").take().expect("it is open");
+        let (mut c, r) = ready(rt, addr, bound());
+        let long = param("x".repeat(1_000_000));
+        let insert = text("insert shop::customers { name: p }", long, CREDIT);
+        c.message(1, Kind::CallText, &insert);
+        nap(rt, IDLE / 2);
+        let listed = "from c in sys::calls where c.grant > 0 and c.state == Waiting { on: \
+                      Internal { what: \"its client to take its report\" } } select c.id";
+        let id = query(&db, listed).concat();
+        let cancel = format!("cancel call sys::{id}");
+        let terminate = format!("terminate session sys::sessions.key({})", r.connection);
+        for none in [&cancel, &terminate, "from c in sys::calls select c.id"] {
+            assert_eq!(Vec::<String>::new(), query(&db, none));
+            if none == terminate {
+                assert_eq!(5, error_of(&c.next()).len() / 1_000_000);
+                nap(rt, PAUSE);
+            }
+        }
+        c.close();
+        Vec::new()
+    });
+}
+
 /// A client that reads gets each report whole that the grant of its call holds, each of them past
 /// what the server holds outside grants, and as many at once as it has streams. A message past the
 /// bound on one is answered once, whatever of it still comes.
 #[test]
 fn a_client_that_reads_gets_each_report_whole_and_one_answer_to_a_message_too_long() {
-    const LOW: &str = "module shop
-add constraint low = from c in customers select { x: c, a: c.name, b: c.name, d: c.name, e: c.name }
-";
-    let low = |rt: &SimRuntime, db: Database<SimRuntime>| {
-        db.close().expect("it closes");
-        let log = Log::new([SCHEMA, GRANTS, LOW]);
-        open::opened(rt, "wire.adt", &log, &open::options(WORKERS))
-    };
     const MOST: usize = 1 << 16;
     served_with(MOST, 46, 0, Ending::Shutdown, low, unix, |rt, addr| {
         let (mut c, _) = ready(rt, addr, bound());

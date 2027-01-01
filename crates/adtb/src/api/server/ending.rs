@@ -25,7 +25,7 @@ use super::super::{
     CancelToken, Closes, Entered, Error, Limit, Position, RejectReason, RetryReason, TxnId,
     Unreturned,
 };
-use super::activity::Wait;
+use super::activity::{Facts, Wait};
 use super::requests::Runs;
 use super::result::{Completion, Kept, Layout, ResultBatch};
 use super::session::RoleSession;
@@ -553,7 +553,12 @@ impl<D: Doing> Serving<D> {
             reason: RejectReason::Violated { .. },
         }) = &reply.0
         {
-            owed.shared.state.lock(&owed.shared.rt).reply = grant;
+            let mut s = owed.shared.state.lock(&owed.shared.rt);
+            s.reply = grant.map(|_grant| Kept {
+                _grant,
+                _call: s.facts.upgrade(),
+            });
+            s.waiting = Some(Wait::Report);
         }
         due.give(&reply);
         reply.0.err()
@@ -740,6 +745,7 @@ pub(super) struct State {
     /// The call's waker while it waits for capacity or the drain acknowledgement.
     pub(super) producer: Option<Waker>,
     pub(super) grant: Weak<Grant>,
+    pub(super) facts: Weak<Facts>,
     /// Set while the call holds its grant, from its start until it is dropped.
     granted: bool,
     /// The grant of a call that violated a constraint, kept for the report.
@@ -878,7 +884,7 @@ impl<R: Runtime> Shared<R> {
     pub(super) fn observed(&self) -> Observed {
         let (started, waiting, grant) = {
             let s = self.state.lock(&self.rt);
-            let grant = if s.granted { s.grant.upgrade() } else { None };
+            let grant = s.grant.upgrade();
             (s.started, s.waiting.clone(), grant)
         };
         Observed {
@@ -886,6 +892,11 @@ impl<R: Runtime> Shared<R> {
             waiting,
             grant: grant.map_or(0, |g| g.limit()),
         }
+    }
+
+    /// Returns whether the call has ended and its report holds its grant.
+    pub(super) fn reports(&self) -> bool {
+        self.state.lock(&self.rt).waiting == Some(Wait::Report)
     }
 
     /// Fail with what the call's owner asked, once it has asked the call to stop.
