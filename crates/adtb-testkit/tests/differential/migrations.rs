@@ -15,7 +15,7 @@ use adtb::testing::{Holder, Object, Pid};
 use adtb::{Database, Error, OpenError, RejectReason};
 use adtb_lang::ast::{BinOp, Expr, ExprKind, FnBody, Lit, UnOp};
 use adtb_lang::check::{check_adhoc, check_schema};
-use adtb_lang::evolve::Source;
+use adtb_lang::evolve::{self, Refusal, Source};
 use adtb_lang::parse::{Options, parse_adhoc, parse_migration};
 use adtb_lang::sampled;
 use adtb_lang::schema::{
@@ -39,6 +39,8 @@ use super::{Got, close, engine_eval, panic_message, process, seeds_of, try_open}
 pub(super) mod earlier;
 #[path = "migrations/kept.rs"]
 mod kept;
+#[path = "migrations/marked.rs"]
+mod marked;
 #[path = "migrations/reasons.rs"]
 pub(super) mod reasons;
 #[path = "migrations/shape.rs"]
@@ -658,18 +660,15 @@ pub(super) fn unrestored(was: &Source, mid: &Source, now: &Source) -> Vec<String
     out
 }
 
-/// Returns the checker's refusal of `m` over `source`, if it refuses it.
-fn judged(source: &Source, m: &Migration) -> Result<Option<adtb_lang::evolve::Refusal>, Finding> {
-    let text = m.text();
-    let file = parse_migration(&text, Options::default())
+/// Returns what migration `text` makes of `source`, or the checker's refusal of it.
+fn applied(source: &Source, text: &str) -> Result<Result<Source, Refusal>, Finding> {
+    let file = parse_migration(text, Options::default())
         .ok()
         .map_err(|ds| found("the migration does not parse", format!("{ds:?}")))?;
-    match source.migrate(&file, &text) {
-        Ok(_) => Ok(None),
-        Err(adtb_lang::evolve::Failed::Refused(r)) => Ok(Some(r)),
-        Err(adtb_lang::evolve::Failed::Broken(d)) => {
-            Err(found("the migration model fails", d.message))
-        }
+    match source.migrate(&file, text) {
+        Ok(after) => Ok(Ok(after)),
+        Err(evolve::Failed::Refused(r)) => Ok(Err(r)),
+        Err(evolve::Failed::Broken(d)) => Err(found("the migration model fails", d.message)),
     }
 }
 
@@ -677,8 +676,7 @@ fn judged(source: &Source, m: &Migration) -> Result<Option<adtb_lang::evolve::Re
 /// that a migration is refused exactly when an operator breaks a stated precondition, for the
 /// reason the precondition states.
 fn checked(source: &Source, m: &Migration) -> Result<bool, Finding> {
-    let refusal = judged(source, m)?;
-    match (m.broken(), refusal) {
+    match (m.broken(), applied(source, &m.text())?.err()) {
         (None, None) => Ok(true),
         (None, Some(r)) => {
             let why: Vec<&str> = r
@@ -721,7 +719,7 @@ fn checked(source: &Source, m: &Migration) -> Result<bool, Finding> {
                 ));
             }
             if m.ops().len() > 1
-                && let Some(r) = judged(source, &m.without(b))?
+                && let Err(r) = applied(source, &m.without(b).text())?
             {
                 return Err(found(
                     format!(
@@ -995,10 +993,7 @@ impl Run {
             texts.iter().filter(refused).collect::<BTreeSet<_>>()
         };
         let text = m.text().replace("deprecate ", "drop ");
-        let file = parse_migration(&text, Options::default())
-            .ok()
-            .expect("it parses");
-        let dropped = source.migrate(&file, &text).expect("it applies");
+        let dropped = applied(&source, &text)?.expect("it applies");
         let marked = refused(&self.source);
         assert_eq!(
             refused(&dropped),

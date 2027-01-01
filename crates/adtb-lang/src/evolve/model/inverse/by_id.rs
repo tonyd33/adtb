@@ -251,13 +251,7 @@ impl Inverse {
         match self {
             Inverse::Rename { object, of, .. } => (vec![*object], of),
             Inverse::DropSet { set, of } => (vec![Space::Set.obj(*set)], of),
-            // An object the migration made is gone by then, and its mark with it.
-            Inverse::Mark {
-                rule, marking, of, ..
-            } => match marking {
-                ast::Marking::Deprecate => (vec![*rule], of),
-                ast::Marking::Enable => (Vec::new(), of),
-            },
+            Inverse::Mark { rule, of, .. } => (vec![*rule], of),
             Inverse::AddSet {
                 relation,
                 members,

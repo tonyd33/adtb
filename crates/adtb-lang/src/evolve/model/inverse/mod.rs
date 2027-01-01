@@ -887,11 +887,8 @@ pub(in crate::evolve) fn word(kind: KeyKind) -> &'static str {
         KeyKind::Function => "function",
         KeyKind::Constraint | KeyKind::Rule => "constraint",
         KeyKind::Computed => "computed field",
-        KeyKind::Key
-        | KeyKind::Unique
-        | KeyKind::Index
-        | KeyKind::IntervalIndex
-        | KeyKind::Implied => "index",
+        KeyKind::Unique => "unique",
+        KeyKind::Key | KeyKind::Index | KeyKind::IntervalIndex | KeyKind::Implied => "index",
         KeyKind::Generated | KeyKind::Default => "default",
     }
 }

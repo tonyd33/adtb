@@ -87,7 +87,10 @@ impl Model {
 pub(super) fn undone(models: &[Model], logged: &Logged) -> Vec<Inverse> {
     let was = &models[0].deprecated;
     let is = &models[models.len() - 1].deprecated;
-    let changed = was.symmetric_difference(is).map(|&rule| {
+    let held = was
+        .symmetric_difference(is)
+        .filter(|&&o| models[0].holds(o));
+    let changed = held.map(|&rule| {
         let marked = |m: &Model| m.deprecated.contains(&rule);
         let by = models
             .windows(2)

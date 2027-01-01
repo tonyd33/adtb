@@ -1,0 +1,74 @@
+# A revert of a migration that deprecated or enabled a rule is refused once a later migration dropped the rule or split its unique.
+schema
+  module app
+  type T { id: I64, h: I64 } = A { k: Bool, g: I64 } | B
+  relation r : T key id
+    unique (g) in A
+    unique (h)
+  constraint low = from x in r where x.h > 100 select x.id
+
+migrate
+  module app
+  deprecate constraint low
+  deprecate unique (g) in r.A
+
+migrate
+  module app
+  enable constraint low
+
+migrate
+  module app
+  drop constraint low
+
+migrate
+  module app
+  revert 0004
+
+migrate refused MigrationRefused { version: 6, reason: Rejected { reason: SchemaRefused { operator: "revert 0003", detail: "the inverse of `enable constraint low` names a constraint a later migration dropped" } } }
+  module app
+  revert 0003
+
+migrate
+  module app
+  split constructor T.A into A1 { g: I64 } | A2 { g: I64 }
+    by match
+      | A { k: True, g } -> A1 { g: g }
+      | A { k: False, g } -> A2 { g: g }
+
+migrate refused MigrationRefused { version: 7, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "the inverse of `deprecate unique (g) in r.A` names a unique a later migration dropped" } } }
+  module app
+  revert 0002
+
+# A rule the reverted migration added goes with it, and one it marked before its own split is promised again.
+schema
+  module app
+  type T { id: I64 } = A { k: Bool, g: I64 } | B
+  relation r : T key id
+    unique (g) in A
+
+migrate
+  module app
+  add constraint low = from x in r where x.id > 100 select x.id
+  deprecate constraint low
+  deprecate unique (g) in r.A
+  split constructor T.A into A1 { g: I64 } | A2 { g: I64 }
+    by match
+      | A { k: True, g } -> A1 { g: g }
+      | A { k: False, g } -> A2 { g: g }
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.dropped == None select { n: c.name, s: c.stage }
+----
+{ n: "low", s: Deprecated }
+{ n: "r.key", s: Promised }
+{ n: "r.unique(g) in (A1 | A2)", s: Deprecated }
+
+migrate
+  module app
+  revert 0002
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.dropped == None select { n: c.name, s: c.stage }
+----
+{ n: "r.key", s: Promised }
+{ n: "r.unique(g) in A", s: Promised }
