@@ -216,7 +216,7 @@ impl<'s> Rows<'s> {
 
     fn hold(&self, row: &[Value], id: CtorId) -> bool {
         let mut fields = self.tys.iter().zip(row);
-        fields.any(|((_, t), v)| holds_ctor(self.schema, t, v, id))
+        fields.any(|((_, t), v)| holds_ctor(self.schema, t, v, id, false))
     }
 }
 
@@ -801,16 +801,19 @@ fn tagged<'m>(types: &Types<'m>, ta: &Ty, tb: &Ty) -> Option<Plan<'m>> {
 }
 
 /// Returns whether `v`, a stored value of type `t`, holds a value of the constructor stored as
-/// `id`. A stored tag names a constructor and holds no value of it.
-pub(super) fn holds_ctor(schema: &Schema, t: &Ty, v: &Value, id: CtorId) -> bool {
+/// `id`, in a key it holds only with `keys`. A stored tag names a constructor and holds no value of
+/// it.
+pub(super) fn holds_ctor(schema: &Schema, t: &Ty, v: &Value, id: CtorId, keys: bool) -> bool {
     let within = |fs: &[(String, Ty)], vs: &[Value]| {
         fs.iter()
             .zip(vs)
-            .any(|((_, t), v)| holds_ctor(schema, t, v, id))
+            .any(|((_, t), v)| holds_ctor(schema, t, v, id, keys))
     };
     match (repr(schema, t), v) {
         (Ty::Tag(_), _) => false,
-        (Ty::Key { rel, .. }, v) => holds_ctor(schema, &exec::declared_key_ty(schema, rel), v, id),
+        (Ty::Key { rel, .. }, v) => {
+            keys && holds_ctor(schema, &exec::declared_key_ty(schema, rel), v, id, keys)
+        }
         (Ty::Record(fs), Value::Record(vs)) => within(&fs, vs),
         (t, Value::Record(vs)) if exec::is_record(schema, &t) => {
             within(&exec::stored_ctors(schema, &t)[0].1, vs)

@@ -20,6 +20,11 @@ add constructor S.Hi
 add type V = { s: I64, held0: I64 }
 add type X { id: I64, v: V } = A { m: I64 } | B { m: I64 }
 add relation xs : X key id
+add type T = New | Past
+add type K = { id: I64, t: T }
+add relation ks : K key id
+add type L = { id: I64, k: Key ks }
+add relation ls : L key id
 ";
 
 /// The rows of `us` have the ids 1 to this.
@@ -496,6 +501,8 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
     let rows = w.rows.keys().map(|id| w.shown(*id));
     let rows = rows.collect::<Vec<_>>().join(", ");
     run_text(&db, &format!("insert xs from [{rows}]"));
+    run_text(&db, "insert ks { id: 1, t: Past }");
+    run_text(&db, "insert ls { id: 1, k: ks.key(1) }");
     db.close().unwrap();
     let mut order: Vec<_> = drawn_pairs().collect();
     for i in (1..order.len()).rev() {
@@ -571,7 +578,12 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
         }
         *reached.entry((op, rule, breaks)).or_default() += 1;
     }
+    // A key to a row that holds a value closed since is carried.
+    run.must("deprecate T.Past");
+    run.must("rekey relation ks key (t)\n  carry L.k");
     let db = open::opened(rt, FILE, &Log::new(&run.log), &open::options(2));
+    let carried = api::query(&db, "from l in ls select l.k == ks.key(Past)");
+    assert_eq!(vec!["True"], carried);
     let found = api::query(&db, "verify");
     assert!(found.is_empty(), "seed {seed}: {found:?}");
     db.close().unwrap();

@@ -1256,14 +1256,17 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     stage,
                 }));
             }
-            let mut stored = Vec::new();
+            let (mut stored, mut held) = (Vec::new(), Vec::new());
             self.sum_values(v, &rel.elem, &mut Vec::new(), &mut stored)?;
-            for (path, def, ctor, value) in stored {
+            if let Some(u) = &pre {
+                self.sum_values(u, &rel.elem, &mut Vec::new(), &mut held)?;
+            }
+            for value in &stored {
+                let (_, def, ctor, _) = *value;
                 let Some(stage) = closed(schema.value_stage(def, ctor)) else {
                     continue;
                 };
-                let held = pre.as_ref().and_then(|u| at(u, &path)) == Some(&value);
-                if !held {
+                if !held.contains(value) {
                     let sum = schema.ty(def);
                     return Err(Error::Rejected(Rejection::NotOpen {
                         ctor: format!("{}.{}", sum.name, sum.ctors()[ctor as usize].name),
@@ -1276,47 +1279,35 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     }
 
     /// Add to `out` every value of a declared sum inside `v`, of type `ty`, below the top,
-    /// with its path of field positions, its sum and its constructor.
+    /// with its field path, its sum and its constructor.
     fn sum_values(
         &self,
         v: &Val,
         ty: &Ty,
-        path: &mut Vec<usize>,
-        out: &mut Vec<(Vec<usize>, TypeId, u32, Val)>,
+        path: &mut Vec<String>,
+        out: &mut Vec<(Vec<String>, TypeId, u32, Val)>,
     ) -> Result<(), Error> {
         let schema = &self.db.schema;
         let t = repr(schema, ty);
-        let fields: Vec<Ty> = match (&t, v) {
-            (Ty::Record(fs), Val::Record(_)) => fs.iter().map(|(_, t)| t.clone()).collect(),
-            (Ty::Data { def, .. }, Val::Ctor(c, _)) => {
-                if !path.is_empty() {
-                    out.push((path.clone(), *def, *c, v.clone()));
+        let fields = match (&t, v) {
+            (Ty::Record(fs), Val::Record(_)) => fs.to_vec(),
+            (Ty::Data { .. } | Ty::Sum { .. }, Val::Ctor(c, _)) => {
+                if let Ty::Data { def, .. } = t
+                    && !path.is_empty()
+                {
+                    out.push((path.clone(), def, *c, v.clone()));
                 }
-                ctors(schema, &t).expect("a sum")[*c as usize]
-                    .iter()
-                    .map(|(_, t)| t.clone())
-                    .collect()
+                ctors(schema, &t).expect("a sum").swap_remove(*c as usize)
             }
-            (Ty::Sum { .. }, Val::Ctor(c, _)) => ctors(schema, &t).expect("a sum")[*c as usize]
-                .iter()
-                .map(|(_, t)| t.clone())
-                .collect(),
             _ => return Ok(()),
         };
-        for (i, (x, t)) in v.fields()?.iter().zip(fields).enumerate() {
-            path.push(i);
+        for (x, (n, t)) in v.fields()?.iter().zip(fields) {
+            path.push(n);
             self.sum_values(x, &t, path, out)?;
             path.pop();
         }
         Ok(())
     }
-}
-
-fn at<'v>(v: &'v Val, path: &[usize]) -> Option<&'v Val> {
-    path.iter().try_fold(v, |x, i| match x {
-        Val::Ctor(_, fs) | Val::Record(fs) => fs.get(*i),
-        _ => None,
-    })
 }
 
 pub(super) fn bind(env: &Env, x: Var, v: Val) -> Env {

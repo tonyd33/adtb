@@ -59,44 +59,41 @@ impl Walk<'_, '_> {
                 *arg = wide(self.map.to, arg, out.ty(v)).unwrap_or_else(|| arg.clone());
             }
         }
+        self.value(out, site, given, k, ty)
+    }
+
+    /// Returns the value of constructor `k` with the fields `given` and those it lacks, at type `ty`,
+    /// inside the bindings of its fields. Where it is a row an insert at `site` stores, each field it
+    /// lacks is instead that of the row of `k` the snapshot holds at its key, if any: the one it
+    /// replaces, or one the insert fails on.
+    pub(super) fn value(
+        &mut self,
+        out: &mut Terms,
+        site: Option<Site>,
+        mut given: Fields,
+        k: u32,
+        ty: Ty,
+    ) -> R<Tm> {
+        let Ty::Data { def, args, .. } = &ty else {
+            unreachable!("a declared type maps to a declared type");
+        };
         let mut lacks = Vec::new();
-        for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {
+        for (n, ty) in Map::fields(self.map.to, *def, args, k) {
             if let Some(&value) = given.fields.get(&n) {
-                if !fits(self.map.to, out.ty(value), &fty) {
-                    let schema = self.map.to;
-                    let (held, takes) = (schema.show_ty(out.ty(value)), schema.show_ty(&fty));
+                let (held, schema) = (out.ty(value), self.map.to);
+                if !fits(schema, held, &ty) {
+                    let (held, takes) = (schema.show_ty(held), schema.show_ty(&ty));
                     let why = format!("it gives `{n}`, a `{takes}`, a value of `{held}`");
                     return Err(refused(None, why));
                 }
                 continue;
             }
-            let lacked = Lacked {
-                def: *to,
-                k,
-                name: &n,
-                ty: &fty,
-            };
-            let value = self.missing(out, site, &lacked, &mut given)?;
+            let (def, name, ty) = (*def, &n, &ty);
+            let value = self.missing(out, site, &Lacked { def, k, name, ty }, &mut given)?;
             given.give(n.clone(), value);
             lacks.push(n);
         }
-        Ok(self.value(out, site, given, &lacks, k, ty))
-    }
-
-    /// Returns the value of constructor `k` with the fields `given`, at type `ty`, inside the
-    /// bindings of its fields. Where it is a row an insert at `site` stores, each field of `lacks`
-    /// is instead that of the row of `k` the snapshot holds at its key, if any: the one it
-    /// replaces, or one the insert fails on.
-    pub(super) fn value(
-        &self,
-        out: &mut Terms,
-        site: Option<Site>,
-        mut given: Fields,
-        lacks: &[String],
-        k: u32,
-        ty: Ty,
-    ) -> Tm {
-        let held = self.held_row(out, site, &mut given, lacks, k, &ty);
+        let held = self.held_row(out, site, &mut given, &lacks, k, &ty);
         let held = held.map(|held| {
             let arms = [ctor::OK, ctor::ERR].map(|c| {
                 let arm_ty = super::restricted(self.map.to, out.ty(held), c);
@@ -109,7 +106,8 @@ impl Walk<'_, '_> {
         if let Some((held, arms)) = held {
             let y = b.var(arms[0].1);
             let row = b.field(y, "value");
-            for n in lacks {
+            self.held.push(row);
+            for n in &lacks {
                 given.give(n.clone(), b.field(row, n.clone()));
             }
             let kept = b.ctor(k, given.fields.into_iter().collect(), ty.clone());
@@ -117,7 +115,8 @@ impl Walk<'_, '_> {
             let arms = arms.map(|((ctor, var), body)| CaseArm { ctor, var, body });
             value = b.case(held, arms.collect(), ty.clone());
         }
-        (given.bound.into_iter().rev()).fold(value, |body, (x, e)| b.let_(x, e, body, ty.clone()))
+        let bound = given.bound.into_iter().rev();
+        Ok(bound.fold(value, |body, (x, e)| b.let_(x, e, body, ty.clone())))
     }
 
     /// Returns the read, faulting where there is none, of the row of constructor `k` the snapshot
@@ -203,21 +202,18 @@ impl Walk<'_, '_> {
     ) -> R<Tm> {
         let fallback = self.fallback(out, site.map(|s| s.rel), lacked, given)?;
         let Some(old) = site.and_then(|s| s.old) else {
-            self.fills(out, fallback, site)?;
             return Ok(fallback);
         };
         let (def, k, name, fty) = (lacked.def, lacked.k, lacked.name, lacked.ty);
         let old_ty = out.var_info(old).ty.clone();
         let set = Map::ctor_set(self.map.to, &old_ty).unwrap_or_default();
         if !matches!(old_ty, Ty::Data { def: d, .. } if d == def) || !set.contains(&k) {
-            self.fills(out, fallback, site)?;
             return Ok(fallback);
         }
         let row = self.b(out).var(old);
         if set == [k] {
             return Ok(self.b(out).field(row, name));
         }
-        self.fills(out, fallback, site)?;
         let mut arms = Vec::with_capacity(set.len());
         for c in set {
             let arm_ty = super::restricted(self.map.to, &old_ty, c);

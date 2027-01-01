@@ -977,7 +977,8 @@ pub(super) fn recheck<'a>(
         let served = match served {
             Ok(served) => served,
             Err((query, u)) => {
-                operator = operator.or_else(|| u.operator.clone());
+                let mut ops = file.operators.iter().map(|op| operator_text(text, op));
+                operator = operator.or_else(|| ops.find(|op| u.operator.as_ref() == Some(op)));
                 lines.push((
                     format!(
                         "bundle {} pins {pins}: `{query}` has no translation: ",

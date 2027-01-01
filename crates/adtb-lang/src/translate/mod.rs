@@ -654,19 +654,19 @@ impl<'a> Pinned<'a> {
     /// Returns the refusal of a write of constructor `c` of `def` of `schema`, `now` at the later
     /// version.
     fn stopped(&self, schema: &Schema, def: TypeId, c: u32, now: Stage) -> Failed<Untranslatable> {
-        let t = schema.ty(def);
-        let id = t.ctor_at(c).and_then(|c| schema.ids().ctor_id(c));
+        let ctor = schema.ty(def).ctor_at(c);
+        let id = ctor.and_then(|c| schema.ids().ctor_id(c));
         let op = self.blame(id.map(|id| shared(Does::Stops, id.raw())));
-        let ctor = t.ctors().get(c as usize).map_or("", |k| k.name.as_str());
-        let (name, state) = (&t.name, now.name());
-        refused(
-            op,
-            format!("it writes `{name}.{ctor}`, which is {state} now"),
-        )
+        let (name, state) = (Self::ctor_shown(schema, def, c), now.name());
+        refused(op, format!("it writes `{name}`, which is {state} now"))
     }
 
     fn ctor_name(&self, def: TypeId, c: u32) -> String {
-        let t = self.map.from.ty(def);
+        Self::ctor_shown(self.map.from, def, c)
+    }
+
+    fn ctor_shown(schema: &Schema, def: TypeId, c: u32) -> String {
+        let t = schema.ty(def);
         let ctor = t.ctors().get(c as usize).map_or("", |k| k.name.as_str());
         format!("{}.{ctor}", t.name)
     }
@@ -910,70 +910,6 @@ pub fn operator_text(text: &str, op: &crate::ast::Operator) -> String {
 struct Given {
     ctor: u32,
     fields: BTreeMap<String, Tm>,
-}
-
-/// Returns `kind`'s terms that stay the value of a write's row or a part of it: a branch, a body,
-/// an element, a field.
-#[deny(
-    clippy::wildcard_enum_match_arm,
-    clippy::match_wildcard_for_single_variants
-)]
-fn carries(kind: &Kind) -> Vec<bool> {
-    let n = kind.children().len();
-    let mut out = vec![false; n];
-    match kind {
-        Kind::If(..) => {
-            out[1] = true;
-            out[2] = true;
-        }
-        Kind::Let(..) | Kind::LetBang(..) | Kind::For(..) | Kind::Block(..) => out[1] = true,
-        Kind::Case { .. } => out.iter_mut().skip(1).for_each(|b| *b = true),
-        Kind::Singleton(_)
-        | Kind::Union(..)
-        | Kind::Record(..)
-        | Kind::Ctor { .. }
-        | Kind::Restrict(..)
-        | Kind::Fix(..) => out.iter_mut().for_each(|b| *b = true),
-        Kind::Var(..)
-        | Kind::Const(..)
-        | Kind::Prim(..)
-        | Kind::Field(..)
-        | Kind::Lam(..)
-        | Kind::App(..)
-        | Kind::Call { .. }
-        | Kind::Caller
-        | Kind::Key(..)
-        | Kind::KeyOf(..)
-        | Kind::Deref { .. }
-        | Kind::Tag(..)
-        | Kind::Try(..)
-        | Kind::Rel(..)
-        | Kind::Transition(..)
-        | Kind::EmptySet
-        | Kind::IsEmpty(..)
-        | Kind::Exists(..)
-        | Kind::Agg { .. }
-        | Kind::Group { .. }
-        | Kind::Top { .. }
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Only(..)
-        | Kind::At { .. }
-        | Kind::AtApart { .. }
-        | Kind::Present { .. }
-        | Kind::Reject(..)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Insert(..)
-        | Kind::Delete(..)
-        | Kind::Replace(..)
-        | Kind::Upsert { .. }
-        | Kind::Rejects { .. }
-        | Kind::Par(..)
-        | Kind::Fail(..)
-        | Kind::Transact(..) => {}
-    }
-    out
 }
 
 /// Returns the type of each parameter of `q`, of each term its body reaches outside the bodies of

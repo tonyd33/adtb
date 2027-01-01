@@ -27,6 +27,7 @@ ends = [
   (r"adtb-lang/src/norm/mod\.rs$", "spine"),
   (r"adtb-lang/src/kernel_ends\.rs$", "every_end"),
   (r"adtb-lang/src/kernel_ends\.rs$", "every_end"),
+  (r"adtb-lang/src/kernel_stored\.rs$", "kept"),
   (r"adtb-lang/src/kernel_valid\.rs$", "made"),
   (r"adtb-lang/src/evolve/model/inverse/by_id\.rs$", "recreate"),
   (r"adtb-lang/src/evolve/model/inverse/mod\.rs$", "of"),

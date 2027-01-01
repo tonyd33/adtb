@@ -665,7 +665,7 @@ impl Catalog {
                 fields[*k as usize]
                     .iter()
                     .zip(row)
-                    .any(|((_, t), v)| change::holds_ctor(schema, t, v, id))
+                    .any(|((_, t), v)| change::holds_ctor(schema, t, v, id, true))
             });
             if held {
                 why.push(format!(

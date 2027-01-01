@@ -13,7 +13,8 @@ use crate::evolve::{
     mentions_rel,
 };
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, CatTypeId};
-use crate::schema::{self, PRELUDE, Stage, named_ids};
+use crate::norm;
+use crate::schema::{self, CtorRef, PRELUDE, Stage, named_ids};
 use crate::span::{FileDiag, FileId, Span};
 
 impl Model {
@@ -794,6 +795,26 @@ impl Model {
                 return refuse(format!(
                     "`{verb} {shown}` is refused: the delete action of field `{f}` retags into it"
                 ));
+            }
+        }
+        if to != Stage::Enabled
+            && let StateKey::Value(c) = key
+            && let compiled = self.checked(run)?
+            && !compiled.program().retags().is_empty()
+        {
+            let schema = compiled.schema();
+            let normal = norm::program(&compiled).or_else(|e| refuse(e.to_string()))?;
+            let (terms, closed) = (normal.terms(), schema.ids().ctor_of(cat_ctor(c)));
+            for (&r, &(x, row)) in normal.retags() {
+                let rel = schema.relation(r);
+                let shut = |c: CtorRef, _| Some(c) == closed && c.def() != rel.elem_def;
+                let old = |t| terms.kind(t).as_var() == Some(x);
+                if terms.stores(schema, row, &old, &shut).is_some() {
+                    return refuse(format!(
+                        "`{verb} {shown}` is refused: a delete action of `{}` stores it",
+                        rel.name
+                    ));
+                }
             }
         }
         let state = State {

@@ -1,120 +1,281 @@
-//! Contract: a live bundle has no translation to a version that closes a constructor of a value while
-//! a call of it could store a value of that constructor. Whether one could is what a statement of the
-//! same text answers on a file that closes it with no bundle live.
+//! Contract: a live bundle has no translation to a version that closes a constructor of a value
+//! exactly where a transaction of it can store a value of that constructor, and a constructor a
+//! delete action stores is not closed.
 
-use adtb_lang::translate::Pinned as Translation;
+use std::collections::BTreeSet;
+
+use adtb::Value as Val;
+use adtb_lang::signature::{ReplayError, replay, replay_one};
+use adtb_lang::translate::{Pinned as Translation, Untranslatable};
 
 use super::*;
 
-/// The writes of a bundle. `LO` and `OLD` stand for values, and `@` for the field of a value that
-/// holds the constructor. Row 2 of the file holds `OLD` and row 3 does not.
-const WRITES: [&str; 15] = [
-    "insert xs { id: 9, n: 0, s: OLD, u: LO }",
-    "insert xs { id: 9, n: 0, s: LO, u: LO }",
-    "insert xs { id: 9, n: 0, s: if n > 5 then LO else OLD, u: LO }",
-    "insert xs { id: 9, n: 0, s: row.s, u: LO }",
-    "insert xs row",
-    "insert xs from (from r in [row] select X { r with n: 3 })",
-    "insert xs from (from x in xs where x.id == 2 select X { x with id: 9 })",
-    "insert xs { id: 3, n: 0, s: LO, u: LO } unless conflict on key else update old set X { old with s: OLD }",
-    "insert xs { id: 2, n: 0, s: LO, u: LO } unless conflict on key else update old set X { old with n: 7 }",
-    "update x in xs where x.id == 2 set X { x with n: 7 }",
-    "update x in xs where x.id == 2 set X { x with s: LO }",
-    "update x in xs where x.id == 3 set X { x with s: OLD }",
-    "update x in xs where x.id == 2 set X { x with u: x.s }",
-    "update x in xs where x.s@ == Old set X { x with n: if x.s == OLD then 1 else 2 }",
-    "delete x in xs where x.s@ == Old",
+const FIRST: &str = "module app
+add module app
+add type S = Lo | Old
+add type N = { a: I64, t: S }
+add type X { id: I64, s: S } = A { u: S, n: N } | B { k: S, n: N, u: S, o: Option S }
+add relation xs : X key id
+add type Y = { id: I64, v: S, s: S }
+add relation ys : Y key id
+define fn same (s: S) -> S = s
+define fn flip (s: S) -> S = match s | Lo -> Old | Old -> Lo
+define fn shut (s: S) -> S = Lo
+define fn wrap (s: S) -> N = N { a: 1, t: s }
+";
+
+const ROWS: [&str; 2] = [
+    "insert xs from [A { id: 1, s: Old, u: Old, n: N { a: 1, t: Old } }, A { id: 2, s: Old, u: Lo, n: wrap(Lo) }, B { id: 3, s: Old, k: Lo, n: wrap(Old), u: Old, o: Some { value: Old } }, B { id: 4, s: Lo, k: Lo, n: wrap(Old), u: Lo, o: None }]",
+    "insert ys from [Y { id: 1, v: Old, s: Old }, Y { id: 2, v: Lo, s: Old }]",
 ];
 
-/// Returns `text` with the values a field of a row holds, each within a value of `V` when `deep`.
-fn stated(text: &str, deep: bool) -> String {
-    let value = |c: &str| match deep {
-        true => format!("V {{ of: {c} }}"),
-        false => c.to_owned(),
-    };
-    text.replace('@', if deep { ".of" } else { "" })
-        .replace("OLD", &value("Old"))
-        .replace("LO", &value("Lo"))
+/// The fields of a row of each constructor of `X`.
+const FIELDS: [(&str, &[&str]); 2] = [("A", &["n", "s", "u"]), ("B", &["k", "n", "o", "s", "u"])];
+
+/// What the later version adds to `X`, after the constructors that hold it and the field its fill
+/// copies, if it cannot give `Old` otherwise. A fill that reads inside the value of a field can.
+const ADDED: [&str; 8] = [
+    ":",
+    "AB s:add field X.w: S fill match\n  | A a -> a.s\n  | B b -> b.s",
+    "B:add field X.B.w: S fill Old",
+    "B s:add field X.B.w: S fill match\n  | B b -> b.s",
+    "AB:add field X.w: S fill Old",
+    "A:add field X.A.w: S fill match\n  | A a -> a.n.t",
+    "B:add field X.B.w: S fill Lo\nadd default xs.B.w = Old",
+    "A u:add field X.A.w: Option S fill match\n  | A a -> Some { value: a.u }",
+];
+
+/// Values of `S`. `^` is before one that can store an `Old`, and `~` before one that can where the
+/// write does not replace the row it reads. `R` is the row, `P` the field given and `Q` another. The
+/// first four of each store none.
+const BARE: [&str; 8] = [
+    "Lo",
+    "shut(s)",
+    "flip(Old)",
+    "(match same(Lo) | Lo -> Lo | Old -> s)",
+    "^Old",
+    "^flip(s)",
+    "(if c then Lo else ^wrap(s).t)",
+    "(match same(s) | Lo -> Lo | Old -> ^s)",
+];
+const HELD: [&str; 8] = [
+    "~R.P",
+    "Lo",
+    "same(~R.P)",
+    "(if c then ~R.P else Lo)",
+    "wrap(~R.P).t",
+    "^flip(R.P)",
+    "(if c then ~R.P else ^R.Q)",
+    "(match same(R.Q) | Lo -> ~R.P | Old -> ^s)",
+];
+const NESTED: [&str; 4] = [
+    "N { a: 2, t: T }",
+    "wrap(T)",
+    "~R.n",
+    "N { ~R.n with a: 5 }",
+];
+const OPTION: [&str; 3] = ["None", "Some { value: T }", "~R.o"];
+
+/// The writes, with the rows and values to draw.
+const FORMS: [&str; 8] = [
+    "insert xs.NEW",
+    "insert xs from (from q in xs.CTOR where q.id == id and (c or q.s == Old) select COPY)",
+    "insert ys from (from q in ys where q.id == id select Y { id: q.id + 20, v: OF_Q, s: Lo })",
+    "update x in xs.CTOR where x.id == id set ONE",
+    "update x in xs where x.id == id set match x | A a -> OF_A | B b -> OF_B",
+    "insert xs.HELD unless conflict on key else update old set match old | A a -> OF_A | B b -> OF_B",
+    "delete x in xs where x.id == id and x.s == s",
+    "update y in ys where y.id == id set Y { y with v: OF_Y }",
+];
+
+struct Draw {
+    rng: Rng,
+    added: &'static str,
+    /// Whether to draw no value that can store an `Old`.
+    quiet: bool,
 }
 
-/// Returns whether each of [`WRITES`] passes alone on a file of `log` that then deprecates `S.Old`,
-/// its parameters given `Old`.
-fn passing(log: &[String], deep: bool) -> Vec<bool> {
-    let mut sim = Sim::new(0, Config::default());
-    let text = |t: &str| stated(t, deep);
-    let rows = "insert xs from [X { id: 2, n: 1, s: OLD, u: LO }, X { id: 3, n: 1, s: LO, u: LO }]";
-    migrations::opened(&mut sim, &log[..1], |db| write(db, &[text(rows)]))
-        .expect("version 1 opens");
-    let passes = migrations::opened(&mut sim, log, |db| {
-        let passes = WRITES.iter().map(|write| {
-            let write = write.replace("row.s", "OLD").replace("n > 5", "1 > 5");
-            let write = text(&write.replace("row", "X { id: 8, n: 1, s: OLD, u: LO }"));
-            let mut t = (db.begin(&TxnOptions::default())).expect("a transaction begins");
-            let done = t.query_text(&write, &[], &TxnCallOptions::default());
-            let passes = match done.map(drop) {
-                Ok(()) => true,
-                Err(Error::Rejected {
-                    reason: RejectReason::NotOpen { .. },
-                }) => false,
-                Err(e) => panic!("{write}: {e:?}"),
+impl Draw {
+    /// Returns a value of field `f` beside row `r`, if there is one.
+    fn value(&mut self, r: &str, f: &str) -> String {
+        let bare = r.is_empty() || self.quiet && r == "q";
+        let most = if self.quiet { 4 } else { 8 };
+        let from = match f {
+            "n" => &NESTED[..if bare { 2 } else { 4 }],
+            "o" => &OPTION[..if bare { 2 } else { 3 }],
+            _ if bare || f == "o.value" => &BARE[..most],
+            _ => &HELD[..most],
+        };
+        let text = self.rng.pick(from).replace('R', r).replace('P', f);
+        let text = text.replace('Q', if f == "s" { "u" } else { "s" });
+        match f {
+            "n" => text.replace('T', &self.value(r, "n.t")),
+            "o" => text.replace('T', &self.value(r, "o.value")),
+            _ => text,
+        }
+    }
+
+    /// Returns a row of constructor `to` beside row `r` of `of`, every row replaced one of it when
+    /// `alone`. An `id` is that of a new row.
+    fn row(&mut self, to: usize, r: &str, of: usize, id: &str, alone: bool) -> String {
+        let (ctor, fields) = FIELDS[to];
+        let with = id.is_empty() && to == of && self.rng.below(2) == 0;
+        let one = *self.rng.pick(fields);
+        let on = self.added.split(':').next().unwrap();
+        let mut old = !on.contains(' ');
+        let lead = if with {
+            format!("{r} with ")
+        } else {
+            id.to_owned()
+        };
+        let mut given = String::new();
+        for &f in fields {
+            let value = if with && f != one {
+                format!("~{r}.{f}")
+            } else {
+                let value = self.value(if FIELDS[of].1.contains(&f) { r } else { "" }, f);
+                given += &format!(", {f}: {value}");
+                value
             };
-            t.rollback().expect("it rolls back");
-            passes
-        });
-        passes.collect()
+            old |= on.contains(f) && value.contains(['^', '~']);
+        }
+        let filled = on.contains(ctor) && !(alone && to == of);
+        let mark = if filled && old { "^" } else { "" };
+        format!("{mark}{ctor} {{ {lead}{} }}", &given[2..])
+    }
+
+    fn write(&mut self, form: &str) -> String {
+        let [c, to] = [0; 2].map(|_| self.rng.below(2) as usize);
+        form.replace("CTOR", FIELDS[c].0)
+            .replace("NEW", &self.row(c, "", 0, "id: id + 20, ", false))
+            .replace("HELD", &self.row(c, "", 0, "id: id, ", false))
+            .replace("COPY", &self.row(to, "q", c, "id: q.id + 20, ", false))
+            .replace("OF_Y", &self.value("y", "v"))
+            .replace("ONE", &self.row(to, "x", c, "", true))
+            .replace("OF_A", &self.row(to, "a", 0, "", false))
+            .replace("OF_B", &self.row(c, "b", 1, "", false))
+            .replace("OF_Q", &self.value("q", "v"))
+    }
+}
+
+/// Call each of `writes` on a file of `log` and a bundle of them pinned at version 1, on each row of
+/// that version, and roll it back.
+fn called(log: [String; 2], hash: &str, writes: &[String]) {
+    let head = format!("bundle web-1.0 pins 1 ({hash}) edition \"2026-10\"\nimport app\n");
+    let bundle = Registration::bundle(head + &writes.concat());
+    let opts = OpenOptions {
+        registrations: vec![bundle.expect("a bundle")],
+        ..creating()
+    };
+    let mut sim = Sim::new(0, Config::default());
+    migrations::opened(&mut sim, &log[..1], |db| {
+        write(db, &ROWS.map(str::to_owned));
+    })
+    .expect("version 1 opens");
+    process(&mut sim, |rt| {
+        let db = Database::open_in(rt, "differential.adt", &Log::new(log), &opts);
+        let db = db.expect("version 2 opens");
+        let web = db.registered("web-1.0").expect("it is served");
+        for (n, text) in (1..).zip(writes) {
+            for id in 1..5 {
+                let bits = id + n;
+                let args = [
+                    Val::Int(id.into()),
+                    Val::tag(bits & 1),
+                    Val::tag(bits >> 1 & 1),
+                ];
+                let mut t = db.begin(&TxnOptions::default()).expect("it begins");
+                if let Err(e) = t.call(&web, n, &args, &TxnCallOptions::default()) {
+                    panic!("{text}over {args:?}: {e:?}");
+                }
+                t.rollback().expect("it rolls back");
+            }
+        }
+        close(db);
     });
-    passes.expect("version 2 opens")
 }
 
 #[test]
-fn a_bundle_is_translated_across_a_closing_unless_it_could_store_a_value_closed() {
-    let (mut refused, mut translated) = (0, 0);
-    for deep in [false, true] {
-        let held = if deep { "V" } else { "S" };
-        let first = format!(
+fn a_closing_is_refused_exactly_where_a_write_of_a_bundle_can_store_the_value() {
+    let mut reached = BTreeSet::new();
+    let source = replay([FIRST]).expect("the pin replays");
+    let pin = source.check().expect("the pin checks");
+    let hash = migrations::hex(&adtb::version_hash(&source).expect("the log resolves"));
+    let why = Refused::Untranslatable(Untranslatable {
+        operator: Some("deprecate S.Old".to_owned()),
+        reason: "it writes `S.Old`, which is deprecated now".to_owned(),
+    });
+    let (deep, seeds) = (profile::every_case(), profile::count(2));
+    for seed in 0..seeds {
+        let rng = Rng::new(seed);
+        let added = ADDED[seed as usize % ADDED.len()];
+        let mut draw = Draw {
+            rng,
+            added,
+            quiet: true,
+        };
+        let operators = added.split_once(':').unwrap().1;
+        let later = format!("module app\n{operators}\ndeprecate S.Old\n");
+        let now = replay_one(&source, 2, &later).expect("the later version replays");
+        let checked = now.check().expect("the later version checks");
+        let translation = Translation::new(pin.schema(), &source, &checked, &now, false);
+        let translation = translation.expect("a map");
+        let mut passing = Vec::new();
+        for (i, form) in FORMS
+            .repeat(if deep { 8 } else { 2 - seed as usize })
+            .iter()
+            .enumerate()
+        {
+            draw.quiet = i < FORMS.len();
+            let marked = draw.write(form);
+            let stores = marked.contains('^') || marked.contains("~q");
+            let text = marked.replace(['^', '~'], "");
+            let head = format!("txn w{} (id: I64, c: Bool, s: S) -> I64", passing.len());
+            let item = format!("{head} = transact\n  {text}\n  return 0\n");
+            let (txn, reads) = pinned::normal(&pin, &item).expect("the text checks");
+            let got = translation.query(&txn, &reads).err();
+            assert_eq!(stores.then_some(&why), got.as_ref(), "{added} {item}");
+            reached.extend([(*form, stores), (added, stores)]);
+            passing.extend((!stores).then_some(item));
+        }
+        if deep || seed == 0 {
+            called([FIRST.to_owned(), later], &hash, &passing);
+        }
+    }
+    // Each form and addition drawn both ways, but a delete, which stores nothing.
+    assert_eq!(
+        2 * (8 + seeds.min(8)) - 1,
+        reached.len() as u64,
+        "{reached:?}"
+    );
+}
+
+#[test]
+fn a_constructor_is_closed_unless_a_delete_action_gives_or_defaults_a_field_to_it() {
+    for (gives, default, stores) in [
+        ("v: Lo", "Old", false),
+        ("v: Old", "Lo", true),
+        ("", "Lo", false),
+        ("", "flip(Lo)", true),
+    ] {
+        let acting = format!(
             "module app
 add module app
 add type S = Lo | Old
-add type V = {{ of: S }}
-add type X = {{ id: I64, n: I64, s: {held}, u: {held} }}
-add relation xs : X key id
+define fn flip (s: S) -> S = match s | Lo -> Old | Old -> Lo
+add type U = {{ id: Key us }}
+add relation us : U key id
+add type Z {{ id: I64, s: S }} = P {{ of: Key us on delete retag Q {{ {gives} }} }} | Q {{ v: S }}
+add relation zs : Z key id
+add default zs.Q.v = {default}
 "
         );
-        let log = |close: &str| [first.clone(), format!("module app\n{close}\n")];
-        let passes = passing(&log("deprecate S.Old"), deep);
-        for (close, state) in [("deprecate", "deprecated"), ("disable", "declared")] {
-            let log = log(&format!("{close} S.Old"));
-            let replayed = |log: &[String]| {
-                let source = adtb_lang::signature::replay(log.iter().map(String::as_str));
-                let source = source.expect("the log replays");
-                let compiled = source.check().expect("the version checks");
-                (source, compiled)
-            };
-            let (from, to) = (replayed(&log[..1]), replayed(&log));
-            let translation =
-                Translation::new(from.1.schema(), &from.0, &to.1, &to.0, false).expect("a map");
-            for (write, passes) in WRITES.iter().zip(&passes) {
-                let item = format!(
-                    "txn w (n: I64, row: X) -> I64 = transact\n  {}\n  return 0\n",
-                    stated(write, deep)
-                );
-                let (txn, reads) = pinned::normal(&from.1, &item).expect("the transaction checks");
-                let got = match translation.query(&txn, &reads) {
-                    Ok(_) => None,
-                    Err(Refused::Untranslatable(why)) => Some(why.to_string()),
-                    Err(e) => panic!("{item}: {e:?}"),
-                };
-                let why =
-                    format!("across `{close} S.Old`: it writes `S.Old`, which is {state} now");
-                assert_eq!((!passes).then_some(why), got, "{item}");
-                *(if *passes {
-                    &mut translated
-                } else {
-                    &mut refused
-                }) += 1;
-            }
-        }
+        let message = "`disable S.Old` is refused: a delete action of `zs` stores it".to_owned();
+        let want = stores.then_some(ReplayError::Refused {
+            migration: 2,
+            message,
+        });
+        let got = replay([acting.as_str(), "module app\ndisable S.Old\n"]);
+        assert_eq!(want, got.err(), "{acting}");
     }
-    profile::assert_reached("a transaction refused", refused, 1);
-    profile::assert_reached("a transaction translated", translated, 1);
 }

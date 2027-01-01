@@ -7,11 +7,11 @@ use std::sync::Arc;
 use crate::kernel::{
     Agg, Apart, Build, CaseArm, Conflict, Frees, Kind, Prim, StatedVersion, Terms, Tm, Var, Write,
 };
-use crate::schema::{Committed, Schema, fits, key_field_ty, restrict};
+use crate::schema::{Committed, CtorRef, Schema, Stage, fits, key_field_ty, restrict};
 use crate::types::*;
 
 use super::map::Loss;
-use super::{Fresh, Given, Map, Pinned, Projected, ProjectedField, R, carries, forms, refused};
+use super::{Fresh, Given, Map, Pinned, Projected, ProjectedField, R, forms, refused};
 use crate::evolve::{Does, Reached};
 use crate::ids::Space;
 use crate::permission::ReadNeeds;
@@ -23,8 +23,6 @@ use fill::Fields;
 mod keys;
 #[path = "walk_known.rs"]
 mod known;
-#[path = "walk_stored.rs"]
-mod stored;
 
 /// Where a term is the value a write stores: the relation written, at the later version, and
 /// the row it replaces, when it replaces one.
@@ -73,6 +71,8 @@ pub(super) struct Walk<'p, 'a> {
     /// The variables bound to a row a conflict probe returned, whose constructor is any the probe
     /// can reach, and what those rows bind.
     probed: HashSet<Var>,
+    /// The reads of the rows the inserts translated replace.
+    held: Vec<Tm>,
     /// What the defaults and fills the translation splices read.
     spliced: ReadNeeds,
     fresh: Fresh,
@@ -135,6 +135,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             stored: HashMap::new(),
             deletes: false,
             probed: HashSet::new(),
+            held: Vec::new(),
             spliced: ReadNeeds::none(),
             fresh: Fresh::new(),
             projected: Projected::new(),
@@ -149,14 +150,38 @@ impl<'p, 'a> Walk<'p, 'a> {
     /// it there.
     fn rows_into(&mut self, out: &mut Terms, rel: RelId, rows: Tm) -> R<(RelId, Tm)> {
         self.written(rel, self.src.ty(rows), None)?;
-        self.stores(rel, rows, None)?;
         let to = self.relation(rel)?;
         let site = Site {
             rel: to,
             old: None,
             only: None,
         };
-        Ok((to, self.tm(out, rows, Some(site))?))
+        let rows = self.tm(out, rows, Some(site))?;
+        self.stores(out, to, rows, None)?;
+        Ok((to, rows))
+    }
+
+    /// Refuse a write into `rel` of `row`, a row or a set of rows of the later version, replacing
+    /// the row of `x`, that can store below the row a value of a constructor not enabled there. Let
+    /// one not enabled at the pin either pass, the write failing there too.
+    fn stores(&self, out: &Terms, rel: RelId, row: Tm, x: Option<Var>) -> R<()> {
+        let (from, to) = (self.map.from, self.map.to);
+        if to.all_enabled() {
+            return Ok(());
+        }
+        let own = to.relation(rel).elem_def;
+        let stage = |s: &Schema, c: CtorRef| s.value_stage(c.def(), c.index());
+        let shut = |c: CtorRef, built| {
+            let id = to.ids().ctor_id(c);
+            let was = id.and_then(|id| from.ids().ctor_of(id));
+            let open = was.map_or(built, |c| stage(from, c) == Stage::Enabled);
+            c.def() != own && open && stage(to, c) != Stage::Enabled
+        };
+        let old = |t| self.held.contains(&t) || out.kind(t).as_var().is_some_and(|v| Some(v) == x);
+        match out.stores(to, row, &old, &shut) {
+            Some(c) => Err(self.p.stopped(to, c.def(), c.index(), stage(to, c))),
+            None => Ok(()),
+        }
     }
 
     /// Note each `let`- or `fix`-bound variable whose value an insert or upsert of the arena
@@ -285,7 +310,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 {
                     self.stored.insert(*v, to);
                 }
-                for (c, keeps) in kind.children().into_iter().zip(carries(kind)) {
+                for (c, keeps) in kind.children().into_iter().zip(kind.carries()) {
                     if keeps {
                         todo.push(c);
                     }
@@ -536,7 +561,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::Fail(..)
             | Kind::LetBang(..)
             | Kind::Block(..)
-            | Kind::Transact(..) => !carries(kind).contains(&true),
+            | Kind::Transact(..) => !kind.carries().contains(&true),
         }
     }
 
@@ -759,7 +784,7 @@ impl<'p, 'a> Walk<'p, 'a> {
         site: Option<Site>,
         known: &[Compared],
     ) -> R<Kind> {
-        let carried = carries(kind);
+        let carried = kind.carries();
         let bound = if let Kind::Let(v, ..) = kind {
             self.stored.get(v).map(|&rel| Site {
                 rel,
@@ -1324,14 +1349,6 @@ impl<'p, 'a> Walk<'p, 'a> {
             unreachable!("a stored row is of a declared type");
         };
         let to_ty = out.ty(x).clone();
-        let Ty::Data {
-            def: to,
-            args: to_args,
-            ..
-        } = &to_ty
-        else {
-            unreachable!("a declared type maps to a declared type");
-        };
         let mut arms = Vec::new();
         for k in Map::ctor_set(self.map.to, &to_ty).unwrap_or_default() {
             let arm_ty = restricted(self.map.to, &to_ty, k);
@@ -1368,25 +1385,10 @@ impl<'p, 'a> Walk<'p, 'a> {
                 }
                 given.give(image, value);
             }
-            let mut lacks = Vec::new();
-            for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {
-                if given.gives(&n) {
-                    continue;
-                }
-                let lacked = Lacked {
-                    def: *to,
-                    k,
-                    name: &n,
-                    ty: &fty,
-                };
-                let value = self.missing(out, site, &lacked, &mut given)?;
-                given.give(n.clone(), value);
-                lacks.push(n);
-            }
             arms.push(CaseArm {
                 ctor: k,
                 var: y,
-                body: self.value(out, site, given, &lacks, k, to_ty.clone()),
+                body: self.value(out, site, given, k, to_ty.clone())?,
             });
         }
         Ok(self.b(out).case(x, arms, to_ty))
@@ -1495,7 +1497,6 @@ impl<'p, 'a> Walk<'p, 'a> {
         let f2 = match self.src.lambda(f) {
             Some((x, body)) => {
                 self.written(rel, self.src.ty(body), kept.as_deref())?;
-                self.stores(rel, body, Some(x))?;
                 if let Some(row) = forms::probed_rows(self.src, &self.probed, rows) {
                     let ty = out.var_info(self.vars[&row]).ty.clone();
                     self.probed.insert(x);
@@ -1512,6 +1513,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                         only: None,
                     }),
                 )?;
+                self.stores(out, to, body2, Some(x2))?;
                 let fty = Ty::Fn(
                     Box::new(out.var_info(x2).ty.clone()),
                     Box::new(out.ty(body2).clone()),

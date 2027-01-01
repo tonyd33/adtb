@@ -23,6 +23,8 @@ mod prim_ty;
 pub(crate) use prim_ty::is_integer;
 #[path = "kernel_sets.rs"]
 mod sets;
+#[path = "kernel_stored.rs"]
+mod stored;
 #[cfg(test)]
 #[path = "tests/kernel.rs"]
 mod tests;

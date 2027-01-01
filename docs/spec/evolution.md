@@ -646,7 +646,8 @@ equal value at the same field path. Reads are allowed in every state.
 A migration is refused when, by a fill, a routing or a discriminator, it
 gives a row a value of a constructor that is enabled neither as the
 operator gives it nor at the migration's end, unless the row held a value
-of that constructor before.
+of that constructor before. A reference a `rekey` carries gives its row no
+value of a constructor the target's key holds.
 
 `enable` is subject to readers-first (§8.1). `deprecate` is refused
 while a live bundle at any version has a query or transaction that can
@@ -655,7 +656,12 @@ schema retags into it (§8.2). `deprecate T.C` and `disable T.C` are
 refused while a live bundle at any version has a transaction that can
 store a value of `C`: one it builds, one it takes from a parameter or
 from a row, or one the default or fill of a field its version lacks
-builds. An update that leaves a field as it was stores nothing in it.
+builds. An update that leaves a field as it was stores nothing in it. Where
+the rows an update replaces can be of several constructors, a field the
+version lacks counts as given its default or fill. A part a fill reads of a
+value the transaction builds counts as any value of its type. Both
+operators are refused as well while a delete action in the schema, or a
+default it takes, builds a value of `C`.
 
 ### 4.4 Remove a constructor
 
