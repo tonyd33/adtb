@@ -256,10 +256,11 @@ Postconditions of a connection:
   keeps it or until its session serves no more: once `terminate session`
   ended it, which wakes the connection, or a fatal I/O failure stopped the
   database. It then reads nothing more, stops its streams, and has the linger
-  limit from that turn as its drain deadline. Once the client has ended its
-  sending side, or nothing more
-  is served and replies are still to be framed, it closes at once when
-  the client has taken nothing for the idle limit. Once its
+  limit from that turn as its drain deadline. A client that has ended its
+  sending side has closed the connection: once what was framed is sent, the
+  connection closes and cancels the calls still open. It closes at once, as
+  it does where nothing more is served and replies are still to be framed,
+  when the client has taken nothing for the idle limit. Once its
   service ends it has one drain deadline: that of the server's shutdown,
   at once for a connection past its bound, else the listener's linger
   limit from then. It sends its last frames until the deadline, then

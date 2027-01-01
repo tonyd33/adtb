@@ -1176,10 +1176,12 @@ for it pass a bound, and it closes, without a reply, a connection that
 makes it hold more than its bound by other means. What the memory of a
 call covers, its results and the report of its Error, counts toward
 neither. A connection the server ends has 2 seconds to take the last
-replies, and is closed then whether or not it took them, and one whose
-client has ended its sending side alike once no stream is open. Before
-that the server waits for a client of either kind that takes no byte for
-the stream idle limit (§5.8) at most, and then drops what it has not sent.
+replies, and is closed then whether or not it took them. A client that
+ends its sending side has closed the connection, as one that died has:
+its calls are cancelled, and what the server has written for it is sent
+for as long as it takes it. Before the close the server waits for a client of
+either kind that takes no byte for the stream idle limit (§5.8) at most,
+and then drops what it has not sent.
 
 A call that cannot start at once waits in the engine's admission queue,
 ordered by priority class and then by transaction start
