@@ -338,7 +338,7 @@ pub(crate) enum Does {
     Renames,
     /// `split` or `unnest` of the constructor, or `merge` or `nest` of it as a member.
     Restructures,
-    /// `disable` or `deprecate` of the constructor in a relation variable.
+    /// `disable` or `deprecate` of the constructor.
     Stops,
     /// `move field` of the field.
     Moves,
@@ -365,14 +365,13 @@ fn shared(id: &u64) -> (Does, Reached) {
 }
 
 impl Target {
-    /// Returns the objects the target names, `d` what the operator does to a constructor in a
-    /// relation variable.
+    /// Returns the objects the target names, `d` what the operator does to the constructor.
     fn objects(&self, d: Does) -> Vec<(Does, Reached)> {
         match self {
             Target::InRelation { relation, ctor } => {
                 vec![shared(relation), does(d, Space::Shared, ctor)]
             }
-            Target::OfType { ctor } => vec![shared(ctor)],
+            Target::OfType { ctor } => vec![does(d, Space::Shared, ctor)],
         }
     }
 }

@@ -646,18 +646,23 @@ impl<'a> Pinned<'a> {
         let was = self.map.from.stage(rel, c);
         let now = self.map.to.stage(to_rel, k);
         if was == Stage::Enabled && now != Stage::Enabled {
-            let id = self.ctor_id(def, c);
-            let op = self.blame(id.map(|id| shared(Does::Stops, id)));
-            let state = now.name();
-            return Err(refused(
-                op,
-                format!(
-                    "it writes `{}`, which is {state} now",
-                    self.ctor_name(def, c)
-                ),
-            ));
+            return Err(self.stopped(self.map.from, def, c, now));
         }
         Ok(())
+    }
+
+    /// Returns the refusal of a write of constructor `c` of `def` of `schema`, `now` at the later
+    /// version.
+    fn stopped(&self, schema: &Schema, def: TypeId, c: u32, now: Stage) -> Failed<Untranslatable> {
+        let t = schema.ty(def);
+        let id = t.ctor_at(c).and_then(|c| schema.ids().ctor_id(c));
+        let op = self.blame(id.map(|id| shared(Does::Stops, id.raw())));
+        let ctor = t.ctors().get(c as usize).map_or("", |k| k.name.as_str());
+        let (name, state) = (&t.name, now.name());
+        refused(
+            op,
+            format!("it writes `{name}.{ctor}`, which is {state} now"),
+        )
     }
 
     fn ctor_name(&self, def: TypeId, c: u32) -> String {

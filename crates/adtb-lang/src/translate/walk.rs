@@ -23,6 +23,8 @@ use fill::Fields;
 mod keys;
 #[path = "walk_known.rs"]
 mod known;
+#[path = "walk_stored.rs"]
+mod stored;
 
 /// Where a term is the value a write stores: the relation written, at the later version, and
 /// the row it replaces, when it replaces one.
@@ -147,6 +149,7 @@ impl<'p, 'a> Walk<'p, 'a> {
     /// it there.
     fn rows_into(&mut self, out: &mut Terms, rel: RelId, rows: Tm) -> R<(RelId, Tm)> {
         self.written(rel, self.src.ty(rows), None)?;
+        self.stores(rel, rows, None)?;
         let to = self.relation(rel)?;
         let site = Site {
             rel: to,
@@ -1492,6 +1495,7 @@ impl<'p, 'a> Walk<'p, 'a> {
         let f2 = match self.src.lambda(f) {
             Some((x, body)) => {
                 self.written(rel, self.src.ty(body), kept.as_deref())?;
+                self.stores(rel, body, Some(x))?;
                 if let Some(row) = forms::probed_rows(self.src, &self.probed, rows) {
                     let ty = out.var_info(self.vars[&row]).ty.clone();
                     self.probed.insert(x);

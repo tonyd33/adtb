@@ -1,0 +1,28 @@
+# A value's constructor is not closed while a live bundle builds a value of it.
+migrate
+  module app
+  add module app
+  add type S = Lo | Old
+  add type X = { id: I64, t: S }
+  add relation xs : X key id
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  txn put (id: I64) -> I64 = transact
+    insert xs { id: id, t: Old }
+    return 0
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "deprecate S.Old", detail: "bundle web-1.0 pins 1: `put` has no translation: it writes `S.Old`, which is deprecated now" } } }
+  module app
+  deprecate S.Old
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "disable S.Old", detail: "bundle web-1.0 pins 1: `put` has no translation: it writes `S.Old`, which is declared now" } } }
+  module app
+  disable S.Old
+
+reopen
+
+call web-1.0 1 committed
+  1
+----
+0

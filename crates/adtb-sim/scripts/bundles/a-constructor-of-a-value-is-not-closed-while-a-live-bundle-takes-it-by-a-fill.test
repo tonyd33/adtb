@@ -1,0 +1,37 @@
+# A value's constructor is not closed while a live bundle pinned before a field inserts rows that take
+# it by the fill of the field.
+migrate
+  module app
+  add module app
+  add type S = Lo | Old
+  add type X = { id: I64, k: I64 }
+  add relation xs : X key id
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  txn put (id: I64) -> I64 = transact
+    insert xs { id: id, k: id }
+    return 0
+  txn up (id: I64) -> I64 = transact
+    update x in xs where x.id == id set X { x with k: 0 }
+    return 0
+
+migrate
+  module app
+  add field X.t: S fill Old
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "deprecate S.Old", detail: "bundle web-1.0 pins 1: `put` has no translation: it writes `S.Old`, which is deprecated now" } } }
+  module app
+  deprecate S.Old
+
+reopen
+
+call web-1.0 1 committed
+  1
+----
+0
+
+query
+  from x in xs select x
+----
+X { id: 1, k: 1, t: Old }

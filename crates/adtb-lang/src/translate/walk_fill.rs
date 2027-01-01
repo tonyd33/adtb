@@ -203,18 +203,21 @@ impl Walk<'_, '_> {
     ) -> R<Tm> {
         let fallback = self.fallback(out, site.map(|s| s.rel), lacked, given)?;
         let Some(old) = site.and_then(|s| s.old) else {
+            self.fills(out, fallback, site)?;
             return Ok(fallback);
         };
         let (def, k, name, fty) = (lacked.def, lacked.k, lacked.name, lacked.ty);
         let old_ty = out.var_info(old).ty.clone();
         let set = Map::ctor_set(self.map.to, &old_ty).unwrap_or_default();
         if !matches!(old_ty, Ty::Data { def: d, .. } if d == def) || !set.contains(&k) {
+            self.fills(out, fallback, site)?;
             return Ok(fallback);
         }
         let row = self.b(out).var(old);
         if set == [k] {
             return Ok(self.b(out).field(row, name));
         }
+        self.fills(out, fallback, site)?;
         let mut arms = Vec::with_capacity(set.len());
         for c in set {
             let arm_ty = super::restricted(self.map.to, &old_ty, c);

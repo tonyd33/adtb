@@ -1,0 +1,25 @@
+# A field whose fill builds a value of a constructor no enable has opened is not added while a live bundle
+# pinned before it inserts rows, though no row is stored.
+migrate
+  module app
+  add module app
+  add type S = Lo | Old
+  add type X = { id: I64, k: I64 }
+  add relation xs : X key id
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  txn put (id: I64) -> I64 = transact
+    insert xs { id: id, k: id }
+    return 0
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constructor S.Mid", detail: "bundle web-1.0 pins 1: `put` has no translation: it writes `S.Mid`, which is declared now" } } }
+  module app
+  add constructor S.Mid
+  add field X.t: S fill Mid
+
+migrate
+  module app
+  add constructor S.Mid
+  add field X.t: S fill Mid
+  enable S.Mid

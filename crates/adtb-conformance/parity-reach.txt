@@ -49,6 +49,7 @@ scripts/authority/call-grants/an-absent-grantee-is-invalid-for-a-role-that-may-g
 scripts/authority/call-grants/the-bundle-owner-the-family-owner-and-an-option-holder-grant.test: in process only: no step has a wire form
 scripts/authority/operator-grant-as-deployment-revoke.test: in process only: no step has a wire form
 scripts/authority/operator-log-mentions-prevent-dropping-the-role-even-after-revoke.test: in process only: no step has a wire form
+scripts/bundles/a-field-whose-fill-builds-a-closed-constructor-is-not-added-while-a-live-bundle-inserts.test: in process only: no step has a wire form
 scripts/bundles/ad-hoc-priority.test: in process only: no step has a wire form
 scripts/bundles/another-lease-different-content.test: in process only: no step has a wire form
 scripts/bundles/default-folds-by-changed-aggregate-refused.test: in process only: no step has a wire form

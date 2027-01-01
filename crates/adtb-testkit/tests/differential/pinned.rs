@@ -298,7 +298,7 @@ pub(super) fn law_bundles(
 
 /// Returns the normal form of the one query or transaction of bundle body `item`, which imports
 /// module `app`, over `compiled`, with its read set.
-fn normal(
+pub(super) fn normal(
     compiled: &adtb_lang::check::Compiled<adtb_lang::schema::Schema>,
     item: &str,
 ) -> Option<(adtb_lang::norm::NormalQuery, adtb_lang::reads::ReadSet)> {

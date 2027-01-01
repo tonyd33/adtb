@@ -1,0 +1,42 @@
+# A value's constructor is not closed while a live bundle stores what its caller gives, and is while
+# bundles only read it, compare with it or keep it in a row they update.
+migrate
+  module app
+  add module app
+  add type S = Lo | Old
+  add type X = { id: I64, n: I64, t: S }
+  add relation xs : X key id
+
+register read-1.0 pins 1 edition "2026-10"
+  import app
+  txn bump (id: I64) -> I64 = transact
+    update x in xs where x.id == id and x.t == Old set X { x with n: x.n + 1 }
+    return 0
+  query olds () -> Set X = from x in xs where x.t == Old select x
+
+run
+  insert xs { id: 1, n: 0, t: Old }
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  txn put (id: I64, t: S) -> I64 = transact
+    insert xs { id: id, n: 0, t: t }
+    return 0
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "deprecate S.Old", detail: "bundle web-1.0 pins 1: `put` has no translation: it writes `S.Old`, which is deprecated now" } } }
+  module app
+  deprecate S.Old
+
+reopen
+
+run
+  retire bundle web-1.0
+
+migrate
+  module app
+  deprecate S.Old
+
+call read-1.0 1 committed
+  1
+----
+0

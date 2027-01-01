@@ -29,6 +29,8 @@ use pinned::{LETS, Pinned, REPLACED, law_bundles};
 
 #[path = "differential/calls.rs"]
 mod calls;
+#[path = "differential/closed.rs"]
+mod closed;
 #[path = "differential/constraints/mod.rs"]
 mod constraints;
 #[path = "differential/indexed.rs"]
