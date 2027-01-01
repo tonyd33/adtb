@@ -1423,7 +1423,7 @@
           "members": [
             {
               "type": "SYMBOL",
-              "name": "_paren_type"
+              "name": "_paren_named"
             },
             {
               "type": "REPEAT1",
@@ -1559,6 +1559,19 @@
       ]
     },
     "_paren_type": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_paren_named"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_paren_other"
+        }
+      ]
+    },
+    "_paren_named": {
       "type": "SEQ",
       "members": [
         {
@@ -1566,8 +1579,71 @@
           "value": "("
         },
         {
-          "type": "SYMBOL",
-          "name": "_type"
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_named_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "type_application"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "_paren_named"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": ")"
+        }
+      ]
+    },
+    "_paren_other": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "("
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "function_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "sum_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "type_selection"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "key_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "type_variable"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "unit_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "record_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "_paren_other"
+            }
+          ]
         },
         {
           "type": "STRING",
