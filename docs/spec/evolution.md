@@ -1650,9 +1650,10 @@ when:
 - the bundle reads a field whose type reaches a sum that has gained,
   after `v`, a constructor since enabled (§8.1), whether or not it
   declares `hide new constructors`;
-- the current version lacks a constraint, check, unique, key or domain
-  of version `v` over a relation the bundle uses, or gives it another
-  meaning, so the bundle could read data its version excludes (§6.4).
+- version `v` promises a constraint, check, unique, key or domain over a
+  relation the bundle uses that the current version lacks or gives
+  another meaning, so the bundle could read data its version excludes
+  (§6.4).
 
 Otherwise the registration starts a new lease, and from then on the
 bundle holds back later migrations as any live bundle does

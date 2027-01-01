@@ -699,8 +699,10 @@ proceeds only after the constraint is rewritten or dropped by its own operator.
 `add constraint` evaluates the constraint query against the state its
 migration produces, so a later `script` of the same migration may
 repair the data first. While it returns any row the migration is
-refused, and the refusal carries the violation rows. The inverse of an admitted `add
-constraint` is `drop constraint`.
+refused with `SchemaRefused`, whose `detail` gives the first ten violation
+rows and how many more there are
+([evolution.md §6.3](evolution.md#63-adding-a-constraint)). The inverse of
+an admitted `add constraint` is `drop constraint`.
 
 Starting from version 12:
 
@@ -708,7 +710,7 @@ Starting from version 12:
 -- 0013
 module auth
 add constraint balanced = ...
--- refused: Violated balanced, its report holds the 3 violating entries
+-- refused: SchemaRefused, its detail gives the 3 violating entries
 ```
 
 ### 9.3 Dropping a constraint
@@ -720,11 +722,10 @@ relation the constraint ranges over is pinned to a version that promises
 it, for a `rekey` the stricter key, naming the bundles
 ([evolution.md §6.4](evolution.md#64-dropping-a-constraint),
 [applications.md](applications.md#6-what-a-schema-change-does-to-bundles)).
-So every reader sees only data that satisfies every constraint, of the
-version it reads promises, over the relations it uses. A version promises
-each constraint it has and does not deprecate; a deprecated one is
-enforced as any other
-([evolution.md §4.12](evolution.md#412-constraints)). The inverse of a drop is the matching add, and of a relaxing
+So every reader sees only data that satisfies every constraint that the
+version it reads promises over the relations it uses, and every check,
+unique, key and domain alike
+([evolution.md §6.4](evolution.md#64-dropping-a-constraint)). The inverse of a drop is the matching add, and of a relaxing
 `rekey` the `rekey` back, validated against the data as in §9.2.
 
 A constraint is always checked with the current definitions of the

@@ -270,7 +270,7 @@ Registration is refused, as a whole, when:
    `Rejected { reason: BundleStale {..} }`, naming the constructor; a bundle
    declaring `hide new constructors` is exempt from the relation and
    reference cases, not from the field case;
-5. the pinned version holds a constraint, check, unique, key or domain
+5. the pinned version promises a constraint, check, unique, key or domain
    over a relation the bundle uses that the current version lacks or
    gives another meaning
    ([evolution.md §6.4](evolution.md#64-dropping-a-constraint)): the

@@ -326,8 +326,8 @@ Postconditions:
   `T.C` for a value-level sum, whose write state in `now` is not
   `Declared`, absent at the reader's version, and that the reader
   would read under the rules by which a live reader blocks its `enable`
-  (§2.1), or an object of its version it relies on that `now` lacks or
-  gives another meaning; `None` when there is none. It refuses a reader `register`
+  (§2.1), or an object its version promises over a relation it uses that
+  `now` lacks or gives another meaning; `None` when there is none. It refuses a reader `register`
   refuses for its version or ids.
 - `committed_rows` returns the rows of the relation the latest commit
   holds.
@@ -377,13 +377,12 @@ Postconditions of `Catalog::migrate` with live readers:
   is refused, changing nothing; each reason names the blocking bundle. A
   reference a field holds is judged by the type the field has after the
   migration, and by the sets where the field is gone or none holds it.
-- A migration whose result lacks a constraint, check, unique, key or
-  domain that a live reader's version has and does not deprecate, or in which it means otherwise than
-  before the migration, is refused, naming the bundle and the object,
-  when the reader uses a relation the object ranges over. An object is
-  the same one while its catalog id is, a key while the new key, or a
-  unique over every constructor, has no field outside it, asked of the
-  result of every migration. `Meanings::same` compares the checked bodies of the
+- A migration that drops or changes the meaning of an object a live
+  reader's version promises over a relation it uses, as
+  [../spec/evolution.md §6.4](../spec/evolution.md#64-dropping-a-constraint)
+  states, is refused, naming the bundle and the object. An object is found
+  by its catalog id, and a key is asked of the result of every migration.
+  `Meanings::same` compares the checked bodies of the
   two versions, each object they name by its catalog id, each function
   and aggregate by its body, and each choice of constructors by those
   both versions have. Where they differ and the types do too,
@@ -397,7 +396,7 @@ Postconditions of `Catalog::migrate` with live readers:
   constructor` removed and relations the result lacks refuses nothing.
 
 `stale` finds the pin of a registration too old by the same comparison, of
-the pinned version with the current one. So what a live reader's version enforces
+the pinned version with the current one. So what a live reader's version promises
 over a relation it uses is enforced now, in the file and in a copy of it.
 
 A replay of a log, a restore's or a compaction's, has no reader and judges no
