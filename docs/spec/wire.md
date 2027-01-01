@@ -1377,8 +1377,9 @@ its bundle owner's rights, ad hoc text with its role's own grants
 The report is encoded at the version the call is pinned to: a
 registered call's bound version, and for ad hoc text the version its
 results are encoded at (§7.1). A violating row that has no value at
-that version, because that version lacks its constructor or a field's
-value has no representation in that version's type of the field, is
+that version, because that version lacks its constructor, a field's
+value has no representation in that version's type of the field, or it
+holds a key of a relation that version keys by other fields, is
 not sent and is counted among the rows redacted. Violating rows that
 carry back to one value at that version are sent as that value once,
 and count nothing in redacted. When that version has no type for the

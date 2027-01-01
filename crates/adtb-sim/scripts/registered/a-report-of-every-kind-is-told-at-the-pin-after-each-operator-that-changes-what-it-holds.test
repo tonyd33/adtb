@@ -1,0 +1,630 @@
+# A call of a bundle pinned before an operator that changes what a report holds is told the violation,
+# whatever its kind: a row with a value at the pin in the report, one without counted in `redacted`. A
+# key has one while both versions key its relation by the same fields, at any depth.
+
+# An operator that changes nothing a report holds.
+schema
+  module app
+  type Tone = Hi | Lo
+  type P { a: I64, b: I64 } = A { v: I64 } | B { h: Tone, z: I64 }
+  relation ps : P key (a, b)
+    unique (v) in A
+    index (b)
+  type O = { id: I64, w: I64, p: Key ps }
+  relation os : O key id
+    index (w)
+  type L = { p: Key ps, n: I64, c: I64 }
+  relation ls : L key (p, n)
+  type M = { id: I64, w: I64, l: Key ls }
+  relation ms : M key id
+    index (w)
+  type R = { id: I64, w: I64, o: Key os }
+  relation rs : R key id
+    index (w)
+  type Small = new I64 where self < 1000
+  type D = { id: I64, d: Small }
+  relation ds : D key id
+  type T = { g: I64, k: I64 }
+  relation ts : T key g
+    index (k)
+  check small on ps.A (v < 1000)
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  txn mark (g: I64) -> I64 = transact
+    insert ts { g: g, k: 2 }
+    return 0
+  txn keep (d: I64) -> I64 = transact
+    insert ds { id: 1, d: Small(d) }
+    return 0
+
+register put-1.0 pins 1 edition "2026-10"
+  import app
+  txn put (v: I64) -> I64 = transact
+    insert ps.A { a: 9, b: 9, v: v }
+    return 0
+  txn cut (w: I64) -> I64 = transact
+    delete p in ps where w == 1
+    return 0
+
+register trim-1.0 pins 1 edition "2026-10"
+  import app
+  txn trim (n: I64) -> I64 = transact
+    delete l in ls where l.n == n
+    return 0
+
+run
+  insert ps.A { a: 1, b: 2, v: 3 }
+  insert ps.B { a: 2, b: 2, h: Hi, z: 1 }
+  insert os { id: 7, w: 2, p: ps.key(a: 1, b: 2) }
+  insert rs { id: 5, w: 2, o: os.key(7) }
+  insert ls { p: ps.key(a: 1, b: 2), n: 4, c: 0 }
+  insert ms { id: 8, w: 2, l: ls.key(p: ps.key(a: 1, b: 2), n: 4) }
+
+migrate
+  module app
+  add constraint c_key = from t in ts, p in ps where p.b == t.k and t.g == 1 select key p
+  add constraint c_rec = from t in ts, p in ps where p.b == t.k and t.g == 2 select { k: t.k, p: key p }
+  add constraint c_ref = from t in ts, o in os where o.w == t.k and t.g == 3 select o
+  add constraint c_nested = from t in ts, m in ms where m.w == t.k and t.g == 4 select m.l
+  add constraint c_row = from t in ts, p in ps where p.b == t.k and t.g == 5 select p
+  add constraint c_held = from t in ts, r in rs where r.w == t.k and t.g == 6 select { o: r.o }
+  module app
+  add index (z) in ps.B
+
+call web-1.0 1 error Violated { constraint: "app::c_key", report: 2 rows, redacted: 0 }
+  1
+
+call web-1.0 1 error Violated { constraint: "app::c_rec", report: 2 rows, redacted: 0 }
+  2
+
+call web-1.0 1 error Violated { constraint: "app::c_ref", report: 1 rows, redacted: 0 }
+  3
+
+call web-1.0 1 error Violated { constraint: "app::c_nested", report: 1 rows, redacted: 0 }
+  4
+
+call web-1.0 1 error Violated { constraint: "app::c_row", report: 2 rows, redacted: 0 }
+  5
+
+call web-1.0 1 error Violated { constraint: "app::c_held", report: 1 rows, redacted: 0 }
+  6
+
+call web-1.0 2 error Violated { constraint: "app::Small.domain", report: 1 rows, redacted: 0 }
+  1000
+
+call put-1.0 1 error Violated { constraint: "app::small", report: 1 rows, redacted: 0 }
+  2000
+
+call put-1.0 1 error Violated { constraint: "app::ps.unique(v) in A", report: 2 rows, redacted: 0 }
+  3
+
+call put-1.0 2 error Violated { constraint: "app::ls.L.p", report: 1 rows, redacted: 0 }
+  1
+
+call trim-1.0 1 error Violated { constraint: "app::ms.M.l", report: 1 rows, redacted: 0 }
+  4
+
+# A rename of every name.
+migrate
+  module app
+  rename field P.a to x
+  rename constructor P.A to A2
+  rename relation ps to qs
+  rename relation os to us
+  rename type P to Q
+  rename type Small to Little
+  rename relation ds to es
+
+call web-1.0 1 error Violated { constraint: "app::c_key", report: 2 rows, redacted: 0 }
+  1
+
+call web-1.0 1 error Violated { constraint: "app::c_rec", report: 2 rows, redacted: 0 }
+  2
+
+call web-1.0 1 error Violated { constraint: "app::c_ref", report: 1 rows, redacted: 0 }
+  3
+
+call web-1.0 1 error Violated { constraint: "app::c_nested", report: 1 rows, redacted: 0 }
+  4
+
+call web-1.0 1 error Violated { constraint: "app::c_row", report: 2 rows, redacted: 0 }
+  5
+
+call web-1.0 1 error Violated { constraint: "app::c_held", report: 1 rows, redacted: 0 }
+  6
+
+call web-1.0 2 error Violated { constraint: "app::Little.domain", report: 1 rows, redacted: 0 }
+  1000
+
+call put-1.0 1 error Violated { constraint: "app::small", report: 1 rows, redacted: 0 }
+  2000
+
+call put-1.0 1 error Violated { constraint: "app::qs.unique(v) in A2", report: 2 rows, redacted: 0 }
+  3
+
+call put-1.0 2 error Violated { constraint: "app::ls.L.p", report: 1 rows, redacted: 0 }
+  1
+
+call trim-1.0 1 error Violated { constraint: "app::ms.M.l", report: 1 rows, redacted: 0 }
+  4
+
+# Fields added, and one dropped.
+migrate
+  module app
+  add field Q.u: I64 fill 0
+  add field Q.A2.s: I64 fill 0
+  add field O.u: I64 fill 0
+  drop field L.c
+
+call web-1.0 1 error Violated { constraint: "app::c_key", report: 2 rows, redacted: 0 }
+  1
+
+call web-1.0 1 error Violated { constraint: "app::c_rec", report: 2 rows, redacted: 0 }
+  2
+
+call web-1.0 1 error Violated { constraint: "app::c_ref", report: 1 rows, redacted: 0 }
+  3
+
+call web-1.0 1 error Violated { constraint: "app::c_nested", report: 1 rows, redacted: 0 }
+  4
+
+call web-1.0 1 error Violated { constraint: "app::c_row", report: 2 rows, redacted: 0 }
+  5
+
+call web-1.0 1 error Violated { constraint: "app::c_held", report: 1 rows, redacted: 0 }
+  6
+
+call web-1.0 2 error Violated { constraint: "app::Little.domain", report: 1 rows, redacted: 0 }
+  1000
+
+call put-1.0 1 error Violated { constraint: "app::small", report: 1 rows, redacted: 0 }
+  2000
+
+call put-1.0 1 error Violated { constraint: "app::qs.unique(v) in A2", report: 2 rows, redacted: 0 }
+  3
+
+call put-1.0 2 error Violated { constraint: "app::ls.L.p", report: 0 rows, redacted: 1 }
+  1
+
+call trim-1.0 1 error Violated { constraint: "app::ms.M.l", report: 1 rows, redacted: 0 }
+  4
+
+# A rekey to the same fields in another order.
+schema
+  module app
+  type Tone = Hi | Lo
+  type P { a: I64, b: I64 } = A { v: I64 } | B { h: Tone, z: I64 }
+  relation ps : P key (a, b)
+    unique (v) in A
+    index (b)
+  type O = { id: I64, w: I64, p: Key ps }
+  relation os : O key id
+    index (w)
+  type L = { p: Key ps, n: I64, c: I64 }
+  relation ls : L key (p, n)
+  type M = { id: I64, w: I64, l: Key ls }
+  relation ms : M key id
+    index (w)
+  type R = { id: I64, w: I64, o: Key os }
+  relation rs : R key id
+    index (w)
+  type Small = new I64 where self < 1000
+  type D = { id: I64, d: Small }
+  relation ds : D key id
+  type T = { g: I64, k: I64 }
+  relation ts : T key g
+    index (k)
+  check small on ps.A (v < 1000)
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  txn mark (g: I64) -> I64 = transact
+    insert ts { g: g, k: 2 }
+    return 0
+  txn keep (d: I64) -> I64 = transact
+    insert ds { id: 1, d: Small(d) }
+    return 0
+
+register put-1.0 pins 1 edition "2026-10"
+  import app
+  txn put (v: I64) -> I64 = transact
+    insert ps.A { a: 9, b: 9, v: v }
+    return 0
+  txn cut (w: I64) -> I64 = transact
+    delete p in ps where w == 1
+    return 0
+
+run
+  insert ps.A { a: 1, b: 2, v: 3 }
+  insert ps.B { a: 2, b: 2, h: Hi, z: 1 }
+  insert os { id: 7, w: 2, p: ps.key(a: 1, b: 2) }
+  insert rs { id: 5, w: 2, o: os.key(7) }
+  insert ls { p: ps.key(a: 1, b: 2), n: 4, c: 0 }
+  insert ms { id: 8, w: 2, l: ls.key(p: ps.key(a: 1, b: 2), n: 4) }
+
+migrate
+  module app
+  add constraint c_key = from t in ts, p in ps where p.b == t.k and t.g == 1 select key p
+  add constraint c_rec = from t in ts, p in ps where p.b == t.k and t.g == 2 select { k: t.k, p: key p }
+  add constraint c_ref = from t in ts, o in os where o.w == t.k and t.g == 3 select o
+  add constraint c_nested = from t in ts, m in ms where m.w == t.k and t.g == 4 select m.l
+  add constraint c_row = from t in ts, p in ps where p.b == t.k and t.g == 5 select p
+  add constraint c_held = from t in ts, r in rs where r.w == t.k and t.g == 6 select { o: r.o }
+  module app
+  rekey relation ps key (b, a)
+    carry O.p, L.p, M.l
+
+call web-1.0 1 error Violated { constraint: "app::c_key", report: 2 rows, redacted: 0 }
+  1
+
+call web-1.0 1 error Violated { constraint: "app::c_rec", report: 2 rows, redacted: 0 }
+  2
+
+call web-1.0 1 error Violated { constraint: "app::c_ref", report: 1 rows, redacted: 0 }
+  3
+
+call web-1.0 1 error Violated { constraint: "app::c_nested", report: 1 rows, redacted: 0 }
+  4
+
+call web-1.0 1 error Violated { constraint: "app::c_row", report: 2 rows, redacted: 0 }
+  5
+
+call web-1.0 1 error Violated { constraint: "app::c_held", report: 1 rows, redacted: 0 }
+  6
+
+call web-1.0 2 error Violated { constraint: "app::Small.domain", report: 1 rows, redacted: 0 }
+  1000
+
+call put-1.0 1 error Violated { constraint: "app::small", report: 1 rows, redacted: 0 }
+  2000
+
+call put-1.0 1 error Violated { constraint: "app::ps.unique(v) in A", report: 2 rows, redacted: 0 }
+  3
+
+call put-1.0 2 error Violated { constraint: "app::ls.L.p", report: 1 rows, redacted: 0 }
+  1
+
+# A rekey to one field of two.
+schema
+  module app
+  type Tone = Hi | Lo
+  type P { a: I64, b: I64 } = A { v: I64 } | B { h: Tone, z: I64 }
+  relation ps : P key (a, b)
+    unique (v) in A
+    index (b)
+  type O = { id: I64, w: I64, p: Key ps }
+  relation os : O key id
+    index (w)
+  type L = { p: Key ps, n: I64, c: I64 }
+  relation ls : L key (p, n)
+  type M = { id: I64, w: I64, l: Key ls }
+  relation ms : M key id
+    index (w)
+  type R = { id: I64, w: I64, o: Key os }
+  relation rs : R key id
+    index (w)
+  type Small = new I64 where self < 1000
+  type D = { id: I64, d: Small }
+  relation ds : D key id
+  type T = { g: I64, k: I64 }
+  relation ts : T key g
+    index (k)
+  check small on ps.A (v < 1000)
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  txn mark (g: I64) -> I64 = transact
+    insert ts { g: g, k: 2 }
+    return 0
+  txn keep (d: I64) -> I64 = transact
+    insert ds { id: 1, d: Small(d) }
+    return 0
+
+register put-1.0 pins 1 edition "2026-10"
+  import app
+  txn put (v: I64) -> I64 = transact
+    insert ps.A { a: 9, b: 9, v: v }
+    return 0
+  txn cut (w: I64) -> I64 = transact
+    delete p in ps where w == 1
+    return 0
+
+run
+  insert ps.A { a: 1, b: 2, v: 3 }
+  insert ps.B { a: 2, b: 2, h: Hi, z: 1 }
+  insert os { id: 7, w: 2, p: ps.key(a: 1, b: 2) }
+  insert rs { id: 5, w: 2, o: os.key(7) }
+  insert ls { p: ps.key(a: 1, b: 2), n: 4, c: 0 }
+  insert ms { id: 8, w: 2, l: ls.key(p: ps.key(a: 1, b: 2), n: 4) }
+
+migrate
+  module app
+  add constraint c_key = from t in ts, p in ps where p.b == t.k and t.g == 1 select key p
+  add constraint c_rec = from t in ts, p in ps where p.b == t.k and t.g == 2 select { k: t.k, p: key p }
+  add constraint c_ref = from t in ts, o in os where o.w == t.k and t.g == 3 select o
+  add constraint c_nested = from t in ts, m in ms where m.w == t.k and t.g == 4 select m.l
+  add constraint c_row = from t in ts, p in ps where p.b == t.k and t.g == 5 select p
+  add constraint c_held = from t in ts, r in rs where r.w == t.k and t.g == 6 select { o: r.o }
+  module app
+  rekey relation ps key a
+    carry O.p, L.p, M.l
+
+call web-1.0 1 error Violated { constraint: "app::c_key", report: 0 rows, redacted: 2 }
+  1
+
+call web-1.0 1 error Violated { constraint: "app::c_rec", report: 0 rows, redacted: 2 }
+  2
+
+call web-1.0 1 error Violated { constraint: "app::c_ref", report: 0 rows, redacted: 1 }
+  3
+
+call web-1.0 1 error Violated { constraint: "app::c_nested", report: 0 rows, redacted: 1 }
+  4
+
+call web-1.0 1 error Violated { constraint: "app::c_row", report: 2 rows, redacted: 0 }
+  5
+
+call web-1.0 1 error Violated { constraint: "app::c_held", report: 1 rows, redacted: 0 }
+  6
+
+call web-1.0 2 error Violated { constraint: "app::Small.domain", report: 1 rows, redacted: 0 }
+  1000
+
+call put-1.0 1 error Violated { constraint: "app::small", report: 1 rows, redacted: 0 }
+  2000
+
+call put-1.0 1 error Violated { constraint: "app::ps.unique(v) in A", report: 2 rows, redacted: 0 }
+  3
+
+call put-1.0 2 error Violated { constraint: "app::ls.L.p", report: 0 rows, redacted: 1 }
+  1
+
+# A rekey of a relation whose key holds a key.
+schema
+  module app
+  type Tone = Hi | Lo
+  type P { a: I64, b: I64 } = A { v: I64 } | B { h: Tone, z: I64 }
+  relation ps : P key (a, b)
+    unique (v) in A
+    index (b)
+  type O = { id: I64, w: I64, p: Key ps }
+  relation os : O key id
+    index (w)
+  type L = { p: Key ps, n: I64, c: I64 }
+  relation ls : L key (p, n)
+  type M = { id: I64, w: I64, l: Key ls }
+  relation ms : M key id
+    index (w)
+  type R = { id: I64, w: I64, o: Key os }
+  relation rs : R key id
+    index (w)
+  type Small = new I64 where self < 1000
+  type D = { id: I64, d: Small }
+  relation ds : D key id
+  type T = { g: I64, k: I64 }
+  relation ts : T key g
+    index (k)
+  check small on ps.A (v < 1000)
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  txn mark (g: I64) -> I64 = transact
+    insert ts { g: g, k: 2 }
+    return 0
+  txn keep (d: I64) -> I64 = transact
+    insert ds { id: 1, d: Small(d) }
+    return 0
+
+register put-1.0 pins 1 edition "2026-10"
+  import app
+  txn put (v: I64) -> I64 = transact
+    insert ps.A { a: 9, b: 9, v: v }
+    return 0
+  txn cut (w: I64) -> I64 = transact
+    delete p in ps where w == 1
+    return 0
+
+register trim-1.0 pins 1 edition "2026-10"
+  import app
+  txn trim (n: I64) -> I64 = transact
+    delete l in ls where l.n == n
+    return 0
+
+run
+  insert ps.A { a: 1, b: 2, v: 3 }
+  insert ps.B { a: 2, b: 2, h: Hi, z: 1 }
+  insert os { id: 7, w: 2, p: ps.key(a: 1, b: 2) }
+  insert rs { id: 5, w: 2, o: os.key(7) }
+  insert ls { p: ps.key(a: 1, b: 2), n: 4, c: 0 }
+  insert ms { id: 8, w: 2, l: ls.key(p: ps.key(a: 1, b: 2), n: 4) }
+
+migrate
+  module app
+  add constraint c_key = from t in ts, p in ps where p.b == t.k and t.g == 1 select key p
+  add constraint c_rec = from t in ts, p in ps where p.b == t.k and t.g == 2 select { k: t.k, p: key p }
+  add constraint c_ref = from t in ts, o in os where o.w == t.k and t.g == 3 select o
+  add constraint c_nested = from t in ts, m in ms where m.w == t.k and t.g == 4 select m.l
+  add constraint c_row = from t in ts, p in ps where p.b == t.k and t.g == 5 select p
+  add constraint c_held = from t in ts, r in rs where r.w == t.k and t.g == 6 select { o: r.o }
+  module app
+  rekey relation ls key n
+    carry M.l
+
+call web-1.0 1 error Violated { constraint: "app::c_key", report: 2 rows, redacted: 0 }
+  1
+
+call web-1.0 1 error Violated { constraint: "app::c_rec", report: 2 rows, redacted: 0 }
+  2
+
+call web-1.0 1 error Violated { constraint: "app::c_ref", report: 1 rows, redacted: 0 }
+  3
+
+call web-1.0 1 error Violated { constraint: "app::c_nested", report: 0 rows, redacted: 1 }
+  4
+
+call web-1.0 1 error Violated { constraint: "app::c_row", report: 2 rows, redacted: 0 }
+  5
+
+call web-1.0 1 error Violated { constraint: "app::c_held", report: 1 rows, redacted: 0 }
+  6
+
+call web-1.0 2 error Violated { constraint: "app::Small.domain", report: 1 rows, redacted: 0 }
+  1000
+
+call put-1.0 1 error Violated { constraint: "app::small", report: 1 rows, redacted: 0 }
+  2000
+
+call put-1.0 1 error Violated { constraint: "app::ps.unique(v) in A", report: 2 rows, redacted: 0 }
+  3
+
+call put-1.0 2 error Violated { constraint: "app::ls.L.p", report: 1 rows, redacted: 0 }
+  1
+
+call trim-1.0 1 error Violated { constraint: "app::ms.M.l", report: 0 rows, redacted: 1 }
+  4
+
+# A rekey from one field to another.
+migrate
+  module app
+  rekey relation os key w
+    carry R.o
+
+call web-1.0 1 error Violated { constraint: "app::c_key", report: 2 rows, redacted: 0 }
+  1
+
+call web-1.0 1 error Violated { constraint: "app::c_rec", report: 2 rows, redacted: 0 }
+  2
+
+call web-1.0 1 error Violated { constraint: "app::c_ref", report: 1 rows, redacted: 0 }
+  3
+
+call web-1.0 1 error Violated { constraint: "app::c_nested", report: 0 rows, redacted: 1 }
+  4
+
+call web-1.0 1 error Violated { constraint: "app::c_row", report: 2 rows, redacted: 0 }
+  5
+
+call web-1.0 1 error Violated { constraint: "app::c_held", report: 0 rows, redacted: 1 }
+  6
+
+call web-1.0 2 error Violated { constraint: "app::Small.domain", report: 1 rows, redacted: 0 }
+  1000
+
+call put-1.0 1 error Violated { constraint: "app::small", report: 1 rows, redacted: 0 }
+  2000
+
+call put-1.0 1 error Violated { constraint: "app::ps.unique(v) in A", report: 2 rows, redacted: 0 }
+  3
+
+call put-1.0 2 error Violated { constraint: "app::ls.L.p", report: 1 rows, redacted: 0 }
+  1
+
+call trim-1.0 1 error Violated { constraint: "app::ms.M.l", report: 0 rows, redacted: 1 }
+  4
+
+# A constructor split.
+schema
+  module app
+  type Tone = Hi | Lo
+  type P { a: I64, b: I64 } = A { v: I64 } | B { h: Tone, z: I64 }
+  relation ps : P key (a, b)
+    unique (v) in A
+    index (b)
+  type O = { id: I64, w: I64, p: Key ps }
+  relation os : O key id
+    index (w)
+  type L = { p: Key ps, n: I64, c: I64 }
+  relation ls : L key (p, n)
+  type M = { id: I64, w: I64, l: Key ls }
+  relation ms : M key id
+    index (w)
+  type R = { id: I64, w: I64, o: Key os }
+  relation rs : R key id
+    index (w)
+  type Small = new I64 where self < 1000
+  type D = { id: I64, d: Small }
+  relation ds : D key id
+  type T = { g: I64, k: I64 }
+  relation ts : T key g
+    index (k)
+  check small on ps.A (v < 1000)
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  txn mark (g: I64) -> I64 = transact
+    insert ts { g: g, k: 2 }
+    return 0
+  txn keep (d: I64) -> I64 = transact
+    insert ds { id: 1, d: Small(d) }
+    return 0
+
+run
+  insert ps.A { a: 1, b: 2, v: 3 }
+  insert ps.B { a: 2, b: 2, h: Hi, z: 1 }
+  insert os { id: 7, w: 2, p: ps.key(a: 1, b: 2) }
+  insert rs { id: 5, w: 2, o: os.key(7) }
+  insert ls { p: ps.key(a: 1, b: 2), n: 4, c: 0 }
+  insert ms { id: 8, w: 2, l: ls.key(p: ps.key(a: 1, b: 2), n: 4) }
+
+migrate
+  module app
+  add constraint c_key = from t in ts, p in ps where p.b == t.k and t.g == 1 select key p
+  add constraint c_rec = from t in ts, p in ps where p.b == t.k and t.g == 2 select { k: t.k, p: key p }
+  add constraint c_ref = from t in ts, o in os where o.w == t.k and t.g == 3 select o
+  add constraint c_nested = from t in ts, m in ms where m.w == t.k and t.g == 4 select m.l
+  add constraint c_row = from t in ts, p in ps where p.b == t.k and t.g == 5 select p
+  add constraint c_held = from t in ts, r in rs where r.w == t.k and t.g == 6 select { o: r.o }
+  module app
+  split constructor P.B into B1 { z: I64 } | B2 { z: I64 }
+    by match
+      | B { h: Hi, z } -> B1 { z: z }
+      | B { h: Lo, z } -> B2 { z: z }
+
+call web-1.0 1 error Violated { constraint: "app::c_key", report: 2 rows, redacted: 0 }
+  1
+
+call web-1.0 1 error Violated { constraint: "app::c_rec", report: 2 rows, redacted: 0 }
+  2
+
+call web-1.0 1 error Violated { constraint: "app::c_ref", report: 1 rows, redacted: 0 }
+  3
+
+call web-1.0 1 error Violated { constraint: "app::c_nested", report: 1 rows, redacted: 0 }
+  4
+
+call web-1.0 1 error Violated { constraint: "app::c_row", report: 1 rows, redacted: 1 }
+  5
+
+call web-1.0 1 error Violated { constraint: "app::c_held", report: 1 rows, redacted: 0 }
+  6
+
+call web-1.0 2 error Violated { constraint: "app::Small.domain", report: 1 rows, redacted: 0 }
+  1000
+
+# Constructors nested.
+migrate
+  module app
+  add type PF = A { v: I64 } | B1 { z: I64 } | B2 { z: I64 }
+  nest constructor P.(A | B1 | B2) into N { f: PF }
+
+call web-1.0 1 error Violated { constraint: "app::c_key", report: 2 rows, redacted: 0 }
+  1
+
+call web-1.0 1 error Violated { constraint: "app::c_rec", report: 2 rows, redacted: 0 }
+  2
+
+call web-1.0 1 error Violated { constraint: "app::c_ref", report: 1 rows, redacted: 0 }
+  3
+
+call web-1.0 1 error Violated { constraint: "app::c_nested", report: 1 rows, redacted: 0 }
+  4
+
+call web-1.0 1 error Violated { constraint: "app::c_row", report: 0 rows, redacted: 2 }
+  5
+
+call web-1.0 1 error Violated { constraint: "app::c_held", report: 1 rows, redacted: 0 }
+  6
+
+call web-1.0 2 error Violated { constraint: "app::Small.domain", report: 1 rows, redacted: 0 }
+  1000

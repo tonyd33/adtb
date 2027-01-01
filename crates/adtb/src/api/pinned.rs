@@ -131,7 +131,7 @@ fn recode(versions: &Versions<'_>, ty: &Ty, v: &Val, forward: bool) -> Option<Va
         }
         (Ty::Tag(t), Val::Ctor(c, fs)) if fs.is_empty() => {
             let Ty::Data { def, .. } = repr(from, t) else {
-                return Some(v.clone());
+                return None;
             };
             let c = if forward {
                 map.ctor(def, *c)
@@ -147,9 +147,7 @@ fn recode(versions: &Versions<'_>, ty: &Ty, v: &Val, forward: bool) -> Option<Va
                 .collect::<Option<_>>()?,
         ),
         (Ty::Sum { ctors, .. }, Val::Ctor(c, fs)) => {
-            let Some((_, ts)) = ctors.get(*c as usize) else {
-                return Some(v.clone());
-            };
+            let (_, ts) = ctors.get(*c as usize)?;
             let fields = (ts.iter().zip(fs.iter()))
                 .map(|((_, t), f)| recode(versions, t, f, forward))
                 .collect::<Option<_>>()?;
@@ -171,7 +169,19 @@ fn recode(versions: &Versions<'_>, ty: &Ty, v: &Val, forward: bool) -> Option<Va
             }
             Val::List(Arc::from(elems))
         }
-        _ => v.clone(),
+        (Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change, _) => v.clone(),
+        (
+            Ty::Data { .. }
+            | Ty::Tag(_)
+            | Ty::Record(_)
+            | Ty::Sum { .. }
+            | Ty::Set(_)
+            | Ty::NonEmpty(_)
+            | Ty::Group(..)
+            | Ty::Fn(..)
+            | Ty::Open(_),
+            _,
+        ) => return None,
     })
 }
 
@@ -217,16 +227,20 @@ fn data(
     Some(Val::ctor(if forward { now } else { pin }, fields))
 }
 
-/// Returns `v`, a key of `rel` at the pinned version, as the other version holds it.
+/// Returns `v`, a key of `rel` at the pinned version, as the other version holds it; `None` when
+/// the two versions key it by other fields.
 fn key(versions: &Versions<'_>, rel: RelId, v: &Val, forward: bool) -> Option<Val> {
     let from = versions.from;
     let tys: Vec<Ty> = (key_names(from, rel).iter())
         .map(|f| key_field_ty(from, rel, f))
         .collect();
-    let (Val::Record(fs), [_, _, ..]) = (v, tys.as_slice()) else {
-        return recode(versions, tys.first()?, v, forward);
+    let layout = versions.map.key_layout(rel).ok()?;
+    let (fs, tys) = match (v, tys.as_slice()) {
+        (_, [ty]) => return recode(versions, ty, v, forward),
+        (Val::Record(fs), tys) if fs.len() == tys.len() => (fs, tys),
+        _ => return None,
     };
-    let at: Vec<usize> = match versions.map.key_layout(rel).ok()? {
+    let at: Vec<usize> = match layout {
         Some(order) => order.into_iter().map(|(p, _)| p).collect(),
         None => (0..fs.len()).collect(),
     };
