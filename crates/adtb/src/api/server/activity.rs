@@ -64,6 +64,8 @@ pub(in crate::api) struct Live {
     /// The row of `catalog::bundles` of the bundle it last bound.
     bundle: OnceLock<i64>,
     terminated: AtomicBool,
+    /// Whether a call of it was admitted past the admission bounds and has not ended.
+    stopping: AtomicBool,
     whose: Whose,
 }
 
@@ -75,6 +77,7 @@ impl Live {
             started,
             bundle: OnceLock::new(),
             terminated: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
             whose,
         }
     }
@@ -121,6 +124,16 @@ pub(super) struct Facts {
     started: i64,
     priority: Priority,
     deadline: Option<i64>,
+    /// Whether it is admitted past the admission bounds.
+    pub(super) past: bool,
+}
+
+impl Drop for Facts {
+    fn drop(&mut self) {
+        if self.past {
+            self.session.stopping.store(false, Ordering::Release);
+        }
+    }
 }
 
 impl Facts {
@@ -138,7 +151,14 @@ impl Facts {
             started,
             priority,
             deadline,
+            past: false,
         }
+    }
+
+    /// Admit the call, which only stops others, past the admission bounds unless an earlier one of
+    /// its session so admitted has not ended.
+    pub(super) fn stops(&mut self) {
+        self.past = !self.session.stopping.swap(true, Ordering::AcqRel);
     }
 
     /// Record the fingerprint of the call, once it is checked.

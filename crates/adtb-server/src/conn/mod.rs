@@ -141,6 +141,11 @@ pub struct Wire<R: Runtime> {
     ctl: VecDeque<(u32, Msg)>,
     /// The bytes appended to the connection's output, counted from the first.
     appended: u64,
+    /// The bytes of it the client had taken by the last turn.
+    taken: u64,
+    /// When the client last took a byte, or the first it has not taken was appended; `None` with
+    /// none left to take.
+    untaken: Option<Instant>,
     /// Set once Ready or the refusal of the handshake is queued.
     settled: bool,
     /// The bytes at the front of the input whose frames were taken, past which reading resumes.
@@ -165,6 +170,8 @@ impl<R: Runtime> Wire<R> {
             messages: Reassembler::new(limits),
             ctl: VecDeque::new(),
             appended: 0,
+            taken: 0,
+            untaken: None,
             settled: false,
             consumed: 0,
             opening: None,
@@ -653,26 +660,22 @@ impl<R: Runtime> Wire<R> {
     }
 
     /// Take each stream's results, stop the streams idle past the limit or stopped by shutdown,
-    /// and queue the final message of each stream that has settled. Returns when it next needs a
-    /// turn for a stream's idle limit.
-    fn pump(&mut self, turn: &Turn<'_>) -> Option<Instant> {
+    /// and queue the final message of each stream that has settled.
+    fn pump(&mut self, turn: &Turn<'_>) {
+        let untaken = self.untaken(turn);
         let Phase::Serving(s) = &mut self.phase else {
-            return None;
+            return;
         };
-        let mut wake: Option<Instant> = None;
         let mut settled = Vec::new();
         for (&id, st) in &mut s.streams {
             if turn.draining {
                 st.stop(Stop::Shutdown);
             }
             st.pump(turn.waker, turn.sent);
-            match st.idle_at(turn.now) {
-                Some(at) if at <= turn.now => {
-                    st.stop(Stop::Idle);
-                    st.pump(turn.waker, turn.sent);
-                }
-                Some(at) => wake = Some(wake.map_or(at, |w| w.min(at))),
-                None => {}
+            let idle = st.idle_at(turn.now, turn.sent, untaken);
+            if idle.is_some_and(|at| at <= turn.now) {
+                st.stop(Stop::Idle);
+                st.pump(turn.waker, turn.sent);
             }
             if let Some(last) = st.last() {
                 settled.push((id, last));
@@ -682,7 +685,29 @@ impl<R: Runtime> Wire<R> {
             s.streams.remove(&id);
             self.ctl.push_back((id, Msg::new(kind, body)));
         }
-        wake
+    }
+
+    /// Returns since when the client has taken none of the bytes appended for it, `None` when it
+    /// has taken them all.
+    fn untaken(&mut self, turn: &Turn<'_>) -> Option<Instant> {
+        if self.appended == turn.sent {
+            self.untaken = None;
+        } else if self.untaken.is_none() || self.taken < turn.sent {
+            self.untaken = Some(turn.now);
+        }
+        self.taken = turn.sent;
+        self.untaken
+    }
+
+    /// Returns when it next needs a turn for a stream's idle limit.
+    fn idle_at(&mut self, turn: &Turn<'_>) -> Option<Instant> {
+        let untaken = self.untaken(turn);
+        let Phase::Serving(s) = &mut self.phase else {
+            return None;
+        };
+        (s.streams.values_mut())
+            .filter_map(|st| st.idle_at(turn.now, turn.sent, untaken))
+            .min()
     }
 
     /// Frame what is queued into `out` while it has room: the messages of no stream's call
@@ -734,8 +759,9 @@ impl<R: Runtime> Service for Wire<R> {
     fn serve(&mut self, turn: &mut Turn<'_>) -> Served {
         let after = self.handshake(turn).or_else(|| self.open(turn));
         let again = after.map(|d| turn.now + d);
-        let wake_at = self.pump(turn).into_iter().chain(again).min();
+        self.pump(turn);
         self.write(turn.out, turn.bound);
+        let wake_at = self.idle_at(turn).into_iter().chain(again).min();
         let (open, failed) = match &self.phase {
             Phase::Serving(s) => {
                 let open = !s.streams.is_empty() || !s.waiting.is_empty();

@@ -1316,3 +1316,6 @@ mod requests;
 
 #[path = "wire_ends.rs"]
 mod ends;
+
+#[path = "wire_hostile.rs"]
+mod hostile;

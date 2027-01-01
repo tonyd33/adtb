@@ -993,7 +993,7 @@ process, and each stays below 2^63, so its `I64` fields hold them
 | `Serialization` | the transaction lost a serialization conflict, or conflicted with, waited on, or collided on a key with a row committed after its snapshot; `txn` is the caller's aborted transaction, which names the conflict's row in `sys::conflicts`, and `on` the constructor relation of the caller's own read or write on an edge of the conflict that aborted it, by qualified name, or `catalog` for a conflict on the file's deployment facts: its bundle registrations, leases and family owners | [transactions.md](transactions.md#61-serialization-failures), §6.4 |
 | `SafePointTimeout` | a replica read given a position waited the `ReplicaWait` setting without the replica reaching a safe point at or after it | [replication.md](replication.md#12-reads-on-a-replica) |
 | `Overloaded` | a connection, stream or admission queue bound was reached; `retry_after` is a hint in whole milliseconds, 0 for none | [wire.md](wire.md#8-admission-and-overload), §8.1 |
-| `StreamIdle` | a result stream was given no credit for longer than the limit; never sent after the call's commit | [wire.md](wire.md#55-credit) |
+| `StreamIdle` | a result stream was given no credit, or its client took no byte, for longer than the limit; never sent after the call's commit | [wire.md](wire.md#55-credit) |
 | `FileChanged` | a file read twice in one transaction changed between the reads | [interop.md](interop.md#33-file-integrity) |
 | `Fenced` | a commit reached a primary fenced by a promotion | [replication.md](replication.md#2-failover) |
 | `ReplayConflict` | a replica read was cancelled because applying the log would remove a row version its snapshot sees, after the replay waited `waited`, the `ReplicaVacuumWait` setting | [replication.md](replication.md#12-reads-on-a-replica) |
@@ -1872,7 +1872,12 @@ Each call has a memory grant: the memory its plan needs, estimated at
 registration for registered calls and at compile time for ad hoc ones,
 and capped at the per-query bound of the `query_memory` open setting.
 A call runs only when its grant fits: the sum of the grants of running
-calls must never exceed the query memory budget.
+calls must never exceed the query memory budget. A call keeps its grant
+until its client has taken its result, or the stream idle limit ends it
+([wire.md](wire.md#58-stream-idle-limit)). An ad hoc text that holds
+only `cancel call` and `terminate session`, each naming its call or
+session by a value, asks for no grant and waits for none, and joins the
+queue past its bounds, one such text at a time for a session.
 
 Calls that do not fit wait in one queue ordered by priority, highest
 first, then by the start of the call's transaction, oldest first. When
@@ -2196,7 +2201,7 @@ settings.
 | `StatementLimit` | each query or write execution (§8.3) | `None` |
 | `TransactionLimit` | an interactive transaction from begin to commit (§8.3) | `Some { value: 5s }` |
 | `IdleLimit` | an interactive transaction with no call running (§8.3) | `None` |
-| `StreamIdleLimit` | a result stream left without credit ([wire.md](wire.md#55-credit)) | `30s` |
+| `StreamIdleLimit` | a result stream left without credit or unread ([wire.md](wire.md#58-stream-idle-limit)) | `30s` |
 | `RequestWindow` | how long request ids are remembered for deduplication ([wire.md](wire.md#65-idempotent-writes)) | `24h` |
 | `RetryLimit` | the most reruns of a registered transaction, of ad hoc text that writes and of a `transact` block run in process after a serialization failure, when the call or block states no `retry n`: at most `retries + 1` attempts ([transactions.md §6.2](transactions.md#62-retryable-units)) | `5` |
 | `SafePointDelay` | the bound in the promise that safe snapshots keep forming while read-write transactions run, and the most a read-write transaction may start later than it is issued for it ([replication.md](replication.md#12-reads-on-a-replica)) | `100ms` |

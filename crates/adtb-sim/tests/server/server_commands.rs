@@ -614,6 +614,38 @@ fn release(rt: &SimRuntime, q: &Queued) {
     finish(rt, &q.hold).expect("the holding text ends");
 }
 
+/// A session whose calls fill its share of the admission queue has one more admitted when it only
+/// stops something, and the next once that one has ended.
+#[test]
+fn a_session_past_its_share_of_the_queue_stops_others_one_at_a_time() {
+    let mut sim = Sim::new(159, Config::default());
+    run(&mut sim, |rt| {
+        let q = held(&rt);
+        let session = || q.db.role_authority().session("owner").expect("session");
+        let (by, _others) = (session(), [session(), session()]);
+        let keys = query(&q.db, "from s in sys::sessions select s.id");
+        let send = |text: &str| by.submit_text(text, &[], TaskOptions::default());
+        let stop = |at: usize| send(&format!("terminate session sys::{}", keys[keys.len() - at]));
+        let full = RetryReason::Overloaded {
+            retry_after: Duration::ZERO,
+        };
+        let full = Some(Error::Retry { reason: full });
+        let mut waiting = Vec::new();
+        let refused = loop {
+            match send("1") {
+                Ok(task) => waiting.push(task),
+                Err(refused) => break Some(refused),
+            }
+        };
+        assert_eq!((512, &full), (waiting.len(), &refused));
+        let first = stop(1).expect("it is admitted past the share");
+        assert_eq!(full, stop(2).err());
+        q.gate.open.store(true, Ordering::Release);
+        finish(&rt, &first).expect("it stops a session");
+        finish(&rt, &stop(2).expect("the first has ended")).expect("it stops another");
+    });
+}
+
 #[test]
 fn a_revoke_while_queued_stops_the_task_with_denied_and_its_audit_row() {
     let mut sim = Sim::new(160, Config::default());

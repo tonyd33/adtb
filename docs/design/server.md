@@ -277,8 +277,9 @@ A listener bounds its open connections as
 [../spec/wire.md §8](../spec/wire.md#8-admission-and-overload) states.
 
 One reaper daemon wakes at the earliest deadline of the server's
-connections: a stream without credit past the stream idle limit,
-whose abandonment it requests (§1.3), and a connection neither ready
+connections: a stream its client has kept waiting past the stream idle
+limit, without credit or with data of it untaken since the client last
+took a byte of the connection, whose abandonment it requests (§1.3), and a connection neither ready
 nor refused within its listener's handshake limit
 ([../spec/wire.md §3.1](../spec/wire.md#31-sequence)), which the
 connection then closes without a reply. It wakes the connection and

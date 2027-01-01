@@ -18,7 +18,7 @@ const MANY: usize = 1500;
 
 /// Serve a database as [`served_to`] does, `prepare` run on it first, and run `body` as the
 /// client with a handle of it, which `body` drops before the server and the database end.
-fn served_db(
+pub(super) fn served_db(
     seed: u64,
     rows: usize,
     end: Ending,

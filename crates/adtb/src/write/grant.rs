@@ -15,6 +15,8 @@ use super::{Bounds, Database, Error, OnWait, Stop, Txn, Underway};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ask {
     bundle: Option<(Arc<str>, Share)>,
+    /// It asks nothing and waits for nothing.
+    outside: bool,
 }
 
 /// The largest fraction of the query memory budget a bundle's running calls may hold together,
@@ -49,6 +51,15 @@ impl Ask {
         let bounded = share.memory.is_some() || share.workers.is_some();
         Ask {
             bundle: bounded.then(|| (Arc::from(name), share)),
+            outside: false,
+        }
+    }
+
+    /// Returns the ask of a call that stops others, which may hold the whole budget.
+    pub(crate) fn outside() -> Ask {
+        Ask {
+            bundle: None,
+            outside: true,
         }
     }
 }
@@ -112,8 +123,8 @@ fn outside(bytes: usize) -> Arc<exec::Grant> {
 }
 
 impl<R: Runtime> Database<R> {
-    /// Returns a grant outside the query memory budget, of the per-query bound, for rows the
-    /// engine writes of its own where no call holds a grant and none may wait for one.
+    /// Returns a grant outside the query memory budget, of the per-query bound, for work
+    /// that may wait for none.
     pub(crate) fn engine_grant(&self) -> Arc<exec::Grant> {
         outside(self.grant)
     }
@@ -297,7 +308,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Request a grant of the database's per-call memory for the call `entry` describes, its
-    /// `turn`th, asking `ask` of the budget.
+    /// `turn`th, asking `ask` of the budget: one outside it, at once, when `ask` is so.
     ///
     /// Fail, queueing nothing, with `Overloaded` when the budget's queue is full, or on a first
     /// turn the caller's share of it, and with the statement limit of the most bytes a call may
@@ -315,6 +326,9 @@ impl<R: Runtime> Database<R> {
             !ranks::BUNDLE_WRITER.held_here(),
             "a grant of the query memory budget is asked for under the bundle writer lock"
         );
+        if ask.outside {
+            return Ok(Requested::Granted(self.engine_grant()));
+        }
         let quota = ask.bundle.as_ref().map(|(name, share)| {
             let bytes = self.quota_bytes(*share);
             Quota::new(self.budget.bundle(name), bytes, share.workers)

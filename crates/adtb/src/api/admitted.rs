@@ -160,13 +160,18 @@ impl<R: Runtime> Entered<'_, R> {
         self.db
             .may_wait(queued.bytes)
             .map_err(|e| self.write_error(TxnId::NONE, e))?;
+        let ask = if prepared.only_stops() {
+            Ask::outside()
+        } else {
+            queued.ask.clone()
+        };
         let (query, fingerprint) = prepared.fingerprint();
         let plan = prepared.plan();
         let prepared = prepared.counting(self.db.query_tally(query, fingerprint, plan));
         Ok(Admitted {
             prepared,
             entry: queued.entry(&self.rt),
-            ask: queued.ask.clone(),
+            ask,
             leave: Leave::admitted(),
         })
     }

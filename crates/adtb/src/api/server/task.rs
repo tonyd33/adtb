@@ -421,8 +421,11 @@ fn submit<R: Runtime>(
     let (query, fingerprint) = admitted.prepared().fingerprint();
     let clock = handle.enter().clock();
     let deadline = opts.call.deadline.map(super::super::micros);
-    let facts = Facts::new(session, query, clock, entry.priority, deadline);
+    let mut facts = Facts::new(session, query, clock, entry.priority, deadline);
     facts.checked(fingerprint);
+    if admitted.prepared().only_stops() {
+        facts.stops();
+    }
     let facts = Arc::new(facts);
     launch(handle, entry, None, facts.clone(), opts, |shared, opts| {
         let owed = Owed::new(handle, shared, Some(row), runs, txn);
@@ -469,6 +472,7 @@ pub(super) fn launch<R: Runtime, D: Doing<R = R>>(
     let queued = match e.activity.add_call(&facts, stopper.clone()) {
         Ok(id) => match &place {
             Some(_) => sched.admit_held(entry, Box::new(call)),
+            None if facts.past => sched.admit_past(entry, Box::new(call)),
             None => sched.admit(entry, Box::new(call)),
         }
         .map(|admitted| (admitted, id))

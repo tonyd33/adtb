@@ -77,7 +77,7 @@ pub(super) struct Stream<R: Runtime> {
     done: Option<Completion>,
     stop: Option<Stop>,
     blocked_since: Option<Instant>,
-    /// How long it may stay blocked on credit.
+    /// How long its client may keep it waiting.
     limit: Duration,
 }
 
@@ -258,15 +258,26 @@ impl<R: Runtime> Stream<R> {
         Some(true)
     }
 
-    /// Returns when it has been blocked on credit for its limit, starting its clock at `now` when
-    /// it becomes blocked; `None` while it is not.
-    pub(super) fn idle_at(&mut self, now: Instant) -> Option<Instant> {
-        let unsent = !self.msgs.is_empty() || !self.pending.is_empty() || !self.produced;
-        if self.done.is_some() || self.stop.is_some() || self.credit > 0 || !unsent {
-            self.blocked_since = None;
+    /// Returns when its client has kept it waiting for its limit: blocked on credit, from `now`
+    /// when it becomes so, or, past the `sent` bytes, with data `untaken` since then.
+    pub(super) fn idle_at(
+        &mut self,
+        now: Instant,
+        sent: u64,
+        untaken: Option<Instant>,
+    ) -> Option<Instant> {
+        if self.done.is_some() || self.stop.is_some() {
             return None;
         }
-        Some(*self.blocked_since.get_or_insert(now) + self.limit)
+        let held = !self.msgs.is_empty() || !self.pending.is_empty();
+        if self.credit > 0 || !held && self.produced {
+            self.blocked_since = None;
+        } else {
+            self.blocked_since.get_or_insert(now);
+        }
+        let untaken = untaken.filter(|_| held || sent < self.data_end);
+        let since = self.blocked_since.into_iter().chain(untaken).min()?;
+        Some(since + self.limit)
     }
 
     /// Returns the final message once the task has settled, which ends the stream whatever it has

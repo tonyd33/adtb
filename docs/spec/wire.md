@@ -675,8 +675,9 @@ every result whole, whatever its size. End, Error and TxnOpened consume no
 credit. A request with an initial credit below 16384 is answered with
 Error `Malformed`.
 
-A stream with no credit holds its call: the call waits, and its
-snapshot stays held.
+A stream with no credit, or whose client does not read, holds its
+call: the call waits, and its snapshot and its memory grant stay held
+until the stream idle limit (§5.8).
 
 On an Append stream the server grants credit to the client for
 AppendData bodies, by the same rules in the other direction (§7.3). A
@@ -729,12 +730,15 @@ rows not yet sent are dropped, and the End then carries `incomplete`.
 
 A stream whose call has result data ready but no credit for longer
 than the stream idle limit is cancelled by the server and answered
-with Error `StreamIdle`. The limit is a file setting
+with Error `StreamIdle`, and so is one with result data the client has
+not taken, whatever its credit, once the client has taken no byte of
+the connection for the limit. A stream opened on such a connection
+shares that wait: it does not begin anew. The limit is a file setting
 ([catalog.md](catalog.md#10-configuration)), 30 seconds by default; its
 value is sent in Ready.
 
-A stream whose call has committed is never cancelled. If it stays
-without credit past the limit, the server drops the result rows not
+A stream whose call has committed is never cancelled. If its client
+keeps it waiting so past the limit, the server drops the result rows not
 yet sent and ends the stream with End carrying the commit position and
 the option `incomplete`; the commit stands. A client that resends the
 call with its request number receives the recorded rows (§6.5).
@@ -1158,7 +1162,10 @@ carries a request number and whether or not they wait for the
 transaction's earlier requests, so the calls waiting for a transaction
 never refuse the request that ends it. A further Commit or Rollback of
 the transaction, and a Commit sent again under its request number, are
-refused as a call is.
+refused as a call is. A text that only stops calls and sessions it names by value
+([catalog.md](catalog.md#81-admission)) is admitted past these bounds
+too, and counts against them, one at a time for a session: while one so
+admitted has not ended, the next is refused as a call is.
 
 Rulings: net/admission/connections, net/admission/queue, net/admission/classes
 
@@ -1330,7 +1337,7 @@ The reasons this part produces:
 | `Retry` | `Serialization` | A transaction lost a serialization conflict and was not, or no longer, retried by the server | Rerun the transaction |
 | `Retry` | `Overloaded` | Connection, stream or queue bound reached (§8); carries `retry_after` after Ready | Retry, after `retry_after` when it is not 0 |
 | `Retry` | `Shutdown` | The server refused or stopped the call because it is shutting down (below) | Retry once the server serves again |
-| `Retry` | `StreamIdle` | No credit for longer than the limit before commit (§5.8) | Read faster or grant more credit |
+| `Retry` | `StreamIdle` | No credit, or no byte taken, for longer than the limit before commit (§5.8) | Read faster or grant more credit |
 | `Rejected` | `TransactionExpired` | The interactive transaction was aborted at its time or idle limit (§6.2) | Shorten the transaction |
 | `Rejected` | `TransactionBusy` | The transaction is in use from another connection (§6.2) | Wait for the other connection's request |
 | `Rejected` | `Cancelled` | The client cancelled the call (§5.7) | None |
