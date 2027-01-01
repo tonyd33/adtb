@@ -366,19 +366,13 @@ impl Model {
     /// Returns the write states as a schema takes them, those of enabled constructors left out.
     pub(super) fn schema_states(&self) -> schema::States {
         let mut states = schema::States::default();
-        let held = |s: &State| s.stage != schema::Stage::Enabled;
-        for (
-            &CtorOf {
-                relation: r,
-                ctor: c,
-            },
-            s,
-        ) in self.states.iter().filter(|(_, s)| held(s))
-        {
-            states.set_relation(cat_rel(r), cat_ctor(c), s.stage);
-        }
-        for (&c, s) in self.value_states.iter().filter(|(_, s)| held(s)) {
-            states.set_value(cat_ctor(c), s.stage);
+        for (&StateKey { relation, ctor }, s) in self.states.iter() {
+            let c = cat_ctor(ctor);
+            match relation {
+                _ if s.stage == schema::Stage::Enabled => {}
+                Some(r) => states.set_relation(cat_rel(r), c, s.stage),
+                None => states.set_value(c, s.stage),
+            }
         }
         states.deprecate(&self.deprecated);
         states

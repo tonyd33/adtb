@@ -55,24 +55,6 @@ impl Kind {
     }
 }
 
-/// The write state an `enable`, `disable` or `deprecate` moves: of a constructor relation, by
-/// relation variable and constructor, or of a value-level constructor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StateKey {
-    Relation(u64, u64),
-    Value(u64),
-}
-
-impl StateKey {
-    /// Returns the key with each id replaced by the one `id` maps it to.
-    pub(super) fn mapped(self, id: &impl Fn(u64) -> u64) -> StateKey {
-        match self {
-            StateKey::Relation(r, c) => StateKey::Relation(id(r), id(c)),
-            StateKey::Value(c) => StateKey::Value(id(c)),
-        }
-    }
-}
-
 /// The fields of a type a field path reaches: those of constructor `ctor`, `None` for the header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RecordPart {
@@ -829,14 +811,20 @@ impl<'a> Resolving<'a> {
                 };
                 self.tie(c.span, Space::Shared, k);
                 Ok((
-                    StateKey::Relation(r, k),
+                    StateKey {
+                        relation: Some(r),
+                        ctor: k,
+                    },
                     format!("{}.{}", self.model.relations[&r].name, c.text),
                 ))
             }
             CtorTarget::Type(p) => {
                 let TypeCtor { ty: t, ctor: c } = self.ctor(p)?;
                 Ok((
-                    StateKey::Value(c),
+                    StateKey {
+                        relation: None,
+                        ctor: c,
+                    },
                     format!("{}.{}", self.model.types[&t].name, p.ctor.text),
                 ))
             }

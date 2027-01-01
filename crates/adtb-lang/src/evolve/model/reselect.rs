@@ -439,13 +439,14 @@ impl Model {
             .expect("the constructor")
             .index();
         let rels = Cx::relations_of(schema, def);
-        let earlier = |s: Option<&State>| {
-            s.is_some_and(|s| s.stage == Stage::Deprecated && s.since < self.version)
+        let earlier = |relation| {
+            (self.states.get(&StateKey { relation, ctor: c }))
+                .is_some_and(|s| s.stage == Stage::Deprecated && s.since < self.version)
         };
         let why = if inverse {
             None
         } else if rels.is_empty() {
-            (!earlier(self.value_states.get(&c)))
+            (!earlier(None))
                 .then(|| format!("`{name}` is not deprecated in its type by an earlier migration"))
         } else {
             rels.iter()
@@ -455,10 +456,7 @@ impl Model {
                         .relation_id(*rel)
                         .expect("a held relation")
                         .raw();
-                    !earlier(self.states.get(&CtorOf {
-                        relation: r,
-                        ctor: c,
-                    }))
+                    !earlier(Some(r))
                 })
                 .map(|NamedRelation { name: r, .. }| {
                     format!("`{name}` is not deprecated in `{r}` by an earlier migration")

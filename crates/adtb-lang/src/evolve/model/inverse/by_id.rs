@@ -116,7 +116,8 @@ impl Inverse {
             }
             Inverse::States { states, .. } => {
                 for (s, _) in states {
-                    *s = s.mapped(&|x| again_id(again, Space::Shared, x));
+                    s.relation.iter_mut().for_each(shared);
+                    shared(&mut s.ctor);
                 }
             }
             Inverse::Mark { rule, .. } => id(rule.space, &mut rule.id),
@@ -262,14 +263,13 @@ impl Inverse {
                 of,
             ),
             Inverse::States { states, of } => {
-                let mut out = Vec::new();
-                for (s, _) in states {
-                    match *s {
-                        StateKey::Relation(r, c) => out.extend([shared(&r), shared(&c)]),
-                        StateKey::Value(c) => out.push(shared(&c)),
-                    }
-                }
-                (out, of)
+                let named = |(s, _): &(StateKey, _)| s.relation.into_iter().chain([s.ctor]);
+                (
+                    (states.iter().flat_map(named))
+                        .map(|x| shared(&x))
+                        .collect(),
+                    of,
+                )
             }
             Inverse::Grants { back, of } => (
                 back.iter()

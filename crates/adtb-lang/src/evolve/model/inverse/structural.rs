@@ -84,7 +84,7 @@ impl Inverting<'_> {
         let def = bs
             .module_named(m)
             .and_then(|mid| bs.module(mid).types.get(t).copied())
-            .ok_or_else(|| vec![Diag::new(self.op().span, "the log does not hold the type")])?;
+            .ok_or_else(|| self.lacks("the type"))?;
         let mut drops = Vec::new();
         let mut adds = Vec::new();
         for NamedRelation { rel, .. } in Cx::relations_of(&bs, def) {
@@ -132,7 +132,7 @@ impl Inverting<'_> {
         let def = schema
             .ids()
             .type_of(cat_type(t))
-            .ok_or_else(|| vec![Diag::new(self.op().span, "the log does not hold the type")])?;
+            .ok_or_else(|| self.lacks("the type"))?;
         let cs: Vec<u32> = ctors
             .iter()
             .filter_map(|&c| schema.ids().ctor_of(cat_ctor(c)).map(CtorRef::index))
@@ -276,10 +276,15 @@ impl Cx<'_> {
         };
         let mut out = at.restructure(&ty, text, arms, how, checks)?;
         if matches!(op, Structural::Merge | Structural::Nest) {
-            out.push(self.placed_back(at, image.ty(), named)?);
-            out.push(at.states_back(|s| match s {
-                StateKey::Relation(_, c) | StateKey::Value(c) => named.contains(&c),
-            }));
+            let m = at.before_m();
+            out.push(Inverse::PlaceCtors {
+                ty: image.ty(),
+                order: m.ctors_of(image.ty()),
+                placed: (named.iter().copied())
+                    .filter(|c| m.ctors.contains_key(c))
+                    .collect(),
+                of: at.of(),
+            });
         }
         Ok(out)
     }
@@ -390,30 +395,6 @@ impl Cx<'_> {
         op.push("\n  by match");
         op.append(arms);
         Ok(op)
-    }
-
-    /// Returns the step that puts constructors `ctors` of type `t` back each at its place in the
-    /// source before the operator.
-    fn placed_back(&self, at: &Inverting, t: u64, ctors: &[u64]) -> R<Inverse> {
-        let schema = at
-            .before()
-            .schema()
-            .map_err(|_| vec![Diag::new(self.span, "the log does not replay")])?;
-        let ids = schema.ids();
-        let missing = || vec![Diag::new(self.span, "the log does not hold the type")];
-        let def = ids.type_of(cat_type(t)).ok_or_else(missing)?;
-        Ok(Inverse::PlaceCtors {
-            ty: t,
-            order: (schema.ty(def).ctor_refs())
-                .filter_map(|c| ids.ctor_id(c))
-                .map(CatCtorId::raw)
-                .collect(),
-            placed: (ctors.iter())
-                .filter(|&&c| ids.ctor_of(cat_ctor(c)).is_some())
-                .copied()
-                .collect(),
-            of: at.of(),
-        })
     }
 
     /// Returns each check over some of constructors `sources` of type `t`, by id, with its text
@@ -652,14 +633,11 @@ impl Cx<'_> {
             })
             .collect();
         let c = schema.ty(def).ctor_index(&name).ok_or_else(missing)?;
-        let mut joins = Vec::new();
-        for NamedRelation { rel, .. } in Self::relations_of(&schema, def) {
-            for s in &schema.relation(rel).sets {
-                if s.ctors.contains(&c) {
-                    joins.extend(schema.ids().set_id(rel, &s.name).map(CatSetId::raw));
-                }
-            }
-        }
+        let member = |t: &Term| t.objects().any(|o| o == Space::Shared.obj(ctor));
+        let joins = (at.before_m().sets.iter())
+            .filter(|(_, s)| s.members.iter().any(member))
+            .map(|(&s, _)| s)
+            .collect();
         let arms = self.removed_arms(at, &schema, def, c)?;
         let mut out = vec![Inverse::Readd {
             ty,
@@ -690,9 +668,6 @@ impl Cx<'_> {
             });
         }
         out.extend(restores);
-        out.push(at.states_back(|s| match s {
-            StateKey::Relation(_, c) | StateKey::Value(c) => c == ctor,
-        }));
         Ok(out)
     }
 

@@ -3,7 +3,7 @@ use std::cell::OnceCell;
 use super::*;
 use crate::evolve::carry::Structural;
 use crate::evolve::ids::QualifiedName;
-use crate::evolve::model::CtorOf;
+use crate::evolve::model::ClauseM;
 use crate::evolve::model::defaults::FieldDefault;
 use crate::evolve::model::structural::Image;
 
@@ -120,6 +120,14 @@ impl Inverting<'_> {
         self.text(self.op.span)
     }
 
+    /// Returns the fault of a log that does not hold `what`.
+    pub(super) fn lacks(&self, what: &str) -> Vec<Diag> {
+        vec![Diag::new(
+            self.op.span,
+            format!("the log does not hold {what}"),
+        )]
+    }
+
     /// Returns `range` of the migration's text, each name of an object in it held by its id.
     pub(super) fn op_text(&self, range: Range<usize>) -> R<Term> {
         let names = self
@@ -154,10 +162,17 @@ impl Inverting<'_> {
     /// Returns field `f` of model `m`, the one before or after the operator, as a path qualified
     /// by its module, each part held by its id.
     fn field_path(&self, m: &Model, f: u64) -> R<Term> {
-        let missing = || vec![Diag::new(self.op.span, "the log does not hold the field")];
+        let t = m.field_type(f).ok_or_else(|| self.lacks("the field"))?;
+        self.field_of(m, self.type_term(t)?, f, "the field")
+    }
+
+    /// Returns `out`, a type or relation variable, with field `f` of model `m` after it, the
+    /// constructor of a field of a sum's constructor between them, each held by its id. Fail as the
+    /// log lacking `what` without the field.
+    fn field_of(&self, m: &Model, mut out: Term, f: u64, what: &str) -> R<Term> {
+        let missing = || self.lacks(what);
         let field = m.fields.get(&f).ok_or_else(missing)?;
         let t = m.field_type(f).ok_or_else(missing)?;
-        let mut out = self.type_term(t)?;
         if let Some(c) = m.ctors.get(&field.owner)
             && !matches!(m.types[&t].body, TypeBody::Record { .. })
         {
@@ -181,12 +196,7 @@ impl Inverting<'_> {
     /// held by its id.
     pub(super) fn relation_term(&self, r: u64) -> R<Term> {
         let m = self.before_m;
-        let missing = || {
-            vec![Diag::new(
-                self.op.span,
-                "the log does not hold the relation",
-            )]
-        };
+        let missing = || self.lacks("the relation");
         let name = &m.relations.get(&r).ok_or_else(missing)?.name;
         let module = m.module_of(Space::Shared.obj(r)).ok_or_else(missing)?;
         let mut out = Term::from(format!("{module}::"));
@@ -197,7 +207,7 @@ impl Inverting<'_> {
     /// Returns the module and name of type `t` in the model before the operator.
     fn type_named(&self, t: u64) -> R<QualifiedName> {
         let m = self.before_m;
-        let missing = || vec![Diag::new(self.op.span, "the log does not hold the type")];
+        let missing = || self.lacks("the type");
         let name = m.types.get(&t).ok_or_else(missing)?.name.clone();
         let module = m.module_of(Space::Shared.obj(t)).ok_or_else(missing)?;
         Ok(QualifiedName {
@@ -223,7 +233,7 @@ impl Inverting<'_> {
     /// module.
     fn field_qpath(&self, f: u64) -> R<ast::FieldPath> {
         let m = self.before_m;
-        let missing = || vec![Diag::new(self.op.span, "the log does not hold the field")];
+        let missing = || self.lacks("the field");
         let field = m.fields.get(&f).ok_or_else(missing)?;
         let t = m.field_type(f).ok_or_else(missing)?;
         let ident = |text: &str| ast::Ident {
@@ -282,12 +292,9 @@ impl Inverting<'_> {
     /// migration also drops the type its declaration names.
     fn restore(&self, item: Item) -> R<Vec<Inverse>> {
         let m = self.before_m;
-        let i = m.decl_at(item).ok_or_else(|| {
-            vec![Diag::new(
-                self.op.span,
-                "the log does not hold the declaration the operator removes",
-            )]
-        })?;
+        let i = m
+            .decl_at(item)
+            .ok_or_else(|| self.lacks("the declaration the operator removes"))?;
         let module = m.decls[i].module.clone();
         let name = m.decl_name(item).into_owned();
         let text = self.decl(i)?;
@@ -321,24 +328,11 @@ impl Inverting<'_> {
                     }
                 }
                 out.extend(self.indexes_back(r)?);
-                out.push(self.states_back(|s| matches!(s, StateKey::Relation(x, _) if x == r)));
                 Ok(out)
             }
-            Item::Type(t) => {
-                let ctors = m.ctors_of(t);
-                Ok(vec![
-                    Inverse::Restore {
-                        module,
-                        kind: OpKind::Type,
-                        name,
-                        text,
-                        of,
-                    },
-                    self.states_back(|s| matches!(s, StateKey::Value(c) if ctors.contains(&c))),
-                ])
-            }
             Item::Set(s) => Ok(vec![self.dropped_set(s)?]),
-            Item::Fn(_)
+            Item::Type(_)
+            | Item::Fn(_)
             | Item::Aggregate(_)
             | Item::Constraint(_)
             | Item::Check(_)
@@ -356,12 +350,7 @@ impl Inverting<'_> {
     /// Returns the step removing the declaration of kind `kind` and name `name` the operator
     /// adds, by its id in the model after it.
     fn unadd(&self, kind: OpKind, name: &str) -> R<Inverse> {
-        let missing = || {
-            vec![Diag::new(
-                self.op.span,
-                "the log does not hold the object the operator adds",
-            )]
-        };
+        let missing = || self.lacks("the object the operator adds");
         let m = self.after_m;
         let item = m
             .find(self.logged.module(), kind, name)
@@ -418,12 +407,10 @@ impl Inverting<'_> {
 
     /// Returns the inverse renaming object `obj` back to the name it has before the operator.
     fn renamed(&self, obj: Obj) -> R<Inverse> {
-        let to = self.before_m.name(obj).ok_or_else(|| {
-            vec![Diag::new(
-                self.op.span,
-                "the log does not hold the object the operator names",
-            )]
-        })?;
+        let to = self
+            .before_m
+            .name(obj)
+            .ok_or_else(|| self.lacks("the object the operator names"))?;
         let m = self.before_m;
         let word = match obj {
             Obj {
@@ -454,12 +441,11 @@ impl Inverting<'_> {
     /// Returns the inverse adding back named set `s` of the model before the operator, which the
     /// operator drops.
     fn dropped_set(&self, s: u64) -> R<Inverse> {
-        let set = self.before_m.sets.get(&s).ok_or_else(|| {
-            vec![Diag::new(
-                self.op.span,
-                "the log does not hold the object the operator names",
-            )]
-        })?;
+        let set = self
+            .before_m
+            .sets
+            .get(&s)
+            .ok_or_else(|| self.lacks("the object the operator names"))?;
         let members = set
             .members
             .iter()
@@ -473,48 +459,23 @@ impl Inverting<'_> {
         })
     }
 
-    /// Returns the step setting back each write state the model before the operator holds that
-    /// `pick` takes.
-    pub(super) fn states_back(&self, pick: impl Fn(StateKey) -> bool) -> Inverse {
-        let m = self.before_m;
-        let states = m
-            .states
-            .iter()
-            .map(
-                |(
-                    &CtorOf {
-                        relation: r,
-                        ctor: c,
-                    },
-                    &v,
-                )| (StateKey::Relation(r, c), Some(v)),
-            )
-            .chain(
-                m.value_states
-                    .iter()
-                    .map(|(&c, &v)| (StateKey::Value(c), Some(v))),
-            )
-            .filter(|(s, _)| pick(*s))
+    /// Returns the step setting back each write state the operator changed of what the model before
+    /// it holds. A merge or nest undoing a split or unnest gives its own.
+    pub(super) fn states_back(&self) -> Option<Inverse> {
+        let op = self.image().map(Image::op);
+        if matches!(op, Some(Structural::Split | Structural::Unnest)) {
+            return None;
+        }
+        let (was, is) = (&self.before_m.states, &self.after_m.states);
+        let new = |k: &&StateKey| !was.contains_key(k) && self.before_m.holds_state(**k);
+        let states: Vec<_> = (was.keys().chain(is.keys().filter(new)))
+            .filter(|k| was.get(k) != is.get(k))
+            .map(|k| (*k, was.get(k).copied()))
             .collect();
-        Inverse::States {
+        (!states.is_empty()).then(|| Inverse::States {
             states,
             of: self.text(self.op.span),
-        }
-    }
-
-    /// Returns the write state `key` names in the model before the operator.
-    fn state(&self, key: StateKey) -> Option<State> {
-        match key {
-            StateKey::Relation(r, c) => self
-                .before_m
-                .states
-                .get(&CtorOf {
-                    relation: r,
-                    ctor: c,
-                })
-                .copied(),
-            StateKey::Value(c) => self.before_m.value_states.get(&c).copied(),
-        }
+        })
     }
 }
 
@@ -557,10 +518,6 @@ impl Cx<'_> {
             Op::RedefineFn { function, .. } => self.redefined_inverse(at, *function),
             Op::Drop(item) => at.restore(*item),
             Op::Rename { obj, .. } => Ok(vec![at.renamed(*obj)?]),
-            Op::Ctor(CtorOp::Stage { key, .. }) => Ok(vec![Inverse::States {
-                states: vec![(*key, at.state(*key))],
-                of,
-            }]),
             Op::Field(FieldOp::Add { part, name, .. }) => {
                 let f = at
                     .after_m
@@ -603,7 +560,12 @@ impl Cx<'_> {
                         text.push("\n");
                     }
                     text.push("drop default ");
-                    text.append(at.default_target(at.after_m, *relation, f)?);
+                    text.append(at.field_of(
+                        at.after_m,
+                        at.relation_term(*relation)?,
+                        f,
+                        "the default",
+                    )?);
                 }
                 apply(text, of)
             }
@@ -648,8 +610,12 @@ impl Cx<'_> {
             Op::Field(FieldOp::Move {
                 field, path, sel, ..
             }) => self.move_inverse(&at, *field, path, sel.as_ref()),
-            // `mark::undone` gives the step of each mark.
-            Op::Mark { .. } | Op::Grant(_) | Op::Revoke(_) | Op::AdoptTzdb { .. } => Ok(Vec::new()),
+            // `Inverting::states_back`, `mark::undone` and `grants_back` give their steps.
+            Op::Ctor(CtorOp::Stage { .. })
+            | Op::Mark { .. }
+            | Op::Grant(_)
+            | Op::Revoke(_)
+            | Op::AdoptTzdb { .. } => Ok(Vec::new()),
             Op::Script(_) => self.err("a `script` has no inverse"),
             Op::Revert { migration, .. } => self.replay_inverse(at, migration),
         }
@@ -776,25 +742,13 @@ impl Cx<'_> {
     }
 
     fn computed_inverse(&self, at: Inverting, rel: u64, field: &ast::Ident) -> R<Vec<Inverse>> {
-        let Inverting { before, .. } = at;
-        let missing = || {
-            vec![Diag::new(
-                self.span,
-                "the log does not hold the computed field",
-            )]
-        };
-        let i = at
-            .before_m
-            .decl_at(Item::Relation(rel))
-            .ok_or_else(missing)?;
-        let Some(Decl::Relation(rd)) = before.parsed(i) else {
-            return Err(missing().into());
-        };
-        let Some((t, e)) = rd.clauses.iter().find_map(|c| match c {
-            RelationClause::Computed(n, t, e) if n.text == field.text => Some((t.span, e.span)),
-            _ => None,
+        let Some((ty, expr)) = at.before_m.relations.get(&rel).and_then(|r| {
+            r.clauses.iter().find_map(|c| match c {
+                ClauseM::Computed { name, ty, expr, .. } if *name == field.text => Some((ty, expr)),
+                _ => None,
+            })
         }) else {
-            return Err(missing().into());
+            return self.err("the log does not hold the computed field");
         };
         let verb = if matches!(at.resolved, Op::Field(FieldOp::DropComputed { .. })) {
             "add"
@@ -804,9 +758,9 @@ impl Cx<'_> {
         let mut text = Term::from(format!("{verb} computed "));
         text.append(at.default_path(rel, None, field)?);
         text.push(": ");
-        text.append(at.decl_range(i, before.local(i, t))?);
+        text.append(ty.clone());
         text.push(" = ");
-        text.append(at.decl_range(i, before.local(i, e))?);
+        text.append(expr.clone());
         apply(text, at.of())
     }
 }
@@ -825,25 +779,6 @@ impl Inverting<'_> {
             .collect()
     }
 
-    /// Returns the target a `default` operator names field `f` of relation variable `r` of model
-    /// `m` by: the relation variable qualified by its module, then the constructor of a field of
-    /// a sum's constructor, then the field, each part held by its id.
-    fn default_target(&self, m: &Model, r: u64, f: u64) -> R<Term> {
-        let missing = || vec![Diag::new(self.op.span, "the log does not hold the default")];
-        let field = m.fields.get(&f).ok_or_else(missing)?;
-        let t = m.field_type(f).ok_or_else(missing)?;
-        let mut out = self.relation_term(r)?;
-        if let Some(c) = m.ctors.get(&field.owner)
-            && !matches!(m.types[&t].body, TypeBody::Record { .. })
-        {
-            out.push(".");
-            out.push_name(&c.name, Space::Shared, Some(field.owner));
-        }
-        out.push(".");
-        out.push_name(&field.name, Space::Field, Some(f));
-        Ok(out)
-    }
-
     /// Returns the `add default` operators that give each field of `fields` the default it has in
     /// the model before the operator, in relation variable `only` or in each, one on each line,
     /// each line but the first after a line break.
@@ -859,7 +794,7 @@ impl Inverting<'_> {
                 continue;
             }
             out.push("\nadd default ");
-            out.append(self.default_target(self.before_m, r, f)?);
+            out.append(self.field_of(self.before_m, self.relation_term(r)?, f, "the default")?);
             out.push(" = ");
             out.append(value);
         }

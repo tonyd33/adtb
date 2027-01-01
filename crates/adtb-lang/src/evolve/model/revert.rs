@@ -1,5 +1,5 @@
 use super::field::{Applied, Maps};
-use super::op::{Fail, Refused, Res, StateKey, broken, refuse, refuse_at};
+use super::op::{Fail, Refused, Res, broken, refuse, refuse_at};
 use super::run::Run;
 use super::undo::{Readded, Restructuring};
 use super::*;
@@ -540,7 +540,13 @@ impl Model {
                 };
                 self.readd(run, readded, &of, gone)
             }
-            Inverse::States { states, .. } => self.set_states(states),
+            Inverse::States { states, .. } => {
+                if !states.iter().all(|(k, _)| self.holds_state(*k)) {
+                    return broken(UNHELD);
+                }
+                states.into_iter().for_each(|(k, s)| self.set_state(k, s));
+                Ok(())
+            }
             Inverse::Mark { rule, marking, .. } => {
                 self.set_mark(rule, marking);
                 Ok(())
@@ -860,46 +866,6 @@ impl Model {
             }
             _ => None,
         }
-    }
-
-    /// Set each write state of `states` to what it states.
-    fn set_states(&mut self, states: Vec<(StateKey, Option<State>)>) -> Res<()> {
-        let held = |s: &StateKey| match *s {
-            StateKey::Relation(r, c) => {
-                (self.relations.contains_key(&r) || self.stores.contains_key(&r))
-                    && self.holds_ctor(c)
-            }
-            StateKey::Value(c) => self.ctors.contains_key(&c),
-        };
-        if !states.iter().all(|(s, _)| held(s)) {
-            return broken(UNHELD);
-        }
-        for (s, state) in states {
-            match (s, state) {
-                (StateKey::Relation(r, c), Some(v)) => {
-                    Arc::make_mut(&mut self.states).insert(
-                        CtorOf {
-                            relation: r,
-                            ctor: c,
-                        },
-                        v,
-                    );
-                }
-                (StateKey::Relation(r, c), None) => {
-                    Arc::make_mut(&mut self.states).remove(&CtorOf {
-                        relation: r,
-                        ctor: c,
-                    });
-                }
-                (StateKey::Value(c), Some(v)) => {
-                    Arc::make_mut(&mut self.value_states).insert(c, v);
-                }
-                (StateKey::Value(c), None) => {
-                    Arc::make_mut(&mut self.value_states).remove(&c);
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Add declaration `text` of kind `kind` named `name` to module `module`, refusing while the

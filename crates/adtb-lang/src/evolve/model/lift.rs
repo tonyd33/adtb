@@ -49,22 +49,15 @@ fn outside(src: &Source) -> Model {
     Model {
         modules: src.modules.clone(),
         installed: src.installed.clone(),
-        states: Arc::new(
-            (src.states.iter())
-                .map(|(&(r, c), &s)| {
-                    let at = CtorOf {
-                        relation: r.raw(),
-                        ctor: c.raw(),
-                    };
-                    (at, s)
-                })
-                .collect(),
-        ),
-        value_states: Arc::new(
-            (src.value_states.iter())
-                .map(|(&c, &s)| (c.raw(), s))
-                .collect(),
-        ),
+        states: {
+            let of = |relation, c: crate::ids::CatCtorId| StateKey {
+                relation,
+                ctor: c.raw(),
+            };
+            let rows = (src.states.iter()).map(|(&(r, c), &s)| (of(Some(r.raw()), c), s));
+            let values = src.value_states.iter().map(|(&c, &s)| (of(None, c), s));
+            Arc::new(rows.chain(values).collect())
+        },
         deprecated: Arc::new(src.deprecated.clone()),
         grants: src.grants.clone(),
         next: src.next.clone(),

@@ -22,23 +22,12 @@ impl Model {
             installed: self.installed.clone(),
             packages: (*self.packages).clone(),
             grants: self.grants.clone(),
-            states: self
-                .states
-                .iter()
-                .map(
-                    |(
-                        &CtorOf {
-                            relation: r,
-                            ctor: c,
-                        },
-                        &s,
-                    )| ((cat_rel(r), cat_ctor(c)), s),
-                )
+            states: (self.states.iter())
+                .filter_map(|(k, &s)| Some(((cat_rel(k.relation?), cat_ctor(k.ctor)), s)))
                 .collect(),
-            value_states: self
-                .value_states
-                .iter()
-                .map(|(&c, &s)| (cat_ctor(c), s))
+            value_states: (self.states.iter())
+                .filter(|(k, _)| k.relation.is_none())
+                .map(|(k, &s)| (cat_ctor(k.ctor), s))
                 .collect(),
             deprecated: (*self.deprecated).clone(),
             version: self.version,

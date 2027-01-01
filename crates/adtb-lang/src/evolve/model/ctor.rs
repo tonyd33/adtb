@@ -191,16 +191,9 @@ impl Model {
             stage: Stage::Declared,
             since: self.version,
         };
-        for &r in &rels {
-            Arc::make_mut(&mut self.states).insert(
-                CtorOf {
-                    relation: r,
-                    ctor: c,
-                },
-                declared,
-            );
+        for relation in rels.iter().copied().map(Some).chain([None]) {
+            self.set_state(StateKey { relation, ctor: c }, Some(declared));
         }
-        Arc::make_mut(&mut self.value_states).insert(c, declared);
         let built = match self.build_adopting(&[], &run.ahead(self)) {
             Ok(b) => b,
             Err(ds) => return unbuilt(&ds),

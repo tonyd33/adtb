@@ -8,8 +8,8 @@ use crate::ids::Space;
 use crate::schema::{KeyKind, Owner, is_named};
 
 use super::apply::Input;
-use super::op::{CtorOp, FieldOp, Kind as OpKind, Op, StateKey};
-use super::{IndexKind, Item, Model, TypeBody, mark};
+use super::op::{CtorOp, FieldOp, Kind as OpKind, Op};
+use super::{IndexKind, Item, Model, StateKey, TypeBody, mark};
 
 type R<T> = Replaying<T>;
 
@@ -709,8 +709,9 @@ impl Cx<'_> {
                 model: &models[i + 1],
             };
             let run = Run::new(&logged, &cell, &fills);
-            let mut step = self.inverse(&run.at(was, is, start, op, &ops[i]))?;
-            // A replay applies the grants and revokes of the migration it applies again.
+            let at = run.at(was, is, start, op, &ops[i]);
+            let mut step = self.inverse(&at)?;
+            // A replay applies the states, grants and revokes of the migration it applies again.
             if !step.iter().any(|s| matches!(s, Inverse::Replay { .. })) {
                 let GrantSteps {
                     before: gone,
@@ -719,7 +720,7 @@ impl Cx<'_> {
                 if let Some(gone) = gone {
                     step.insert(0, gone);
                 }
-                step.extend(kept);
+                step.extend(at.states_back().into_iter().chain(kept));
             }
             steps.push((step, removed(before, state)));
         }

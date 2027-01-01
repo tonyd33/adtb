@@ -201,12 +201,11 @@ impl Model {
         owners.push((None, self.types[&t].name.clone()));
         let mut out = Vec::new();
         for (owner, shown) in owners {
-            let state = |c: u64| match owner {
-                Some(r) => self.states.get(&CtorOf {
-                    relation: r,
-                    ctor: c,
-                }),
-                None => self.value_states.get(&c),
+            let state = |ctor: u64| {
+                (self.states).get(&StateKey {
+                    relation: owner,
+                    ctor,
+                })
             };
             let of: Vec<Stage> = sources
                 .iter()
@@ -232,17 +231,11 @@ impl Model {
         let since = self.version;
         for &p in products {
             for &(owner, stage) in stages {
-                let state = State { stage, since };
-                match owner {
-                    Some(r) => Arc::make_mut(&mut self.states).insert(
-                        CtorOf {
-                            relation: r,
-                            ctor: p,
-                        },
-                        state,
-                    ),
-                    None => Arc::make_mut(&mut self.value_states).insert(p, state),
+                let of = StateKey {
+                    relation: owner,
+                    ctor: p,
                 };
+                self.set_state(of, Some(State { stage, since }));
             }
         }
     }

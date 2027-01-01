@@ -951,19 +951,29 @@ impl Model {
         }
     }
 
+    /// Returns whether the model holds the relation variable and constructor `of` names.
+    pub(super) fn holds_state(&self, of: StateKey) -> bool {
+        of.relation.map_or(self.ctors.contains_key(&of.ctor), |r| {
+            (self.relations.contains_key(&r) || self.stores.contains_key(&r))
+                && self.holds_ctor(of.ctor)
+        })
+    }
+
+    /// Set the write state of `of`, or with `None` remove it.
+    pub(super) fn set_state(&mut self, of: StateKey, state: Option<State>) {
+        let states = Arc::make_mut(&mut self.states);
+        match state {
+            Some(s) => states.insert(of, s),
+            None => states.remove(&of),
+        };
+    }
+
     /// Forget the write states and grants of objects that are gone.
     fn settle(&mut self) {
-        let gone = |CtorOf { relation, ctor }: &CtorOf| {
-            !(self.relations.contains_key(relation) || self.stores.contains_key(relation))
-                || !self.holds_ctor(*ctor)
-        };
-        let gone: Vec<CtorOf> = self.states.keys().copied().filter(gone).collect();
-        if !gone.is_empty() {
-            Arc::make_mut(&mut self.states).retain(|k, _| !gone.contains(k));
-        }
-        let ctors = &self.ctors;
-        if !self.value_states.keys().all(|c| ctors.contains_key(c)) {
-            Arc::make_mut(&mut self.value_states).retain(|c, _| ctors.contains_key(c));
+        if !self.states.keys().all(|&k| self.holds_state(k)) {
+            let mut states = std::mem::take(&mut self.states);
+            Arc::make_mut(&mut states).retain(|&k, _| self.holds_state(k));
+            self.states = states;
         }
         let live = |k: IdKind, x: u64| match k {
             IdKind::Relation => self.relations.contains_key(&x) || self.stores.contains_key(&x),

@@ -163,10 +163,11 @@ struct ComputedOf {
     field: u64,
 }
 
-/// A constructor of the type a relation variable is over, by id.
+/// What holds a write state: a constructor of relation variable `relation`, or of its type without
+/// one, each by id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct CtorOf {
-    relation: u64,
+struct StateKey {
+    relation: Option<u64>,
     ctor: u64,
 }
 
@@ -204,8 +205,7 @@ pub(super) struct Model {
     denials: Shared<Body>,
     /// Stored views, by the id of the relation variable each holds.
     stores: Shared<StoreM>,
-    states: Arc<BTreeMap<CtorOf, State>>,
-    value_states: Arc<BTreeMap<u64, State>>,
+    states: Arc<BTreeMap<StateKey, State>>,
     /// The constraint, check, unique or newtype of each rule the version does not promise.
     deprecated: Arc<BTreeSet<Obj>>,
     grants: Vec<LogGrant>,

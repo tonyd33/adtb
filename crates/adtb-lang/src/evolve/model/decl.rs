@@ -1,7 +1,5 @@
 use super::lift::Lifting;
-use super::op::{
-    Fail, Kind, Res, StateKey, broken, refuse, refuse_at, refuse_diag, refuse_each, unchecked,
-};
+use super::op::{Fail, Kind, Res, broken, refuse, refuse_at, refuse_diag, refuse_each, unchecked};
 use super::run::{Built, Late, Run, unbuilt};
 use super::slots::Found;
 use super::*;
@@ -203,13 +201,17 @@ impl Model {
         let since = self.version;
         match item {
             Item::Type(t) if !matches!(self.types[&t].body, TypeBody::New { .. }) => {
-                for c in self.ctors_of(t) {
-                    Arc::make_mut(&mut self.value_states).insert(
-                        c,
-                        State {
-                            stage: Stage::Enabled,
-                            since,
+                let state = State {
+                    stage: Stage::Enabled,
+                    since,
+                };
+                for ctor in self.ctors_of(t) {
+                    self.set_state(
+                        StateKey {
+                            relation: None,
+                            ctor,
                         },
+                        Some(state),
                     );
                 }
             }
@@ -226,17 +228,12 @@ impl Model {
                     let Some(ctor) = schema.ids().ctor_id(c) else {
                         continue;
                     };
-                    let stage = self
-                        .value_states
-                        .get(&ctor.raw())
-                        .map_or(Stage::Enabled, |s| s.stage);
-                    Arc::make_mut(&mut self.states).insert(
-                        CtorOf {
-                            relation: r,
-                            ctor: ctor.raw(),
-                        },
-                        State { stage, since },
-                    );
+                    let of = |relation| StateKey {
+                        relation,
+                        ctor: ctor.raw(),
+                    };
+                    let stage = (self.states.get(&of(None))).map_or(Stage::Enabled, |s| s.stage);
+                    self.set_state(of(Some(r)), Some(State { stage, since }));
                 }
             }
             _ => {}
@@ -752,14 +749,8 @@ impl Model {
         verb: &str,
         shown: &str,
     ) -> Res<(Resolved, Vec<Clause>)> {
-        let held = match key {
-            StateKey::Relation(r, c) => self.states.get(&CtorOf {
-                relation: r,
-                ctor: c,
-            }),
-            StateKey::Value(c) => self.value_states.get(&c),
-        };
-        let current = held.map_or(Stage::Enabled, |s| s.stage);
+        let StateKey { relation, ctor } = key;
+        let current = (self.states.get(&key)).map_or(Stage::Enabled, |s| s.stage);
         match (verb, current) {
             ("enable", Stage::Enabled) => return refuse(format!("`{shown}` is already enabled")),
             ("enable", _) | ("disable" | "deprecate", Stage::Enabled) => {}
@@ -777,7 +768,7 @@ impl Model {
             }
         }
         if to != Stage::Enabled
-            && let StateKey::Relation(r, c) = key
+            && let Some(r) = relation
         {
             let built = self.schema_now(run)?;
             let schema = built.schema();
@@ -788,7 +779,7 @@ impl Model {
             let def = schema.relation(rel).elem_def;
             let k = schema
                 .ids()
-                .ctor_of(cat_ctor(c))
+                .ctor_of(cat_ctor(ctor))
                 .expect("a constructor the model holds")
                 .index();
             if let Some(f) = crate::evolve::retag_into(schema, def, k) {
@@ -798,13 +789,13 @@ impl Model {
             }
         }
         if to != Stage::Enabled
-            && let StateKey::Value(c) = key
+            && relation.is_none()
             && let compiled = self.checked(run)?
             && !compiled.program().retags().is_empty()
         {
             let schema = compiled.schema();
             let normal = norm::program(&compiled).or_else(|e| refuse(e.to_string()))?;
-            let (terms, closed) = (normal.terms(), schema.ids().ctor_of(cat_ctor(c)));
+            let (terms, closed) = (normal.terms(), schema.ids().ctor_of(cat_ctor(ctor)));
             for (&r, &(x, row)) in normal.retags() {
                 let rel = schema.relation(r);
                 let shut = |c: CtorRef, _| Some(c) == closed && c.def() != rel.elem_def;
@@ -821,25 +812,11 @@ impl Model {
             stage: to,
             since: self.version,
         };
-        let target = match key {
-            StateKey::Relation(r, c) => {
-                Arc::make_mut(&mut self.states).insert(
-                    CtorOf {
-                        relation: r,
-                        ctor: c,
-                    },
-                    state,
-                );
-                Target::InRelation {
-                    relation: r,
-                    ctor: c,
-                }
-            }
-            StateKey::Value(c) => {
-                Arc::make_mut(&mut self.value_states).insert(c, state);
-                Target::OfType { ctor: c }
-            }
-        };
+        self.set_state(key, Some(state));
+        let target = relation.map_or(Target::OfType { ctor }, |relation| Target::InRelation {
+            relation,
+            ctor,
+        });
         let resolved = match verb {
             "enable" => Resolved::Ctor(ResolvedCtor::Enable { target }),
             "disable" => Resolved::Ctor(ResolvedCtor::Disable { target }),

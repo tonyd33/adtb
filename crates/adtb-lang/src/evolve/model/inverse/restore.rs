@@ -52,12 +52,7 @@ impl Inverting<'_> {
             .relations
             .get(&r)
             .and_then(|rel| rel.indexes().map(|(_, h)| h).find(|h| h.id() == Some(id)))
-            .ok_or_else(|| {
-                vec![Diag::new(
-                    self.op().span,
-                    "the log does not hold the unique or index the operator removes",
-                )]
-            })?;
+            .ok_or_else(|| self.lacks("the unique or index the operator removes"))?;
         let mut text = Term::from(match held.kind() {
             IndexKind::Unique => "add unique (",
             IndexKind::Plain => "add index (",
@@ -108,12 +103,7 @@ impl Inverting<'_> {
             &index_ids(self.after_m(), r),
             &index_ids(self.before_m(), r),
         );
-        Ok(id.ok_or_else(|| {
-            vec![Diag::new(
-                self.op().span,
-                "the log does not hold the unique or index the operator adds",
-            )]
-        })?)
+        Ok(id.ok_or_else(|| self.lacks("the unique or index the operator adds"))?)
     }
 
     /// Returns the id of the one unique or index the operator removes from relation variable `r`.
@@ -122,12 +112,7 @@ impl Inverting<'_> {
             &index_ids(self.before_m(), r),
             &index_ids(self.after_m(), r),
         );
-        Ok(id.ok_or_else(|| {
-            vec![Diag::new(
-                self.op().span,
-                "the log does not hold the unique or index the operator removes",
-            )]
-        })?)
+        Ok(id.ok_or_else(|| self.lacks("the unique or index the operator removes"))?)
     }
 
     /// Returns the steps adding back each unique and index of relation variable `r` as the
@@ -140,12 +125,8 @@ impl Inverting<'_> {
                 .collect::<Option<Vec<u64>>>(),
             None => Some(Vec::new()),
         };
-        let ids = ids.ok_or_else(|| {
-            vec![Diag::new(
-                self.op().span,
-                "the log does not hold an id of a unique or index the operator removes",
-            )]
-        })?;
+        let ids =
+            ids.ok_or_else(|| self.lacks("an id of a unique or index the operator removes"))?;
         ids.into_iter().map(|id| self.index_back(r, id)).collect()
     }
 
