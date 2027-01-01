@@ -287,9 +287,9 @@ impl<R: Runtime> RoleBinding<R> {
     /// principal `opts` asserts.
     ///
     /// The call runs with the rights of the bundle's owner. Authority and lifecycle are checked
-    /// here and again when the task leaves the queue; a call that started finishes, retries
-    /// included. A refusal for a lack of privilege writes a `Denied` row of `catalog::audit` and
-    /// no `Call` row, and renews no lease. Every refused call has one detail, naming no callable.
+    /// here, after each wait until the first effect of the call, and at each attempt. A refusal
+    /// for a lack of privilege writes a `Denied` row of `catalog::audit` and no `Call` row, and
+    /// renews no lease. Every refused call has one detail, naming no callable.
     /// An ordinal past the bundle's callables fails with `UnknownQuery` before any of this. A call
     /// the queue has no room for writes no row. A call refused or stopped as the database closes
     /// fails with `Retry { Shutdown }`.

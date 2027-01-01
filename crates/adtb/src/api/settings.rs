@@ -138,7 +138,8 @@ impl Settings {
         self.idle
     }
 
-    /// Returns how long a result stream may stay blocked on credit.
+    /// Returns how long a client may keep a result stream waiting, without
+    /// credit or with bytes not taken.
     pub(super) fn stream_idle(&self) -> Duration {
         self.stream_idle
     }

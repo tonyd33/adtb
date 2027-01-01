@@ -18,7 +18,7 @@ use adtb_simkit::api::results;
 use adtb_simkit::open::{FILE, open, options};
 use adtb_testkit::common::sleep;
 use adtb_testkit::process::run;
-use adtb_testkit::profile::{assert_reached, sweep};
+use adtb_testkit::profile::{assert_reached, every_case, sweep};
 use adtb_testkit::scratch::Scratch;
 
 use crate::server_files::finish;
@@ -50,8 +50,9 @@ const IDLE: Duration = Duration::from_secs(60);
 
 const SEEDS: Range<u64> = 1400..1403;
 
-/// The turns the canceller gives the other threads between two points of one seed. Each seed starts
-/// at another of the points between.
+/// The turns the canceller gives the other threads between two points of one seed, as many as there
+/// are seeds under the deep profile, where they meet every turn once. The seeds start evenly over
+/// the points between.
 const STRIDE: u64 = 31;
 
 /// The points past a call's end after which its search stops.
@@ -411,8 +412,8 @@ fn with_world<T>(seed: u64, name: &str, body: impl FnOnce(&World<'_>) -> T) -> T
 fn search(path: Path) {
     let mut met = Met::default();
     let seeds = sweep(SEEDS);
-    let runs = (seeds.end - seeds.start) as usize;
-    for seed in seeds {
+    let runs = seeds.end - seeds.start;
+    for seed in seeds.clone() {
         with_world(seed, &format!("{path:?}"), |w| {
             for next in [Next::Registered, Next::Text] {
                 let n = next as usize;
@@ -420,8 +421,12 @@ fn search(path: Path) {
                     .into_iter()
                     .enumerate()
                 {
-                    let stride = if by == 0 { STRIDE } else { 1 };
-                    let (mut past, mut at) = (0, seed % stride);
+                    let stride = match by {
+                        0 if every_case() => runs,
+                        0 => STRIDE,
+                        _ => 1,
+                    };
+                    let (mut past, mut at) = (0, (seed - seeds.start) * stride / runs);
                     while past < PAST {
                         let when = whens(at);
                         let what = format!("seed {seed}, {path:?}, {when:?}, then {next:?}");
@@ -440,6 +445,7 @@ fn search(path: Path) {
             }
         });
     }
+    let runs = runs as usize;
     for n in 0..2 {
         assert_reached("calls cancelled by a turn", met.cancelled[0][n], runs);
         assert_reached("calls cancelled by a step", met.cancelled[1][n], 3 * runs);

@@ -835,8 +835,8 @@ fn frame(
     Some(len)
 }
 
-/// Returns the stream of the request `m`, its task submitted and blocked on credit for at most
-/// `limit`, or the error to answer it with.
+/// Returns the stream of the request `m`, its task submitted and kept waiting by its client,
+/// without credit or with bytes not taken, for at most `limit`, or the error to answer it with.
 fn open_stream<R: Runtime>(
     s: &Session<R>,
     r: &Request,

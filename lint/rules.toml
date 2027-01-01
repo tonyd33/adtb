@@ -616,8 +616,8 @@ fix = "Let the scan lock what it covers; a call through a renamed import or a ma
 
 [rule.rows.admitted_leaves]
 kind = "ratchet"
-why = "`Leave::admitted` is the leave to run a call's statements, which the admission gate alone may give."
-fix = "Take the leave the admission gate gave the call; a call through a renamed import or a macro is a `capability_renames` site, not a fix."
+why = "`Leave::admitted` is the leave to run a call's statements, which only a judgement of the call under its grant may give."
+fix = "Take the leave the judgement of the call gave; a call through a renamed import or a macro is a `capability_renames` site, not a fix."
 
 [rule.rows.system_leaves]
 kind = "ratchet"

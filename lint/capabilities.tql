@@ -2,7 +2,8 @@
 -- take-back. unchecked_impls: an `impl` of `UncheckedWriter`, which lets a writer skip the SIREAD
 -- check of a version it supersedes. stops_early_judgements: a use of `StopsEarly::judged`, the
 -- judgement that lets a scan keep page locks on only the pages it read. admitted_leaves: a use of
--- `Leave::admitted`, the leave to run a call's statements, which the admission gate alone gives.
+-- `Leave::admitted`, the leave to run a call's statements, which only a judgement of the call
+-- under its grant gives.
 -- system_leaves: a use of `Leave::system` or `Leave::copying`, the leaves to run statements for no caller.
 -- owner_authorities: a use of `Authority::Owner`, which admits a call with every privilege.
 

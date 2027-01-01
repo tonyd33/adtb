@@ -878,9 +878,9 @@ only the callables the role may call when it binds; a later grant is
 callable by ordinal with no rebind. A submit answers `UnknownQuery` for
 an ordinal past the bundle's callables before authority, and every
 refused call of a binding has one `Denied` detail. The task
-checks authority and lifecycle once more on leaving the queue, not per
-attempt. A bind compares a catalog pin by position, since the
-catalog has no version hashes. A descriptor's types name schema ids; the
+checks authority and lifecycle again after each wait until its first
+effect, and at each attempt. A bind compares a catalog pin by position,
+since the catalog has no version hashes. A descriptor's types name schema ids; the
 wire types of a call's arguments and results, which hold the constructor
 ids, are derived from them at the binding's schema by the conversion of
 `crates/adtb/src/api/wire.rs`.

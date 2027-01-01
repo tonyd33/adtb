@@ -102,7 +102,8 @@ impl<R: Runtime> RoleAuthority<R> {
         })
     }
 
-    /// Returns the file's `StreamIdleLimit`: how long a result stream may stay blocked on credit.
+    /// Returns the file's `StreamIdleLimit`: how long a client may keep a result stream
+    /// waiting, without credit or with bytes not taken.
     pub fn stream_idle_limit(&self) -> Result<Duration, Error> {
         let e = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = &e.call()?;
