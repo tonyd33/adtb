@@ -406,7 +406,9 @@ directories listed in the open setting `file_roots`; a path outside
 them is refused with `Rejected { reason: Denied {..} }`. A path is
 inside a root when, `..` taken as written, it lies below the root and
 no entry below the root on its way is a symbolic link when the file is
-opened; a glob that matches a symbolic link is refused. `file_roots`
+opened; a glob that matches a symbolic link is refused. A root is the
+directory its path named when the server first read from it, until the
+server stops, whatever takes its name after. `file_roots`
 is empty by default, so a server reads no files until it is set. A
 caller of the in-process API reads any path the process can.
 

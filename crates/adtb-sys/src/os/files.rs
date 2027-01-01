@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use super::faults::{After, Damage, Injector, Lasting, Loss};
 use crate::runtime::Faults;
-use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, OpenFor, read_goes_on};
+use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, OpenFor, RootId, read_goes_on};
 
 /// The files one process has open, under its database directory.
 #[derive(Debug)]
@@ -243,17 +243,14 @@ impl Files {
             | Op::Cancel { .. }
             | Op::UserName { .. }) => unreachable!("{:?} is not a file operation", op.kind()),
             Op::OpenRoot { path } => Outcome::bare(self.open_root(&path)),
-            Op::Beneath { root, op } => super::beneath::perform(self, &self.file(root), *op),
+            Op::Beneath { root, op } => super::beneath::perform(self, &self.file(root.0), *op),
         }
     }
 
     fn open_root(&self, path: &str) -> Result<Done, IoError> {
         let root = super::beneath::open_root(&self.path(path)).map_err(|e| error(&e))?;
         let root = File::from(root);
-        Ok(Done::Opened {
-            file: self.insert(root),
-            len: 0,
-        })
+        Ok(Done::Root(RootId(self.insert(root))))
     }
 
     fn open(&self, path: &str, how: OpenFor) -> Result<Done, IoError> {

@@ -26,6 +26,10 @@ impl FileId {
     }
 }
 
+/// A directory held open, that [`Op::Beneath`](super::Op::Beneath) resolves paths from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootId(pub FileId);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SocketId(u32);
 

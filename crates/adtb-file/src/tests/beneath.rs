@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use adtb_sys::os::{Backend, OsRuntime};
-use adtb_sys::runtime::{Completion, Io as _, Op, Runtime as _, Threads as _};
+use adtb_sys::runtime::{Completion, Io as _, Op, OpKind, Runtime as _, Threads as _};
 
 use crate::{After, Disk, Error, Host, Refused, Undone, text};
 
@@ -108,21 +108,32 @@ fn a_confined_write_lands_inside_its_export_root_while_a_directory_flips_to_a_sy
     fs::remove_dir_all(&base).expect("the scratch directory removed");
 }
 
-/// The files of the host, in memory without bound.
-struct Reader(OsRuntime);
+/// The files of the host, in memory without bound, and what runs once after the first listing.
+struct Reader(OsRuntime, Option<Box<dyn FnOnce()>>);
+
+impl Reader {
+    fn new(base: &Path) -> Reader {
+        Reader(OsRuntime::new(base, Backend::Pool { threads: 1 }), None)
+    }
+}
 
 impl Host for Reader {
     type Error = Error;
 
     fn run(&mut self, op: Op) -> Result<Completion, Error> {
+        let lists = op.kind() == OpKind::List;
         let mut io = self.0.io();
         io.submit(op);
-        loop {
+        let done = loop {
             match io.poll() {
-                Some(done) => return Ok(done),
+                Some(done) => break done,
                 None => self.0.park(),
             }
+        };
+        if lists && let Some(then) = self.1.take() {
+            then();
         }
+        Ok(done)
     }
 
     fn take(&mut self, _: usize) -> Result<(), Error> {
@@ -144,7 +155,7 @@ fn a_confined_read_returns_only_files_inside_its_root_while_a_directory_flips_to
     std::os::unix::fs::symlink(base.join("roots/in/sub"), base.join("roots/in/alias"))
         .expect("the link inside");
     let disk = Disk::confined(&base, vec![PathBuf::from("roots/in")], Vec::new());
-    let mut host = Reader(OsRuntime::new(&base, Backend::Pool { threads: 1 }));
+    let mut host = Reader::new(&base);
     let mut read_at = |path: &str| text(&mut host, &disk, true, path);
 
     for path in ["roots/in/sub/f.csv", "roots/in/sub/*.csv"] {
@@ -206,6 +217,44 @@ fn a_confined_read_returns_only_files_inside_its_root_while_a_directory_flips_to
         refused >= FLIPS,
         "{refused} reads met the symbolic link, under {FLIPS}"
     );
+    fs::remove_dir_all(&base).expect("the scratch directory removed");
+}
+
+/// A root is the directory its path named when it was first used, for a read, a listing and the
+/// opens after it, and an export, whatever takes its name after.
+#[test]
+fn a_root_replaced_by_a_link_stays_the_directory_first_opened() {
+    let base = scratch("root-replaced");
+    for after_listing in [false, true] {
+        let at = base.join(after_listing.to_string());
+        for (dir, text) in [("root", "inside"), ("outside", "outside")] {
+            fs::create_dir_all(at.join(dir)).expect("the directory");
+            fs::write(at.join(dir).join("f.csv"), text).expect("the file");
+        }
+        let root = || vec![PathBuf::from("root")];
+        let disk = Disk::confined(&at, root(), root());
+        let mut host = Reader::new(&at);
+        let export = |name: &str| disk.write(name, [Ok(b"a\n")], true);
+        let from = at.clone();
+        let replace = move || {
+            fs::rename(from.join("root"), from.join("moved")).expect("the root moved away");
+            std::os::unix::fs::symlink(from.join("outside"), from.join("root")).expect("the link");
+        };
+        let inside = Ok("inside".to_owned());
+        if after_listing {
+            host.1 = Some(Box::new(replace));
+        } else {
+            assert_eq!(inside, text(&mut host, &disk, true, "root/f.csv"));
+            assert_eq!(Ok(()), export("root/before.txt"));
+            replace();
+            assert_eq!(Ok(()), export("root/after.txt"));
+        }
+        for path in ["root/*.csv", "root/f.csv"] {
+            assert_eq!(inside, text(&mut host, &disk, true, path), "{path}");
+        }
+        assert!(at.join("root").is_symlink(), "the root was replaced");
+        assert_eq!(vec!["f.csv".to_owned()], entries(&at.join("outside")));
+    }
     fs::remove_dir_all(&base).expect("the scratch directory removed");
 }
 

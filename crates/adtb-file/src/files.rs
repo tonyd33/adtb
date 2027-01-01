@@ -169,21 +169,25 @@ impl Disk {
             return Ok(host.run(op(text(at.components().collect())))?.result);
         }
         let below = (self.roots.deepest(path).map_err(unresolved)?).ok_or_else(outside)?;
-        let opened = host.run(Op::OpenRoot {
-            path: text(below.at()),
-        })?;
-        let root = match opened.result {
-            Ok(Done::Opened { file, .. }) => file,
-            Ok(other) => unreachable!("an open of a root completed as {other:?}"),
-            Err(e) => {
-                let why = format!("{}: {}", below.configured().display(), e.text());
-                return Err(Error::unreadable(whole, why).into());
-            }
+        let root = match below.handle() {
+            Ok(root) => root,
+            Err(open) => match host.run(open)?.result {
+                Ok(Done::Root(opened)) => {
+                    let root = below.hold(opened);
+                    if root != opened {
+                        host.run(Op::Close { file: opened.0 })?;
+                    }
+                    root
+                }
+                Ok(other) => unreachable!("an open of a root completed as {other:?}"),
+                Err(e) => {
+                    let why = format!("{}: {}", below.configured().display(), e.text());
+                    return Err(Error::unreadable(whole, why).into());
+                }
+            },
         };
         let op = Box::new(op(below.below().to_owned()));
-        let done = host.run(Op::Beneath { root, op });
-        host.run(Op::Close { file: root })?;
-        match done?.result {
+        match host.run(Op::Beneath { root, op })?.result {
             Err(IoError::Outside) => Err(outside().into()),
             done => Ok(done),
         }

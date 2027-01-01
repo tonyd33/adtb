@@ -13,7 +13,7 @@ pub use faults::{
     AllocateFate, BadGeometry, Draw, Faults, ForceFate, Geometry, Landing, ReadFate, WriteFate,
     decide_allocate, decide_force, decide_moved, decide_read, decide_unforced, decide_write,
 };
-pub use ids::{FileId, SocketId, ThreadId};
+pub use ids::{FileId, RootId, SocketId, ThreadId};
 pub use socket::{Addr, Creds, Peer, Shut};
 
 #[cfg(test)]
@@ -293,7 +293,7 @@ pub enum Op {
         at: Instant,
     },
     /// Hold the directory `path` open as a root that `Beneath` resolves paths from, completing as
-    /// `Opened` with length 0. `Close` releases it; no other op on a file takes it.
+    /// `Root`. `Close` releases it; no other op on a file takes it.
     OpenRoot {
         path: String,
     },
@@ -305,7 +305,7 @@ pub enum Op {
     /// Preconditions: `op` is `Open`, `CreateNew`, `SyncDir`, `List`, `Remove`, `RemoveDir`,
     /// `Rename` or `CreateDir`.
     Beneath {
-        root: FileId,
+        root: RootId,
         op: Box<Op>,
     },
     /// Listen at `addr`, completing as `Listening` with the address bound. Fail with `Exists`
@@ -441,6 +441,7 @@ impl Op {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Done {
     Opened { file: FileId, len: u64 },
+    Root(RootId),
     Read(usize),
     Written,
     Size(u64),

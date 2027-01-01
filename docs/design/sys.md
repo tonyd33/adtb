@@ -216,9 +216,13 @@ Preconditions:
   unparks the waiters.
 
 `confined::Roots` holds the roots a configuration names, each relative
-one resolved against a base directory; `confined::Root` is one of them
-held open, opened at its first use with a symbolic link in its own path
-followed. `Root::held` holds open a directory a caller resolved itself,
+one resolved against a base directory, each opened at its first use with
+a symbolic link in its own path followed, and held open for as long as
+the `Roots` live. A root is so the directory its path named then,
+whatever takes its name after. `confined::Root` is one of them held open
+for a write; the runtime's `Beneath` ops take the `RootId` that
+`below.handle()` holds, and before its first use that returns the
+`OpenRoot` op instead, so no caller reopens a root by its path. `Root::held` holds open a directory a caller resolved itself,
 for a write beside a path no root confines. No other way builds a
 `Root`:
 
@@ -227,9 +231,9 @@ Roots::new(base, roots) -> Roots
 roots.deepest(path) -> Option<Below>                     // `..` taken as written; the deepest root
 below.configured() -> &Path
 below.below() -> &str
-below.root() -> io::Result<&Root>
-root.read_only(path) -> Result<File, RootError>
-root.list(dir) -> Result<Vec<String>, RootError>
+below.root() -> io::Result<&Root>                        // for a write
+below.handle() -> Result<RootId, Op>                     // for the runtime's ops
+below.hold(RootId) -> RootId                             // what that op opened; the first is kept
 root.write_new(path, bytes) -> Result<(), RootError>    // whole or absent; an existing name fails
 root.write_new_after(path, bytes, commit) -> Result<(), After<E>>
 Root::held(dir) -> io::Result<Root>

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, OpenFor, Runtime};
+use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, OpenFor, RootId, Runtime};
 
 use super::PageError;
 use super::backup::{BackupError, PARTIAL};
@@ -48,13 +48,13 @@ impl Opened {
 pub(super) struct Fs<R: Runtime> {
     drv: Driver<R>,
     /// The directory held open each path resolves from, the database directory when `None`.
-    root: Option<FileId>,
+    root: Option<RootId>,
 }
 
 impl<R: Runtime> Drop for Fs<R> {
     fn drop(&mut self) {
         if let Some(root) = self.root.take() {
-            self.drv.attempt(Op::Close { file: root }).ok();
+            self.drv.attempt(Op::Close { file: root.0 }).ok();
         }
     }
 }
@@ -78,7 +78,7 @@ impl<R: Runtime> Fs<R> {
                 path: path.to_owned(),
             };
             match fs.drv.attempt(op).map_err(failed(path))? {
-                Done::Opened { file, .. } => fs.root = Some(file),
+                Done::Root(root) => fs.root = Some(root),
                 other => unreachable!("a root opened as {other:?}"),
             }
         }
@@ -86,7 +86,7 @@ impl<R: Runtime> Fs<R> {
     }
 
     /// Returns the root each path resolves from, none for the database directory.
-    pub(super) fn root(&self) -> Option<FileId> {
+    pub(super) fn root(&self) -> Option<RootId> {
         self.root
     }
 

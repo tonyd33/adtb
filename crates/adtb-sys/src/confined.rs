@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 #[cfg(target_os = "linux")]
 use crate::os as at;
+use crate::runtime::{Op, RootId};
 
 /// A directory held open, each path of its ops resolved beneath it with no symbolic link
 /// followed.
@@ -158,6 +159,8 @@ impl fmt::Display for Unresolved {
 struct Held {
     configured: PathBuf,
     root: OnceLock<Root>,
+    /// The root as the runtime's ops take it.
+    handle: OnceLock<RootId>,
 }
 
 /// A path below one of [`Roots`].
@@ -184,6 +187,7 @@ impl Roots {
             .map(|configured| Held {
                 configured,
                 root: OnceLock::new(),
+                handle: OnceLock::new(),
             })
             .collect();
         Roots { base, held }
@@ -225,14 +229,26 @@ impl<'r> Below<'r> {
         &self.held.configured
     }
 
-    /// Returns the root's absolute path.
-    pub fn at(&self) -> PathBuf {
+    fn at(&self) -> PathBuf {
         self.base.join(&self.held.configured)
     }
 
     /// Returns the components of the path below the root, joined by `/`.
     pub fn below(&self) -> &str {
         &self.below
+    }
+
+    /// Returns the root the runtime holds open, `Err` the op that opens it until [`Below::hold`]
+    /// gets what that op opened.
+    pub fn handle(&self) -> Result<RootId, Op> {
+        (self.held.handle.get().copied()).ok_or_else(|| Op::OpenRoot {
+            path: self.at().to_string_lossy().into_owned(),
+        })
+    }
+
+    /// Hold `opened` from now on, unless a root is held. Returns the one held.
+    pub fn hold(&self, opened: RootId) -> RootId {
+        *self.held.handle.get_or_init(|| opened)
     }
 
     /// Returns the root held open, opened at its first use with a symbolic link in its own path

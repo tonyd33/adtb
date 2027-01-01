@@ -15,7 +15,7 @@ use adtb_sys::pages;
 use adtb_sys::panics;
 use adtb_sys::runtime::{
     AlignedBuf, Clock, Completion, Done, Entropy, Faults, FileId, HostSize, HostUnread, Instant,
-    Io, IoError, LockWait, Op, OpenFor, Runtime, ThreadId, Threads, Ticket,
+    Io, IoError, LockWait, Op, OpenFor, RootId, Runtime, ThreadId, Threads, Ticket,
 };
 
 use crate::Trace;
@@ -998,7 +998,7 @@ impl State {
             Op::Beneath { root, op } => match self.beneath(root, *op) {
                 Ok(op) => {
                     let (buf, result) = self.perform(op, upto);
-                    let base = self.roots.get(&root).cloned().unwrap_or_default();
+                    let base = self.roots.get(&root.0).cloned().unwrap_or_default();
                     (buf, result.map(|done| from_root(&base, done)))
                 }
                 Err(e) => (None, Err(e)),
@@ -1022,13 +1022,13 @@ impl State {
         self.handles.push(None);
         let file = FileId::from_raw((self.handles.len() - 1) as u32);
         self.roots.insert(file, path);
-        Ok(Done::Opened { file, len: 0 })
+        Ok(Done::Root(RootId(file)))
     }
 
     /// Returns `rel` resolved from root `root`. Fail with `Outside` when it is absolute or names
     /// an empty component, `.` or `..`, or passes a symbolic link.
-    fn joined(&self, root: FileId, rel: &str) -> Result<String, IoError> {
-        let base = (self.roots.get(&root).cloned())
+    fn joined(&self, root: RootId, rel: &str) -> Result<String, IoError> {
+        let base = (self.roots.get(&root.0).cloned())
             .unwrap_or_else(|| panic!("{root:?} is not open in this process"));
         if rel.is_empty() {
             return Ok(base);
@@ -1054,7 +1054,7 @@ impl State {
     ///
     /// Panics:
     /// - `op` is not a path op.
-    fn beneath(&self, root: FileId, op: Op) -> Result<Op, IoError> {
+    fn beneath(&self, root: RootId, op: Op) -> Result<Op, IoError> {
         let at = |p: &str| self.joined(root, p);
         Ok(match op {
             Op::Open { path, how } => Op::Open {
