@@ -15,6 +15,17 @@ fn none() -> Vec<u8> {
     call(2, &text_arg("none"), CREDIT, CallOptions::default())
 }
 
+fn long_names(db: &Database<SimRuntime>) {
+    let long = "x".repeat(2000);
+    let text = "insert shop::customers from (from c in shop::customers select { name: c.name ++ ";
+    write(db, &format!("{text}\"{long}\" }})"));
+}
+
+/// Returns the body of a call that reads every name on `credit`.
+fn every(credit: u64) -> Vec<u8> {
+    text("from c in shop::customers select c.name", vec![], credit)
+}
+
 /// Streams of two clients that take no byte hold the whole query memory for no longer than the idle
 /// limit, whether they grant all the credit there is or a byte at a time, and `terminate session`
 /// and `cancel call` run and free it before.
@@ -33,10 +44,7 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
             for c in [adtb::Capability::Cancel, adtb::Capability::Monitor] {
                 (db.role_authority().grant_capability("web", c, false)).expect("it grants");
             }
-            let long = "x".repeat(2000);
-            let text =
-                "insert shop::customers from (from c in shop::customers select { name: c.name ++ ";
-            write(db, &format!("{text}\"{long}\" }})"));
+            long_names(db);
             let ms = limit.as_millis();
             write(
                 db,
@@ -45,7 +53,7 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
         };
         served_db(seed, 60, Ending::Shutdown, prepare, move |rt, addr, db| {
             let (mut other, _) = ready(rt, addr, bound());
-            let every = text("from c in shop::customers select c.name", vec![], credit);
+            let every = every(credit);
             let mut silent: Vec<(Client, Ready)> = Vec::new();
             let mut ids = String::new();
             for _ in 0..2 {
@@ -89,10 +97,12 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
                 end_of(&first.expect("the limit frees memory"));
                 let idle = (limit.as_micros() as i64).to_le_bytes();
                 for (at, (c, _)) in (3..).zip(silent.iter_mut().filter(|_| seed == 40)) {
-                    c.message(MAX_STREAMS + 1, Kind::CallText, &every);
+                    for s in 1..=MAX_STREAMS {
+                        c.message(MAX_STREAMS + s, Kind::CallText, &every);
+                    }
                     nap(rt, limit / 4);
                     other.message(at, Kind::Call, &none());
-                    end_of(&other.next_within(PROMPT).expect("a new stream holds none"));
+                    end_of(&other.next_within(PROMPT).expect("new streams hold none"));
                 }
                 let (c, _) = &mut silent[0];
                 let mut idled = 0;
@@ -108,6 +118,40 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
             silent.into_iter().for_each(|(c, _)| c.close());
         });
     }
+}
+
+/// Streams that grant nothing past their first credit are stopped each at its own idle limit, with
+/// nothing else running, and a client that reads no Pong and ends its sending side is closed at it.
+#[test]
+fn a_silent_client_has_each_stream_and_then_its_connection_ended_at_the_idle_limit() {
+    served_db(48, 60, Ending::Shutdown, long_names, |rt, addr, db| {
+        let sessions = || query(&db, "from s in sys::sessions select s.id").len();
+        let (mut c, _) = ready(rt, addr, bound());
+        let open = sessions();
+        nap(rt, Settings::default().handshake);
+        for s in 1..=MAX_STREAMS {
+            c.message(s, Kind::CallText, &every(CREDIT));
+            until_stalled(&mut c, s);
+        }
+        let idle = (IDLE.as_micros() as i64).to_le_bytes();
+        for _ in 1..=MAX_STREAMS {
+            let stopped = c.next_within(IDLE).expect("each is stopped");
+            assert_eq!(reason(RETRY, STREAM_IDLE, &idle), error_of(&stopped));
+        }
+        // The answer leaves the Pongs room none fits in, so the server reads on past a full buffer.
+        c.message(MAX_STREAMS + 1, Kind::Call, &[9; 3]);
+        c.send(&framed(0, Kind::Ping, &[0; 8]).repeat(17_000));
+        c.until(
+            Op::Shutdown {
+                socket: c.socket,
+                how: adtb::runtime::Shut::Send,
+            },
+            rt.now() + PROMPT,
+        );
+        nap(rt, IDLE + PROMPT);
+        assert_eq!(open - 1, sessions());
+        c.close();
+    });
 }
 
 /// A bad request and Pings whose answers the client does not take are read no further than the

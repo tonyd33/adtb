@@ -17,6 +17,7 @@ use adtb_sys::lock::Lock;
 
 use crate::seats::{Seat, Seats};
 use crate::tls::{Secured, Session, Tls};
+use due::Due;
 
 /// What a connection's bytes mean.
 pub trait Service: Send + 'static {
@@ -57,6 +58,11 @@ pub struct Turn<'a> {
     pub seat: &'a Seat,
     /// The bytes of `out` sent so far, counted from the connection's first.
     pub sent: u64,
+    /// Since when the peer has taken nothing of what it is sent, `None` while nothing waits for it.
+    pub stuck: Option<Instant>,
+    /// Until when no wait for the peer ends anything: the deadline the turn before left, or, where
+    /// the server stood still past it, a moment in which what the peer did meanwhile arrives.
+    pub spare: Instant,
     /// Set once the server shuts down.
     pub draining: bool,
     /// Set once the peer sends nothing more.
@@ -126,6 +132,10 @@ impl Default for Settings {
 /// The most bytes one `Recv` or `Send` moves.
 const CHUNK: usize = 16 << 10;
 
+/// How long past its deadline a turn comes of a server that stood still, which then waits as long
+/// for what the peer did meanwhile.
+const LATE: Duration = Duration::from_millis(100);
+
 /// How long a connection a dropped server or a closing scheduler ends sends its replies.
 pub(crate) const DRAIN: Duration = Duration::from_secs(5);
 
@@ -136,41 +146,41 @@ pub(crate) struct Watch {
     seat: Seat,
     /// Set once the server shuts down, once the service ends, or to let in another connection where
     /// this one took no seat: the connection ends, sending its replies until then.
-    pub(crate) drain_by: Due,
+    drain_by: Due,
     /// When its service next needs a turn.
-    pub(crate) wake_at: Due,
+    wake_at: Due,
 }
 
-/// An instant one thread sets and another reads, or none.
-#[derive(Debug)]
-pub(crate) struct Due(AtomicU64);
+mod due {
+    use super::*;
 
-/// What a [`Due`] of no instant holds.
-const NEVER: u64 = u64::MAX;
+    /// An instant one thread sets and another reads, or none, which the reaper is told as it is
+    /// set.
+    #[derive(Debug)]
+    pub(super) struct Due(AtomicU64);
 
-impl Due {
-    fn unset() -> Due {
-        Due(AtomicU64::new(NEVER))
-    }
+    impl Due {
+        pub(super) fn unset() -> Due {
+            Due(AtomicU64::new(u64::MAX))
+        }
 
-    fn of(nanos: u64) -> Option<Instant> {
-        (nanos != NEVER).then(|| Instant::from_nanos(nanos))
-    }
+        pub(super) fn get(&self) -> Option<Instant> {
+            let nanos = self.0.load(Ordering::SeqCst);
+            (nanos != u64::MAX).then(|| Instant::from_nanos(nanos))
+        }
 
-    pub(crate) fn get(&self) -> Option<Instant> {
-        Due::of(self.0.load(Ordering::SeqCst))
-    }
+        /// Set the instant to `at`.
+        pub(super) fn set<R: Runtime>(&self, hub: &Hub<R>, at: Option<Instant>) {
+            let nanos = at.map_or(u64::MAX, Instant::as_nanos);
+            self.0.store(nanos, Ordering::SeqCst);
+            hub.look_by(nanos);
+        }
 
-    /// Set the instant to `at`. Returns the one before.
-    pub(crate) fn set(&self, at: Option<Instant>) -> Option<Instant> {
-        let nanos = at.map_or(NEVER, Instant::as_nanos);
-        Due::of(self.0.swap(nanos, Ordering::SeqCst))
-    }
-
-    /// Set the instant to `at` unless one is set. Returns whether none was.
-    fn set_first(&self, at: Instant) -> bool {
-        let (seq, at) = (Ordering::SeqCst, at.as_nanos());
-        self.0.compare_exchange(NEVER, at, seq, seq).is_ok()
+        /// Set the instant to `at` unless an earlier one is set.
+        pub(super) fn no_later<R: Runtime>(&self, hub: &Hub<R>, at: Instant) {
+            self.0.fetch_min(at.as_nanos(), Ordering::SeqCst);
+            hub.look_by(at.as_nanos());
+        }
     }
 }
 
@@ -226,7 +236,7 @@ struct Registry<R: Runtime> {
 impl<R: Runtime> Registry<R> {
     /// Drain by `now` the oldest connection of `seats` that took none, when a quarter as many as
     /// are served at most have none. Returns its wake.
-    fn evict(&self, seats: &Arc<Seats>, now: Instant) -> Option<Linked<R>> {
+    fn evict(&self, hub: &Hub<R>, seats: &Arc<Seats>, now: Instant) -> Option<Linked<R>> {
         let waits = |e: &&Entry<R>| {
             let seat = &e.watch.seat;
             Arc::ptr_eq(&seat.of, seats) && seat.taken.get().is_none()
@@ -235,7 +245,8 @@ impl<R: Runtime> Registry<R> {
         if waiting.clone().count() < seats.most() / 4 {
             return None;
         }
-        let oldest = waiting.find(|e| e.watch.drain_by.set_first(now))?;
+        let oldest = waiting.find(|e| e.watch.drain_by.get().is_none())?;
+        oldest.watch.drain_by.no_later(hub, now);
         oldest.linked.clone()
     }
 }
@@ -247,7 +258,10 @@ pub(crate) struct Hub<R: Runtime> {
     sched: Lock<Arc<Scheduler<R>>>,
     make: Box<dyn Fn() -> Box<dyn Service> + Send + Sync>,
     registry: Lock<Registry<R>>,
-    pub(crate) reaper: Lock<Option<Poke>>,
+    pub(crate) reaper: OnceLock<Poke>,
+    /// The nanoseconds of when the reaper next looks at the deadlines unless poked, `u64::MAX` for
+    /// never and while it reads them.
+    looks_at: AtomicU64,
     held: AtomicUsize,
 }
 
@@ -266,7 +280,8 @@ impl<R: Runtime> Hub<R> {
                 next: 0,
                 waiter: None,
             }),
-            reaper: Lock::new(None),
+            reaper: OnceLock::new(),
+            looks_at: AtomicU64::new(u64::MAX),
             held: AtomicUsize::new(0),
         }
     }
@@ -310,7 +325,7 @@ impl<R: Runtime> Hub<R> {
             let mut r = self.registry.lock(&self.rt);
             let id = r.next;
             r.next += 1;
-            let oldest = r.evict(seats, accepted);
+            let oldest = r.evict(self, seats, accepted);
             let entry = Entry {
                 watch: watch.clone(),
                 linked: None,
@@ -344,6 +359,7 @@ impl<R: Runtime> Hub<R> {
             sent: 0,
             recv: None,
             send: None,
+            sent_at: accepted,
             lookup: None,
             ctl: None,
             peer_ended: false,
@@ -371,7 +387,7 @@ impl<R: Runtime> Hub<R> {
                 if let Some(e) = self.registry.lock(&self.rt).open.get_mut(&id) {
                     e.linked = Some(linked);
                 }
-                self.poke_reaper();
+                self.look_by(0);
                 true
             }
             Err(_) => {
@@ -381,34 +397,26 @@ impl<R: Runtime> Hub<R> {
         }
     }
 
-    pub(crate) fn poke_reaper(&self) {
-        let poke = self.reaper.lock(&self.rt).clone();
-        if let Some(p) = poke {
+    /// Poke the reaper unless it looks by `at` nanoseconds, a deadline set where it reads it.
+    fn look_by(&self, at: u64) {
+        if at < self.looks_at.load(Ordering::SeqCst)
+            && let Some(p) = self.reaper.get()
+        {
             p.poke(&self.rt);
         }
     }
 
-    /// Set every connection's drain deadline to `by` and wake it.
+    /// Have every connection end by `by` and wake it.
     pub(crate) fn drain(&self, by: Instant) {
         let linked: Vec<Linked<R>> = {
             let r = self.registry.lock(&self.rt);
             (r.open.values())
-                .inspect(|e| {
-                    e.watch.drain_by.set(Some(by));
-                })
+                .inspect(|e| e.watch.drain_by.no_later(self, by))
                 .filter_map(|e| e.linked.clone())
                 .collect()
         };
         for l in linked {
             l.wake();
-        }
-        self.poke_reaper();
-    }
-
-    /// Set `watch`'s drain deadline to `by` unless one is set.
-    fn drain_one(&self, watch: &Watch, by: Instant) {
-        if watch.drain_by.set_first(by) {
-            self.poke_reaper();
         }
     }
 
@@ -432,6 +440,7 @@ impl<R: Runtime> Hub<R> {
     pub(crate) fn reap(&self, now: Instant) -> Option<Instant> {
         let mut due = Vec::new();
         let mut next: Option<Instant> = None;
+        self.looks_at.store(u64::MAX, Ordering::SeqCst);
         {
             let mut r = self.registry.lock(&self.rt);
             for e in r.open.values_mut() {
@@ -455,6 +464,8 @@ impl<R: Runtime> Hub<R> {
                 }
             }
         }
+        let at = next.map_or(u64::MAX, Instant::as_nanos);
+        self.looks_at.store(at, Ordering::SeqCst);
         for l in due {
             l.wake();
         }
@@ -512,6 +523,8 @@ struct Link<R: Runtime> {
     sent: u64,
     recv: Option<Submitted>,
     send: Option<Submitted>,
+    /// When `send` was submitted.
+    sent_at: Instant,
     /// The `UserName` of a Unix peer's user, in flight.
     lookup: Option<Submitted>,
     /// The `Shutdown` or `CloseSocket` in flight.
@@ -591,9 +604,7 @@ impl<R: Runtime> Link<R> {
     /// Serve nothing more, sending the replies left until `by` or the deadline set before.
     fn end(&mut self, by: Instant) {
         self.phase = Phase::Draining;
-        let set = self.watch.drain_by.get();
-        self.watch.drain_by.set(Some(set.map_or(by, |d| d.min(by))));
-        self.hub.poke_reaper();
+        self.watch.drain_by.no_later(&self.hub, by);
     }
 
     /// Serve what has arrived, then end the connection if it must.
@@ -608,6 +619,7 @@ impl<R: Runtime> Link<R> {
             return;
         }
         let draining = drain_by.is_some();
+        let told = self.watch.wake_at.get().unwrap_or(now);
         let mut turn = Turn {
             inbound: &mut self.inbound,
             out: &mut self.out,
@@ -617,17 +629,15 @@ impl<R: Runtime> Link<R> {
             origin: &self.origin,
             seat: &self.watch.seat,
             sent: self.sent,
+            stuck: self.send.map(|_| self.sent_at),
+            spare: if now > told + LATE { now + LATE } else { told },
             draining,
             ended: self.peer_ended,
         };
         let served = self.service.serve(&mut turn);
         let held = self.inbound.len() + self.out.len() + served.held;
         self.hub.held.fetch_max(held, Ordering::AcqRel);
-        let was = self.watch.wake_at.set(served.wake_at);
-        let earlier = served.wake_at.is_some_and(|w| was.is_none_or(|a| w < a));
-        if earlier {
-            self.hub.poke_reaper();
-        }
+        self.watch.wake_at.set(&self.hub, served.wake_at);
         if served.settled {
             self.watch.settled.store(true, Ordering::Release);
         } else if now >= self.watch.handshake_by {
@@ -658,6 +668,7 @@ impl<R: Runtime> Link<R> {
         let len = CHUNK.min(bytes.len());
         if len > 0 {
             let buf = AlignedBuf::from_slice(&bytes[..len]);
+            self.sent_at = cx.now();
             self.send = Some(cx.submit(Op::Send {
                 socket: self.socket,
                 buf,
@@ -719,7 +730,7 @@ impl<R: Runtime> Connection<R> for Link<R> {
             self.take(op, c);
         }
         if cx.closing() {
-            self.hub.drain_one(&self.watch, cx.now() + DRAIN);
+            (self.watch.drain_by).no_later(&self.hub, cx.now() + DRAIN);
         }
         if self.phase == Phase::Open {
             self.serve(cx.now());

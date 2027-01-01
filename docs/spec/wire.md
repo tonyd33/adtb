@@ -736,7 +736,10 @@ stream idle limit, the server cancels the call and answers it with Error
 bytes of the stream since it last began. It stands still while the
 stream waits for the server. Credit alone never begins it again: a
 client that grants a few bytes at a time and takes them is cut off as
-one that grants none. The limit is a file setting
+one that grants none. Once the client has taken no byte of the
+connection for the limit, each of its streams that has something for it
+is answered so at once. A stream opened on such a connection shares that
+wait: it does not begin anew. The limit is a file setting
 ([catalog.md](catalog.md#10-configuration)), 30 seconds by default; its
 value is sent in Ready.
 
@@ -1159,7 +1162,9 @@ makes it hold more than its bound by other means. What the memory of a
 call covers, its results and the report of its Error, counts toward
 neither. A connection the server ends has 2 seconds to take the last
 replies, and is closed then whether or not it took them, and one whose
-client has ended its sending side alike once no stream is open.
+client has ended its sending side alike once no stream is open. Before
+that the server waits for a client of either kind that takes no byte for
+the stream idle limit (§5.8) at most, and then drops what it has not sent.
 
 A call that cannot start at once waits in the engine's admission queue,
 ordered by priority class and then by transaction start

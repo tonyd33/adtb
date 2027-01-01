@@ -251,7 +251,11 @@ Postconditions of a connection:
   and closing it. No socket is closed with an op in flight.
 - No phase of it waits for its peer without an end. Before Ready the
   handshake limit ends it. While it serves, its streams have their idle
-  limits, and it stays open for as long as its client keeps it. Once its
+  limits, each over as soon as its client has taken nothing of the
+  connection for the limit, and it stays open for as long as its client
+  keeps it. Once the client has ended its sending side, or nothing more
+  is served and replies are still to be framed, it closes at once when
+  the client has taken nothing for the idle limit. Once its
   service ends it has one drain deadline: that of the server's shutdown,
   at once for a connection past its bound, else the listener's linger
   limit from then. It sends its last frames until the deadline, then
@@ -304,11 +308,19 @@ without a place, it has the oldest of them shut its socket.
 One reaper daemon wakes at the earliest deadline of the server's
 connections: a stream its client has kept waiting past the stream idle
 limit, without credit or with bytes of it untaken, added up since the
-client last took 16,384 bytes of it, whose abandonment it requests (§1.3), and a connection neither ready
+client last took 16,384 bytes of it, or whose client has taken nothing of
+the connection for the limit, whose abandonment the connection requests
+(§1.3) where what it then frames leaves the stream waiting, and a
+connection neither ready
 nor refused within its listener's handshake limit
 ([../spec/wire.md §3.1](../spec/wire.md#31-sequence)), which the
 connection then closes without a reply. It wakes the connection and
-never writes to a socket.
+never writes to a socket. Setting a deadline pokes the reaper unless it
+looks at the deadlines by then in any case, so it misses none that moves
+later once it has woken the connection. Where a connection's turn comes
+over 100 ms past its deadline, as when the process stood still, it ends
+no wait of its client's for 100 ms more, in which what the client did
+meanwhile arrives.
 
 A server shuts down in this order:
 

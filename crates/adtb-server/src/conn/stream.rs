@@ -14,6 +14,7 @@ use adtb::{
 use adtb_wire::wire::{End, Kind, Position, Writer};
 
 use super::frame;
+use crate::link::Turn;
 
 /// The most task capacity a stream supplies at once.
 const SUPPLY: u64 = 64 << 10;
@@ -327,28 +328,33 @@ impl<R: Runtime> Stream<R> {
         self.last.as_ref().is_some_and(|m| m.at == m.body.len())
     }
 
-    /// Returns when its client will have kept it waiting for its limit, the connection having sent
-    /// `sent` bytes by `now`, or `None` while the client does not: it does where it leaves the
-    /// stream without credit, or with bytes not taken. Credit alone never lengthens the time left.
-    pub(super) fn idle_at(&mut self, now: Instant, sent: u64) -> Option<Instant> {
+    /// Stop the call, giving back the grant its error keeps, once its client has kept it waiting for
+    /// its limit, and take another turn to answer it. Returns when that will be, or `None` while
+    /// the client does not: it does where it leaves the stream without credit, or with bytes not
+    /// taken. Credit alone never lengthens the time left, and a client that takes nothing of the
+    /// connection has kept every stream waiting since.
+    pub(super) fn idle_at(&mut self, turn: &Turn<'_>) -> Option<Instant> {
         let waits = if self.last.is_some() || self.stop.is_some() {
             self.grant.is_some()
         } else {
-            !self.framed() || sent < self.data_end || self.credit == 0 && !self.produced
+            !self.framed() || turn.sent < self.data_end || self.credit == 0 && !self.produced
         };
         if waits {
-            return Some(*self.by.get_or_insert(now + self.left));
+            let by = *self.by.get_or_insert(turn.now + self.left);
+            let at = turn.stuck.map_or(by, |since| by.min(since + self.limit));
+            let at = at.max(turn.spare);
+            if at > turn.now {
+                return Some(at);
+            }
+            self.grant = None;
+            self.stop(Stop::Idle);
+            self.pump(turn.waker, turn.sent);
+            turn.waker.wake_by_ref();
         }
         if let Some(by) = self.by.take() {
-            self.left = by.saturating_since(now);
+            self.left = by.saturating_since(turn.now);
         }
         None
-    }
-
-    /// Stop the call, or give back the grant its error keeps.
-    pub(super) fn expire(&mut self) {
-        self.grant = None;
-        self.stop(Stop::Idle);
     }
 
     /// Returns the final message of a task settled as `c`, which ends the stream whatever it has

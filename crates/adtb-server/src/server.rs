@@ -50,7 +50,7 @@ impl<R: Runtime> Server<R> {
         let reaper = Daemon::new(rt.clone(), Role::ConnReaper);
         let h = hub.clone();
         reaper.start(move |run| reap(run, &h));
-        *hub.reaper.lock(&rt) = reaper.poker();
+        reaper.poker().map(|p| hub.reaper.set(p));
         Server {
             rt,
             hub,

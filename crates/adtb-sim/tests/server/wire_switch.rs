@@ -80,7 +80,7 @@ fn an_open_transactions_requests_pass_those_a_migration_holds_and_the_server_ser
         c.message(3, Kind::CallText, &text(COUNT, None, None));
         c.message(5, Kind::CallText, &text(COUNT, None, Some(deadline)));
         let mut got = BTreeMap::new();
-        finals(&mut c, TICK - Duration::from_millis(1), &mut got);
+        finals(&mut c, TICK - Duration::from_millis(20), &mut got);
         assert_eq!(0, got.len(), "both wait: {got:?}");
         c.message(7, Kind::CallText, &text(COUNT, Some(txn), None));
         finals(&mut c, Duration::from_millis(20), &mut got);

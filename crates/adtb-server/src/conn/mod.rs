@@ -146,6 +146,8 @@ pub struct Wire<R: Runtime> {
     ctl: Replies,
     /// The bytes appended to the connection's output, counted from the first.
     appended: u64,
+    /// The stream idle limit Ready states.
+    limit: Option<Duration>,
     /// Set once Ready or the refusal of the handshake is queued.
     settled: bool,
     /// The bytes at the front of the input whose frames were taken, past which reading resumes.
@@ -170,6 +172,7 @@ impl<R: Runtime> Wire<R> {
             messages: Reassembler::new(limits),
             ctl: Replies::default(),
             appended: 0,
+            limit: None,
             settled: false,
             consumed: 0,
             opening: None,
@@ -185,6 +188,7 @@ impl<R: Runtime> Wire<R> {
             config: _,
             decoder: _,
             appended: _,
+            limit: _,
             settled: _,
             consumed: _,
             opening: _,
@@ -556,6 +560,8 @@ impl<R: Runtime> Wire<R> {
     fn ready(&mut self, accepted: Result<(Ready, Session<R>), (Refusal, String)>) {
         match accepted {
             Ok((ready, session)) => {
+                let idle = ready.stream_idle.unsigned_abs();
+                self.limit = Some(Duration::from_micros(idle));
                 let body = ready.write().expect("Ready holds NFC text");
                 self.ctl.push(0, Kind::Ready, body);
                 self.decoder = Decoder::new(Direction::Client, self.config.max_frame);
@@ -656,7 +662,7 @@ impl<R: Runtime> Wire<R> {
         Ok((ready, session))
     }
 
-    /// Take each stream's results, and stop the streams idle past the limit or stopped by shutdown.
+    /// Take each stream's results, and stop the streams stopped by shutdown.
     fn pump(&mut self, turn: &Turn<'_>) {
         let Phase::Serving(s) = &mut self.phase else {
             return;
@@ -666,21 +672,17 @@ impl<R: Runtime> Wire<R> {
                 st.stop(Stop::Shutdown);
             }
             st.pump(turn.waker, turn.sent);
-            let idle = st.idle_at(turn.now, turn.sent);
-            if idle.is_some_and(|at| at <= turn.now) {
-                st.expire();
-                st.pump(turn.waker, turn.sent);
-            }
         }
     }
 
-    /// Returns when it next needs a turn for a stream's idle limit.
+    /// Stop the streams left idle past the limit by what this turn framed. Returns when it next
+    /// needs a turn for a stream's idle limit.
     fn idle_at(&mut self, turn: &Turn<'_>) -> Option<Instant> {
         let Phase::Serving(s) = &mut self.phase else {
             return None;
         };
         (s.streams.values_mut())
-            .filter_map(|st| st.idle_at(turn.now, turn.sent))
+            .filter_map(|st| st.idle_at(turn))
             .min()
     }
 
@@ -734,9 +736,8 @@ impl<R: Runtime> Service for Wire<R> {
         let again = after.map(|d| turn.now + d);
         self.pump(turn);
         self.write(turn.out, turn.bound);
-        let wake_at = self.idle_at(turn).into_iter().chain(again).min();
+        let idle_at = self.idle_at(turn);
         let (own, results) = self.held();
-        let cut = own / 4 > self.config.max_message;
         let (open, failed) = match &self.phase {
             Phase::Serving(s) => (
                 !s.streams.is_empty() || !s.waiting.is_empty(),
@@ -744,14 +745,16 @@ impl<R: Runtime> Service for Wire<R> {
             ),
             _ => (after.is_some(), false),
         };
-        let done = self.ctl.held() == 0
-            && (matches!(self.phase, Phase::Ended)
-                || !open && (turn.draining || turn.ended || failed));
+        let last = matches!(self.phase, Phase::Ended) || turn.draining || turn.ended || failed;
+        let done = self.ctl.held() == 0 && last && !open;
+        let over = (self.limit.filter(|_| last))
+            .map(|limit| (turn.stuck.unwrap_or(turn.now) + limit).max(turn.spare));
+        let cut = own / 4 > self.config.max_message || over.is_some_and(|at| at <= turn.now);
         Served {
             settled: self.settled,
             done,
             cut,
-            wake_at,
+            wake_at: idle_at.into_iter().chain(again).chain(over).min(),
             held: own + results,
         }
     }
