@@ -1172,8 +1172,6 @@ struct AdmittedCall<'c> {
     entry: &'c Entry,
     /// The call running what its callable holds.
     prepared: Prepared,
-    /// Whether it renews the bundle's lease.
-    renews: bool,
 }
 
 impl<R: Runtime> Registered<R> {
@@ -1206,21 +1204,14 @@ impl<R: Runtime> Registered<R> {
         let e = self.engine()?;
         let stops = &opts.stops();
         let e = &e.call_until(stops)?;
-        let AdmittedCall {
-            entry,
-            prepared: p,
-            renews: due,
-        } = self.admitted(e, ordinal, args, None, stops, || {
-            e.principal(opts.assert.as_ref())
-        })?;
+        let AdmittedCall { entry, prepared: p } =
+            self.admitted(e, ordinal, args, None, stops, || {
+                e.principal(opts.assert.as_ref())
+            })?;
         let queued = self.queued(Caller::Process, args, opts.priority, opts.deadline);
         let admitted = e.admit_program(p, &queued, Authority::Owner)?;
         let done = e
-            .call(&admitted, opts, stops, || {
-                if due {
-                    e.renew(&self.checked.name);
-                }
-            })
+            .call(&admitted, opts, stops, || self.judged(e, entry))
             .map_err(|err| self.checked.reported(entry, err))?;
         let value = self.checked.encoded(entry, one(e, entry, done.value))?;
         Ok(match entry.kind {
@@ -1277,11 +1268,19 @@ impl<R: Runtime> Registered<R> {
         }
     }
 
+    /// Refuse the call of `entry`, about to run, as [`Engine::admit`] does, and renew the bundle's
+    /// lease when that is due.
+    fn judged(&self, e: &Entered<'_, R>, entry: &Entry) -> Result<(), Error> {
+        if e.admit(&self.checked.name, &entry.name)? {
+            e.renew(&self.checked.name);
+        }
+        Ok(())
+    }
+
     /// Admit the call of `ordinal` with `args` for `caller`, in a transaction of its own when
     /// `in_txn` is `None`, else in a transaction that is read-only when it holds `true`. Returns
-    /// its callable, the call running what its callable holds, and whether it renews the
-    /// bundle's lease. A call in a transaction of its own may replan first, as
-    /// [`Engine::runs_of`] does, until `stops` stops it.
+    /// its callable and the call running what its callable holds. A call in a transaction of its own
+    /// may replan first, as [`Engine::runs_of`] does, until `stops` stops it.
     fn admitted(
         &self,
         e: &Entered<'_, R>,
@@ -1298,7 +1297,7 @@ impl<R: Runtime> Registered<R> {
         if let Some(refused) = e.refusal() {
             return Err(refused);
         }
-        let due = e.admit(&checked.name, &entry.name)?;
+        e.admit(&checked.name, &entry.name)?;
         let caller = caller()?;
         self.arguments(ordinal, args)?;
         if in_txn == Some(true) && entry.writes {
@@ -1318,11 +1317,7 @@ impl<R: Runtime> Registered<R> {
             None => (&run.terms, run.body),
         };
         let p = p.registered(query, terms.fingerprint(body), runs);
-        Ok(AdmittedCall {
-            entry,
-            prepared: p,
-            renews: due,
-        })
+        Ok(AdmittedCall { entry, prepared: p })
     }
 }
 
@@ -1347,11 +1342,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         }
         let e = &self.engine.within()?;
         self.expire(e)?;
-        let AdmittedCall {
-            entry,
-            prepared: p,
-            renews: due,
-        } = reg.admitted(
+        let AdmittedCall { entry, prepared: p } = reg.admitted(
             e,
             ordinal,
             args,
@@ -1366,11 +1357,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         )?;
         let at = RunsAt::Pinned(reg.checked.version);
         let rows = self
-            .run(e, &admitted, at, opts, || {
-                if due {
-                    e.renew(&reg.checked.name);
-                }
-            })
+            .run(e, &admitted, at, opts, || reg.judged(e, entry))
             .map_err(|err| reg.checked.reported(entry, err))?;
         let value = reg.checked.encoded(entry, one(e, entry, rows.value))?;
         Ok(match entry.kind {
@@ -1486,7 +1473,7 @@ impl Entry {
 
 /// A call of a registration checked against its signature, for a task to run.
 pub(super) struct Bound {
-    /// Whether the call renews the bundle's lease once it starts.
+    /// Whether the call renews the bundle's lease once it starts, as its judge last found.
     pub(super) due: bool,
     checked: Arc<Checked>,
     entry: usize,
@@ -1503,17 +1490,8 @@ impl<R: Runtime> Registered<R> {
         caller: Val,
         in_txn: Option<bool>,
     ) -> Result<(Bound, Prepared), Error> {
-        let AdmittedCall {
-            prepared,
-            renews: due,
-            ..
-        } = self.admitted(e, ordinal, args, in_txn, &Stops::default(), || Ok(caller))?;
-        let bound = Bound {
-            due,
-            entry: ordinal as usize - 1,
-            checked: self.checked.clone(),
-        };
-        Ok((bound, prepared))
+        let call = self.admitted(e, ordinal, args, in_txn, &Stops::default(), || Ok(caller))?;
+        Ok((self.unadmitted(ordinal), call.prepared))
     }
 
     /// Returns the registration `name` the engine serves.
@@ -1557,9 +1535,8 @@ impl<R: Runtime> Registered<R> {
         self.checked.header.as_ref()
     }
 
-    /// Returns the call of `ordinal`, a callable of this registration, sent again only to return the
-    /// recorded reply of its request: it renews no lease.
-    pub(super) fn replayed(&self, ordinal: u32) -> Bound {
+    /// Returns the call of `ordinal`, a callable of this registration, its arguments unchecked.
+    pub(super) fn unadmitted(&self, ordinal: u32) -> Bound {
         Bound {
             due: false,
             entry: ordinal as usize - 1,

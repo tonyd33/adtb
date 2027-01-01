@@ -678,7 +678,7 @@ mod tests {
                 args: Some([0; 32]),
             },
             session: super::super::activity::Live::detached("w"),
-            readmission: Some(Readmission::Text {
+            readmission: Readmission::Text {
                 session: RoleSession {
                     live: super::super::activity::Live::detached("w"),
                     engine: crate::api::entered::WeakHandle::new(),
@@ -689,7 +689,7 @@ mod tests {
                 items: Vec::new(),
                 params: Vec::new(),
                 assertion: None,
-            }),
+            },
         };
         let queued = Queued::new(Caller::Process, Priority::AdHoc, None, None, 0);
         let admitted = e

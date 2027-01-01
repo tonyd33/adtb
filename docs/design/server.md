@@ -525,8 +525,8 @@ peer mappings through `RoleAuthority` as the embedded owner and
 returns its commit position; `RoleAuthority::manage` returns that
 position when an item was one. `RoleSession::submit_text` runs such
 text, outside an interactive transaction, as a call of the session's
-role: it needs `adhoc` and `schema`, judged at submit and when the
-call leaves the queue, each refusal a `Denied` row; the statement's
+role: it needs `adhoc` and `schema`, judged at submit and after
+the call's last wait before it runs, each refusal a `Denied` row; the statement's
 rows, its `Grant` row naming the role and the call's `Call` row commit
 together, and the call completes committed with no result.
 
@@ -883,9 +883,12 @@ cover is refused with `Denied` ``role `NAME` may not run this text``,
 and a command whose requirement the role lacks with `Denied` naming
 the requirement. The embedded owner's role runs any text. The engine decides a command from the parsed text at
 submit, before checking it against the schema, and decides the same
-again when the task leaves the queue, before it runs; text of an
-interactive transaction it judges once, in its turn (below). A revoke or role
-drop while queued stops the task with `Denied`. A revoke or drop while
+again once the task holds the memory grant it runs its first statement
+under, and so after every wait before it; `Leave::admitted` takes that
+judgement and returns the one value a call's statements run with. Text of an
+interactive transaction it judges in its turn (below) and then. A revoke or role
+drop while the task waits stops it with `Denied`, and a retirement or
+supersession of its bundle with that refusal. A revoke or drop while
 the statement runs does not stop it. A refusal for a lack of privilege, also
 of `verify` rows holding a `Violation` witness, writes a `Denied` row of
 `catalog::audit` in a system transaction. On a database quarantined

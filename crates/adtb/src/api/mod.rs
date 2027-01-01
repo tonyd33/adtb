@@ -688,7 +688,7 @@ impl<R: Runtime> Database<R> {
                     );
                     let wrote = p.writes;
                     let admitted = e.admit_program(p, &queued, Authority::Owner)?;
-                    let done = e.call(&admitted, opts, stops, || {})?;
+                    let done = e.call(&admitted, opts, stops, || Ok(()))?;
                     return Ok(TextResults::of(done, wrote));
                 }
             }

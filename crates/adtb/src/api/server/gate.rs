@@ -1,5 +1,5 @@
 //! The gate a role's call passes: the judgements of its principal, capabilities and grants, at
-//! submit and again when it leaves the queue. Whoever asks it answers what it refuses.
+//! submit and again after its last wait before it runs. Whoever asks it answers what it refuses.
 
 use crate::api::entered::{Enters, Handle};
 
@@ -54,7 +54,7 @@ pub(super) struct Coming<'t> {
 pub(super) struct AdmittedAs<'e, R: Runtime> {
     pub(super) admitted: Admitted,
     pub(super) work: Work,
-    pub(super) readmission: Option<Readmission<R>>,
+    pub(super) readmission: Readmission<R>,
     pub(super) entered: Entered<'e, R>,
 }
 
@@ -158,12 +158,15 @@ impl<R: Runtime> RoleSession<R> {
         if let Some(issuer) = &mut issuer {
             issuer.holds = Some(authority.admit_prepared(self, &p)?);
         }
-        let readmission = (self.name != OWNER_ROLE).then(|| Readmission::Text {
-            session: self.clone(),
-            items,
-            params: names,
-            assertion,
-        });
+        let readmission = match self.name == OWNER_ROLE {
+            true => Readmission::Standing,
+            false => Readmission::Text {
+                session: self.clone(),
+                items,
+                params: names,
+                assertion,
+            },
+        };
         let queued = Queued::new(
             self.live.caller(),
             Priority::AdHoc,
@@ -215,7 +218,7 @@ impl<R: Runtime> RoleSession<R> {
             return Err(refused);
         }
         let why = (self.name != OWNER_ROLE).then_some(refused.error);
-        self.nothing(e, row, Work::Replays(why), None)
+        self.nothing(e, row, Work::Replays(why), Readmission::Standing)
     }
 
     /// Admit a call that runs nothing, its request having run.
@@ -224,7 +227,7 @@ impl<R: Runtime> RoleSession<R> {
         e: &'e Handle<R>,
         row: &CallRow,
         work: Work,
-        readmission: Option<Readmission<R>>,
+        readmission: Readmission<R>,
     ) -> Result<AdmittedAs<'e, R>, GateRefusal> {
         let entered = e.call()?;
         let nothing = Prepared::parsed("()")?;
@@ -258,13 +261,13 @@ impl<R: Runtime> RoleBinding<R> {
         if let Err(refused) = self.admit_call(ordinal, assertion.as_ref(), row) {
             return self.session().replays(e, row, refused.into());
         }
-        let work = Work::Registered(Box::new(self.registered().replayed(ordinal)));
+        let work = Work::Registered(Box::new(self.registered().unadmitted(ordinal)));
         let readmission = Readmission::Registered {
             binding: self.clone(),
             ordinal,
             assertion,
         };
-        self.session().nothing(e, row, work, Some(readmission))
+        self.session().nothing(e, row, work, readmission)
     }
 
     /// Admit the call of `ordinal` with `args` to run as a task under `opts`, in a transaction of
@@ -306,22 +309,22 @@ impl<R: Runtime> RoleBinding<R> {
         Ok(AdmittedAs {
             admitted,
             work: Work::Registered(Box::new(bound)),
-            readmission: Some(readmission),
+            readmission,
             entered,
         })
     }
 
-    /// Refuse the call of `ordinal`, leaving the queue, as [`submit`](RoleBinding::submit) does.
+    /// Refuse the call of `ordinal`, about to run, as [`submit`](RoleBinding::submit) does. Returns
+    /// whether it renews the bundle's lease.
     fn recheck(
         &self,
         e: &Entered<'_, R>,
         ordinal: u32,
         assertion: Option<&Val>,
         row: &mut CallRow,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         self.admit_call(ordinal, assertion, row)?;
         e.admit(self.registered().name(), self.callee(ordinal).name)
-            .map(drop)
     }
 
     /// Note in `row` the principal of a call of `ordinal`, from one observation of the role and its
@@ -507,8 +510,10 @@ impl<R: Runtime> RoleAuthority<R> {
     }
 }
 
-/// What a task rechecks when it leaves the queue.
+/// What a task rechecks after its last wait before it runs.
 pub(super) enum Readmission<R: Runtime> {
+    /// Nothing: text of the schema owner, or a call that runs nothing.
+    Standing,
     Text {
         session: RoleSession<R>,
         items: Vec<AdhocItem>,
@@ -522,18 +527,27 @@ pub(super) enum Readmission<R: Runtime> {
     },
 }
 
+/// What a call that may run stands on.
+#[derive(Default)]
+pub(super) struct Standing {
+    /// What the role of a text holds now.
+    pub(super) holds: Option<Holds>,
+    /// Whether the call renews its bundle's lease.
+    pub(super) renews: bool,
+}
+
 impl<R: Runtime> Readmission<R> {
     /// Refuse the call, whose row is `row`, with `Denied` unless the session's role may still make
     /// it, and a registered call whose bundle has left its lifecycle. Judge a text under its own
-    /// spend, refusing it past the spend as at its submit. Returns what the role of checked text
-    /// `admitted` holds now.
+    /// spend, refusing it past the spend as at its submit.
     pub(super) fn check(
         &self,
         e: &Entered<'_, R>,
         admitted: &Admitted,
         row: &mut CallRow,
-    ) -> Result<Option<Holds>, GateRefusal> {
+    ) -> Result<Standing, GateRefusal> {
         match self {
+            Readmission::Standing => Ok(Standing::default()),
             Readmission::Text {
                 session,
                 items,
@@ -543,17 +557,24 @@ impl<R: Runtime> Readmission<R> {
                 let authority = session.authority();
                 authority.admit_caller(session, row, assertion.as_ref())?;
                 let issuer = authority.admit_items(session, e, items, params)?;
-                issuer
+                let holds = issuer
                     .map(|_| authority.admit_prepared(session, admitted.prepared()))
-                    .transpose()
+                    .transpose()?;
+                Ok(Standing {
+                    holds,
+                    renews: false,
+                })
             }
             Readmission::Registered {
                 binding,
                 ordinal,
                 assertion,
             } => {
-                binding.recheck(e, *ordinal, assertion.as_ref(), row)?;
-                Ok(None)
+                let renews = binding.recheck(e, *ordinal, assertion.as_ref(), row)?;
+                Ok(Standing {
+                    holds: None,
+                    renews,
+                })
             }
         }
     }

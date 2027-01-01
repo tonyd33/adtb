@@ -8,7 +8,7 @@ use crate::exec;
 use crate::runtime::Runtime;
 use crate::write::{self, Bounds, Halt, Kept, Local, OnWait, Outcome, Place, Stopped, Text, Txn};
 
-use super::admitted::Admitted;
+use super::admitted::Allowed;
 use super::command::Running;
 use super::text::DynRows;
 use super::vacuuming::Asking;
@@ -129,7 +129,7 @@ impl<R: Runtime> Entered<'_, R> {
         }
     }
 
-    /// Run the items of `admitted` as [`statements`](Engine::statements) does, except that a
+    /// Run the items of `allowed` as [`statements`](Engine::statements) does, except that a
     /// statement or command suspending on a wait halts with `Blocked`. A rerun with the same
     /// `progress` runs no command again that had run, and draws the values and the clock its items
     /// had drawn. Once every item and command has run, returns what `finish` makes of their rows;
@@ -137,7 +137,7 @@ impl<R: Runtime> Entered<'_, R> {
     pub(super) fn resumable<T>(
         &self,
         txn: CallTxn<'_>,
-        admitted: &Admitted,
+        allowed: Allowed<'_>,
         progress: &mut Progress,
         local: &mut Local,
         bounds: Bounds,
@@ -149,7 +149,7 @@ impl<R: Runtime> Entered<'_, R> {
             safe,
             asking,
         } = txn;
-        let p = admitted.prepared();
+        let p = allowed.admitted.prepared();
         let grant = (bounds.grant.as_ref()).expect("a call runs its items under its grant");
         let run = Running {
             tx,
@@ -214,7 +214,7 @@ impl<R: Runtime> Entered<'_, R> {
         };
         let began = self.rt.now();
         let done = self.db.statements_with(
-            admitted.leave(),
+            allowed.leave,
             tx,
             text,
             local,
@@ -273,14 +273,14 @@ impl<R: Runtime> Entered<'_, R> {
         }
     }
 
-    /// Run the items of `admitted` as statements of `tx`, the transaction `id`, over `local`. Returns
+    /// Run the items of `allowed` as statements of `tx`, the transaction `id`, over `local`. Returns
     /// the rows of each item that yields a result, or the failure.
     /// Park the thread `own` at a wait, whatever `bounds` say.
     pub(super) fn statements(
         &self,
         id: TxnId,
         tx: &Txn,
-        admitted: &Admitted,
+        allowed: Allowed<'_>,
         local: &mut Local,
         bounds: Bounds,
         own: OwnThread,
@@ -298,7 +298,7 @@ impl<R: Runtime> Entered<'_, R> {
                 asking: &Asking::default(),
             };
             let finish = &mut Ok;
-            match self.resumable(txn, admitted, progress, local, bounds.clone(), finish) {
+            match self.resumable(txn, allowed, progress, local, bounds.clone(), finish) {
                 Err(Halted::Blocked { rerun, .. }) => {
                     bounds.rerun = Some(rerun);
                     let stop = write::Stop::of(&bounds, None, OnWait::Park(own));

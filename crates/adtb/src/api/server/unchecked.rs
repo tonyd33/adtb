@@ -128,7 +128,7 @@ impl<R: Runtime> Unchecked<R> {
         let AdmittedAs {
             admitted,
             work,
-            readmission: _,
+            readmission,
             entered: _open,
         } = owed
             .judged(|row| {
@@ -151,7 +151,7 @@ impl<R: Runtime> Unchecked<R> {
             handle,
             owed,
             Submission { admitted, work },
-            None,
+            readmission,
             Some(self.facts.clone()),
             self.opts.clone(),
             None,

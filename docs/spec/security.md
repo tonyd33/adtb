@@ -616,9 +616,12 @@ those the query selects for `caller`.
 
 The schema owner and a bundle's owner call its queries and transactions
 with no call grant. A family's owner has that right only on the
-bundles it owns. A call's grant is checked when it is submitted and
-when it leaves the queue; a call that has started finishes, retries
-included, whatever is revoked meanwhile.
+bundles it owns. The rights of a call, its grant or those of ad
+hoc text, and the state of its bundle are checked when it is submitted
+and again after its last wait before it runs, whether for a worker, for
+memory, for an earlier request of its transaction or for a safe
+snapshot. A call that has started finishes, retries included, whatever
+is revoked meanwhile.
 
 ### 4.2 What registering requires
 

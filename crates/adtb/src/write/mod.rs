@@ -368,8 +368,8 @@ pub(crate) struct Text<'a> {
     pub caller: Option<&'a Val>,
 }
 
-/// Leave to run statements: that of a call the admission gate admitted, or the engine's own,
-/// for no caller.
+/// Leave to run statements: that of a call judged under its grant, or the engine's own, for no
+/// caller.
 #[derive(Debug)]
 pub(crate) struct Leave(RowsIn);
 
@@ -387,15 +387,17 @@ enum RowsIn {
 }
 
 impl Leave {
-    /// Returns the leave of a call the admission gate admitted.
-    pub(crate) fn admitted() -> &'static Leave {
-        &Leave(RowsIn::Grant)
-    }
-
-    /// Returns the leave of a bulk load the admission gate admitted, its rows held outside its
-    /// grant.
-    pub(crate) fn loading() -> &'static Leave {
-        &Leave(RowsIn::Load)
+    /// Returns the leave of the call holding `_grant`, and what `judge`, asked now, says of its
+    /// right to run. The rows of one that `loads` are held outside its grant.
+    ///
+    /// Precondition: the call runs its first statement under this grant without a wait.
+    pub(crate) fn admitted<T, E>(
+        _grant: &Arc<exec::Grant>,
+        loads: bool,
+        judge: impl FnOnce() -> Result<T, E>,
+    ) -> Result<(Leave, T), E> {
+        let rows = if loads { RowsIn::Load } else { RowsIn::Grant };
+        judge().map(|said| (Leave(rows), said))
     }
 
     /// Returns whether this is the leave of a bulk load.

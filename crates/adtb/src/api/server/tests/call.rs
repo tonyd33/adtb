@@ -16,6 +16,7 @@ use super::super::super::{
 };
 use super::super::call::{Call, Work};
 use super::super::ending::{Owed, Request, Serving, Shared};
+use super::super::gate::Readmission;
 use super::super::result::Completion;
 use super::super::task::{Observation, TaskOptions};
 use crate::exec::Stopped;
@@ -54,7 +55,7 @@ fn a_call_dropped_holding_its_read_leaves_nothing_of_its_transaction() {
         &db.engine,
         Owed::new(&db.engine, shared, None, None, None),
         submission,
-        None,
+        Readmission::Standing,
         None,
         TaskOptions::default(),
         None,
@@ -135,7 +136,7 @@ fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
             &db.engine,
             Owed::new(&db.engine, shared.clone(), None, None, None),
             submission,
-            None,
+            Readmission::Standing,
             None,
             TaskOptions::default(),
             None,
@@ -256,7 +257,7 @@ fn stopped_while_committing() -> (Left, Error) {
             &db.engine,
             Owed::new(&db.engine, shared.clone(), None, None, None),
             submission,
-            None,
+            Readmission::Standing,
             None,
             TaskOptions::default(),
             None,

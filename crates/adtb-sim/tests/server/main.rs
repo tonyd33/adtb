@@ -4,6 +4,7 @@ mod activity;
 mod activity_search;
 mod api;
 mod api_real_file;
+mod authority_waits;
 mod bundles;
 mod cancel_search;
 mod command_memory;

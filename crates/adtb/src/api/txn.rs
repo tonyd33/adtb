@@ -323,16 +323,15 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         );
         let admitted = e.admit_program(p, &queued, Authority::Owner)?;
         let admitted = if load { admitted.loading() } else { admitted };
-        let rows = self.run(e, &admitted, RunsAt::Snapshot, opts, || {})?;
+        let rows = self.run(e, &admitted, RunsAt::Snapshot, opts, || Ok(()))?;
         Ok(rows.value)
     }
 
     /// Run the items of `admitted`, a statement running at `at`, as one call of the transaction
     /// under `opts` and the transaction's own deadline and limit, once its grant is admitted.
     /// Returns the rows of each item that yields a result, in item order, with the position of
-    /// the transaction's snapshot. Invoke `on_ready` once after checking the open engine,
-    /// transaction and call options and taking the grant, while holding the engine open and
-    /// before beginning execution.
+    /// the transaction's snapshot. Invoke `judge` once the call holds its grant, and run
+    /// nothing when it refuses the call.
     ///
     /// Refuse with `MixedVersions`, leaving the transaction open, a statement whose `at` differs
     /// from the one an earlier call fixed, once its grant is admitted. A statement refused before
@@ -343,10 +342,10 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         admitted: &Admitted,
         at: RunsAt,
         opts: &TxnCallOptions,
-        on_ready: impl FnOnce(),
+        judge: impl FnOnce() -> Result<(), Error>,
     ) -> Result<Evaluated<Vec<DynRows>>, Error> {
         let lent = self.take(e)?;
-        match self.run_taken(e, lent.txn(), admitted, at, opts, on_ready) {
+        match self.run_taken(e, lent.txn(), admitted, at, opts, judge) {
             Ok(rows) => Ok(rows),
             Err(Failed { error, ends: true }) => Err(self.end(e, lent.consume(), error)),
             Err(Failed { error, ends: false }) => Err(error),
@@ -362,7 +361,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         admitted: &Admitted,
         at: RunsAt,
         opts: &TxnCallOptions,
-        on_ready: impl FnOnce(),
+        judge: impl FnOnce() -> Result<(), Error>,
     ) -> Result<Evaluated<Vec<DynRows>>, Failed> {
         let call = Stops {
             cancel: opts.cancel.as_ref(),
@@ -389,16 +388,16 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
                 .min_by_key(|d| d.at),
             ..bounds
         };
-        let bounds = e
-            .granted(admitted, Some(tx), bounds)
+        let (bounds, leave) = e
+            .granted(admitted, Some(tx), bounds, judge)
             .map_err(|error| Failed {
                 ends: expired(&error),
                 error,
             })?;
         let carried = self.carried.admit(at, admitted.prepared());
         let mut call = carried.map_err(Failed::kept)?;
-        on_ready();
-        let ran = e.statements(self.id, tx, admitted, &mut call.local, bounds, own);
+        let allowed = admitted.under(&leave);
+        let ran = e.statements(self.id, tx, allowed, &mut call.local, bounds, own);
         let reply = ran.as_ref().map(|_| ()).map_err(|failed| &failed.error);
         self.carried.leave(call, reply);
         let value = ran.map_err(|failed| Failed {

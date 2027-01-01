@@ -20,7 +20,15 @@ pub(super) struct Admitted {
     prepared: Prepared,
     entry: Entry,
     ask: Ask,
-    leave: &'static Leave,
+    /// Whether the rows it loads are held outside its grant.
+    loads: bool,
+}
+
+/// An admitted call with the leave to run it.
+#[derive(Clone, Copy)]
+pub(super) struct Allowed<'a> {
+    pub(super) admitted: &'a Admitted,
+    pub(super) leave: &'a Leave,
 }
 
 impl Admitted {
@@ -31,7 +39,7 @@ impl Admitted {
     /// Returns the call as a bulk load's, its rows held outside its grant.
     pub(super) fn loading(self) -> Admitted {
         Admitted {
-            leave: Leave::loading(),
+            loads: true,
             ..self
         }
     }
@@ -55,8 +63,20 @@ impl Admitted {
         &self.ask
     }
 
-    pub(super) fn leave(&self) -> &'static Leave {
-        self.leave
+    /// Returns the leave to run the call under `grant`, as [`Leave::admitted`] does.
+    pub(super) fn judged<T, E>(
+        &self,
+        grant: &Arc<exec::Grant>,
+        judge: impl FnOnce() -> Result<T, E>,
+    ) -> Result<(Leave, T), E> {
+        Leave::admitted(grant, self.loads, judge)
+    }
+
+    pub(super) fn under<'a>(&'a self, leave: &'a Leave) -> Allowed<'a> {
+        Allowed {
+            admitted: self,
+            leave,
+        }
     }
 
     pub(super) fn issuer_mut(&mut self) -> Option<&mut Issuer> {
@@ -169,22 +189,25 @@ impl<R: Runtime> Entered<'_, R> {
             prepared,
             entry: queued.entry(&self.rt),
             ask,
-            leave: Leave::admitted(),
+            loads: false,
         })
     }
 
     /// Returns `bounds` holding a grant of the call `admitted` of the interactive transaction
     /// `tx`, if any, taken from the budget in its place in the queue, by the start of `tx` when
     /// given, the calling thread waiting there until the stops of `bounds` end the wait. A call
-    /// that `bounds` already grants keeps its grant.
+    /// that `bounds` already grants keeps its grant. Returns the call's leave with them, once
+    /// `judge` lets it run under that grant.
     pub(super) fn granted(
         &self,
         admitted: &Admitted,
         tx: Option<&Txn>,
         bounds: Bounds,
-    ) -> Result<Bounds, Error> {
-        if bounds.grant.is_some() {
-            return Ok(bounds);
+        judge: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(Bounds, Leave), Error> {
+        if let Some(grant) = &bounds.grant {
+            let (leave, ()) = admitted.judged(grant, judge)?;
+            return Ok((bounds, leave));
         }
         let own = (bounds.wait.parks()).map_err(|e| self.write_error(TxnId::NONE, e.into()))?;
         let stop = Stop::of(&bounds, None, OnWait::Park(own));
@@ -196,9 +219,11 @@ impl<R: Runtime> Entered<'_, R> {
             .db
             .admit_entry(&entry, &admitted.ask, tx.and_then(Txn::xid), &stop)
             .map_err(|e| self.write_error(TxnId::NONE, e))?;
-        Ok(Bounds {
+        let (leave, ()) = admitted.judged(&grant, judge)?;
+        let bounds = Bounds {
             grant: Some(grant),
             ..bounds
-        })
+        };
+        Ok((bounds, leave))
     }
 }

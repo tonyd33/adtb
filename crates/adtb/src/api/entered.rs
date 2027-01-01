@@ -12,7 +12,7 @@ use crate::catalog::{self, VersionHash};
 use crate::runtime::Runtime;
 use crate::write::{self, Bounds, Local, OnWait, Txn, Waited};
 
-use super::admitted::Admitted;
+use super::admitted::{Admitted, Allowed};
 use super::door::Entrance;
 use super::server::CommitBy;
 use super::stated::Hashes;
@@ -539,22 +539,22 @@ impl<R: Runtime> Entered<'_, R> {
         Some(self.verified(p.schema(), rel, waiting, None))
     }
 
-    /// Run `admitted` in `tx`, the transaction `id`, bounded by `bounds`, and commit it, or abort it on
+    /// Run `allowed` in `tx`, the transaction `id`, bounded by `bounds`, and commit it, or abort it on
     /// any failure. Returns the rows of each item that yields a result and the commit position.
     pub(super) fn run(
         &self,
         id: TxnId,
         tx: Txn,
-        admitted: &Admitted,
+        allowed: Allowed<'_>,
         bounds: Bounds,
         own: OwnThread,
     ) -> Result<(Vec<DynRows>, Position), Failure> {
-        let p = admitted.prepared();
+        let p = allowed.admitted.prepared();
         let (cancel, deadline) = (bounds.cancel.clone(), bounds.deadline.clone());
         let grant = bounds.grant.clone();
         let past_commands = |error| Failure::new(error, true, !p.commands().is_empty());
         let rows = self
-            .statements(id, &tx, admitted, &mut Local::default(), bounds, own)
+            .statements(id, &tx, allowed, &mut Local::default(), bounds, own)
             .and_then(|rows| {
                 if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
                     Err(past_commands(Error::rejected(RejectReason::Cancelled)))
@@ -600,21 +600,21 @@ impl<R: Runtime> Entered<'_, R> {
     ///
     /// A call whose token is cancelled, or whose deadline passes, before it commits fails with
     /// `Cancelled` or `DeadlineExceeded` and has no effect.
-    /// Invoke `on_ready` once after checking the call options, before beginning execution.
+    /// Invoke `judge` once the call holds its grant, and run nothing when it refuses the call.
     pub(super) fn call(
         &self,
         admitted: &Admitted,
         opts: &CallOptions,
         stops: &Stops<'_>,
-        on_ready: impl FnOnce(),
+        judge: impl FnOnce() -> Result<(), Error>,
     ) -> Result<Committed<Vec<DynRows>>, Error> {
         let p = admitted.prepared();
         stops.check(&self.rt)?;
         self.reads_after(opts.after)?;
         let own = OwnThread::current();
         let bounds = stops.bounds(self, opts.fix_rounds, OnWait::Park(own));
-        let bounds = self.granted(admitted, None, bounds)?;
-        on_ready();
+        let (bounds, leave) = self.granted(admitted, None, bounds, judge)?;
+        let allowed = admitted.under(&leave);
         if let Some(rows) = self.verify_without_transaction(p, write::HoldWait::of(&bounds)) {
             let rows = rows.map_err(|e| self.write_error(TxnId::NONE, e));
             return rows.map(|rows| Committed {
@@ -632,7 +632,7 @@ impl<R: Runtime> Entered<'_, R> {
                 self.begin_read(id)?
             };
             return self
-                .run(id, tx, admitted, bounds, own)
+                .run(id, tx, allowed, bounds, own)
                 .map(|(value, position)| Committed {
                     value,
                     position,
@@ -646,7 +646,7 @@ impl<R: Runtime> Entered<'_, R> {
             stops.check(&self.rt)?;
             let id = self.txn_id();
             let tx = self.begin(id)?;
-            match self.run(id, tx, admitted, bounds.clone(), own) {
+            match self.run(id, tx, allowed, bounds.clone(), own) {
                 Err(f) if super::reruns_after(p, reruns, attempts, &f.error, f.commanded) => {
                     attempts += 1;
                 }

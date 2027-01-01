@@ -14,10 +14,11 @@ use crate::mvcc::{Watch, Xid};
 use crate::runtime::{Instant, Runtime};
 
 use crate::write::{
-    self, Awaited, HoldWait, Local, OnWait, Outcome, Produced, Production, Rerun, Txn, either,
+    self, Awaited, HoldWait, Leave, Local, OnWait, Outcome, Produced, Production, Rerun, Txn,
+    either,
 };
 
-use super::super::admitted::Admitted;
+use super::super::admitted::{Admitted, Allowed};
 use super::super::arrow::BATCH_ROWS;
 use super::super::carried::{Carrying, RunsAt};
 use super::super::command::changes_data;
@@ -63,7 +64,7 @@ pub(super) struct RoleCall<R: Runtime> {
     pub(super) row: CallRow,
     /// The session making the call.
     pub(super) session: Arc<Live>,
-    pub(super) readmission: Option<Readmission<R>>,
+    pub(super) readmission: Readmission<R>,
 }
 
 /// Where a call is.
@@ -90,6 +91,20 @@ impl<R: Runtime> Phase<R> {
                 | Phase::Commanding(_)
                 | Phase::InTxn(_)
         )
+    }
+
+    /// Returns whether the call has begun what it runs. One that ran a read whole to a wait, and
+    /// kept nothing of it, has not.
+    fn begun(&self) -> bool {
+        match self {
+            Phase::Start | Phase::Deferring(_) => false,
+            Phase::Commanding(c) => c.tx.is_some(),
+            Phase::Writing(_)
+            | Phase::InTxn(_)
+            | Phase::Output(_)
+            | Phase::Drain(_)
+            | Phase::Over => true,
+        }
     }
 
     /// Returns the id of the phase's open transaction, if it writes.
@@ -199,7 +214,9 @@ pub(super) struct Call<R: Runtime> {
     owed: Owed<R>,
     admitted: Admitted,
     work: Work,
-    readmission: Option<Readmission<R>>,
+    readmission: Readmission<R>,
+    /// The leave to run its statements, once it was judged under a grant.
+    leave: Option<Leave>,
     /// What a role's call is, which its row of `sys::calls` shows while the call is held.
     facts: Option<Arc<Facts>>,
     opts: TaskOptions,
@@ -244,7 +261,7 @@ impl<R: Runtime> Call<R> {
         handle: &Handle<R>,
         mut owed: Owed<R>,
         submission: Submission,
-        readmission: Option<Readmission<R>>,
+        readmission: Readmission<R>,
         facts: Option<Arc<Facts>>,
         opts: TaskOptions,
         resent: Option<Resent<R>>,
@@ -264,6 +281,7 @@ impl<R: Runtime> Call<R> {
             admitted,
             work,
             readmission,
+            leave: None,
             facts,
             opts,
             limit,
@@ -278,15 +296,26 @@ impl<R: Runtime> Call<R> {
         }
     }
 
-    /// Refuse a call whose role may no longer make it, once, when the call leaves the queue.
-    fn readmit(&mut self, e: &Entered<'_, R>) -> Result<(), Error> {
-        let Some(readmission) = self.readmission.take() else {
+    /// Hold `grant`, and judge a call that has not begun, its one way to the leave its statements
+    /// run with: refuse it when its role may no longer make it. It runs on without a wait.
+    fn take_grant(&mut self, e: &Entered<'_, R>, grant: Arc<Grant>) -> Result<(), Error> {
+        self.owed.take_grant(grant.clone());
+        self.turn = Turn::Again;
+        if self.phase.begun() {
             return Ok(());
-        };
-        let admitted = &self.admitted;
-        let checked = (self.owed).judged(|row| readmission.check(e, admitted, row));
-        let holds = match checked.transpose() {
-            Ok(holds) => holds,
+        }
+        self.leave = None;
+        let (admitted, readmission) = (&self.admitted, &self.readmission);
+        let owed = &mut self.owed;
+        let judged = admitted.judged(&grant, || {
+            let standing = owed.judged(|row| readmission.check(e, admitted, row));
+            standing.transpose().map(Option::unwrap_or_default)
+        });
+        let standing = match judged {
+            Ok((leave, standing)) => {
+                self.leave = Some(leave);
+                standing
+            }
             Err(refused) => {
                 let error = unjudged(e, refused.error);
                 if self.resent.is_none() || !judges(&error) {
@@ -298,7 +327,10 @@ impl<R: Runtime> Call<R> {
                 return Ok(());
             }
         };
-        if let Some(holds) = holds.flatten()
+        if let Work::Registered(b) = &mut self.work {
+            b.due = standing.renews;
+        }
+        if let Some(holds) = standing.holds
             && let Some(issuer) = self.admitted.issuer_mut()
         {
             issuer.holds = Some(holds);
@@ -379,7 +411,7 @@ impl<R: Runtime> Call<R> {
                 };
                 match e.db.request_grant(&entry, self.turn, self.admitted.ask()) {
                     Ok(Requested::Granted(g)) => {
-                        self.take_grant(g);
+                        self.take_grant(e, g)?;
                         return Ok(true);
                     }
                     Ok(Requested::Queued(t)) => {
@@ -396,7 +428,7 @@ impl<R: Runtime> Call<R> {
             if let Some(x) = me {
                 e.db.left_grant_queue(x);
             }
-            self.take_grant(g);
+            self.take_grant(e, g)?;
             return Ok(true);
         }
         self.owed.shared.requested()?;
@@ -413,9 +445,10 @@ impl<R: Runtime> Call<R> {
         }
     }
 
-    fn take_grant(&mut self, grant: Arc<Grant>) {
-        self.owed.take_grant(grant);
-        self.turn = Turn::Again;
+    /// Returns the call with its leave to run statements.
+    fn allowed(&self) -> Allowed<'_> {
+        let leave = self.leave.as_ref();
+        (self.admitted).under(leave.expect("a call is judged as it takes its grant"))
     }
 
     fn start(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Then, Error> {
@@ -627,7 +660,7 @@ impl<R: Runtime> Call<R> {
         tx.count_in(p.tally().cloned());
         let produced = if streams {
             p.refill();
-            e.db.produce(self.admitted.leave(), &tx, e.text(p), &self.bounds(e))
+            e.db.produce(self.allowed().leave, &tx, e.text(p), &self.bounds(e))
         } else {
             Ok(None)
         };
@@ -768,7 +801,7 @@ impl<R: Runtime> Call<R> {
             let local = &mut Local::default();
             match e.resumable(
                 self.in_txn(id, &tx),
-                &self.admitted,
+                self.allowed(),
                 &mut w.progress,
                 local,
                 bounds,
@@ -880,7 +913,7 @@ impl<R: Runtime> Call<R> {
                     safe: self.safe(),
                     ..self.in_txn(id, &tx)
                 },
-                &self.admitted,
+                self.allowed(),
                 &mut c.progress,
                 &mut Local::default(),
                 bounds,
@@ -993,7 +1026,7 @@ impl<R: Runtime> Call<R> {
         };
         let ran = e.resumable(
             self.in_txn(id, lent.txn()),
-            &self.admitted,
+            self.allowed(),
             &mut i.progress,
             &mut carrying.local,
             bounds,
@@ -1321,7 +1354,6 @@ impl<R: Runtime> Doing for Call<R> {
     }
 
     fn step(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Step, Error> {
-        self.readmit(e)?;
         self.advance(e, waker)
     }
 

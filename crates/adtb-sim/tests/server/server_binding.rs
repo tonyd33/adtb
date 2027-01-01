@@ -202,7 +202,10 @@ impl Wake for Unpark {
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
 /// Returns the rows of `task` as printed values, or its failure, and how it completed.
-fn finish(rt: &SimRuntime, task: &Task<SimRuntime>) -> Result<(Vec<String>, Completion), Error> {
+pub(super) fn finish(
+    rt: &SimRuntime,
+    task: &Task<SimRuntime>,
+) -> Result<(Vec<String>, Completion), Error> {
     let waker = Waker::from(Arc::new(Unpark {
         rt: rt.clone(),
         thread: rt.current(),
