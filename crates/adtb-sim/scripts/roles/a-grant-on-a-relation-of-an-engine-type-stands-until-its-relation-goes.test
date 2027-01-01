@@ -1,0 +1,37 @@
+# A grant applied leaves its row: one on a relation of a type the engine declares is in the
+# catalog, covers its fields and outlives the next operators, until its relation is dropped.
+seed 824
+migrate
+  module app
+  add module app
+role web
+grant
+  grant adhoc to web
+migrate
+  module app
+  add relation rejects : RejectedRow key (load, line)
+  grant read rejects to web
+  grant update rejects.RejectedRow (raw) to web
+  add type Item = { id: I64 }
+  add relation items : Item key id
+  grant read items to web
+query rowsort
+  from g in catalog::grants where g.grantee == "web" and g.target != None select { privilege: g.privilege, target: g.target }
+----
+{ privilege: "read", target: Some { value: "app::items frozen (id)" } }
+{ privilege: "read", target: Some { value: "app::rejects frozen (load, line, source, raw, reason)" } }
+{ privilege: "update", target: Some { value: "app::rejects.RejectedRow (raw)" } }
+as web query
+  from r in rejects select r
+----
+reopen
+as web query
+  from r in rejects select r.raw
+----
+migrate
+  module app
+  drop relation rejects
+query
+  from g in catalog::grants where g.grantee == "web" and g.target != None select g.target
+----
+Some { value: "app::items frozen (id)" }

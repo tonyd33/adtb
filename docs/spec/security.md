@@ -551,7 +551,9 @@ Structural operators carry grants to the constructors they produce
 | Remove | Grants on the removed constructor or field are dropped |
 
 A `read` or `update` grant that a carry leaves covering no field is
-dropped by that migration.
+dropped by that migration. No other grant is dropped without a `revoke`:
+one that covers fields the engine declares, as those of a relation of
+`RejectedRow`, stands while its relation does.
 
 A merge or nest compares its sources' grants across every grant of the
 role: sources covered by separate grants, or told apart by the pairs a

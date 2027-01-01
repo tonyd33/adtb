@@ -968,20 +968,14 @@ impl Model {
         };
     }
 
-    /// Forget the write states and grants of objects that are gone.
+    /// Forget the write states and grants of objects that are gone. None the engine declares is.
     fn settle(&mut self) {
         if !self.states.keys().all(|&k| self.holds_state(k)) {
             let mut states = std::mem::take(&mut self.states);
             Arc::make_mut(&mut states).retain(|&k, _| self.holds_state(k));
             self.states = states;
         }
-        let live = |k: IdKind, x: u64| match k {
-            IdKind::Relation => self.relations.contains_key(&x) || self.stores.contains_key(&x),
-            IdKind::Ctor => self.ctors.contains_key(&x),
-            IdKind::Set => self.sets.contains_key(&x),
-            IdKind::Field => self.fields.contains_key(&x),
-            IdKind::Function => self.functions.contains_key(&x),
-        };
+        let live = |k: IdKind, x: u64| x < FIRST_LOG_ID || self.holds(k.key_kind().space().obj(x));
         self.grants = crate::evolve::carry::pruned(&self.grants, &live);
     }
 }
