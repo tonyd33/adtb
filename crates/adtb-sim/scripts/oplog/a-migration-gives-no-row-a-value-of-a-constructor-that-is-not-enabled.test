@@ -1,0 +1,48 @@
+# A migration gives no row a value of a constructor that is not enabled, by the fill of a field of the
+# row or of a value it holds, unless a later operator of it enables the constructor or the row held one.
+migrate
+  module app
+  add module app
+  add type S = Lo | Hi | Old
+  add type V = { k: I64 }
+  add type X = { id: I64, s: S, v: V }
+  add relation xs : X key id
+
+run
+  insert xs { id: 1, s: Old, v: V { k: 1 } }
+
+migrate
+  module app
+  add constructor S.Mid
+  deprecate S.Old
+  deprecate S.Hi
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add field X.t: S fill Mid", detail: "xs: it gives a value of `S.Mid`, which is declared" } } }
+  module app
+  add field X.t: S fill Mid
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add field V.t: S fill Hi", detail: "xs: it gives a value of `S.Hi`, which is deprecated" } } }
+  module app
+  add field V.t: S fill Hi
+
+migrate
+  module app
+  add field X.t: S fill match
+    | X x -> x.s
+
+migrate
+  module app
+  add field V.t: S fill Mid
+  enable S.Mid
+
+migrate
+  module app
+  add field X.u: S fill Lo
+  deprecate S.Lo
+
+reopen
+
+query
+  from x in xs select x
+----
+X { id: 1, s: Old, v: V { k: 1, t: Mid }, t: Old, u: Lo }

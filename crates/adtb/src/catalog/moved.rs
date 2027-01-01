@@ -15,7 +15,9 @@ use crate::heap::FieldType;
 use crate::key::Value;
 use crate::plan::repr;
 
-use super::change::{Data, Failed, Field, Fill, Moved, Route, convert, fields};
+use super::change::{
+    Data, Failed, Field, Fill, Moved, Route, Rows, Shut, convert, fields, filled_type,
+};
 use super::hosts::{self, classify};
 use super::ids::{
     CatCtorId, CatFieldId, CatRelId, CatTypeId, ctor_id, ctor_index, field_id, rel_id, relation,
@@ -25,7 +27,8 @@ use super::validate::rule_named;
 use super::{Broken, Error, type_name};
 
 /// Returns what `maps`, the row maps of one step from schema `a` to schema `b`, give the rows of
-/// `data`, which are in `a`'s layout.
+/// `data`, which are in `a`'s layout. `end` is the schema the migration gives, `None` where its rows
+/// were judged before.
 ///
 /// Errors:
 /// - `Error::Refused` naming each map the data refuses.
@@ -36,13 +39,19 @@ pub(super) fn moved(
     maps: &[RowMap],
     data: &Data,
     hosts: &Arc<exec::Hosts>,
+    end: Option<&Schema>,
 ) -> Result<Moved, Error> {
+    let shut = end.map_or_else(Shut::default, |end| Shut::after(b, end));
+    let out = Moved {
+        shut,
+        ..Moved::default()
+    };
     let mut m = Mapping {
         a,
         b,
         data,
         hosts,
-        out: Moved::default(),
+        out,
     };
     let mut why = Vec::new();
     for map in maps {
@@ -562,12 +571,17 @@ impl Mapping<'_> {
                     return Err(Failed::from(Broken::NoField(field_name(b, field))));
                 };
                 let convs = row_convs(&fill.schema, ra, c);
+                let (_, ty) = exec::row(b, rb, cb)
+                    .into_iter()
+                    .find(|(n, _)| *n == to.name)
+                    .expect("a field of the row");
+                let ty = filled_type(a, b, def, &ty);
                 let (f, object) = (f.clone(), object.clone());
                 let fill: Box<Fill<'static>> = Box::new(move |_, row| {
                     let v = f
                         .eval(row_val(c, &convs, row)?)
                         .map_err(|e| evaluated(&object, e))?;
-                    to_stored(&to.ty, &v).map_err(shown)
+                    to_stored(&ty, &v).map_err(shown)
                 });
                 self.out.fills.insert(
                     RowField {
@@ -604,12 +618,12 @@ impl Mapping<'_> {
             };
             let object = map_named(a, def, Some(&field_name(b, field)));
             let (f, schema) = (f.clone(), schema.clone());
-            let route: Box<Route> = Box::new(move |_, b, aa, ab| {
+            let route: Box<Route> = Box::new(move |a, b, aa, ab| {
                 let to = instance_ids(b, db, ab, cb).into_iter();
                 let Some((_, ty)) = to.into_iter().find(|(id, _)| *id == Some(field)) else {
                     return Err(Failed::from(Broken::NoField(field_name(b, field))));
                 };
-                let ty = exec::field_type(b, &ty);
+                let ty = filled_type(a, b, def, &ty);
                 let convs: Vec<Conv> = exec::ctor_fields(&schema, &data(def, aa))[c as usize]
                     .iter()
                     .map(|(_, t)| conv(&schema, t))
@@ -683,6 +697,7 @@ impl Mapping<'_> {
             };
             for &c in from {
                 let cid = ctor_id(a, ra, c);
+                let was = Rows::of(a, ra, c);
                 let convs = row_convs(&routing.schema, ra, c);
                 for row in rows.get(&cid).into_iter().flatten() {
                     let routed = f.eval(row_val(c, &convs, row)?);
@@ -696,6 +711,8 @@ impl Mapping<'_> {
                     })?;
                     let ids = field_ids(&fields(&routing.schema, ra, k));
                     let routed = by_id(&ids, &vals, &fields(b, rb, cb))?;
+                    let now = Rows::of(b, rb, cb);
+                    self.out.shut.admit(&was, row, &now, &routed)?;
                     self.out.routed.entry((rid, id)).or_default().push(routed);
                 }
                 self.out.consumed.insert((rid, cid));
@@ -977,6 +994,7 @@ impl Mapping<'_> {
                 let tag = type_ctor_index(b, disc, row.tag()).ok_or_else(|| {
                     Failed::from(Broken::NotDiscriminated(ctor_name(a, def, c).to_owned()))
                 })?;
+                let (was, now) = (Rows::of(a, ra, c), Rows::of(b, rb, cb));
                 let from_fields = fields(a, ra, c);
                 for values in data.get(&cid).into_iter().flatten() {
                     let merged = to
@@ -989,6 +1007,7 @@ impl Mapping<'_> {
                             }
                         })
                         .collect::<Result<Vec<_>, _>>()?;
+                    self.out.shut.admit(&was, values, &now, &merged)?;
                     self.out.routed.entry((rid, into)).or_default().push(merged);
                 }
                 self.out.consumed.insert((rid, cid));

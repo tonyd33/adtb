@@ -1,0 +1,38 @@
+# A fill gives a value of a generic type the value it holds, itself of that type: both gain the field, in
+# a field of a row and in the row of a relation over the type.
+migrate
+  module app
+  add module app
+  add type P a = Mk { v: a }
+  add type X = { id: I64, c: P (P I64) }
+  add relation xs : X key id
+  add type Q a { id: I64 } = One { v: a } | Two
+  add relation qs : Q (Option (Q I64)) key id
+
+run
+  insert xs { id: 1, c: Mk { v: Mk { v: 8 } } }
+
+run
+  insert qs.One { id: 1, v: Some { value: One { id: 2, v: 7 } } }
+
+migrate
+  module app
+  add field P.w: a fill match
+    | Mk m -> m.v
+
+migrate
+  module app
+  add field Q.One.w: a fill match
+    | One q -> q.v
+
+reopen
+
+query
+  from x in xs select x
+----
+X { id: 1, c: Mk { w: Mk { w: 8, v: 8 }, v: Mk { w: 8, v: 8 } } }
+
+query
+  from q in qs select q
+----
+One { id: 1, v: Some { value: One { id: 2, v: 7, w: 7 } }, w: Some { value: One { id: 2, v: 7, w: 7 } } }

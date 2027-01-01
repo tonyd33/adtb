@@ -209,7 +209,14 @@ fn gaining_a_field() -> (Schema, Schema, adtb_lang::types::RelId, super::change:
 fn a_rekey_of_a_relation_the_schema_after_lacks_is_internal() {
     let (sa, _, r, data) = gaining_a_field();
     let maps = [adtb_lang::evolve::RowMap::Rekey { relation: r }];
-    match super::moved::moved(&sa, &engine_schema(), &maps, &data, &Default::default()) {
+    match super::moved::moved(
+        &sa,
+        &engine_schema(),
+        &maps,
+        &data,
+        &Default::default(),
+        None,
+    ) {
         Err(e) => assert_eq!(
             Error::from(Broken::RekeyedGone(super::ids::rel_id(&sa, r))),
             e
@@ -231,8 +238,8 @@ fn a_copy_from_a_row_without_the_field_is_internal() {
             to: n,
         }],
     }];
-    let moved =
-        super::moved::moved(&sa, &sb, &maps, &data, &Default::default()).expect("the copy maps");
+    let moved = super::moved::moved(&sa, &sb, &maps, &data, &Default::default(), None)
+        .expect("the copy maps");
     let fill = moved.fills.values().next().expect("the copy fills `n`");
     match fill(&[], &[]) {
         Err(super::change::Failed::Internal(why)) => {

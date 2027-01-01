@@ -1,0 +1,18 @@
+# A merge tells its sources apart by a value it gives each row, which is of an enabled constructor.
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type T { id: I64 } = A { x: I64 } | B { x: I64 } | C
+  add relation ts : T key id
+
+run
+  insert ts.A { id: 1, x: 1 }
+
+migrate
+  module app
+  disable K.A
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into M { k: K, x: I64 }", detail: "it gives a value of `K.A`, which is declared" } } }
+  module app
+  merge constructor T.(A | B) into M { k: K, x: I64 }

@@ -21,9 +21,9 @@ use adtb_lang::types::{RelId, Ty, TypeId};
 use crate::delta::Refusal;
 use crate::delta::{self, AdmissionError};
 use crate::exec::{self, conv, from_stored_row};
-use crate::key::{CtorId, Value};
+use crate::key::Value;
 use crate::mvcc::{Scope, Transactions};
-use crate::plan::{self, HeapId, repr};
+use crate::plan::{self, HeapId};
 use crate::runtime::Runtime;
 use adtb_store::storage::{Pager, Stamp};
 
@@ -447,15 +447,11 @@ impl Catalog {
             let held = why.len();
             for (step, schema) in steps {
                 why.extend(self.emptied(m, before, schema, &step.maps, &data)?);
-                let moved = match moved::moved(before, schema, &step.maps, &data, &self.hosts) {
-                    Ok(m) => m,
-                    Err(Error::Refused(w)) => {
-                        why.extend(w);
-                        change::Moved::default()
-                    }
-                    Err(e) => return Err(e),
-                };
-                match change::step(before, schema, &mut data, moved) {
+                let end: Option<&Schema> = if judged { Some(next.schema()) } else { None };
+                let moved = moved::moved(before, schema, &step.maps, &data, &self.hosts, end);
+                let stepped =
+                    moved.and_then(|moved| change::step(before, schema, &mut data, moved));
+                match stepped {
                     Ok(()) => {}
                     Err(Error::Refused(w)) => {
                         return Err(Error::RefusedBy {
@@ -669,7 +665,7 @@ impl Catalog {
                 fields[*k as usize]
                     .iter()
                     .zip(row)
-                    .any(|((_, t), v)| holds_ctor(schema, t, v, id))
+                    .any(|((_, t), v)| change::holds_ctor(schema, t, v, id))
             });
             if held {
                 why.push(format!(
@@ -1112,30 +1108,6 @@ fn shown_key(schema: &Schema, types: &[Ty], key: &[Value]) -> Result<String, Err
         [one] => one.clone(),
         _ => format!("({})", parts.join(", ")),
     })
-}
-
-/// Returns whether `v`, a stored value of type `t`, holds a value of the constructor stored as
-/// `id`. A stored tag names a constructor and holds no value of it.
-fn holds_ctor(schema: &Schema, t: &Ty, v: &Value, id: CtorId) -> bool {
-    let within = |fs: &[(String, Ty)], vs: &[Value]| {
-        fs.iter()
-            .zip(vs)
-            .any(|((_, t), v)| holds_ctor(schema, t, v, id))
-    };
-    match (repr(schema, t), v) {
-        (Ty::Tag(_), _) => false,
-        (Ty::Key { rel, .. }, v) => holds_ctor(schema, &exec::declared_key_ty(schema, rel), v, id),
-        (Ty::Record(fs), Value::Record(vs)) => within(&fs, vs),
-        (t, Value::Record(vs)) if exec::is_record(schema, &t) => {
-            within(&exec::stored_ctors(schema, &t)[0].1, vs)
-        }
-        (t @ (Ty::Data { .. } | Ty::Sum { .. }), Value::Sum { ctor, fields }) => {
-            exec::stored_ctors(schema, &t)
-                .get(*ctor as usize)
-                .is_some_and(|(c, fs)| *c == id || within(fs, fields))
-        }
-        _ => false,
-    }
 }
 
 /// Returns whether a map of `maps` carries the rows or values of constructor `c` of type `def`.

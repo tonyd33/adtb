@@ -643,11 +643,19 @@ depth, a value of a declared or deprecated constructor is refused with
 state, unless the row with the same key before the write holds an
 equal value at the same field path. Reads are allowed in every state.
 `disable T.C` is refused while any stored field value holds `C`.
+A migration is refused when, by a fill, a routing or a discriminator, it
+gives a row a value of a constructor that is enabled neither as the
+operator gives it nor at the migration's end, unless the row held a value
+of that constructor before.
 
 `enable` is subject to readers-first (§8.1). `deprecate` is refused
 while a live bundle at any version has a query or transaction that can
 write into the constructor relation, or while a delete action in the
-schema retags into it (§8.2).
+schema retags into it (§8.2). `deprecate T.C` and `disable T.C` are
+refused while a live bundle at any version has a transaction that can
+store a value of `C`: one it builds, one it takes from a parameter or
+from a row, or one the default or fill of a field its version lacks
+builds. An update that leaves a field as it was stores nothing in it.
 
 ### 4.4 Remove a constructor
 
@@ -1331,8 +1339,9 @@ gives the first ten of the constraint's violation rows and how many more there a
 10,000. A constraint is a query, held to the query memory
 ([catalog.md §8.1](catalog.md#81-admission)): where it needs more, the migration is refused, not
 as violated but as not judged for want of memory, naming the constraint and the open setting
-`query_memory_bytes`. A check that reads a relation is held to it alike. A domain, a reference, a
-check over its row alone, a unique and a key are judged whatever the query memory. A domain whose
+`query_memory_bytes`. `verify`, a restore and a compaction judge it in the same memory and say the
+same where it needs more. A domain, a reference, a check, a unique and a key are judged whatever
+the query memory. A domain whose
 predicate faults over a value is violated by it. An added constraint must be admitted
 ([constraints.md](constraints.md#5-admission)). Validation that runs
 as a staged job and finds a violation fails the change (§3.4).
@@ -1500,7 +1509,8 @@ operator when its writes have an image on every state they can produce
 criterion is decided by these forms; a query has no translation when:
 
 - it writes into a constructor that the migration removes, disables
-  or deprecates;
+  or deprecates, or stores a value of one that is disabled or deprecated
+  for values (§4.3);
 - it reads a field that a lossy operator drops for the rows it reads;
 - it reads or writes a constructor that a split with non-invertible
   routing replaces;

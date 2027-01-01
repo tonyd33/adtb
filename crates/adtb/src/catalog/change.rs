@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::norm::Root;
-use adtb_lang::schema::Schema;
+use adtb_lang::schema::{Schema, Stage};
 use adtb_lang::textual::{key_field_ty, key_names};
 use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 
@@ -197,9 +197,70 @@ pub(super) struct ValueField {
     pub(super) field: CatFieldId,
 }
 
+/// The constructors of types held as values that an operator may give no row, each with its name
+/// and state: those enabled neither after the operator nor once its migration ends.
+#[derive(Default)]
+pub(super) struct Shut(Vec<(CtorId, String)>);
+
+/// A constructor of a relation of a schema, with the type of each field of its rows.
+pub(super) struct Rows<'s> {
+    schema: &'s Schema,
+    tys: Vec<(String, Ty)>,
+}
+
+impl<'s> Rows<'s> {
+    pub(super) fn of(schema: &'s Schema, rel: RelId, ctor: u32) -> Self {
+        let tys = exec::row(schema, rel, ctor);
+        Rows { schema, tys }
+    }
+
+    fn hold(&self, row: &[Value], id: CtorId) -> bool {
+        let mut fields = self.tys.iter().zip(row);
+        fields.any(|((_, t), v)| holds_ctor(self.schema, t, v, id))
+    }
+}
+
+impl Shut {
+    /// Returns those of `b`, the schema after an operator of the migration that gives `end`.
+    pub(super) fn after(b: &Schema, end: &Schema) -> Shut {
+        let open = |s: &Schema, id| {
+            let c = s.ids().ctor_of(id);
+            c.is_some_and(|c| s.value_stage(c.def(), c.index()) == Stage::Enabled)
+        };
+        let ids = b.ids().declared();
+        let shut = ids
+            .ctor_ids()
+            .filter(|&(_, id)| !open(b, id) && !open(end, id));
+        let named = shut.map(|(c, id)| {
+            let (t, stage) = (b.ty(c.def()), b.value_stage(c.def(), c.index()));
+            let ctor = &t.ctors()[c.index() as usize].name;
+            let shown = format!("`{}.{ctor}`, which is {}", t.name, stage.name());
+            (stored(id), shown)
+        });
+        Shut(named.collect())
+    }
+
+    /// Refuse `made`, a row of `is` that the operator makes of `row`, one of `was`, when it holds a
+    /// value of one of these and `row` holds none.
+    pub(super) fn admit(
+        &self,
+        was: &Rows<'_>,
+        row: &[Value],
+        is: &Rows<'_>,
+        made: &[Value],
+    ) -> Result<(), Failed> {
+        let gains = |id| is.hold(made, id) && !was.hold(row, id);
+        match self.0.iter().find(|(id, _)| gains(*id)) {
+            Some((_, shown)) => Err(Failed::Refused(format!("it gives a value of {shown}"))),
+            None => Ok(()),
+        }
+    }
+}
+
 /// What one operator's data map gives beyond the fields and constructors it keeps.
 #[derive(Default)]
 pub(super) struct Moved {
+    pub shut: Shut,
     /// The value of each field a kept constructor gains, from the row before the operator, by
     /// relation id, constructor id and field id.
     pub fills: BTreeMap<RowField, Box<Fill<'static>>>,
@@ -315,6 +376,7 @@ pub(super) fn step(a: &Schema, b: &Schema, data: &mut Data, mut moved: Moved) ->
         values: &moved.values,
         routes: &moved.routes,
         tags: &moved.tags,
+        shut: &moved.shut,
     };
     for (&rid, ctors) in data.iter() {
         let ra = relation(a, rid).expect("data holds relations of the schema before");
@@ -340,7 +402,10 @@ pub(super) fn step(a: &Schema, b: &Schema, data: &mut Data, mut moved: Moved) ->
                     match carried(&types, ra, ca, rb, cb, &ctors[&cid], fill) {
                         Ok(rows) => rows,
                         Err(Failed::Refused(e)) => {
-                            why.push(format!("{name}: {e}"));
+                            let e = format!("{name}: {e}");
+                            if !why.contains(&e) {
+                                why.push(e);
+                            }
                             Vec::new()
                         }
                         Err(Failed::Unconverted(u)) => {
@@ -391,6 +456,7 @@ struct Types<'m> {
     values: &'m BTreeMap<ValueField, Box<Route>>,
     routes: &'m BTreeMap<(CatTypeId, CatCtorId), Box<Route>>,
     tags: &'m BTreeMap<(CatTypeId, CatCtorId), Option<CatCtorId>>,
+    shut: &'m Shut,
 }
 
 /// How a stored value of a declared type of the schema before an operator becomes a value of a
@@ -414,10 +480,11 @@ enum Image<'m> {
     Gone(String),
 }
 
-/// A field after an operator: its fill, or the field before at a position and its plan.
+/// A field after an operator: its fill, with the plan of [`refilled`], or the field before at a
+/// position and its plan.
 enum Part<'m> {
-    Filled(&'m Fill<'static>),
-    Made(Box<Fill<'static>>),
+    Filled(&'m Fill<'static>, Option<Plan<'m>>),
+    Made(Box<Fill<'static>>, Option<Plan<'m>>),
     At(usize, Plan<'m>),
     Missing(String),
 }
@@ -439,32 +506,61 @@ fn carried<'m>(
     }
     let (a, b) = (types.a, types.b);
     let fields_a = fields(a, from, from_ctor);
-    let tys_a = exec::row(a, from, from_ctor);
+    let (was, now) = (Rows::of(a, from, from_ctor), Rows::of(b, to, to_ctor));
+    let (def, ctor) = (a.relation(from).elem_def, ctor_id(a, from, from_ctor));
     let parts = fields(b, to, to_ctor)
         .into_iter()
-        .zip(exec::row(b, to, to_ctor))
+        .zip(&now.tys)
         .map(|(t, (_, tb))| {
             let id = t.id.ok_or_else(|| Broken::NoFieldId(t.name.clone()))?;
             if let Some(f) = fill(id) {
-                return Ok(Part::Filled(f.as_ref()));
+                let again = refilled(types, def, ctor, id, tb)?;
+                return Ok(Part::Filled(f.as_ref(), again));
             }
             Ok(match fields_a.iter().position(|f| f.id == Some(id)) {
-                Some(at) => Part::At(at, plan(types, &tys_a[at].1, &tb)?),
+                Some(at) => Part::At(at, plan(types, &was.tys[at].1, tb)?),
                 None => Part::Missing(format!("field `{}` has no value for existing rows", t.name)),
             })
         })
         .collect::<Result<Vec<_>, Failed>>()?;
     rows.iter()
-        .map(|row| apply_parts(&parts, &fields_a, row))
+        .map(|row| {
+            let is = apply_parts(&parts, &fields_a, row)?;
+            types.shut.admit(&was, row, &now, &is)?;
+            Ok(is)
+        })
         .collect()
+}
+
+/// Returns the type a fill of field of type `ty` of `b`, which a constructor of `def` gains, is
+/// stored at: that of `a`, the schema before, when the value holds values of `def`, which have yet
+/// to gain the field.
+pub(super) fn filled_type(a: &Schema, b: &Schema, def: TypeId, ty: &Ty) -> FieldType {
+    exec::field_type(if a.reaches(ty, def) { a } else { b }, ty)
+}
+
+/// Returns how the values of type `def` that a fill of a field of type `ty` holds gain the field
+/// too, where it holds any: `field` the field and the constructor of `def` that gains it.
+fn refilled<'m>(
+    types: &Types<'m>,
+    def: TypeId,
+    ctor: CatCtorId,
+    field: CatFieldId,
+    ty: &Ty,
+) -> Result<Option<Plan<'m>>, Failed> {
+    let of = type_id(types.a, def).map(|ty| ValueField { ty, ctor, field });
+    let fills = of.is_some_and(|of| types.values.contains_key(&of)) && types.a.reaches(ty, def);
+    fills.then(|| plan(types, ty, ty)).transpose()
 }
 
 fn apply_parts(parts: &[Part<'_>], from: &[Field], vals: &[Value]) -> Result<Vec<Value>, Failed> {
     parts
         .iter()
         .map(|p| match p {
-            Part::Filled(f) => f(from, vals),
-            Part::Made(f) => f(from, vals),
+            Part::Filled(f, None) => f(from, vals),
+            Part::Made(f, None) => f(from, vals),
+            Part::Filled(f, Some(plan)) => apply(plan, &f(from, vals)?),
+            Part::Made(f, Some(plan)) => apply(plan, &f(from, vals)?),
             Part::At(at, plan) => apply(plan, &vals[*at]),
             Part::Missing(why) => Err(Failed::Refused(why.clone())),
         })
@@ -644,7 +740,9 @@ fn held<'m>(types: &Types<'m>, ra: &Ty, rb: &Ty) -> Result<Option<Plan<'m>>, Fai
                             field: f,
                         })
                     }) {
-                        return f(a, b, aa, ab).map(Part::Made);
+                        let field = fid.expect("the field of a fill has an id");
+                        let again = refilled(types, da, id, field, t)?;
+                        return Ok(Part::Made(f(a, b, aa, ab)?, again));
                     }
                     let at = fields_a
                         .iter()
@@ -700,6 +798,30 @@ fn tagged<'m>(types: &Types<'m>, ta: &Ty, tb: &Ty) -> Option<Plan<'m>> {
         })
         .collect();
     Some(Plan::Tag(images))
+}
+
+/// Returns whether `v`, a stored value of type `t`, holds a value of the constructor stored as
+/// `id`. A stored tag names a constructor and holds no value of it.
+pub(super) fn holds_ctor(schema: &Schema, t: &Ty, v: &Value, id: CtorId) -> bool {
+    let within = |fs: &[(String, Ty)], vs: &[Value]| {
+        fs.iter()
+            .zip(vs)
+            .any(|((_, t), v)| holds_ctor(schema, t, v, id))
+    };
+    match (repr(schema, t), v) {
+        (Ty::Tag(_), _) => false,
+        (Ty::Key { rel, .. }, v) => holds_ctor(schema, &exec::declared_key_ty(schema, rel), v, id),
+        (Ty::Record(fs), Value::Record(vs)) => within(&fs, vs),
+        (t, Value::Record(vs)) if exec::is_record(schema, &t) => {
+            within(&exec::stored_ctors(schema, &t)[0].1, vs)
+        }
+        (t @ (Ty::Data { .. } | Ty::Sum { .. }), Value::Sum { ctor, fields }) => {
+            exec::stored_ctors(schema, &t)
+                .get(*ctor as usize)
+                .is_some_and(|(c, fs)| *c == id || within(fs, fields))
+        }
+        _ => false,
+    }
 }
 
 /// Returns `v`, stored as `from`, as a field of type `to` stores it: a constructor of a sum by

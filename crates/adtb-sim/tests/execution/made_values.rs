@@ -15,6 +15,8 @@ add module app
 add type Pos = new I64 where self > 0
 add type U = { id: Key us }
 add relation us : U key id generate sequence
+add type S = Lo
+add constructor S.Hi
 add type V = { s: I64, held0: I64 }
 add type X { id: I64, v: V } = A { m: I64 } | B { m: I64 }
 add relation xs : X key id
@@ -45,9 +47,11 @@ enum Rule {
     Check,
     Unique,
     Key,
+    /// A value of a constructor no operator enabled.
+    Stage,
 }
 
-const PAIRS: [(Op, Rule); 23] = [
+const PAIRS: [(Op, Rule); 28] = [
     (Op::Fill, Rule::Domain),
     (Op::Fill, Rule::Reference),
     (Op::Fill, Rule::OptionalReference),
@@ -71,6 +75,11 @@ const PAIRS: [(Op, Rule); 23] = [
     (Op::Held, Rule::Domain),
     (Op::Held, Rule::Check),
     (Op::Held, Rule::Unique),
+    (Op::Fill, Rule::Stage),
+    (Op::Up, Rule::Stage),
+    (Op::Split, Rule::Stage),
+    (Op::Merge, Rule::Stage),
+    (Op::Held, Rule::Stage),
 ];
 
 /// Each value a row of a constructor is given: `m` times the first number, plus the second.
@@ -83,6 +92,7 @@ impl Rule {
             Rule::Reference => "Key us",
             Rule::OptionalReference => "Option (Key us)",
             Rule::Check | Rule::Unique | Rule::Key => "I64",
+            Rule::Stage => "S",
         }
     }
 
@@ -93,6 +103,10 @@ impl Rule {
             Rule::Reference => format!("us.key({n})"),
             Rule::OptionalReference => format!("Some {{ value: us.key({n}) }}"),
             Rule::Check | Rule::Unique | Rule::Key => n.to_owned(),
+            Rule::Stage => match n.parse::<i64>() {
+                Ok(n) => if n < 0 { "Hi" } else { "Lo" }.to_owned(),
+                Err(_) => format!("(if {n} < 0 then Hi else Lo)"),
+            },
         }
     }
 
@@ -100,7 +114,11 @@ impl Rule {
     fn before(self, m: i64) -> i64 {
         match self {
             Rule::Unique | Rule::Key => m + 10,
-            Rule::Domain | Rule::Reference | Rule::OptionalReference | Rule::Check => 1,
+            Rule::Domain
+            | Rule::Reference
+            | Rule::OptionalReference
+            | Rule::Check
+            | Rule::Stage => 1,
         }
     }
 
@@ -112,6 +130,7 @@ impl Rule {
             Rule::Reference | Rule::OptionalReference => !(1..=TARGETS).contains(n),
             Rule::Check => *n >= 5,
             Rule::Unique | Rule::Key => shared(n),
+            Rule::Stage => *n < 0,
         };
         let broken = made.iter().filter(|(_, n)| breaks(n));
         broken.map(|(id, _)| *id).collect()
@@ -315,7 +334,7 @@ fn drawn(rng: &mut Rng, w: &World, op: Op, rule: Rule, n: usize) -> Drawn {
         Rule::Check => Some(format!("add check ok{n} on {on} ({path} < 5)")),
         Rule::Unique => Some(format!("add unique ({path}) in {on}")),
         Rule::Key => Some(format!("rekey relation xs key ({path})")),
-        Rule::Domain | Rule::Reference | Rule::OptionalReference => None,
+        Rule::Domain | Rule::Reference | Rule::OptionalReference | Rule::Stage => None,
     };
     Drawn {
         before,
@@ -380,10 +399,15 @@ fn refused(
     of: &str,
 ) {
     let by = match rule {
-        Rule::Domain | Rule::Reference | Rule::OptionalReference => &d.makes,
+        Rule::Domain | Rule::Reference | Rule::OptionalReference | Rule::Stage => &d.makes,
         Rule::Check | Rule::Unique | Rule::Key => d.clause.as_ref().unwrap(),
     };
     assert_eq!(first_line(by), operator, "{of}: {detail}");
+    if rule == Rule::Stage {
+        let why = detail.trim_start_matches("xs: ");
+        assert_eq!("it gives a value of `S.Hi`, which is declared", why, "{of}");
+        return;
+    }
     let field = |text: &str| -> String {
         let at = text.find(':').expect("a typed field");
         let word = |c: char| c.is_ascii_alphanumeric();
@@ -403,7 +427,7 @@ fn refused(
             Rule::Domain => "app::Pos.domain".to_owned(),
             Rule::Reference | Rule::OptionalReference => own(&d.to.rows[id].ctor),
             Rule::Check => format!("app::{}", operator.split(' ').nth(2).unwrap()),
-            Rule::Unique | Rule::Key => {
+            Rule::Unique | Rule::Key | Rule::Stage => {
                 assert!(
                     detail.starts_with("rows of xs share the key "),
                     "{of}: {detail}"
@@ -430,7 +454,7 @@ type Reached = BTreeMap<(Op, Rule, bool), usize>;
 /// `deep`, and by default broken beside each rule of a type and whole beside some others.
 fn drawn_pairs() -> impl Iterator<Item = ((Op, Rule), bool)> {
     PAIRS.iter().enumerate().flat_map(|(i, p)| {
-        let typed = matches!(p.1, Rule::Domain | Rule::Reference);
+        let typed = matches!(p.1, Rule::Domain | Rule::Reference | Rule::Stage);
         let by_default = move |b: bool| b == typed && (typed || i % 7 == 4);
         [false, true]
             .into_iter()
@@ -493,7 +517,11 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
             let up = format!("f{n}");
             let n = match rule {
                 Rule::Unique | Rule::Key => "r.m + 10",
-                Rule::Domain | Rule::Reference | Rule::OptionalReference | Rule::Check => "1",
+                Rule::Domain
+                | Rule::Reference
+                | Rule::OptionalReference
+                | Rule::Check
+                | Rule::Stage => "1",
             };
             run.must(&format!(
                 "{before}add field X.{0}.{up}: {1} fill match\n  | {0} r -> {2}",
@@ -549,9 +577,9 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
     db.close().unwrap();
 }
 
-/// Contract: a value a migration makes is held to its domain, its reference, and each check, unique
-/// and key over it, as a statement that writes it is. A migration that breaks one is refused, naming
-/// the operator, the constraint and the rows, and leaves the file as it was; any other leaves the
+/// Contract: a value a migration makes is held to its domain, its reference, the state of its
+/// constructor, and each check, unique and key over it, as a statement that writes it is. A migration
+/// that breaks one is refused, naming the operator and the constructor or the constraint and the rows, and leaves the file as it was; any other leaves the
 /// rows its operators state.
 #[test]
 fn a_migration_is_refused_exactly_when_a_value_it_makes_breaks_a_rule() {

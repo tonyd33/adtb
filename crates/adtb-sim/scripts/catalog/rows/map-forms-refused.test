@@ -10,7 +10,7 @@ migrate
 run
   insert items Item { id: 1 }
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add field Item.n: I64 fill match", detail: "the fill of `app::Item.n` is not admitted: an aggregate in a scalar expression\nitems: field `n` has no value for existing rows" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add field Item.n: I64 fill match", detail: "the fill of `app::Item.n` is not admitted: an aggregate in a scalar expression" } } }
   module app
   add field Item.n: I64 fill match
     | Item i -> (match total(x for x in [i.id, 1]) | None -> 0 | Some v -> v.value)
