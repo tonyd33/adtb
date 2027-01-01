@@ -327,6 +327,50 @@ fn print_then_parse_gives_the_value_back_for_every_type() {
     }
 }
 
+/// Returns `text` with up to three runs of at most two characters each replaced by a character.
+fn mutated(rng: &mut Rng, text: &str) -> String {
+    let mut out: Vec<char> = text.chars().collect();
+    for _ in 0..=rng.below(3) {
+        let at = rng.below(out.len() as u64 + 1) as usize;
+        let end = out.len().min(at + rng.below(3) as usize);
+        let chars: Vec<char> = "\\\\\"\n\u{e9}\u{301}\u{1f600}{}0- nu".chars().collect();
+        out.splice(at..end, [*rng.pick(&chars)]);
+    }
+    out.into_iter().collect()
+}
+
+#[test]
+fn a_mutated_form_is_refused_or_reads_as_a_value_that_prints_back_to_itself() {
+    let s = schema();
+    let mut rng = Rng::new(0x00ad_7b01);
+    let mut wide_escapes = 0;
+    for name in TYPES {
+        let f = form(&s, name);
+        let (mut read, mut refused) = (0, 0);
+        for _ in 0..1000 {
+            let drawn: Tree = draw(&mut rng, &f);
+            let text = mutated(&mut rng, &print(&drawn, &f).expect("a drawn value prints"));
+            wide_escapes += text.matches("\\\u{e9}").count();
+            match parse::<Tree>(&text, &f) {
+                Ok(v) => {
+                    read += 1;
+                    let back = print(&v, &f).map(|p| parse(&p, &f));
+                    assert_eq!(Ok(Ok(v)), back, "`{text}` at {name}");
+                }
+                Err(e) => {
+                    refused += 1;
+                    assert!(text.is_char_boundary(e.offset), "`{text}` at {name}: {e}");
+                }
+            }
+        }
+        assert!(
+            read > 0 && refused > 0,
+            "{name}: {read} read, {refused} refused"
+        );
+    }
+    assert!(wide_escapes >= 100, "{wide_escapes} wide escapes");
+}
+
 #[test]
 fn every_value_form_prints_in_its_literal_syntax() {
     let s = schema();

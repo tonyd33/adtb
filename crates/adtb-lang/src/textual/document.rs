@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
-use super::read::{ParseError, Reader};
+use super::cursor::Reader;
+use super::read::ParseError;
 use super::{Form, PrintError, Textual, print};
 use crate::ast::{Ident, QName};
 use crate::resolve::{Visible, lookup_relation};
@@ -29,36 +30,28 @@ pub struct Document<V> {
 impl Reader<'_> {
     fn header(&mut self) -> Result<Header, ParseError> {
         self.ws();
-        let start = self.pos;
+        let start = self.mark();
         let year = self.some_digits()?;
-        if !self.src[self.pos..].starts_with('-') {
+        if !self.glued("-") {
             return self.fail("expected an edition, `YYYY-MM`");
         }
-        self.pos += 1;
         let month = self.some_digits()?;
         if year.len() != 4 || month.len() != 2 {
-            self.pos = start;
-            return self.fail("expected an edition, `YYYY-MM`");
+            return self.fail_at(start, "expected an edition, `YYYY-MM`");
         }
-        let edition = self.src[start..self.pos].to_string();
+        let edition = self.since(&start).to_string();
         if self.ident()? != "pins" {
             return self.fail("expected `pins`");
         }
         self.ws();
-        let at = self.pos;
-        let version = self.some_digits()?.parse().or_else(|_| {
-            self.pos = at;
-            self.fail("a version out of range")
-        })?;
+        let at = self.mark();
+        let version = (self.some_digits()?.parse())
+            .or_else(|_| self.fail_at(at, "a version out of range"))?;
         self.expect("(")?;
-        let at = self.pos;
-        while self.src[self.pos..].starts_with(|c: char| c.is_ascii_hexdigit()) {
-            self.pos += 1;
-        }
-        let hash = self.src[at..self.pos].to_string();
+        let at = self.mark();
+        let hash = self.run(|c| c.is_ascii_hexdigit()).to_string();
         if hash.len() != 64 {
-            self.pos = at;
-            return self.fail("expected a hash of 64 hex digits");
+            return self.fail_at(at, "expected a hash of 64 hex digits");
         }
         self.expect(")")?;
         Ok(Header {
@@ -75,24 +68,23 @@ impl Reader<'_> {
 pub fn read_document<V: Textual>(schema: &Schema, text: &str) -> Result<Document<V>, ParseError> {
     let mut r = Reader::new(text);
     r.ws();
-    let at = r.pos;
+    let at = r.mark();
     let mut header = None;
     if r.ident()? == "text" {
         header = Some(r.header()?);
     } else {
-        r.pos = at;
+        r.reset(at);
     }
     if r.ident()? != "data" {
         return r.fail("expected `data`");
     }
-    let at = r.pos;
+    let at = r.mark();
     let ident = |text: &str| Ident {
         text: text.to_string(),
         span: Span::default(),
     };
     let first = ident(r.ident()?);
-    let name = if r.src[r.pos..].starts_with("::") {
-        r.pos += 2;
+    let name = if r.glued("::") {
         QName {
             module: Some(first),
             name: ident(r.ident()?),
@@ -105,10 +97,7 @@ pub fn read_document<V: Textual>(schema: &Schema, text: &str) -> Result<Document
     };
     let rel = match lookup_relation(schema, &Visible::all(schema), &name) {
         Ok(rel) => rel,
-        Err(e) => {
-            r.pos = at;
-            return r.fail(e.to_string());
-        }
+        Err(e) => return r.fail_at(at, e.to_string()),
     };
     let form = Form::of(schema, &schema.relation(rel).elem);
     let mut rows = BTreeSet::new();

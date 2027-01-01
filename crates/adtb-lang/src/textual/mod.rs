@@ -2,6 +2,7 @@
 //! type, and the versioned documents that hold rows of one relation variable, over any value
 //! type that implements [`Textual`].
 
+mod cursor;
 mod document;
 mod form;
 mod print;

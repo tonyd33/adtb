@@ -42,15 +42,15 @@ query
   { period: Period.parse("P1M0D") == Some { value: months(1) }, social: (Tag Login).parse("Social"), google: (Tag Login).parse("Google") }
 ----
 { period: True, social: Some { value: Social }, google: None }
-# Text reads in NFC, with its escapes; an unknown escape, a surrogate, an unclosed quote and a raw line break are refused.
+# Text reads in NFC, with its escapes; an unknown escape, a surrogate and an unclosed quote are refused. A control character written as itself is read.
 query
   { escaped: Text.parse("\"e\\u{301}\""), raw: Text.parse("\"e\u{301}\""), tab: Text.parse("\"a\\tb\"") }
 ----
 { escaped: Some { value: "é" }, raw: Some { value: "é" }, tab: Some { value: "a\tb" } }
 query
-  { unknown: Text.parse("\"\\q\""), surrogate: Text.parse("\"\\u{d800}\""), open: Text.parse("\"open"), line: Text.parse("\"a\nb\"") }
+  { unknown: Text.parse("\"\\q\""), surrogate: Text.parse("\"\\u{d800}\""), open: Text.parse("\"open"), wide: Text.parse("\"\\é\""), line: Text.parse("\"a\nb\""), controls: print(Text.parse("\"\u{0}\r\t\u{7f}\u{85}\"")) }
 ----
-{ unknown: None, surrogate: None, open: None, line: None }
+{ unknown: None, surrogate: None, open: None, wide: None, line: Some { value: "a\nb" }, controls: "Some { value: \"\\u{0}\\r\\t\\u{7f}\\u{85}\" }" }
 # A reader refuses what is not a value of the type.
 query
   { a: I8.parse("128"), b: I8.parse("-129"), c: I64.parse("9223372036854775808"), d: I64.parse("1.5"), e: (Decimal 2).parse("1.234"), f: (Decimal 0).parse("100000000000000000000000000000000000000"), g: F32.parse("1e39"), h: F64.parse("1e400"), i: F64.parse("nan"), j: I64.parse("12 13"), k: I64.parse("") }

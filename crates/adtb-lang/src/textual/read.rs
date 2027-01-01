@@ -1,8 +1,10 @@
 use std::fmt;
 
+use unicode_normalization::UnicodeNormalization;
+
+use super::cursor::Reader;
 use super::{Ctor, Form, KeyForm, Named, Scalar, Textual};
 use crate::calendar::{MICROS_PER_DAY, at_day, date_in_range, days_from_civil, days_in_month};
-use crate::lex;
 use crate::types::{Base, IntRange, decimal_in_range};
 
 /// Why text does not read as a value: the byte offset where reading stopped, and what it
@@ -21,7 +23,7 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-type P<T> = Result<T, ParseError>;
+pub(super) type P<T> = Result<T, ParseError>;
 
 /// Read `text`, the textual syntax of one value, at form `form`.
 pub fn parse<V: Textual>(text: &str, form: &Form) -> P<V> {
@@ -70,17 +72,8 @@ pub fn read_float(neg: bool, digits: &str, b: Base) -> Option<f64> {
     x.is_finite().then_some(if neg { 0.0 - x } else { x })
 }
 
-pub(super) struct Reader<'s> {
-    pub(super) src: &'s str,
-    pub(super) pos: usize,
-}
-
-fn is_ident_start(c: u8) -> bool {
-    c.is_ascii_alphabetic()
-}
-
-fn is_ident_char(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_'
+fn is_ident_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
 }
 
 /// A period's months and days.
@@ -90,34 +83,13 @@ struct PeriodParts {
 }
 
 impl<'s> Reader<'s> {
-    pub(super) fn new(src: &'s str) -> Reader<'s> {
-        Reader { src, pos: 0 }
-    }
-
-    pub(super) fn fail<T>(&self, message: impl Into<String>) -> P<T> {
-        Err(ParseError {
-            offset: self.pos,
-            message: message.into(),
-        })
-    }
-
-    fn rest(&self) -> &'s str {
-        &self.src[self.pos..]
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.src.as_bytes().get(self.pos).copied()
-    }
-
     pub(super) fn ws(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
-            self.pos += 1;
-        }
+        self.run(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
     }
 
     pub(super) fn at_end(&mut self) -> bool {
         self.ws();
-        self.pos == self.src.len()
+        self.peek().is_none()
     }
 
     pub(super) fn end(&mut self) -> P<()> {
@@ -125,16 +97,6 @@ impl<'s> Reader<'s> {
             Ok(())
         } else {
             self.fail("expected the end of the text")
-        }
-    }
-
-    /// Consume `s` exactly, with no whitespace before it.
-    fn glued(&mut self, s: &str) -> bool {
-        if self.rest().starts_with(s) {
-            self.pos += s.len();
-            true
-        } else {
-            false
         }
     }
 
@@ -153,14 +115,10 @@ impl<'s> Reader<'s> {
 
     pub(super) fn ident(&mut self) -> P<&'s str> {
         self.ws();
-        let start = self.pos;
-        if !self.peek().is_some_and(is_ident_start) {
+        if !self.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
             return self.fail("expected a name");
         }
-        while self.peek().is_some_and(is_ident_char) {
-            self.pos += 1;
-        }
-        Ok(&self.src[start..self.pos])
+        Ok(self.run(is_ident_char))
     }
 
     /// Read a name, qualified by a module or not. Returns its last part.
@@ -173,11 +131,7 @@ impl<'s> Reader<'s> {
     }
 
     fn digits(&mut self) -> &'s str {
-        let start = self.pos;
-        while self.peek().is_some_and(|c| c.is_ascii_digit()) {
-            self.pos += 1;
-        }
-        &self.src[start..self.pos]
+        self.run(|c| c.is_ascii_digit())
     }
 
     pub(super) fn some_digits(&mut self) -> P<&'s str> {
@@ -189,11 +143,10 @@ impl<'s> Reader<'s> {
     }
 
     fn fixed_digits(&mut self, n: usize) -> P<u32> {
-        let start = self.pos;
+        let start = self.mark();
         let d = self.digits();
         if d.len() != n {
-            self.pos = start;
-            return self.fail(format!("expected {n} digits"));
+            return self.fail_at(start, format!("expected {n} digits"));
         }
         Ok(d.parse().expect("digits"))
     }
@@ -255,56 +208,45 @@ impl<'s> Reader<'s> {
         if self.glued("-inf") {
             return Ok(f64::NEG_INFINITY);
         }
-        let start = self.pos;
+        let start = self.mark();
         let neg = self.sign();
-        let num_start = self.pos;
+        let digits = self.mark();
         self.some_digits()?;
-        if self.peek() == Some(b'.') {
-            self.pos += 1;
+        if self.glued(".") {
             self.some_digits()?;
         }
-        if matches!(self.peek(), Some(b'e' | b'E')) {
-            self.pos += 1;
-            if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.pos += 1;
+        if self.glued("e") || self.glued("E") {
+            if !self.glued("+") {
+                self.glued("-");
             }
             self.some_digits()?;
         }
-        let Some(f) = read_float(neg, &self.src[num_start..self.pos], b) else {
-            self.pos = start;
-            return self.fail("a number out of range of its type");
+        let Some(f) = read_float(neg, self.since(&digits), b) else {
+            return self.fail_at(start, "a number out of range of its type");
         };
         Ok(f)
     }
 
     fn text(&mut self) -> P<String> {
         self.ws();
-        let start = self.pos;
         if !self.glued("\"") {
             return self.fail("expected a text literal");
         }
+        let mut out = String::new();
         loop {
-            match self.peek() {
-                None | Some(b'\n') => return self.fail("an unterminated text literal"),
-                Some(b'"') => {
-                    self.pos += 1;
-                    break;
-                }
-                Some(b'\\') => self.pos += 2.min(self.src.len() - self.pos),
-                Some(_) => {
-                    self.pos += self.rest().chars().next().map_or(1, char::len_utf8);
-                }
+            out.push_str(self.run(|c| c != '"' && c != '\\'));
+            if self.glued("\"") {
+                return Ok(out.nfc().collect());
+            }
+            let at = self.mark();
+            if !self.glued("\\") || self.peek().is_none() {
+                return self.fail("an unterminated text literal");
+            }
+            match self.escape() {
+                Ok(c) => out.push(c),
+                Err(why) => return self.fail_at(at, why),
             }
         }
-        let raw = &self.src[start..self.pos];
-        let (_, diags) = lex::lex(raw);
-        if let Some(d) = diags.first() {
-            return Err(ParseError {
-                offset: start + d.span.start as usize,
-                message: d.message.clone(),
-            });
-        }
-        Ok(lex::decode_text(raw))
     }
 
     fn hex(&mut self) -> P<Vec<u8>> {
@@ -312,11 +254,7 @@ impl<'s> Reader<'s> {
         if !self.glued("0x") {
             return self.fail("expected `0x`");
         }
-        let start = self.pos;
-        while self.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
-            self.pos += 1;
-        }
-        let digits = &self.src[start..self.pos];
+        let digits = self.run(|c| c.is_ascii_hexdigit());
         if digits.len() % 2 == 1 {
             return self.fail("an odd number of hex digits");
         }
@@ -327,20 +265,19 @@ impl<'s> Reader<'s> {
 
     fn date(&mut self) -> P<i64> {
         self.ws();
-        let year: i64 = match self.peek() {
-            Some(c @ (b'+' | b'-')) => {
-                self.pos += 1;
-                let d = self.some_digits()?;
-                if d.len() < 5 {
-                    return self.fail("an expanded year has at least five digits");
-                }
-                let y: i64 = match d.parse() {
-                    Ok(y) => y,
-                    Err(_) => return self.fail("a year out of range"),
-                };
-                if c == b'-' { -y } else { y }
+        let neg = self.glued("-");
+        let year: i64 = if neg || self.glued("+") {
+            let d = self.some_digits()?;
+            if d.len() < 5 {
+                return self.fail("an expanded year has at least five digits");
             }
-            _ => i64::from(self.fixed_digits(4)?),
+            match d.parse::<i64>() {
+                Ok(y) if neg => -y,
+                Ok(y) => y,
+                Err(_) => return self.fail("a year out of range"),
+            }
+        } else {
+            i64::from(self.fixed_digits(4)?)
         };
         if !self.glued("-") {
             return self.fail("expected `-`");
@@ -456,15 +393,14 @@ impl<'s> Reader<'s> {
         if !self.glued("[") {
             return self.fail("expected `[`");
         }
-        let start = self.pos;
-        let Some(len) = self.rest().find(']') else {
-            return self.fail("expected `]`");
-        };
-        let name = &self.src[start..start + len];
-        if !V::zone_exists(name) {
-            return self.fail(format!("no zone `{name}` in the zone rules"));
+        let start = self.mark();
+        let name = self.run(|c| c != ']');
+        if !self.glued("]") {
+            return self.fail_at(start, "expected `]`");
         }
-        self.pos += len + 1;
+        if !V::zone_exists(name) {
+            return self.fail_at(start, format!("no zone `{name}` in the zone rules"));
+        }
         Ok(name)
     }
 
@@ -525,15 +461,13 @@ impl<'s> Reader<'s> {
         let mut got: Vec<Option<V>> = (0..forms.len()).map(|_| None).collect();
         if !self.eat(close) {
             loop {
-                let at = self.pos;
+                let at = self.mark();
                 let name = self.ident()?;
                 let Some(i) = forms.iter().position(|(n, _)| n == name) else {
-                    self.pos = at;
-                    return self.fail(format!("no field `{name}`"));
+                    return self.fail_at(at, format!("no field `{name}`"));
                 };
                 if got[i].is_some() {
-                    self.pos = at;
-                    return self.fail(format!("field `{name}` given twice"));
+                    return self.fail_at(at, format!("field `{name}` given twice"));
                 }
                 self.expect(":")?;
                 got[i] = Some(self.value(&forms[i].1)?);
@@ -570,7 +504,7 @@ impl<'s> Reader<'s> {
         names: impl Iterator<Item = &'n str>,
         allowed: Option<&[u32]>,
     ) -> P<u32> {
-        let at = self.pos;
+        let at = self.mark();
         let name = self.ctor_name()?;
         let found = names
             .enumerate()
@@ -578,10 +512,7 @@ impl<'s> Reader<'s> {
             .map(|(c, _)| c as u32);
         match found {
             Some(c) if allowed.is_none_or(|s| s.contains(&c)) => Ok(c),
-            _ => {
-                self.pos = at;
-                self.fail(format!("`{name}` is not a constructor of this type"))
-            }
+            _ => self.fail_at(at, format!("`{name}` is not a constructor of this type")),
         }
     }
 
@@ -595,10 +526,9 @@ impl<'s> Reader<'s> {
     }
 
     fn key<V: Textual>(&mut self, rel: &str, value: &KeyForm) -> P<V> {
-        let at = self.pos;
+        let at = self.mark();
         if self.name()? != rel {
-            self.pos = at;
-            return self.fail(format!("expected a key of `{rel}`"));
+            return self.fail_at(at, format!("expected a key of `{rel}`"));
         }
         if !self.glued(".key(") {
             return self.fail("expected `.key(`");
@@ -615,25 +545,26 @@ impl<'s> Reader<'s> {
     }
 
     fn uuid<V: Textual>(&mut self) -> P<V> {
-        if self.rest().starts_with("Uuid") {
+        let at = self.mark();
+        if self.glued("Uuid") {
+            self.reset(at);
             return self.newtype("Uuid", &Form::Base(Base::Bytes));
         }
         self.expect("uuid")?;
         if !self.glued("(") {
             return self.fail("expected `(`");
         }
-        let at = self.pos;
+        let at = self.mark();
         let t = self.text()?;
         let Some(b) = parse_uuid(&t) else {
-            self.pos = at;
-            return self.fail("not a UUID in the 8-4-4-4-12 form");
+            return self.fail_at(at, "not a UUID in the 8-4-4-4-12 form");
         };
         self.expect(")")?;
         Ok(V::of_scalar(Scalar::Bytes(&b), Base::Bytes))
     }
 
     fn span<V: Textual>(&mut self, point: &Form) -> P<V> {
-        let at = self.pos;
+        let at = self.mark();
         self.expect("span")?;
         if !self.glued("(") {
             return self.fail("expected `(`");
@@ -643,14 +574,13 @@ impl<'s> Reader<'s> {
         let end = self.value(point)?;
         self.expect(")")?;
         if start > end {
-            self.pos = at;
-            return self.fail("a span whose start is after its end");
+            return self.fail_at(at, "a span whose start is after its end");
         }
         Ok(V::of_ctor(0, vec![("start", start), ("end", end)]))
     }
 
     fn set<V: Textual>(&mut self, elem: &Form, nonempty: bool) -> P<V> {
-        let at = self.pos;
+        let at = self.mark();
         self.expect("[")?;
         let mut out = Vec::new();
         if !self.eat("]") {
@@ -663,17 +593,15 @@ impl<'s> Reader<'s> {
             }
         }
         if out.is_empty() && nonempty {
-            self.pos = at;
-            return self.fail("an empty set where a nonempty one is required");
+            return self.fail_at(at, "an empty set where a nonempty one is required");
         }
         Ok(V::of_set(out))
     }
 
     fn newtype<V: Textual>(&mut self, name: &str, base: &Form) -> P<V> {
-        let at = self.pos;
+        let at = self.mark();
         if self.name()? != name {
-            self.pos = at;
-            return self.fail(format!("expected `{name}(`"));
+            return self.fail_at(at, format!("expected `{name}(`"));
         }
         if !self.glued("(") {
             return self.fail("expected `(`");

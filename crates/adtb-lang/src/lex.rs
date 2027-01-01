@@ -1,5 +1,7 @@
 //! Split source text into tokens and hold the keyword table.
 
+use std::str::Chars;
+
 use crate::span::{Diag, Span};
 use unicode_normalization::UnicodeNormalization;
 
@@ -338,46 +340,43 @@ fn lex_text(src: &str, i: &mut usize, diags: &mut Vec<Diag>) -> Tok {
                 *i += 1;
                 return Tok::Text;
             }
+            Some(b'\\') if *i + 1 == bytes.len() => *i += 1,
             Some(b'\\') => {
-                let esc_start = *i;
-                *i += 1;
-                match bytes.get(*i) {
-                    Some(b'"' | b'\\' | b'n' | b'r' | b't') => *i += 1,
-                    Some(b'u') if bytes.get(*i + 1) == Some(&b'{') => {
-                        *i += 2;
-                        let hex_start = *i;
-                        while bytes.get(*i).is_some_and(u8::is_ascii_hexdigit) {
-                            *i += 1;
-                        }
-                        let hex = &src[hex_start..*i];
-                        if bytes.get(*i) != Some(&b'}') || hex.is_empty() {
-                            diags.push(Diag::new(
-                                Span::new(esc_start, *i),
-                                "malformed \\u{...} escape",
-                            ));
-                        } else {
-                            *i += 1;
-                            let valid = u32::from_str_radix(hex, 16)
-                                .ok()
-                                .and_then(char::from_u32)
-                                .is_some();
-                            if !valid {
-                                diags.push(Diag::new(
-                                    Span::new(esc_start, *i),
-                                    "escape names no Unicode scalar value",
-                                ));
-                            }
-                        }
-                    }
-                    None => {}
-                    _ => {
-                        *i += src[*i..].chars().next().map_or(1, char::len_utf8);
-                        diags.push(Diag::new(Span::new(esc_start, *i), "unknown escape"));
-                    }
+                let at = *i;
+                let mut rest = src[at + 1..].chars();
+                let read = escape(&mut rest);
+                *i = src.len() - rest.as_str().len();
+                if let Err(why) = read {
+                    diags.push(Diag::new(Span::new(at, *i), why));
                 }
             }
             Some(_) => *i += src[*i..].chars().next().map_or(1, char::len_utf8),
         }
+    }
+}
+
+/// Returns the character the escape at the start of `rest` names, past its backslash, or why it
+/// names none. Consumes the escape, and of a malformed one what was read of it.
+pub(crate) fn escape(rest: &mut Chars<'_>) -> Result<char, &'static str> {
+    match rest.next() {
+        Some(c @ ('"' | '\\')) => Ok(c),
+        Some('n') => Ok('\n'),
+        Some('r') => Ok('\r'),
+        Some('t') => Ok('\t'),
+        Some('u') if rest.as_str().starts_with('{') => {
+            let hex = &rest.as_str()[1..];
+            let after = hex.trim_start_matches(|c: char| c.is_ascii_hexdigit());
+            let hex = &hex[..hex.len() - after.len()];
+            *rest = after.chars();
+            if hex.is_empty() || !after.starts_with('}') {
+                return Err("malformed \\u{...} escape");
+            }
+            rest.next();
+            (u32::from_str_radix(hex, 16).ok())
+                .and_then(char::from_u32)
+                .ok_or("escape names no Unicode scalar value")
+        }
+        _ => Err("unknown escape"),
     }
 }
 
@@ -389,21 +388,8 @@ pub fn decode_text(raw: &str) -> String {
     while let Some(c) = chars.next() {
         if c != '\\' {
             out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('t') => out.push('\t'),
-            Some('u') => {
-                chars.next();
-                let hex: String = chars.by_ref().take_while(|&c| c != '}').collect();
-                if let Some(c) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
-                    out.push(c);
-                }
-            }
-            Some(c) => out.push(c),
-            None => {}
+        } else if let Ok(c) = escape(&mut chars) {
+            out.push(c);
         }
     }
     out.nfc().collect()
