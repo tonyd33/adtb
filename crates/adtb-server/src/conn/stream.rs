@@ -7,7 +7,10 @@ use std::task::Waker;
 use std::time::Duration;
 
 use adtb::runtime::{Instant, Runtime};
-use adtb::{Completion, Error, FatalReason, Layout, Observation, RejectReason, RetryReason, Task};
+use adtb::{
+    Completion, Error, FatalReason, Layout, Observation, RejectReason, ResultBatch, RetryReason,
+    Task,
+};
 use adtb_wire::wire::{End, Kind, Position, Writer};
 
 use super::frame;
@@ -34,6 +37,11 @@ impl Msg {
             rows: 0,
         }
     }
+
+    /// Returns the bytes it holds.
+    pub(super) fn held(&self) -> usize {
+        size_of::<Msg>() + self.body.capacity()
+    }
 }
 
 /// Result data a task produced, not yet formed into a message.
@@ -59,6 +67,8 @@ pub(super) struct Stream<R: Runtime> {
     text: bool,
     credit: u64,
     layout: Option<Arc<Layout>>,
+    /// The batches that hold, of the call's grant, the bytes of the rows not yet framed.
+    batches: Vec<ResultBatch>,
     pending: VecDeque<Unit>,
     msgs: VecDeque<Msg>,
     /// The elements of every Rows message framed whole.
@@ -95,6 +105,7 @@ impl<R: Runtime> Stream<R> {
             text,
             credit,
             layout: None,
+            batches: Vec::new(),
             pending: VecDeque::new(),
             msgs: VecDeque::new(),
             rows: 0,
@@ -130,9 +141,18 @@ impl<R: Runtime> Stream<R> {
         self.drop_unsent();
     }
 
+    /// Returns the bytes its result data not yet framed holds, within the grant of its call but for
+    /// the descriptions of its results.
+    pub(super) fn held(&self) -> usize {
+        let pending = (self.pending.iter())
+            .map(|(Unit::ResultType(b) | Unit::Row(b))| size_of::<Unit>() + b.capacity());
+        pending.chain(self.msgs.iter().map(Msg::held)).sum()
+    }
+
     fn drop_unsent(&mut self) {
         self.pending.clear();
         self.msgs.clear();
+        self.batches.clear();
     }
 
     /// Take what the task has for it, form the messages its credit allows and supply the task
@@ -169,7 +189,7 @@ impl<R: Runtime> Stream<R> {
                             Err(e) => self.stop(Stop::Failed(Box::new(e))),
                         }
                     }
-                    b.release();
+                    self.batches.push(b);
                 }
                 Observation::End => {
                     self.produced = true;
@@ -189,6 +209,9 @@ impl<R: Runtime> Stream<R> {
             self.credit.min(SUPPLY)
         };
         let idle = self.pending.is_empty() && self.msgs.is_empty();
+        if idle || self.stop.is_some() {
+            self.batches.clear();
+        }
         if idle && !self.produced && !self.supplied && room > 0 {
             self.task
                 .supply(usize::try_from(room).unwrap_or(usize::MAX));

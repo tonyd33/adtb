@@ -416,12 +416,14 @@ impl Judge<'_> {
                 }
                 Err(e) => return self.malformed(&format!("a frame of {e:?}")),
             };
-            let stream = frame.header.stream;
+            let Header {
+                stream, kind, more, ..
+            } = frame.header;
             match messages.push(frame) {
                 Ok(Some(m)) => self.message(&m),
                 Ok(None) => {}
                 Err(_) if serving && stream.0 != 0 => {
-                    messages.discard(stream);
+                    messages.discard(stream, kind, more);
                     self.unread(stream.0);
                 }
                 Err(e) => self.malformed(&format!("a message of {e:?}")),

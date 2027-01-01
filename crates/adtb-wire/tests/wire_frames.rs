@@ -261,8 +261,8 @@ fn interleaved_messages_discard_and_finish() {
         }))
     );
     assert_eq!(receiver.buffered_bytes(), 2);
-    receiver.discard(StreamId(2));
-    receiver.discard(StreamId(99));
+    receiver.discard(StreamId(2), Kind::ArrowBatch, false);
+    receiver.discard(StreamId(99), Kind::Rows, false);
     assert_eq!(receiver.buffered_bytes(), 0);
     assert_eq!(receiver.partial_streams(), 0);
     assert_eq!(receiver.finish(), Ok(()));
@@ -407,7 +407,7 @@ fn reassembly_enforces_message_aggregate_and_stream_limits_atomically() {
     );
     assert_eq!(receiver.buffered_bytes(), 12);
     assert_eq!(receiver.partial_streams(), 2);
-    receiver.discard(StreamId(2));
+    receiver.discard(StreamId(2), Kind::Rows, false);
     assert_eq!(
         receiver
             .push(frame(1, Kind::Rows, b"78", false))

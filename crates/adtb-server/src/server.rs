@@ -82,7 +82,7 @@ impl<R: Runtime> Server<R> {
         Ok(addr)
     }
 
-    /// Returns the most bytes one connection has held in its buffers.
+    /// Returns the most bytes one connection has held.
     pub fn most_held(&self) -> usize {
         self.hub.held()
     }

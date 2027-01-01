@@ -30,6 +30,8 @@ struct Partial {
 pub struct Reassembler {
     limits: MessageLimits,
     partial: BTreeMap<StreamId, Partial>,
+    /// The kind of the message of each stream that is dropped up to its last frame.
+    skipped: BTreeMap<StreamId, Kind>,
     buffered: usize,
 }
 
@@ -38,13 +40,15 @@ impl Reassembler {
         Self {
             limits,
             partial: BTreeMap::new(),
+            skipped: BTreeMap::new(),
             buffered: 0,
         }
     }
 
     /// Append a validated, uncompressed frame, leaving state unchanged on error.
     /// Precondition: after decompression, clear compressed and set length to the decoded size.
-    /// Retain other streams when a caller discards a malformed message's stream.
+    /// Retain other streams when a caller discards a malformed message's stream, whose later frames
+    /// are dropped.
     ///
     /// An Error, and an End that states `incomplete`, end a stream whose message is unfinished and
     /// discard that message. Fail with `Unfinished` for any other End there and `KindChanged` for
@@ -59,6 +63,12 @@ impl Reassembler {
                 declared: header.length,
                 actual: frame.body.len(),
             });
+        }
+        if let Some(&kind) = self.skipped.get(&header.stream) {
+            if kind == header.kind && !header.more {
+                self.skipped.remove(&header.stream);
+            }
+            return Ok(None);
         }
         let prior = self.partial.get(&header.stream);
         let begun = prior.map_or(0, |p| p.message.body.len());
@@ -87,7 +97,7 @@ impl Reassembler {
         if header.more && prior.is_none() {
             limit(
                 "partial streams",
-                self.partial.len() + 1,
+                self.partial_streams() + 1,
                 self.limits.partial_streams,
             )?;
         }
@@ -118,9 +128,18 @@ impl Reassembler {
         Ok(Some(message))
     }
 
-    pub fn discard(&mut self, stream: StreamId) {
+    /// Drop the message of `stream` that a refused frame of `kind` came in or broke into, what has
+    /// come of it and what still comes: after that frame when it states `more`.
+    pub fn discard(&mut self, stream: StreamId, kind: Kind, more: bool) {
+        let mut rest = more.then_some(kind);
         if let Some(p) = self.partial.remove(&stream) {
             self.buffered -= p.message.body.len();
+            if p.message.kind != kind {
+                rest = Some(p.message.kind);
+            }
+        }
+        if let Some(kind) = rest {
+            self.skipped.insert(stream, kind);
         }
     }
 
@@ -128,11 +147,11 @@ impl Reassembler {
         self.buffered
     }
     pub fn partial_streams(&self) -> usize {
-        self.partial.len()
+        self.partial.len() + self.skipped.len()
     }
 
     pub fn finish(&self) -> Result<()> {
-        if self.partial.is_empty() {
+        if self.partial_streams() == 0 {
             Ok(())
         } else {
             Err(Error::Incomplete { needed: 1 })

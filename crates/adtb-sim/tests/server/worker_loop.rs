@@ -45,7 +45,7 @@ impl Service for Echo {
         Served {
             settled: self.settled,
             done: turn.draining,
-            wake_at: None,
+            ..Served::default()
         }
     }
 

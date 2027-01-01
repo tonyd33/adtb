@@ -2,6 +2,7 @@
 //! their credit, cancellation and idle limit, Ping, Goodbye and shutdown.
 
 mod auth;
+mod replies;
 mod stream;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -22,7 +23,8 @@ use adtb_wire::wire::{
 
 use crate::link::{Origin, Served, Service, Turn};
 use auth::{Challenge, Mechanism, failed};
-use stream::{Msg, Stop, Stream, error, shutdown};
+use replies::Replies;
+use stream::{Msg, Stop, Stream, shutdown};
 
 /// The credit of a Begin, Commit or Rollback stream, whose replies consume none.
 const CONTROL_CREDIT: u64 = u64::MAX;
@@ -43,6 +45,14 @@ pub struct Config<R: Runtime> {
     pub max_streams: u32,
     /// The most bytes of one request message, and of the partial messages buffered at once.
     pub max_message: usize,
+}
+
+impl<R: Runtime> Config<R> {
+    /// Returns the bytes a connection may make the server hold under no call's grant: the partial
+    /// messages, the requests waiting and, of as much as the two, the replies.
+    fn most_held(&self) -> usize {
+        self.max_message.saturating_mul(4)
+    }
 }
 
 /// A message that opens a stream.
@@ -91,6 +101,8 @@ impl Request {
 struct Waiting {
     stream: StreamId,
     request: Request,
+    /// The bytes of its message.
+    bytes: usize,
     /// The credit that arrived since.
     credit: u64,
 }
@@ -112,6 +124,13 @@ struct Session<R: Runtime> {
     turn: u32,
     /// The failure a fatal stop of the database answers every request with.
     failed: Option<Error>,
+}
+
+impl<R: Runtime> Session<R> {
+    /// Returns the bytes of the requests waiting.
+    fn waiting(&self) -> usize {
+        self.waiting.iter().map(|w| w.bytes).sum()
+    }
 }
 
 enum Phase<R: Runtime> {
@@ -138,7 +157,7 @@ pub struct Wire<R: Runtime> {
     decoder: Decoder,
     messages: Reassembler,
     /// Messages of no stream's call, sent ahead of every stream's.
-    ctl: VecDeque<(u32, Msg)>,
+    ctl: Replies,
     /// The bytes appended to the connection's output, counted from the first.
     appended: u64,
     /// The bytes of it the client had taken by the last turn.
@@ -168,13 +187,43 @@ impl<R: Runtime> Wire<R> {
             phase: Phase::Preface,
             decoder: Decoder::new(Direction::Client, HANDSHAKE_FRAME),
             messages: Reassembler::new(limits),
-            ctl: VecDeque::new(),
+            ctl: Replies::default(),
             appended: 0,
             taken: 0,
             untaken: None,
             settled: false,
             consumed: 0,
             opening: None,
+        }
+    }
+
+    /// Returns the bytes it holds under no call's grant, and those under one.
+    fn held(&self) -> (usize, usize) {
+        let Wire {
+            phase,
+            messages,
+            ctl,
+            config: _,
+            decoder: _,
+            appended: _,
+            taken: _,
+            untaken: _,
+            settled: _,
+            consumed: _,
+            opening: _,
+        } = self;
+        let own = messages.buffered_bytes() + ctl.held();
+        match phase {
+            Phase::Serving(s) => {
+                let results = s.streams.values().map(Stream::held).sum();
+                (own + s.waiting(), results)
+            }
+            Phase::Preface
+            | Phase::Hello
+            | Phase::Authenticating(_)
+            | Phase::Challenged(_)
+            | Phase::Proven(_)
+            | Phase::Ended => (own, 0),
         }
     }
 
@@ -191,19 +240,19 @@ impl<R: Runtime> Wire<R> {
             };
             plain.write().expect("an empty message is NFC")
         });
-        self.ctl.push_back((0, Msg::new(Kind::Error, body)));
+        self.ctl.push(0, Kind::Error, body);
         self.phase = Phase::Ended;
         self.settled = true;
     }
 
     /// Queue `e` on stream 0 after Ready and end the connection.
     fn fail(&mut self, e: &Error) {
-        let (kind, body) = error(e);
-        self.ctl.push_back((0, Msg::new(kind, body)));
+        self.ctl.error(0, e);
         self.phase = Phase::Ended;
     }
 
-    /// Read the preface and the frames that have arrived, as far as the phase allows.
+    /// Read the preface and the frames that have arrived, as far as the phase and the bound on the
+    /// replies not yet sent allow.
     fn read(&mut self, turn: &mut Turn<'_>) {
         turn.inbound.drain(..std::mem::take(&mut self.consumed));
         if matches!(self.phase, Phase::Preface) {
@@ -219,10 +268,12 @@ impl<R: Runtime> Wire<R> {
             self.phase = Phase::Hello;
         }
         let mut input: &[u8] = turn.inbound;
-        while matches!(
-            self.phase,
-            Phase::Hello | Phase::Challenged(_) | Phase::Serving(_)
-        ) {
+        while self.ctl.held() < turn.bound
+            && matches!(
+                self.phase,
+                Phase::Hello | Phase::Challenged(_) | Phase::Serving(_)
+            )
+        {
             match self.decoder.next(&mut input) {
                 Ok(Some(frame)) => {
                     let header = frame.header;
@@ -230,7 +281,13 @@ impl<R: Runtime> Wire<R> {
                     match self.messages.push(frame) {
                         Ok(Some(m)) => self.message(m, turn),
                         Ok(None) => {}
-                        Err(e) => self.malformed(header.stream, e.to_string()),
+                        Err(e) => {
+                            (self.messages).discard(header.stream, header.kind, header.more);
+                            self.malformed(header.stream, e.to_string());
+                            if self.messages.partial_streams() > self.config.max_streams as usize {
+                                self.malformed(StreamId(0), "too many unfinished messages".into());
+                            }
+                        }
                     }
                 }
                 Ok(None) => break,
@@ -249,12 +306,10 @@ impl<R: Runtime> Wire<R> {
     fn malformed(&mut self, stream: StreamId, detail: String) {
         match &mut self.phase {
             Phase::Serving(s) if stream.0 != 0 => {
-                self.messages.discard(stream);
                 s.streams.remove(&stream.0);
                 s.waiting.retain(|w| w.stream != stream);
                 s.highest = s.highest.max(stream.0);
-                let (kind, body) = error(&malformed(detail));
-                self.ctl.push_back((stream.0, Msg::new(kind, body)));
+                self.ctl.error(stream.0, &malformed(detail));
             }
             Phase::Serving(_) => self.fail(&malformed(detail)),
             _ => self.refuse(Refusal::Malformed, &detail),
@@ -281,7 +336,7 @@ impl<R: Runtime> Wire<R> {
                 let proven = proven.map(|last| (hello.role.clone(), last));
                 self.phase = Phase::Proven(Box::new((hello, proven)));
             }
-            (Phase::Serving(_), Ok(read)) => self.serving(m.stream, read, turn),
+            (Phase::Serving(_), Ok(read)) => self.serving(m.stream, read, m.body.len(), turn),
             (_, Err(e)) => self.malformed(m.stream, e.to_string()),
             (
                 Phase::Preface | Phase::Authenticating(_) | Phase::Proven(_) | Phase::Ended,
@@ -290,15 +345,14 @@ impl<R: Runtime> Wire<R> {
         }
     }
 
-    /// Take the message `m` on `stream` after Ready.
-    fn serving(&mut self, stream: StreamId, m: ClientMessage, turn: &Turn<'_>) {
+    /// Take the message `m` of `bytes` on `stream` after Ready.
+    fn serving(&mut self, stream: StreamId, m: ClientMessage, bytes: usize, turn: &Turn<'_>) {
         let Phase::Serving(s) = &mut self.phase else {
             return;
         };
         let request = match m {
             ClientMessage::Ping(n) => {
-                let pong = Msg::new(Kind::Pong, n.to_le_bytes().to_vec());
-                return self.ctl.push_back((0, pong));
+                return self.ctl.push(0, Kind::Pong, n.to_le_bytes().to_vec());
             }
             ClientMessage::Goodbye => {
                 s.streams.clear();
@@ -325,8 +379,7 @@ impl<R: Runtime> Wire<R> {
                      }| *id == stream && r.is_call(),
                 ) {
                     s.waiting.remove(at);
-                    let (kind, body) = error(&rejected(RejectReason::Cancelled));
-                    self.ctl.push_back((stream.0, Msg::new(kind, body)));
+                    self.ctl.error(stream.0, &rejected(RejectReason::Cancelled));
                 }
                 return;
             }
@@ -345,12 +398,12 @@ impl<R: Runtime> Wire<R> {
             ClientMessage::Commit(c) => Request::Commit(c),
             ClientMessage::Rollback(txn) => Request::Rollback(txn),
         };
-        self.request(stream, request, turn);
+        self.request(stream, request, bytes, turn);
     }
 
-    /// Open `stream` with the request `r` once the engine lets it in, or answer it with its final
+    /// Open `stream` with the request `r` of `bytes` once the engine lets it in, or answer it with its final
     /// message.
-    fn request(&mut self, stream: StreamId, r: Request, turn: &Turn<'_>) {
+    fn request(&mut self, stream: StreamId, r: Request, bytes: usize, turn: &Turn<'_>) {
         let Phase::Serving(s) = &mut self.phase else {
             return;
         };
@@ -364,17 +417,17 @@ impl<R: Runtime> Wire<R> {
         s.highest = id;
         let answered = s.failed.is_some() || turn.draining;
         let open = s.streams.len() + s.waiting.len();
-        if !answered && open >= usize::try_from(self.config.max_streams).unwrap_or(usize::MAX) {
-            let (kind, body) = error(&Error::Retry {
-                reason: RetryReason::Overloaded {
-                    retry_after: Duration::ZERO,
-                },
-            });
-            return self.ctl.push_back((id, Msg::new(kind, body)));
+        let full = s.waiting() > 0 && s.waiting() + bytes > self.config.max_message;
+        if !answered && (full || open >= self.config.max_streams as usize) {
+            let reason = RetryReason::Overloaded {
+                retry_after: Duration::ZERO,
+            };
+            return self.ctl.error(id, &Error::Retry { reason });
         }
         s.waiting.push_back(Waiting {
             stream,
             request: r,
+            bytes,
             credit: 0,
         });
         self.open(turn);
@@ -394,6 +447,7 @@ impl<R: Runtime> Wire<R> {
         while let Some(Waiting {
             stream,
             request: r,
+            bytes,
             credit,
         }) = s.waiting.remove(at)
         {
@@ -420,6 +474,7 @@ impl<R: Runtime> Wire<R> {
                         let waiting = Waiting {
                             stream,
                             request: r,
+                            bytes,
                             credit,
                         };
                         within = within.or(waiting.request.is_within().then_some(after));
@@ -435,10 +490,7 @@ impl<R: Runtime> Wire<R> {
                     st.credit(credit);
                     s.streams.insert(id, st);
                 }
-                Err(e) => {
-                    let (kind, body) = error(&e);
-                    self.ctl.push_back((id, Msg::new(kind, body)));
-                }
+                Err(e) => self.ctl.error(id, &e),
             }
         }
         again
@@ -492,7 +544,7 @@ impl<R: Runtime> Wire<R> {
                 match Challenge::new(&self.config.db, hello.clone(), plus) {
                     Ok(c) => {
                         let body = wire::auth_body(c.server_first());
-                        self.ctl.push_back((0, Msg::new(Kind::AuthChallenge, body)));
+                        self.ctl.push(0, Kind::AuthChallenge, body);
                         self.phase = Phase::Challenged(Box::new(c));
                         return;
                     }
@@ -556,7 +608,7 @@ impl<R: Runtime> Wire<R> {
         match accepted {
             Ok((ready, session)) => {
                 let body = ready.write().expect("Ready holds NFC text");
-                self.ctl.push_back((0, Msg::new(Kind::Ready, body)));
+                self.ctl.push(0, Kind::Ready, body);
                 self.decoder = Decoder::new(Direction::Client, self.config.max_frame);
                 self.phase = Phase::Serving(Box::new(session));
                 self.settled = true;
@@ -683,7 +735,7 @@ impl<R: Runtime> Wire<R> {
         }
         for (id, (kind, body)) in settled {
             s.streams.remove(&id);
-            self.ctl.push_back((id, Msg::new(kind, body)));
+            self.ctl.push(id, kind, body);
         }
     }
 
@@ -717,12 +769,12 @@ impl<R: Runtime> Wire<R> {
             Phase::Serving(s) => s.max_frame.min(FAIR_CHUNK),
             _ => HANDSHAKE_FRAME,
         };
-        while let Some((id, msg)) = self.ctl.front_mut() {
+        while let Some((id, msg)) = self.ctl.front() {
             if frame(out, bound, &mut self.appended, *id, msg, max).is_none() {
                 return;
             }
             if msg.at == msg.body.len() {
-                self.ctl.pop_front();
+                self.ctl.pop();
             }
         }
         let Phase::Serving(s) = &mut self.phase else {
@@ -762,6 +814,12 @@ impl<R: Runtime> Service for Wire<R> {
         self.pump(turn);
         self.write(turn.out, turn.bound);
         let wake_at = self.idle_at(turn).into_iter().chain(again).min();
+        let (own, results) = self.held();
+        if own > self.config.most_held() {
+            turn.out.clear();
+            self.ctl = Replies::default();
+            self.phase = Phase::Ended;
+        }
         let (open, failed) = match &self.phase {
             Phase::Serving(s) => {
                 let open = !s.streams.is_empty() || !s.waiting.is_empty();
@@ -769,12 +827,14 @@ impl<R: Runtime> Service for Wire<R> {
             }
             _ => (after.is_some(), false),
         };
-        let done = self.ctl.is_empty()
+        let done = self.ctl.held() == 0
             && (matches!(self.phase, Phase::Ended) || !open && (turn.draining || failed));
         Served {
             settled: self.settled,
             done,
             wake_at,
+            replies: self.ctl.held(),
+            held: own + results,
         }
     }
 
@@ -785,8 +845,7 @@ impl<R: Runtime> Service for Wire<R> {
             return;
         };
         if let Some(id) = self.opening.take() {
-            let (kind, body) = error(&e);
-            self.ctl.push_back((id, Msg::new(kind, body)));
+            self.ctl.error(id, &e);
         }
         for st in s.streams.values_mut() {
             st.stop(Stop::Failed(Box::new(e.clone())));

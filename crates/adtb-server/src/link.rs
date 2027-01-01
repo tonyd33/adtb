@@ -67,6 +67,10 @@ pub struct Served {
     pub done: bool,
     /// When the service next needs a turn that nothing else wakes it for.
     pub wake_at: Option<Instant>,
+    /// The bytes of the replies it holds beside `out`.
+    pub replies: usize,
+    /// The bytes of all it holds beside `inbound` and `out`, the replies among them.
+    pub held: usize,
 }
 
 /// The bounds of a connection's buffers.
@@ -74,8 +78,8 @@ pub struct Served {
 pub struct Bounds {
     /// The received bytes not yet consumed, past which it submits no `Recv`.
     pub read: usize,
-    /// The replies not yet sent, which the service fills only within and past which it submits
-    /// no `Recv`.
+    /// The replies not yet sent, in `out`, which the service fills only within, and apart from it
+    /// in the service: past it no `Recv` is submitted.
     pub out: usize,
 }
 
@@ -306,6 +310,7 @@ impl<R: Runtime> Hub<R> {
             failed: None,
             linger: settings.linger,
             linger_by: None,
+            served: Served::default(),
             phase: Phase::Open,
         };
         let mut conn: Box<dyn Connection<R>> = Box::new(link);
@@ -418,7 +423,7 @@ impl<R: Runtime> Hub<R> {
         next
     }
 
-    /// Returns the most bytes one connection has held in its buffers.
+    /// Returns the most bytes one connection has held.
     pub(crate) fn held(&self) -> usize {
         self.held.load(Ordering::Acquire)
     }
@@ -479,6 +484,8 @@ struct Link<R: Runtime> {
     linger: Duration,
     /// When it stops lingering, set as it starts.
     linger_by: Option<Instant>,
+    /// What the last turn left.
+    served: Served,
     phase: Phase,
 }
 
@@ -570,6 +577,7 @@ impl<R: Runtime> Link<R> {
             draining,
         };
         let served = self.service.serve(&mut turn);
+        self.served = served;
         let was = self.watch.wake_at.set(served.wake_at);
         let earlier = served.wake_at.is_some_and(|w| was.is_none_or(|a| w < a));
         if earlier {
@@ -622,7 +630,8 @@ impl<R: Runtime> Link<R> {
         let lingering = self.phase == Phase::Lingering && self.failed.is_none();
         let reading = self.phase == Phase::Open
             && self.inbound.len() < self.bounds.read
-            && self.out.len() < self.bounds.out;
+            && self.out.len() < self.bounds.out
+            && self.served.replies < self.bounds.out;
         if (reading || lingering) && self.recv.is_none() && !self.peer_ended {
             let len = if lingering {
                 CHUNK
@@ -694,7 +703,7 @@ impl<R: Runtime> Connection<R> for Link<R> {
             self.serve(cx.now());
         }
         self.submit(cx);
-        let held = self.inbound.len() + self.out.len();
+        let held = self.inbound.len() + self.out.len() + self.served.held;
         self.hub.held.fetch_max(held, Ordering::AcqRel);
         if self.phase == Phase::Closed {
             self.hub.closed(self.id);
