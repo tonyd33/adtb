@@ -704,8 +704,8 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         Ok(Some(value))
     }
 
-    /// Give `each` every record of the file scan `v` stands for, until it fails. Its failure by a
-    /// record is the scan's only when the files are those the transaction read before.
+    /// Give `each` every record of the file scan `v` stands for, until it fails. Fail
+    /// with `FileChanged` before any other failure when a file is not as the transaction read it.
     pub(super) fn scan(
         &self,
         v: Var,
@@ -724,23 +724,16 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             .transpose()?;
         let flat = Flat::of(named.as_ref().unwrap_or(self.schema), *format, row)
             .map_err(|detail| Error::Rejected(Rejection::Invalid { detail }))?;
-        let mut failed = Ok(());
-        let sums = adtb_file::scan(
+        let (seen, read) = adtb_file::scan(
             &mut self.db.reading(&self.grant, &self.stop),
             &self.db.files,
             self.stop.confined,
             &flat,
             &path,
-            &mut |r| match each(r) {
-                Err(e @ (Error::Unscanned { .. } | Error::Exec(exec::Error::Rejected { .. }))) => {
-                    failed = Err(e);
-                    Ok(false)
-                }
-                done => done.map(|()| true),
-            },
+            each,
         )?;
-        self.local.borrow_mut().pin(&path, sums)?;
-        failed
+        self.local.borrow_mut().pin(&path, seen)?;
+        read
     }
 
     pub(super) fn local(&self) -> &RefCell<Local> {

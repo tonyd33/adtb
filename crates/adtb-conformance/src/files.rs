@@ -61,17 +61,18 @@ impl Files for Folder {
         let mut host = Reader(OsRuntime::new(&self.0, Backend::Pool { threads: 1 }));
         let disk = Disk::confined(&self.0, Vec::new(), Vec::new());
         let mut records = Vec::new();
-        let read = adtb_file::scan(&mut host, &disk, false, &flat, path, &mut |r| {
+        let mut each = |r: adtb_file::Record<'_, _>| {
             records.push(Record {
                 source: r.source.to_owned(),
                 line: r.line,
                 raw: r.raw.into_owned(),
                 row: r.row,
             });
-            Ok(true)
-        });
-        match read {
-            Ok(_) => Ok(records),
+            Ok(())
+        };
+        let read = adtb_file::scan(&mut host, &disk, false, &flat, path, &mut each);
+        match read.and_then(|(_, read)| read) {
+            Ok(()) => Ok(records),
             Err(Failed(adtb_file::Error::Unreadable { source, detail })) => {
                 Err(Abort::Reject(Rejection::Unscanned {
                     source,

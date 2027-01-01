@@ -18,7 +18,7 @@ pub use csv::Writer;
 pub use files::{Disk, Refused};
 pub use flat::Flat;
 pub use host::{Error, Host};
-pub use scan::{Record, Sum, scan, text};
+pub use scan::{Record, Seen, scan, text};
 
 #[cfg(test)]
 #[path = "tests/beneath.rs"]

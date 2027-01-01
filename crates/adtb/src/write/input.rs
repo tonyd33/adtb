@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use adtb_file::Sum;
+use adtb_file::Seen;
 use adtb_lang::evolve::Source;
 use adtb_lang::ids::TempRelId;
 use adtb_lang::kernel::{Build, FileFormat, Prim, StatedVersion, Terms, Tm, Var};
@@ -26,8 +26,8 @@ use crate::runtime::{Completion, Op, Runtime};
 pub(crate) struct Local {
     /// The rows of each temp relation, by its declaration and by key.
     temps: BTreeMap<TempRelId, Arc<BTreeMap<Val, Val>>>,
-    /// The files each scanned path named, by name, with their BLAKE3 checksums.
-    pins: BTreeMap<String, Vec<(String, Sum)>>,
+    /// The files each scanned path named, by name, with the BLAKE3 checksum of each read whole.
+    pins: BTreeMap<String, Vec<Seen>>,
 }
 
 /// What a variable [`rewrite`] introduced stands for.
@@ -246,14 +246,19 @@ impl Local {
         Ok(())
     }
 
-    /// Pin the files `path` named, by name with their checksums, to the transaction. Fail with
-    /// `FileChanged` when it read `path` before and these differ.
-    pub(super) fn pin(&mut self, path: &str, sums: Vec<(String, Sum)>) -> Result<(), Error> {
-        let pinned = self.pins.entry(path.to_owned());
-        if *pinned.or_insert_with(|| sums.clone()) != sums {
-            return Err(Error::FileChanged(path.to_owned()));
+    /// Pin the files `seen` that `path` named to the transaction. Fail with `FileChanged` when it
+    /// read `path` before and it named others, or one of another checksum.
+    pub(super) fn pin(&mut self, path: &str, seen: Vec<Seen>) -> Result<(), Error> {
+        let pinned = (self.pins.entry(path.to_owned())).or_insert_with(|| seen.clone());
+        let same = pinned.len() == seen.len()
+            && (pinned.iter_mut().zip(seen)).all(|((name, sum), (now, read))| {
+                *sum = sum.or(read);
+                *name == now && (read.is_none() || *sum == read)
+            });
+        match same {
+            true => Ok(()),
+            false => Err(Error::FileChanged(path.to_owned())),
         }
-        Ok(())
     }
 }
 

@@ -431,7 +431,9 @@ schema function. Such a program is ill-typed and refused.
 
 The first read of a path in a transaction records the BLAKE3-256
 checksum of each file it names (or the version an object store
-reports), and the set of files a glob matched. Every later read of the same path in the
+reports), and the set of files a glob matched, whatever the statement
+ends with: a file is read to its end for it after a failure too, unless
+its read fails or the call is stopped. Every later read of the same path in the
 transaction must see the same files with the same checksums. If it
 does not, the transaction aborts with `Retry { reason: FileChanged {..}
 }`.

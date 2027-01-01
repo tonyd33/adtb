@@ -497,8 +497,8 @@ fn an_insert_draws_a_key_for_each_record_given() {
         process(&mut Sim::new(seed, Config::default()), |rt| {
             let db = open(rt.clone(), std::slice::from_ref(&migration));
             write(&db, &load);
-            for (n, i) in inserts.iter().enumerate() {
-                let path = dir.join(format!("{seed}-{n}.csv"));
+            for i in &inserts {
+                let path = dir.join("f.csv");
                 let path = path.to_str().expect("a scratch path is text");
                 let lines = i.file.iter().map(|(a, b)| format!("{a},{b}\n"));
                 let csv = format!("a,b\n{}", lines.collect::<String>());

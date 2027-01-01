@@ -42,7 +42,7 @@ add relation out_rejects : RejectedRow key (load, line)
 ";
 
 /// The memory each query of [`with_db`] runs in.
-const MEMORY: usize = 64 << 20;
+const MEMORY: usize = 4 << 20;
 
 /// Returns a new scratch directory labelled `name`, holding
 /// each file of `files` by its relative name.
@@ -295,25 +295,45 @@ fn assert_file_changed(e: &Error, path: &str) {
     );
 }
 
+/// A file read is pinned whatever fails the statement: a record, a header, the body at a record
+/// or the grant.
 #[test]
 fn a_file_a_failed_statement_read_stays_pinned_for_its_transaction() {
-    let root = dir("pinned-on-failure", &[("s.csv", "id,name\nx,ann\n")]);
-    with_db(&root, |rt, db| {
-        let mut t = db
-            .begin(&TxnOptions::default())
-            .expect("a transaction begins");
-        let scan = r#"from r in read_csv("s.csv", Small) select r.name"#;
-        let e = t
-            .query_text(scan, &[], &TxnCallOptions::default())
-            .expect_err("a record that does not convert fails the statement");
-        bad_input(e);
-        std::fs::write(root.join("s.csv"), "id,name\n1,bo\n").expect("the file is rewritten");
-        rt.take_in(&root, &|_| true);
-        let e = t
-            .query_text(scan, &[], &TxnCallOptions::default())
-            .expect_err("the file changed since the failed statement read it");
-        assert_file_changed(&e, "s.csv");
-    });
+    let scan = r#"from r in read_csv("s.csv", Small) select r.name"#;
+    let body = r#"insert outs from (from r in read_csv("s.csv", Small)
+                                   select Small { id: 1 / r.id, name: r.name })"#;
+    let long = "a".repeat(MEMORY);
+    for (text, statement, why) in [
+        (
+            "id,name\nx,ann\n",
+            scan,
+            "s.csv:1: column `id`: at byte 0: expected a digit",
+        ),
+        (
+            "id,id\n1,ann\n",
+            scan,
+            "s.csv:0: the header names column `id` twice",
+        ),
+        ("id,name\n0,ann\n", body, "fault `DivisionByZero`"),
+        (
+            &format!("id,name\n1,{long}\n"),
+            scan,
+            "the statement exceeded its memory limit of 4194304 bytes",
+        ),
+    ] {
+        let root = dir("pinned-on-failure", &[("s.csv", text)]);
+        with_db(&root, |rt, db| {
+            let mut t = (db.begin(&TxnOptions::default())).expect("a transaction begins");
+            let mut fails = |text| {
+                let run = t.query_text(text, &[], &TxnCallOptions::default());
+                run.expect_err("the statement fails")
+            };
+            assert_eq!(why, fails(statement).to_string());
+            std::fs::write(root.join("s.csv"), "id,name\n1,bo\n").expect("the file is rewritten");
+            rt.take_in(&root, &|_| true);
+            assert_file_changed(&fails(scan), "s.csv");
+        });
+    }
 }
 
 #[test]

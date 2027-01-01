@@ -26,12 +26,19 @@ pub struct Record<'r, V> {
 /// The BLAKE3 checksum of a file's bytes.
 pub type Sum = [u8; 32];
 
-/// What takes each record and returns whether it takes more.
-type Each<'e, V, E> = dyn FnMut(Record<'_, V>) -> Result<bool, E> + 'e;
+/// The name of a file a path names, and its checksum, `None` when it was not read to its end.
+pub type Seen = (String, Option<Sum>);
 
-/// Give `each` the records of the files `path` names, in the order of the files'
-/// names, each file's numbered from 1 and read by `flat`, until it takes no more. Returns each
-/// file's name and checksum, every file read to its end.
+/// The files a scan read, and the first failure of a record or a file of them.
+type Read<E> = (Vec<Seen>, Result<(), E>);
+
+/// What takes each record, until it fails.
+type Each<'e, V, E> = dyn FnMut(Record<'_, V>) -> Result<(), E> + 'e;
+
+/// Give `each` the records of the files `path` names, in the order of the files' names, each
+/// file's numbered from 1 and read by `flat`, until one fails. Returns each file
+/// the path names with the first failure, every file read to its end, a failure before or within it
+/// or not, but one the host or the device fails. Fail when no file was opened.
 pub fn scan<V: Textual, H: Host>(
     host: &mut H,
     disk: &Disk,
@@ -39,30 +46,35 @@ pub fn scan<V: Textual, H: Host>(
     flat: &Flat,
     path: &str,
     each: &mut Each<'_, V, H::Error>,
-) -> Result<Vec<(String, Sum)>, H::Error> {
+) -> Result<Read<H::Error>, H::Error> {
     match flat.format {
         FileFormat::Csv | FileFormat::Ndjson => {}
         FileFormat::Parquet => return Err(Error::NotYet("a Parquet file scan").into()),
         FileFormat::Arrow => return Err(Error::NotYet("an Arrow IPC file scan").into()),
     }
-    let (mut sums, mut wanted) = (Vec::new(), true);
+    let (mut seen, mut failed) = (Vec::new(), Ok(()));
     for name in disk.names(host, path, confined)? {
-        let Some(open) = disk.open(host, name, path, confined)? else {
-            continue;
+        let sum = match disk.open(host, name.clone(), path, confined) {
+            Ok(None) => continue,
+            Ok(Some(open)) => {
+                let mut scan = Scan {
+                    flat,
+                    header: None,
+                    line: 0,
+                    failed,
+                    after_cr: false,
+                };
+                let sum = scan.file(host, &open, each);
+                failed = scan.failed;
+                host.run(Op::Close { file: open.file })?;
+                sum
+            }
+            Err(e) => Err(e),
         };
-        let mut scan = Scan {
-            flat,
-            header: None,
-            line: 0,
-            wanted,
-            after_cr: false,
-        };
-        let sum = scan.file(host, &open, each);
-        host.run(Op::Close { file: open.file })?;
-        wanted = scan.wanted;
-        sums.push((open.name, sum?));
+        seen.push((name, sum.as_ref().ok().copied()));
+        failed = failed.and(sum.map(drop));
     }
-    Ok(sums)
+    Ok((seen, failed))
 }
 
 /// Returns the text of the one file `path` names.
@@ -143,7 +155,8 @@ impl<'w, H: Host> Window<'w, H> {
             self.filled = 0;
             return Ok(false);
         }
-        let buf = self.block.take().expect("a read gives its buffer back");
+        // The host kept the buffer of a read it did not run.
+        let buf = (self.block.take()).unwrap_or_else(|| AlignedBuf::zeroed(AlignedBuf::ALIGN));
         let (file, offset) = (self.open.file, self.read);
         let done = self.host.run(Op::Read { file, offset, buf })?;
         self.block = done.buf;
@@ -233,12 +246,12 @@ impl<'w, H: Host> Window<'w, H> {
 }
 
 /// How far a scan is in one file.
-struct Scan<'s> {
+struct Scan<'s, E> {
     flat: &'s Flat,
     header: Option<Header>,
     line: i64,
-    /// Whether the caller takes more records.
-    wanted: bool,
+    /// What ended the records.
+    failed: Result<(), E>,
     /// Whether a carriage return ended the last record, which a line feed may follow.
     after_cr: bool,
 }
@@ -250,13 +263,13 @@ enum End {
     Unclosed(usize),
 }
 
-impl Scan<'_> {
-    /// Give `each` the records of `open`. Returns its checksum.
+impl<E> Scan<'_, E> {
+    /// Give `each` the records of `open`, until one fails. Returns the file's checksum.
     ///
     /// A quoted cell that nothing closes is known only at the end of the file, where the lines
     /// after the first of it may be read and gone: they are read again. No later quote is unclosed
     /// then, as each run of quotes is even, so a file is read twice at most.
-    fn file<V: Textual, H: Host>(
+    fn file<V: Textual, H: Host<Error = E>>(
         &mut self,
         host: &mut H,
         open: &Open,
@@ -266,7 +279,13 @@ impl Scan<'_> {
         let mut from = Some(0);
         while let Some(at) = from {
             let mut window = Window::new(host, open)?;
-            from = self.records(&mut window, at, each)?;
+            from = match self.failed {
+                Ok(()) => self.records(&mut window, at, each).unwrap_or_else(|e| {
+                    self.failed = Err(e);
+                    None
+                }),
+                Err(_) => None,
+            };
             let sum = window.sum()?;
             if first.replace(sum).is_some_and(|first| first != sum) {
                 return Err(Error::Changed(open.name.clone()).into());
@@ -277,7 +296,7 @@ impl Scan<'_> {
 
     /// Give `each` the records from byte `start` of the file on. Returns where to go on in
     /// another reading.
-    fn records<V: Textual, H: Host>(
+    fn records<V: Textual, H: Host<Error = E>>(
         &mut self,
         window: &mut Window<'_, H>,
         start: u64,
@@ -290,7 +309,7 @@ impl Scan<'_> {
             0 if window.held.starts_with("\u{feff}".as_bytes()) => 3,
             _ => (start.min(window.end()) - window.from) as usize,
         };
-        while self.wanted && (window.at < window.held.len() || window.more()?) {
+        while window.at < window.held.len() || window.more()? {
             if std::mem::take(&mut self.after_cr) && window.held[window.at] == b'\n' {
                 window.at += 1;
                 continue;
@@ -311,14 +330,18 @@ impl Scan<'_> {
             self.record(window, len, &cells, each)?;
             window.at += len + 1;
             if let End::Unclosed(_) = end {
-                return Ok(self.wanted.then_some(window.from + window.at as u64));
+                return Ok(Some(window.from + window.at as u64));
             }
         }
         Ok(None)
     }
 
     /// Returns where the record in hand ends, reading its `cells` when the file is CSV.
-    fn end<H: Host>(&self, window: &mut Window<'_, H>, cells: &mut Cells) -> Result<End, H::Error> {
+    fn end<H: Host<Error = E>>(
+        &self,
+        window: &mut Window<'_, H>,
+        cells: &mut Cells,
+    ) -> Result<End, H::Error> {
         let mut seen = 0;
         loop {
             let record = &window.held[window.at..];
@@ -355,7 +378,7 @@ impl Scan<'_> {
 
     /// Give `each` the record of `len` bytes in hand, or keep it as the header. Fail when it is a
     /// faulty header.
-    fn record<V: Textual, H: Host>(
+    fn record<V: Textual, H: Host<Error = E>>(
         &mut self,
         window: &mut Window<'_, H>,
         len: usize,
@@ -401,12 +424,11 @@ impl Scan<'_> {
             }),
         };
         self.line += 1;
-        self.wanted = each(Record {
+        each(Record {
             source,
             line: self.line,
             raw: String::from_utf8_lossy(bytes),
             row,
-        })?;
-        Ok(())
+        })
     }
 }
