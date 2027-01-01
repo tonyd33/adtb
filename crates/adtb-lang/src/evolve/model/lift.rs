@@ -602,8 +602,7 @@ impl<'a> Lifting<'a> {
         m.stores.insert(
             view,
             StoreM {
-                function,
-                written: s.written(),
+                of: Term::name(Space::Function.obj(function), &s.written()),
                 rest: self.term(Span::new(
                     s.operand_span().end as usize,
                     s.span.end as usize,

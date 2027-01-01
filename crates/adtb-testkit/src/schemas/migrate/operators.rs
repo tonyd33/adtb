@@ -1184,9 +1184,20 @@ impl Model {
                 }
                 let k = pick(rng, &plain)?;
                 let f = &fns[k];
-                let text = self.fn_decl("redefine", &f.name, f.reads, f.adds + 1);
+                let (drop, kind, verb) = if f.stored && f.adds % 2 == 1 {
+                    let drop = op(Kind::DropFn, format!("drop fn {}", f.name));
+                    (Some(drop), Kind::DefineFn, "define")
+                } else {
+                    (None, kind, "redefine")
+                };
+                let reach = drop.is_some().then_some(Reach::RestatedStored);
+                let text = self.fn_decl(verb, &f.name, f.reads, f.adds + 1);
                 self.s.extra.fns[k].adds += 1;
-                Some(vec![op(kind, text)])
+                Some(
+                    drop.into_iter()
+                        .chain([op(kind, text).reaching(reach)])
+                        .collect(),
+                )
             }
             Kind::DropFn => {
                 if broke {

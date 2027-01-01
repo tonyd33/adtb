@@ -5,8 +5,7 @@ use crate::evolve::model::op::{Res, refuse};
 use crate::ids::Space;
 use crate::schema::KeyKind;
 
-/// A declaration, by the id of the object it declares, a stored view's by the id of its
-/// function.
+/// A declaration, by the id of the object it declares, a stored view's by its own id.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::evolve) enum DeclOf {
     Object(KeyKind, u64),
@@ -17,7 +16,7 @@ impl DeclOf {
     pub(in crate::evolve) fn mapped(self, again: &Recreated) -> DeclOf {
         match self {
             DeclOf::Object(kind, id) => DeclOf::Object(kind, again_id(again, kind.space(), id)),
-            DeclOf::Store(f) => DeclOf::Store(again_id(again, Space::Function, f)),
+            DeclOf::Store(v) => DeclOf::Store(again_id(again, Space::Shared, v)),
         }
     }
 }
@@ -346,11 +345,11 @@ impl Inverse {
 }
 
 impl DeclOf {
-    /// Returns the object the declaration declares, a stored view's function.
+    /// Returns the object the declaration declares.
     fn obj(self) -> Obj {
         match self {
             DeclOf::Object(kind, id) => kind.space().obj(id),
-            DeclOf::Store(f) => Space::Function.obj(f),
+            DeclOf::Store(v) => Space::Shared.obj(v),
         }
     }
 }

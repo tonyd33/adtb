@@ -231,6 +231,8 @@ pub enum Reach {
     DropAbsentClause,
     /// A broken `add type` or `rename type` giving the name `Principal` past the first migration.
     LatePrincipal,
+    /// A `drop fn` of a stored view's function and a `define fn` of it again in one migration.
+    RestatedStored,
 
     /// A merge routed `by match`, each arm carrying the source's field.
     MergeBy,
@@ -300,7 +302,7 @@ pub enum Reach {
 }
 
 impl Reach {
-    pub const ALL: [Reach; 30] = [
+    pub const ALL: [Reach; 31] = [
         Reach::MergeAcrossStages,
         Reach::MovedDownAction,
         Reach::ArmLater,
@@ -331,6 +333,7 @@ impl Reach {
         Reach::DropUnknownName,
         Reach::DropAbsentClause,
         Reach::LatePrincipal,
+        Reach::RestatedStored,
     ];
 
     /// The shapes of structural operators each drawn over a relation of its own.

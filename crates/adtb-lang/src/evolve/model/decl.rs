@@ -280,7 +280,8 @@ impl Model {
             }),
             Item::Store(v) => Resolved::Body(ResolvedBody::Store {
                 view: v,
-                function: self.stores[&v].function,
+                function: (self.stores[&v].function())
+                    .expect("a stored view an operator adds is of a declared function"),
                 decl,
             }),
             Item::Held(..) => Resolved::AddModule { module: decl },

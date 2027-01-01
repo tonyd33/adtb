@@ -1,0 +1,44 @@
+# A migration drops the function of a stored view and defines it again. The view keeps its ids, so an
+# index a later migration adds takes an id of its own, before a reopen and after it.
+migrate
+  module app
+  add module app
+  add type X = { id: I64, h: I64 }
+  add relation xs : X key id
+  define fn vw () -> Set { i: I64 } = from x in xs where x.id > 0 select { i: x.h }
+  define fn tot () -> Set I64 = from x in xs select x.id
+
+migrate
+  module app
+  store vw
+    key i
+
+migrate
+  module app
+  drop fn vw
+  define fn vw () -> Set { i: I64 } = from x in xs where x.id > 1 select { i: x.h }
+
+reopen
+
+migrate
+  module app
+  add unique (h) in xs
+
+run
+  insert xs from [X { id: 1, h: 5 }, X { id: 2, h: 7 }]
+
+query
+  from v in vw() select v
+----
+{ i: 7 }
+
+reopen
+
+query
+  from v in vw() select v
+----
+{ i: 7 }
+
+command
+  verify
+----

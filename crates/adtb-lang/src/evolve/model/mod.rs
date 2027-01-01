@@ -461,11 +461,17 @@ struct Body {
 /// objects it declares.
 #[derive(Clone, Debug)]
 struct StoreM {
-    function: u64,
-    /// The function's name as the declaration writes it.
-    written: String,
+    /// The name of the function.
+    of: Term,
     rest: Term,
     ids: BTreeMap<ViewSlot, u64>,
+}
+
+impl StoreM {
+    /// Returns the id of the function, `None` while the migration has dropped it.
+    fn function(&self) -> Option<u64> {
+        self.of.objects().next().map(|o| o.id)
+    }
 }
 
 /// An object a stored view declares.
@@ -713,11 +719,8 @@ impl Model {
 
     /// Returns the name stored view `v` prints: its function's now, or as written once the
     /// function is gone.
-    fn store_name(&self, v: u64) -> &str {
-        let st = &self.stores[&v];
-        self.functions
-            .get(&st.function)
-            .map_or(st.written.as_str(), |f| f.name.as_str())
+    fn store_name(&self, v: u64) -> String {
+        self.stores[&v].of.print(self)
     }
 
     /// Returns the constructors of type `t`, in declaration order.
@@ -810,5 +813,8 @@ written! {
         }
     }
     Body: Body { rest, .. }, f => { f(rest); }
-    StoreM: StoreM { rest, .. }, f => { f(rest); }
+    StoreM: StoreM { of, rest, .. }, f => {
+        f(of);
+        f(rest);
+    }
 }

@@ -155,11 +155,14 @@ impl Model {
                 }
                 Item::Store(v) => {
                     let st = &self.stores[&v];
-                    let outside = || match ids.holder(Space::Function, st.function)? {
+                    let Some(function) = st.function() else {
+                        continue;
+                    };
+                    let outside = || match ids.holder(Space::Function, function)? {
                         Slot::Function(f) => Some(*f),
                         _ => None,
                     };
-                    let Some(f) = fns.get(&st.function).copied().or_else(outside) else {
+                    let Some(f) = fns.get(&function).copied().or_else(outside) else {
                         continue;
                     };
                     out.push((Slot::View(f), v));

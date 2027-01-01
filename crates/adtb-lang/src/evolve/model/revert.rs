@@ -405,7 +405,9 @@ impl Model {
                     }
                     _ => None,
                 };
+                let before = self.clone();
                 self.undo(run, inv.mapped(&again), gone, undone)?;
+                self.rebind(&before);
                 self.settle_ids(run);
                 if let Some((module, name)) = restored
                     && let Some(r) = self.relation_named(&module, &name)
@@ -630,8 +632,8 @@ impl Model {
     /// Returns the declaration of `decl`, when the model holds it.
     pub(super) fn decl_of(&self, decl: DeclOf) -> Option<Item> {
         let item = match decl {
-            DeclOf::Store(f) => {
-                let (&v, _) = self.stores.iter().find(|(_, s)| s.function == f)?;
+            DeclOf::Store(v) => {
+                self.stores.get(&v)?;
                 Item::Store(v)
             }
             DeclOf::Object(kind, id) => {

@@ -182,6 +182,16 @@ impl Model {
     ) -> Option<(Built, BTreeMap<Space, u64>)> {
         let last = self.last.get()?;
         let (was, first) = (&last.built, last.of.decls.len());
+        // Defining the function of a stored view again gives the view's objects to its new place.
+        let moved = |s: &StoreM| {
+            let ids = was.schema.ids();
+            let held = |f| ids.holder(Space::Function, f).is_some();
+            !s.function().is_some_and(held)
+        };
+        let stores = last.of.stores.keys().filter_map(|v| self.stores.get(v));
+        if stores.into_iter().any(moved) {
+            return None;
+        }
         let mut again = self.since(&last)?;
         let mut added = Vec::new();
         for i in first..self.decls.len() {

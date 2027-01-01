@@ -1211,7 +1211,7 @@ impl Model {
             Item::Set(x) => Some(Space::Set.obj(x)),
             Item::Fn(x) | Item::Aggregate(x) => Some(Space::Function.obj(x)),
             Item::Constraint(x) | Item::Check(x) => Some(Space::Constraint.obj(x)),
-            Item::Store(v) => Some(Space::Function.obj(self.stores[&v].function)),
+            Item::Store(v) => self.stores[&v].function().map(|f| Space::Function.obj(f)),
             Item::Held(..) => None,
         }
     }

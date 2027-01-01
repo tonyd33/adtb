@@ -7,9 +7,12 @@ impl Model {
     /// written, and each object of them by its key with the id the model holds, of each named
     /// one alone while they do not build.
     pub(super) fn source(&self) -> Source {
-        let (ids, placed) = match self.built(&[], &self.ahead_inputs()) {
-            Ok((b, _)) => (keys_of(&b), b.placed()),
-            Err(ds) => (None, Placed::unbuilt(ds[0].diag.message.clone())),
+        let (ids, placed, next) = match self.built(&[], &self.ahead_inputs()) {
+            Ok((b, next)) => (keys_of(&b), b.placed(), next),
+            Err(ds) => {
+                let why = ds[0].diag.message.clone();
+                (None, Placed::unbuilt(why), self.next.clone())
+            }
         };
         Source {
             decls: self.printed().expect("the declarations print"),
@@ -39,7 +42,7 @@ impl Model {
                 .collect(),
             version: self.version,
             log: (*self.logged).clone(),
-            next: self.next.clone(),
+            next,
             parsed: self.parsed.clone(),
             ..Source::default()
         }
@@ -171,7 +174,7 @@ impl Model {
                 }
                 Item::Store(v) => {
                     let st = &self.stores[&v];
-                    let name = self.store_name(v);
+                    let name = &self.store_name(v);
                     out.insert(ObjectKey::named(KeyKind::Relation, module(), name), v);
                     if let Some(&t) = st.ids.get(&ViewSlot::Type) {
                         out.insert(ObjectKey::named(KeyKind::Type, shared(v), name), t);

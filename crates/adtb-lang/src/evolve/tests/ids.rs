@@ -525,6 +525,65 @@ fn a_rename_or_move_keeps_the_id_of_every_object_it_does_not_create() {
     assert!(ran >= count * 15, "ran {ran} operators");
 }
 
+/// Returns whether `d` is the object that the declaration `decl` of a generated schema declares.
+fn declared_by(decl: &str, d: &Desc) -> bool {
+    match d {
+        Desc::Function(n) => decl.starts_with(&format!("fn {n} ")),
+        Desc::Aggregate(n) => decl.starts_with(&format!("aggregate {n} ")),
+        Desc::Constraint(n) => decl.starts_with(&format!("constraint {n} ")),
+        Desc::Check(n) => decl.starts_with(&format!("check {n} ")),
+        _ => false,
+    }
+}
+
+/// Each declaration a migration drops and states again takes a new id alone, and a later migration
+/// gives no id an object holds. The stored view's function is not the last declared, so stating it
+/// again moves it among the functions.
+#[test]
+fn a_declaration_dropped_and_stated_again_keeps_the_id_of_every_other_object() {
+    let (mut ran, mut views) = (0, 0);
+    let mut wrong = Vec::new();
+    for bits in SHAPES.into_iter().take(2) {
+        let text = Shape::of(bits).text();
+        let (rest, view) = text.split_at(text.find("store labels").expect("the stored view"));
+        let rest = format!("{rest}fn last (n: I64) -> I64 = n\n");
+        let base = applies(&source(&rest), &format!("module auth\n{view}"));
+        let before = by_desc(&ids_of(&base), &text);
+        let verbs = [
+            ("fn", "define "),
+            ("aggregate", "define "),
+            ("constraint", "add "),
+            ("check", "add "),
+        ];
+        for (kind, verb) in verbs {
+            for decl in base.decls().iter().map(|d| d.text.trim_end()) {
+                let Some(rest) = decl.strip_prefix(&format!("{kind} ")) else {
+                    continue;
+                };
+                let name = rest.split_whitespace().next().expect("a name");
+                let what = format!("module auth\ndrop {kind} {name}\n{verb}{decl}\n");
+                let again = applies(&base, &what);
+                let after = by_desc(&ids_of(&again), &what);
+                for (d, &id) in &before {
+                    if (after.get(d) == Some(&id)) == declared_by(decl, d) {
+                        wrong.push(format!("{what}: {d:?} {id}, {:?}", after.get(d)));
+                    }
+                    views += usize::from(declared_by(decl, d) && name == "labels");
+                }
+                let more = "module auth\nadd index (n) in ts\nadd unique (label, id) in us\n";
+                let later = by_desc(&ids_of(&applies(&again, more)), &what);
+                wrong.extend(
+                    (after.iter().filter(|(d, id)| later.get(d) != Some(id)))
+                        .map(|(d, id)| format!("{what}{more}: {d:?} {id}, {:?}", later.get(d))),
+                );
+                ran += 1;
+            }
+        }
+    }
+    assert_eq!(Vec::<String>::new(), wrong);
+    assert_eq!((ran, views), (12, 2), "declarations and stored views again");
+}
+
 #[test]
 fn a_constructor_a_split_adds_routes_rows_under_its_logged_id_which_no_other_object_holds() {
     let base = source(

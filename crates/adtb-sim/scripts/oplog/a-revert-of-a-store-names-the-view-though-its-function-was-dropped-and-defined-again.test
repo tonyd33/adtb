@@ -1,0 +1,59 @@
+# A migration that drops the function of a stored view and defines it again is reverted, and so is the
+# one that stored the view, whether one migration did both or two.
+migrate
+  module app
+  add module app
+  add type X = { id: I64, h: I64 }
+  add relation xs : X key id
+  define fn f () -> Set { i: I64 } = from x in xs select { i: x.h }
+  define fn g () -> I64 = 1
+
+run
+  insert xs from [X { id: 1, h: 5 }, X { id: 2, h: 7 }]
+
+migrate
+  module app
+  store f
+    key i
+
+migrate
+  module app
+  drop fn f
+  define fn f () -> Set { i: I64 } = from x in xs where x.id > 1 select { i: x.h }
+
+query
+  from v in f() select v
+----
+{ i: 7 }
+
+migrate
+  module app
+  revert 0003
+
+query
+  from v in f() select v
+----
+{ i: 5 }
+{ i: 7 }
+
+migrate
+  module app
+  revert 0002
+
+migrate
+  module app
+  define fn w () -> Set { i: I64 } = from x in xs select { i: x.h }
+  store w
+    key i
+  drop fn w
+  define fn w () -> Set { i: I64 } = from x in xs select { i: x.h }
+
+reopen
+
+migrate
+  module app
+  revert 0006
+
+command
+  verify
+----

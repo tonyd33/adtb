@@ -368,9 +368,9 @@ impl Inverting<'_> {
             .ok_or_else(missing)?;
         let key_kind = match kind {
             OpKind::Type => KeyKind::Type,
-            OpKind::Relation => KeyKind::Relation,
+            OpKind::Relation | OpKind::Store => KeyKind::Relation,
             OpKind::Set => KeyKind::Set,
-            OpKind::Fn | OpKind::Aggregate | OpKind::Store => KeyKind::Function,
+            OpKind::Fn | OpKind::Aggregate => KeyKind::Function,
             OpKind::Constraint | OpKind::Check => KeyKind::Constraint,
         };
         let held = || {
@@ -388,7 +388,7 @@ impl Inverting<'_> {
                     of: self.of(),
                 });
             }
-            Item::Store(v) => DeclOf::Store(m.stores[&v].function),
+            Item::Store(v) => DeclOf::Store(v),
             Item::Held(OpKind::Store, _) => DeclOf::Store(held()?),
             Item::Held(..) => DeclOf::Object(key_kind, held()?),
             Item::Type(x)
