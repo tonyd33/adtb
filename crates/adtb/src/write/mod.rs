@@ -380,6 +380,8 @@ enum RowsIn {
     /// Hold the rows in a grant of no limit: a change set cannot spill the rows of a bulk load or a
     /// file scan's insert, and the engine's own statements answer to no caller's grant.
     Unbounded,
+    /// Hold them as `Unbounded` does: rows other databases committed.
+    Copied,
 }
 
 impl Leave {
@@ -405,11 +407,25 @@ impl Leave {
         &Leave(RowsIn::Unbounded)
     }
 
+    /// Returns the leave of a statement that writes what statements of another database committed,
+    /// held as [`Leave::system`]'s rows are and checked against no constraint or check.
+    ///
+    /// Precondition: the rows after it are those of one committed state, or the whole database is
+    /// judged before a reader opens it.
+    pub(crate) fn copying() -> &'static Leave {
+        &Leave(RowsIn::Copied)
+    }
+
+    /// Returns whether the schema's constraints and checks judge the statements.
+    fn judged(&self) -> bool {
+        !matches!(self.0, RowsIn::Copied)
+    }
+
     /// Returns the grant the rows of a call under `grant` are held in.
     fn rows(&self, grant: &Arc<exec::Grant>) -> Arc<exec::Grant> {
         match self.0 {
             RowsIn::Grant => grant.clone(),
-            RowsIn::Load | RowsIn::Unbounded => grant::unbounded(),
+            RowsIn::Load | RowsIn::Unbounded | RowsIn::Copied => grant::unbounded(),
         }
     }
 }
@@ -541,9 +557,6 @@ pub(crate) struct Database<R: Runtime> {
     /// Every structure of the file, each with the holder of its pages.
     structures: Structures,
     denials: Vec<check::Denial>,
-    /// Whether a restore fills it, which checks no statement against `denials`, but the whole
-    /// database once.
-    restoring: AtomicBool,
     /// Each constraint this build does not admit, with why: with one, every write is refused.
     unadmitted: Vec<(String, String)>,
     sequences: Lock<Sequences>,
@@ -698,7 +711,6 @@ impl<R: Runtime> Database<R> {
             line: underway::Line::new(),
             structures: setup.structures,
             denials,
-            restoring: AtomicBool::new(false),
             unadmitted,
             sequences: Lock::ranked(ranks::SEQUENCES, sequences),
             uuids: AtomicU64::new(seed >> 2),
@@ -1036,7 +1048,8 @@ impl<R: Runtime> Database<R> {
         loop {
             let done = between(item, local).and_then(|()| match text.items.get(item) {
                 Some(t) => {
-                    let s = self.stmt(tx, text, *t, item, &bounds, Some(&rows), started)?;
+                    let mut s = self.stmt(tx, text, *t, item, &bounds, Some(&rows), started)?;
+                    s.judged = leave.judged();
                     let o = s
                         .run(text.params, local)
                         .and_then(|o| shaped(text.terms.ty(*t), o));

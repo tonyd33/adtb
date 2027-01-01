@@ -2,14 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use adtb_lang::schema::Generator;
 use adtb_lang::types::RelId;
 use adtb_sys::worker::{HeldWait, OwnThread};
 
 use crate::btree::BTree;
-use crate::catalog::{Catalog, Denial, Denier, Within};
+use crate::catalog::{Catalog, Denial, Denier};
 use crate::exec::Val;
 use crate::heap::Abandons;
 use crate::plan::IndexId;
@@ -23,7 +22,7 @@ use super::grant::unbounded;
 use super::reindex::Scan;
 use super::schema::Indexed;
 use super::violation::{Violations, Violator, refuse, violate, violate_key};
-use super::{Broken, Database, Error, Recorded, Rows, Stop, Txn};
+use super::{Broken, Database, Error, Recorded, Rejection, Rows, Stop, Txn};
 
 /// The bytes of rows, by [`Val::size`], past which a restore commits the rows it holds.
 const WRITTEN: usize = 64 << 10;
@@ -35,13 +34,11 @@ pub(crate) struct Restoring<'d, R: Runtime> {
 }
 
 impl<R: Runtime> Database<R> {
-    /// Returns the handle that writes rows into this database without checking them, no later
-    /// statement checked against a constraint or check either.
+    /// Returns the handle that writes rows into this database without checking them.
     ///
     /// Precondition: the caller is a restore, nothing else holds this database, and no reader
     /// may open it before [`Restoring::validate`] succeeds.
     pub(crate) fn admit_restored_rows(&self) -> Restoring<'_, R> {
-        self.restoring.store(true, Ordering::Release);
         Restoring { db: self }
     }
 }
@@ -237,15 +234,17 @@ impl<R: Runtime> Restoring<'_, R> {
         viol: &mut Violations,
     ) -> Result<(), Error> {
         let db = self.db;
-        let within = Within::Grant(stmt.grant().clone(), db.options);
         let denials = |of: &Denier, _: &BTreeSet<RelId>| matches!(of, Denier::Denial { .. });
-        catalog.denied(&stmt.store, &db.normal, &within, denials, |d| match d {
+        catalog.denied(&stmt.store, &db.normal, denials, |d| match d {
             Denial::Violated { of, rows } => {
                 let violator = match &of {
                     Denier::Denial { of, .. } => Violator::Denial(*of),
                     Denier::Domain { of, .. } => Violator::Domain(*of),
                 };
                 violate(viol, violator, of.name(), &rows.ty, rows.rows)
+            }
+            Denial::Unrun { why: detail, .. } => {
+                Err(Error::Rejected(Rejection::Invalid { detail }))
             }
             Denial::Failed { error, .. } => Err(Error::Exec(error)),
             Denial::Damaged(e) => Err(e.into()),

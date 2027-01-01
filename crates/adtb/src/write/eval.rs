@@ -132,6 +132,8 @@ pub(super) struct Stmt<'a, R: Runtime> {
     meters: Option<exec::Meters<Tm>>,
     /// The rows it writes, kept when it began while a compaction keeps commits' changes.
     changes: RefCell<super::compacting::StmtRows>,
+    /// Whether the schema's constraints and checks judge what it writes.
+    pub(super) judged: bool,
 }
 
 impl Rel {
@@ -248,6 +250,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             kept: None,
             undo: RefCell::new(UndoLog::new(&rows_in)),
             changes: RefCell::new(super::compacting::StmtRows::of(db)),
+            judged: true,
             rows_in,
             load: Cell::default(),
             record: Cell::default(),
@@ -356,6 +359,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             purse: None,
             meters: None,
             changes: RefCell::new(super::compacting::StmtRows::none()),
+            judged: true,
         }
     }
 

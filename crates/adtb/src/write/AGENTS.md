@@ -17,9 +17,10 @@ What a call holds of its grant is the memory section of
   serializability, and learns who holds a key from `Stmt::holders` alone. The row `raw_reads` of
   `lint/rules.toml` refuses a read made another way; a file the row excludes runs no statement.
 - `Leave` decides where a call's rows are held: `Leave::admitted` in the call's grant,
-  `Leave::loading` and `Leave::system` in a grant of no limit, as is a statement that scans a
-  file. Uses of `Leave::admitted` and `Leave::system` are ratchet rows of
-  `lint/capabilities.tql`.
+  `Leave::loading`, `Leave::system` and `Leave::copying` in a grant of no limit, as is a statement
+  that scans a file. The constraints and checks of the schema judge every statement but one under
+  `Leave::copying`. Uses of `Leave::admitted`, `Leave::system` and `Leave::copying` are ratchet rows
+  of `lint/capabilities.tql`.
 - The ratchet row `write_collections` of `lint/rules.toml` counts each plain collection built in
   the write path's files; its counts only fall.
 - Which refusal wins for a statement over its grant and violating a key is undecided.

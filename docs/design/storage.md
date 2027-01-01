@@ -1775,7 +1775,10 @@ whose rows do not fit keeps none, and a commit of a transaction with
 such a statement stops the job. A catch-up pass takes what the commits
 since the last pass kept, with a snapshot holding exactly those commits,
 and writes into the new file, in one statement, the last change of each
-row the kept rows name, in LSN order.
+row the kept rows name, in LSN order. That statement checks keys, uniques,
+references and domains, and no constraint or check: each commit was judged
+by its own statements, and the rows of the snapshot once at the end of the
+copy.
 
 Passes repeat while calls run until at most 64 kept rows are left, a pass
 leaves no fewer than the one before it, or 8 passes have run; each pass

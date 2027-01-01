@@ -1,0 +1,39 @@
+# A constraint over the change of a statement holds for each of three commits made while a compaction
+# copies, and not for the change the three make together. The compaction judges only the rows it leaves.
+migrate
+  module app
+  add module app
+  add type X = { id: I64, v: I64 }
+  add relation xs : X key id
+  add constraint step = from o in deleted(xs), n in inserted(xs) where o.id == n.id and n.v > o.v + 1 select n
+
+run
+  insert xs { id: 1, v: 1 }
+
+error Violated { constraint: "app::step", report: 1 rows, redacted: 0 }
+  update x in xs where x.id == 1 set X { x with v: x.v + 2 }
+
+command
+  compact into "e.adt"
+----
+{ job: jobs.key(1) }
+
+run
+  update x in xs where x.id == 1 set X { x with v: x.v + 1 }
+
+run
+  update x in xs where x.id == 1 set X { x with v: x.v + 1 }
+
+run
+  update x in xs where x.id == 1 set X { x with v: x.v + 1 }
+
+advance 1m
+
+query
+  from f in sys::verify_findings select f
+----
+
+query
+  from x in xs select x
+----
+X { id: 1, v: 4 }

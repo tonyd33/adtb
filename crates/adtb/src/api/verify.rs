@@ -1108,11 +1108,9 @@ impl<R: Runtime> Engine<R> {
         let normal = self.catalog.normal()?;
         let schema = self.catalog.schema();
         let mut witnessed = BTreeSet::new();
-        let within = &catalog::Within::QueryMemory;
         self.catalog.denied(
             &snapshot.store(),
             &normal,
-            within,
             reads,
             |d| -> Result<(), write::Error> {
                 let at = |of: &Denier, what| {
@@ -1130,7 +1128,7 @@ impl<R: Runtime> Engine<R> {
                             _ => return Ok(()),
                         }
                     }
-                    Verdict::Unrun { of, why } => at(&of, why),
+                    Verdict::Unrun { why, .. } => Found::structure(why),
                     Verdict::Rotten { of, rot } => at(&of, rot.to_string()),
                     Verdict::Orphaned { of, index } => {
                         orphaned.insert(index);

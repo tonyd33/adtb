@@ -1407,7 +1407,8 @@ impl<'e, R: Runtime> Entered<'e, R> {
     /// Replace the rows of each relation of `swaps`, those it names or every one for `None`, by
     /// its rows and write `facts`, as one statement of one transaction recorded as `recorded` says.
     ///
-    /// Precondition: each relation is one no migration writes.
+    /// Preconditions: each relation is one no migration writes, and the rows after it are those of
+    /// a committed state of another database, or the whole database is judged after.
     pub(super) fn swap_rows_of(
         &self,
         swaps: Swaps,
@@ -1461,7 +1462,7 @@ impl<'e, R: Runtime> Entered<'e, R> {
         let written = self
             .db
             .statements(
-                write::Leave::system(),
+                write::Leave::copying(),
                 &tx,
                 text,
                 &mut Local::default(),

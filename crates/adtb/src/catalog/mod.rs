@@ -134,7 +134,7 @@ pub(crate) use rot::{Rot, detail};
 #[cfg(test)]
 pub(crate) use rows::declared;
 pub(crate) use rows::{ElementTexts, IndexSpec, Rows, indexes};
-pub(crate) use validate::{Denial, Denier, Verdict, Within};
+pub(crate) use validate::{Denial, Denier, Verdict};
 pub(crate) use wire_type::{
     Build, BuiltCtor, Depths, TypeHead, base, relation_name, result_type, too_deep, type_name,
     walk, wire_tag,

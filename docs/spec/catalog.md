@@ -2576,6 +2576,13 @@ writes every live version into a new file:
   open after a switch, every later call fails with
   `Fatal { reason: Storage {..} }` naming why.
 
+Either way the rows of the new file are judged once, as a restore judges
+those of a dump ([interop.md §6.3](interop.md#63-validation)), and the
+compaction fails where they break a constraint or where one needs more
+than the query memory. Each commit was judged as it was made, so a
+constraint over `inserted` and `deleted` is not judged over what the
+compaction writes.
+
 Either way the new file holds the same relations, catalog (every row of
 every catalog relation, `catalog::migrations` and `catalog::plans`
 included), the rows of `sys::verify_findings`, bundle registrations,

@@ -621,7 +621,7 @@ fix = "Take the leave the admission gate gave the call; a call through a renamed
 
 [rule.rows.system_leaves]
 kind = "ratchet"
-why = "`Leave::system` runs statements for no caller, in a grant of no limit."
+why = "`Leave::system` and `Leave::copying` run statements for no caller, in a grant of no limit, and the second judges no constraint."
 fix = "Run the statements under the caller's leave; a call through a renamed import or a macro is a `capability_renames` site, not a fix."
 
 [rule.rows.owner_authorities]

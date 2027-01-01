@@ -1,0 +1,81 @@
+# A migration, `verify`, a compaction and a restore each judge a constraint in the whole query memory,
+# and tell alike that it is too little.
+option query_memory_bytes 917504
+migrate
+  module app
+  add module app
+  define fn ten (t: Text) -> Text = t ++ t ++ t ++ t ++ t ++ t ++ t ++ t ++ t ++ t
+  define fn long (t: Text) -> Text = ten(ten(t ++ t ++ t))
+  add type D = { n: I64, t: Text }
+  add relation ds : D key n
+  add type X = { id: I64, t: Text }
+  add relation xs : X key id
+    index (t)
+  add relation ys : X key id
+    index (t)
+
+run
+  insert ds from [D { n: 0, t: "a" }, D { n: 1, t: "b" }, D { n: 2, t: "c" }, D { n: 3, t: "d" }, D { n: 4, t: "e" }, D { n: 5, t: "f" }, D { n: 6, t: "g" }, D { n: 7, t: "h" }, D { n: 8, t: "i" }, D { n: 9, t: "j" }]
+
+run
+  insert xs from (from a in ds, b in ds, c in ds where a.n < 2 select X { id: 100 * a.n + 10 * b.n + c.n, t: long(a.t ++ b.t ++ c.t) })
+
+run
+  insert ys from (from x in xs select x)
+
+migrate
+  module app
+  add constraint c = from x in xs, y in ys, z in xs, w in ys where x.t == y.t and y.t == z.t and z.t == w.t and x.id != w.id select { a: x, b: y, c: z, d: w }
+
+command
+  verify
+----
+
+query
+  from f in sys::verify_findings select f
+----
+
+command
+  compact into "e.adt"
+----
+{ job: jobs.key(2) }
+
+advance 1m
+
+query
+  from f in sys::verify_findings select f
+----
+
+run
+  dump to "d"
+
+restore d to c.adt
+----
+
+option query_memory_bytes 786432
+reopen
+
+command
+  verify
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:01:01.930881Z, where: "constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
+
+query
+  from f in sys::verify_findings select f
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:01:01.930881Z, where: "constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
+
+command
+  compact into "g.adt"
+----
+{ job: jobs.key(2) }
+
+advance 1m
+
+query
+  from f in sys::verify_findings select f
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:01:01.930881Z, where: "constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
+Structure { id: verify_findings.key(2), run: RunId(2), at: 2026-01-01T00:01:02.885624Z, where: "compact into g.adt: constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
+
+restore d to h.adt error Invalid { detail: "constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }

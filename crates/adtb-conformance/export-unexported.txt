@@ -100,6 +100,7 @@ scripts/faults/marked/dump-reading-a-missing-migrations-row-quarantines-the-data
 scripts/faults/marked/host-functions-bound-under-damaged-mark.test: a Host step in the setup
 scripts/faults/marked/host-functions-bound-under-planted-mark.test: a Host step in the setup
 scripts/faults/marked/print-schema-reading-a-missing-migrations-row-quarantines-the-database.test: a Plant step in the setup
+scripts/oplog/a-constraint-has-one-query-memory-at-a-migration-a-verify-a-compaction-and-a-restore.test: a QueryMemory step in the setup
 scripts/past/drop-of-a-host-function-a-live-pin-holds-refused.test: a Host step in the setup
 scripts/past/file-scan-reads-constructor-names-at-its-pinned-version.test: a FileRoot step in the setup
 scripts/plans/host-function-call-answers-what-the-host-gives.test: a Host step in the setup

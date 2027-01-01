@@ -25,8 +25,10 @@ add type Entry = { id: I64, by: I64 }
 add relation entries : Entry key id
 add type Pair = { side: Text, amount: I64 }
 add relation pairs : Pair key side
+add constraint step = from o in deleted(pairs), n in inserted(pairs) where o.side == n.side and abs(n.amount - o.amount) > 1 select n
 ";
-/// The total the two rows of `pairs` hold after every transfer.
+/// The total the two rows of `pairs` hold after every transfer, which moves one of it: two moves
+/// judged as one break `step`.
 const TOTAL: i64 = 100;
 /// The first id of the entries a seeded file holds, above every id a run's writers insert.
 const SEEDED: u64 = 1_000_000;
@@ -191,6 +193,8 @@ struct Seen {
     running: bool,
     /// The commits acknowledged while the job ran.
     during: usize,
+    /// The moves made while the job ran.
+    moved: usize,
     /// Whether the job ended, which ends the reads.
     ended: bool,
     /// The reads made, by the id of the database file once each was answered.
@@ -250,6 +254,9 @@ fn workload(rt: &SimRuntime, db: &Database<SimRuntime>, acks: &Acks, seen: &Arc<
   update p in pairs where p.side == "b" set Pair { p with amount: p.amount + 1 }"#;
                 run(&db, text).unwrap_or_else(|e| panic!("a move: {e:?}"));
                 moves += 1;
+                let mut s = seen.lock().unwrap();
+                s.moved += usize::from(s.running);
+                drop(s);
                 nap(&rt2, MOVE_GAP);
             }
         }));
@@ -292,6 +299,7 @@ fn workload(rt: &SimRuntime, db: &Database<SimRuntime>, acks: &Acks, seen: &Arc<
     for t in threads {
         rt.join(t);
     }
+    assert_reached("a move while the job ran", seen.lock().unwrap().moved, 2);
     for _ in 0..WRITES {
         let id = {
             let mut s = seen.lock().unwrap();

@@ -111,7 +111,7 @@ impl Catalog {
         let store = || self.store(&Snapshot::writing(m));
         let mut why: Vec<(CatConstraintId, String)> = Vec::new();
         let mut listing = None;
-        self.deny(store, normal, &Within::QueryMemory, keep, |d| {
+        self.deny(store, normal, keep, |d| {
             let (of, found, rows) = match d.verdict(schema)? {
                 Verdict::Violated {
                     of,
@@ -120,8 +120,7 @@ impl Catalog {
                     rows,
                 } => (of, listed(&why, count), rows),
                 Verdict::Unrun { of, why: unrun } => {
-                    let told = format!("constraint {} is {unrun}", of.name());
-                    why.push((of.id(), told));
+                    why.push((of.id(), unrun));
                     return Ok(());
                 }
                 Verdict::Rotten { rot, .. } => return Err(Rot::Exec(rot).into()),
@@ -226,8 +225,11 @@ impl Catalog {
     }
 
     /// Run the denial query of each constraint and check of this catalog over `store`, over the
-    /// empty change, then a scan for domains of each relation, each within `within`, and pass
-    /// `found` what each found. `normal` is the normal program of this catalog.
+    /// empty change, then a scan for domains of each relation, and pass `found` what each found.
+    /// `normal` is the normal program of this catalog.
+    ///
+    /// A constraint's query has the whole query memory of this catalog, no other running beside it. A
+    /// check reads each row alone, outside the query memory.
     ///
     /// Run only what `keep` accepts by the relations it reads, a scan for a domain reading one
     /// relation outside the query memory. Once a scan reads a damaged page, pass only that damage of
@@ -238,19 +240,17 @@ impl Catalog {
         &self,
         store: &Arc<Store<R>>,
         normal: &NormalProgram,
-        within: &Within,
         keep: impl Fn(&Denier, &BTreeSet<RelId>) -> bool,
         found: impl FnMut(Denial) -> Result<(), E>,
     ) -> Result<(), E> {
         let store = || Judged::verifying(store.clone());
-        self.deny(store, normal, within, keep, found)
+        self.deny(store, normal, keep, found)
     }
 
     fn deny<R: Runtime, E: From<Error>>(
         &self,
         store: impl FnOnce() -> Judged<R>,
         normal: &NormalProgram,
-        within: &Within,
         keep: impl Fn(&Denier, &BTreeSet<RelId>) -> bool,
         mut found: impl FnMut(Denial) -> Result<(), E>,
     ) -> Result<(), E> {
@@ -258,7 +258,7 @@ impl Catalog {
         let (terms, mut held) = unchanged(schema, normal)?;
         held.retain_mut(|h| {
             let mut reads = BTreeSet::new();
-            h.reads = relations(terms.valid().terms(), h.t, &mut reads);
+            relations(terms.valid().terms(), h.t, &mut reads);
             keep(&h.of, &reads)
         });
         let domains = kept_domains(schema, normal, &keep);
@@ -273,23 +273,21 @@ impl Catalog {
             normal,
             terms: terms.valid(),
             store,
-            within: (within, &budget),
+            budget: &budget,
             hosts: &self.hosts,
         };
-        for Held { of, t, reads } in held {
-            // One relation ranged over once, as a check over its row alone does.
-            let check = matches!(
+        for Held { of, t } in held {
+            let alone = matches!(
                 of,
                 Denier::Denial {
                     of: DenialIdx::Check(_),
                     ..
                 }
             );
-            let alone = check && reads == 1;
             match q.run(t, &format!("constraint {}", of.name()), alone)? {
                 Ok(Found { count: 0, .. }) => {}
                 Ok(rows) => found(Denial::Violated { of, rows })?,
-                Err(error) => found(Denial::Failed { of, error })?,
+                Err(error) => found(unjudged(of, error))?,
             }
         }
         self.denied_domains(&q, domains, &keep, &mut found)
@@ -412,19 +410,10 @@ impl Denier {
     }
 }
 
-/// The memory each query of a check of a whole database runs in.
-#[derive(Debug)]
-pub(crate) enum Within {
-    /// A grant of the catalog's query memory, one query at a time.
-    QueryMemory,
-    /// This grant, under these options, for every row found.
-    Grant(Arc<exec::Grant>, exec::Options),
-}
-
 /// The rows found to violate a constraint, check or domain.
 #[derive(Debug)]
 pub(crate) struct Found {
-    /// The first of them, or each of a check within a grant.
+    /// The first of them: each of a constraint's that was counted.
     pub(crate) rows: Vec<Val>,
     /// How many there are, the count ending past [`COUNTED`] where a query finds them.
     count: usize,
@@ -467,6 +456,8 @@ fn loaded(schema: &Schema, r: RelId, c: u32, row: &[Value], object: &str) -> Res
 pub(crate) enum Denial {
     /// `rows` violate `of`: for a domain, those of one relation.
     Violated { of: Denier, rows: Found },
+    /// The query of `of` needs more than the query memory, as `why` tells.
+    Unrun { of: Denier, why: String },
     /// The query of `of` failed with `error`.
     Failed { of: Denier, error: exec::Error },
     /// A scan for domains read a damaged page.
@@ -483,7 +474,7 @@ pub(crate) enum Verdict {
         count: usize,
         rows: bool,
     },
-    /// The query of constraint or check `of` needs more than its memory, for `why`.
+    /// The query of constraint or check `of` needs more than the query memory, as `why` tells.
     Unrun { of: Denier, why: String },
     /// The query of `of` read a stored structure that does not decode.
     Rotten { of: Denier, rot: exec::Rot },
@@ -506,6 +497,7 @@ impl Denial {
                     rows: true,
                 });
             }
+            Denial::Unrun { of, why } => return Ok(Verdict::Unrun { of, why }),
             Denial::Damaged(e) => return Ok(Verdict::Damaged(e)),
             Denial::Failed { of, error } => (of, error),
         };
@@ -517,8 +509,6 @@ impl Denial {
 struct Held {
     of: Denier,
     t: Tm,
-    /// How often its query ranges over a relation or follows a key.
-    reads: usize,
 }
 
 /// Returns every constraint, then every check, of `schema`, in declaration order.
@@ -539,7 +529,6 @@ fn held(schema: &Schema, normal: &NormalProgram) -> Result<Vec<Held>, Error> {
                 Some(id) => Ok(Held {
                     of: Denier::Denial { of, id, name },
                     t,
-                    reads: 0,
                 }),
                 None => Err(Error::from(Broken::ConstraintId(name))),
             }
@@ -564,9 +553,9 @@ fn unchanged(
     Ok((terms, held))
 }
 
-/// Add the relations `t` reads to `reads`. Returns how often `t` ranges over one or follows a key.
-fn relations(terms: &Terms, t: Tm, reads: &mut BTreeSet<RelId>) -> usize {
-    let (mut stack, mut times) = (vec![t], 0);
+/// Add the relations `t` reads to `reads`.
+fn relations(terms: &Terms, t: Tm, reads: &mut BTreeSet<RelId>) {
+    let mut stack = vec![t];
     let mut seen = BTreeSet::new();
     while let Some(t) = stack.pop() {
         if !seen.insert(t) {
@@ -581,14 +570,25 @@ fn relations(terms: &Terms, t: Tm, reads: &mut BTreeSet<RelId>) -> usize {
             } = terms.ty(key)
         {
             reads.insert(*rel);
-            times += 1;
         }
-        for child in terms.children(t) {
-            times += usize::from(terms.kind(child).as_rel().is_some());
-            stack.push(child);
-        }
+        stack.extend(terms.children(t));
     }
-    times
+}
+
+/// Returns what the query of `of` failing with `error` is to every caller.
+fn unjudged(of: Denier, error: exec::Error) -> Denial {
+    let exec::Error::StatementLimit(
+        exec::Exceeded::Memory { limit } | exec::Exceeded::Spill { grant: limit, .. },
+    ) = error
+    else {
+        return Denial::Failed { of, error };
+    };
+    let why = format!(
+        "constraint {} is not judged for want of memory: its query needs more than the query \
+         memory of {limit} bytes, which the open setting `query_memory_bytes` raises",
+        of.name()
+    );
+    Denial::Unrun { of, why }
 }
 
 /// Returns what the query of `of` failing with `e` means to a caller that reports it, or the
@@ -597,15 +597,6 @@ fn judged(object: &str, of: Denier, e: exec::Error) -> Result<Verdict, Error> {
     let why = match e {
         exec::Error::Fault(f) => format!("its query faults with {}", f.name()),
         exec::Error::Rejected { detail, .. } => format!("its query rejects: {detail}"),
-        exec::Error::StatementLimit(
-            exec::Exceeded::Memory { limit } | exec::Exceeded::Spill { grant: limit, .. },
-        ) => {
-            let why = format!(
-                "not judged for want of memory: its query needs more than the query memory of \
-                 {limit} bytes, which the open setting `query_memory_bytes` raises"
-            );
-            return Ok(Verdict::Unrun { of, why });
-        }
         exec::Error::Corrupt(rot) => return Ok(Verdict::Rotten { of, rot }),
         exec::Error::OrphanEntry(index) => return Ok(Verdict::Orphaned { of, index }),
         exec::Error::Page(e) => return Ok(Verdict::Damaged(e)),
@@ -626,8 +617,8 @@ struct Query<'a, R: Runtime> {
     normal: &'a NormalProgram,
     terms: Valid<'a>,
     store: &'a Judged<R>,
-    /// The memory a query runs in, and the budget of the query memory.
-    within: (&'a Within, &'a Arc<Budget>),
+    /// The query memory.
+    budget: &'a Arc<Budget>,
     hosts: &'a Arc<exec::Hosts>,
 }
 
@@ -655,24 +646,18 @@ impl<R: Runtime> Query<'_, R> {
         self.store.admit(program.reads())?;
         let store = self.store.store();
         let plain = exec::Options::default();
-        let alone = alone && matches!(self.within.0, Within::QueryMemory);
-        let (grant, options, most) = match self.within {
-            (Within::Grant(grant, options), _) => (grant.clone(), *options, usize::MAX),
-            (Within::QueryMemory, _) if alone => {
+        let (grant, options) = match alone {
+            true => {
                 let morsel_rows = MORSEL;
                 let options = exec::Options {
                     morsel_rows,
                     ..plain
                 };
-                (unbounded(), options, COUNTED)
+                (unbounded(), options)
             }
-            (Within::QueryMemory, budget) => {
-                let grant = budget.admit(budget.limit());
-                (
-                    grant.expect("one validation runs at a time"),
-                    plain,
-                    COUNTED,
-                )
+            false => {
+                let grant = self.budget.admit(self.budget.limit());
+                (grant.expect("one validation runs at a time"), plain)
             }
         };
         let call = Call::new(store.clone(), grant, options, Arc::default(), None);
@@ -688,7 +673,7 @@ impl<R: Runtime> Query<'_, R> {
             match exec::produce(store.pager().rt().clone(), bound, call)? {
                 exec::Produced::Stream(mut units) => {
                     let (mut more, mut made) = (true, Vec::new());
-                    while more && rows.len().max(found.count) <= most {
+                    while more && rows.len().max(found.count) <= COUNTED {
                         more = units.next(None, &mut made)?;
                         match alone {
                             true => made.drain(..).for_each(|row| found.add(&row)),

@@ -929,6 +929,14 @@ a statement would report
 and the file is not usable. No reader ever sees a state the
 constraints have not checked.
 
+A constraint's query is held to the query memory of the restore's open
+settings, as a migration's is
+([evolution.md §6.3](evolution.md#63-adding-a-constraint)). Where it
+needs more, the restore fails with `Rejected { reason: Invalid {..} }`
+naming the constraint and the open setting `query_memory_bytes`. The
+report of a broken constraint holds up to 10,000 rows, and that of a
+check, which is judged whatever the query memory, up to ten.
+
 The constraints judged for admission
 ([constraints.md §5](constraints.md#5-admission)) are those the log ends
 with, not one it adds and later drops. A dump whose log ends with a
