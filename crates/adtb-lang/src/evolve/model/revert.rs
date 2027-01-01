@@ -7,10 +7,10 @@ use crate::ast::{self, CtorOperator, FieldOperator, Fill, OperatorKind};
 use crate::canon::Names;
 use crate::evolve::ids::QualifiedName;
 use crate::evolve::logged::Resolution;
-use crate::evolve::model::inverse::Replayed;
 use crate::evolve::model::inverse::{
     DeclOf, Inverse, Inverted, Late as Gone, PutBack, Recreated, Term, UNHELD, holding, recreate,
 };
+use crate::evolve::model::inverse::{Replayed, Step};
 use crate::evolve::resolved::Reached;
 use crate::evolve::{
     Clause, Cx, Failed, Logged, Replaying, Resolved, ResolvedField, ResolvedOp, Written,
@@ -388,9 +388,9 @@ impl Model {
         let mut again = self.replaying.clone().unwrap_or_default();
         let held = holding(&self.ids_now());
         for (s, (step, removed)) in steps.into_iter().enumerate().rev() {
-            for (j, inv) in step.into_iter().enumerate() {
+            for (j, mut inv) in step.into_iter().enumerate() {
                 let stepping = !matches!(
-                    inv,
+                    inv.inverse,
                     Inverse::Restructure { .. }
                         | Inverse::Apply { .. }
                         | Inverse::RestoreIndex { .. }
@@ -399,14 +399,15 @@ impl Model {
                         | Inverse::AddSet { .. }
                         | Inverse::Replay { .. }
                 );
-                let restored = match &inv {
+                let restored = match &inv.inverse {
                     Inverse::RestoreRelation { module, name, .. } => {
                         Some((module.clone(), name.clone()))
                     }
                     _ => None,
                 };
                 let before = self.clone();
-                self.undo(run, inv.mapped(&again), gone, undone)?;
+                inv.inverse.remap(&again);
+                self.undo(run, inv, gone, undone)?;
                 self.rebind(&before);
                 self.settle_ids(run);
                 if let Some((module, name)) = restored
@@ -461,9 +462,10 @@ impl Model {
 
     /// Apply one step of an inverse, `gone` holding the objects of the source after the reverted
     /// migration.
-    fn undo(&mut self, run: &mut Run, inv: Inverse, gone: &Gone, undone: &mut Undone) -> Res<()> {
-        self.gate(&inv, gone)?;
-        match inv {
+    fn undo(&mut self, run: &mut Run, step: Step, gone: &Gone, undone: &mut Undone) -> Res<()> {
+        let Step { mut inverse, of } = step;
+        self.gate(&mut inverse, &of, gone)?;
+        match inverse {
             Inverse::Restructure {
                 drops,
                 mut op,
@@ -471,7 +473,6 @@ impl Model {
                 adds,
                 how,
                 checks,
-                of,
             } => {
                 arms.into_iter().for_each(|(_, a)| op.append(a));
                 let parts = Restructuring {
@@ -483,7 +484,7 @@ impl Model {
                 };
                 self.restructure(run, parts, &of, gone, undone)
             }
-            Inverse::Apply { text, of } | Inverse::RestoreIndex { text, of, .. } => {
+            Inverse::Apply { text } | Inverse::RestoreIndex { text, .. } => {
                 let text = self.spell_copies(&text, &of, gone)?;
                 self.undo_ops(run, run.module(), text, How::Written, &[], undone)
             }
@@ -526,7 +527,6 @@ impl Model {
                 after,
                 joins,
                 arms,
-                of,
             } => {
                 let text = self.spell(&text, &of, gone)?;
                 let readded = Readded {
@@ -560,24 +560,16 @@ impl Model {
                 kind,
                 name,
                 text,
-                of,
             } => self.restore(run, &module, kind, &name, &text, &of, gone),
             Inverse::RestoreRelation {
-                module,
-                name,
-                text,
-                of,
-                ..
+                module, name, text, ..
             } => self.restore(run, &module, op::Kind::Relation, &name, &text, &of, gone),
-            Inverse::Redeclare { decl, text, of } => {
-                self.declare_back(decl, text.as_ref(), &of, gone)
-            }
+            Inverse::Redeclare { decl, text } => self.declare_back(decl, text.as_ref(), &of, gone),
             Inverse::Module {
                 name,
                 present,
                 installed,
                 decls,
-                of,
             } => {
                 let mut spelled = Vec::new();
                 for PutBack {
@@ -600,7 +592,7 @@ impl Model {
             Inverse::Reorder {
                 ty, ctor, order, ..
             } => self.reorder(ty, ctor, &order),
-            Inverse::KeyClause { relation, text, of } => {
+            Inverse::KeyClause { relation, text } => {
                 let text = self.spell(&text, &of, gone)?;
                 self.key_clause(relation, &text)
             }
@@ -608,7 +600,6 @@ impl Model {
                 logged,
                 texts,
                 again,
-                of,
             } => self.replay(&logged, &texts, again, &of, gone, undone),
         }
     }

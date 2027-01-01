@@ -1,7 +1,7 @@
 //! The marks of the rules a version enforces and does not promise: constraints, checks, uniques and
 //! the domains of newtypes, each held by the object that states it.
 
-use super::inverse::Inverse;
+use super::inverse::{Inverse, Step};
 use super::op::{RuleOf, broken, refuse};
 use super::run::Run;
 use super::*;
@@ -84,7 +84,7 @@ impl Model {
 
 /// Returns the steps that give each rule the mark it has in the first of `models`, which the
 /// operators of `logged` step through, once every other inverse applied.
-pub(super) fn undone(models: &[Model], logged: &Logged) -> Vec<Inverse> {
+pub(super) fn undone(models: &[Model], logged: &Logged) -> Vec<Step> {
     let was = &models[0].deprecated;
     let is = &models[models.len() - 1].deprecated;
     let held = was
@@ -96,13 +96,13 @@ pub(super) fn undone(models: &[Model], logged: &Logged) -> Vec<Inverse> {
             .windows(2)
             .position(|m| marked(&m[0]) != marked(&m[1]));
         let op = &logged.operators()[by.unwrap_or(0)];
-        Inverse::Mark {
-            rule,
-            marking: if was.contains(&rule) {
-                Marking::Deprecate
-            } else {
-                Marking::Enable
-            },
+        let marking = if was.contains(&rule) {
+            Marking::Deprecate
+        } else {
+            Marking::Enable
+        };
+        Step {
+            inverse: Inverse::Mark { rule, marking },
             of: logged.text()[op.span.range()].to_owned(),
         }
     });

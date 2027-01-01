@@ -298,7 +298,6 @@ impl Inverting<'_> {
         let module = m.decls[i].module.clone();
         let name = m.decl_name(item).into_owned();
         let text = self.decl(i)?;
-        let of = self.of();
         match item {
             Item::Relation(r) => {
                 let typed = self.before.relation_type(&module, &name).is_some_and(|t| {
@@ -311,7 +310,6 @@ impl Inverting<'_> {
                     module,
                     name,
                     text: self.relation_without_indexes(i)?,
-                    of: of.clone(),
                     typed,
                 }];
                 for (j, d) in m.decls.iter().enumerate() {
@@ -323,7 +321,6 @@ impl Inverting<'_> {
                             kind: OpKind::Set,
                             name: m.decl_name(d.item).into_owned(),
                             text: self.decl(j)?,
-                            of: of.clone(),
                         });
                     }
                 }
@@ -342,7 +339,6 @@ impl Inverting<'_> {
                 kind: OpKind::of(item),
                 name,
                 text,
-                of,
             }]),
         }
     }
@@ -372,10 +368,7 @@ impl Inverting<'_> {
         };
         let decl = match item {
             Item::Set(s) => {
-                return Ok(Inverse::DropSet {
-                    set: s,
-                    of: self.of(),
-                });
+                return Ok(Inverse::DropSet { set: s });
             }
             Item::Store(v) => DeclOf::Store(v),
             Item::Held(OpKind::Store, _) => DeclOf::Store(held()?),
@@ -387,11 +380,7 @@ impl Inverting<'_> {
             | Item::Constraint(x)
             | Item::Check(x) => DeclOf::Object(key_kind, x),
         };
-        Ok(Inverse::Redeclare {
-            decl,
-            text: None,
-            of: self.of(),
-        })
+        Ok(Inverse::Redeclare { decl, text: None })
     }
 
     /// Returns the module `n` names, else the migration's.
@@ -434,7 +423,6 @@ impl Inverting<'_> {
             object: obj,
             word,
             to: to.to_string(),
-            of: self.of(),
         })
     }
 
@@ -455,7 +443,6 @@ impl Inverting<'_> {
             relation: set.relation,
             name: set.name.clone(),
             members,
-            of: self.of(),
         })
     }
 
@@ -472,29 +459,24 @@ impl Inverting<'_> {
             .filter(|k| was.get(k) != is.get(k))
             .map(|k| (*k, was.get(k).copied()))
             .collect();
-        (!states.is_empty()).then(|| Inverse::States {
-            states,
-            of: self.text(self.op.span),
-        })
+        (!states.is_empty()).then(|| Inverse::States { states })
     }
 }
 
-/// Returns the one step applying `text` as the inverse of operator text `of`.
-fn apply(text: Term, of: String) -> R<Vec<Inverse>> {
-    Ok(vec![Inverse::Apply { text, of }])
+/// Returns the one step applying `text`.
+fn apply(text: Term) -> R<Vec<Inverse>> {
+    Ok(vec![Inverse::Apply { text }])
 }
 
 impl Cx<'_> {
     /// Returns the inverse of the operator `at` inverts.
     pub(super) fn inverse(&self, at: &Inverting) -> R<Vec<Inverse>> {
         let at = *at;
-        let of = at.of();
         let module = |name: &ast::Ident, present: bool, installed: bool, decls| Inverse::Module {
             name: name.text.clone(),
             present,
             installed,
             decls,
-            of: of.clone(),
         };
         match at.resolved {
             Op::AddModule(m) => Ok(vec![module(m, false, false, Vec::new())]),
@@ -525,7 +507,7 @@ impl Cx<'_> {
                     .ok_or_else(|| vec![Diag::new(self.span, "the log does not hold the field")])?;
                 let mut text = Term::from("drop field ");
                 text.append(at.field_path(at.after_m, f)?);
-                apply(text, of)
+                apply(text)
             }
             Op::Field(FieldOp::Drop(f)) => self.dropped_field_inverse(at, *f),
             Op::Field(FieldOp::Alter { field, .. }) => {
@@ -536,7 +518,7 @@ impl Cx<'_> {
                     Some(a) => text.append(a.clone()),
                     None => text.push("restrict"),
                 }
-                apply(text, of)
+                apply(text)
             }
             Op::AddIndex { relation, .. } => Ok(vec![Inverse::Restructure {
                 drops: vec![at.index_added(*relation)?],
@@ -545,7 +527,6 @@ impl Cx<'_> {
                 adds: Term::default(),
                 how: Undo::Written,
                 checks: Vec::new(),
-                of,
             }]),
             Op::DropIndex { relation, .. } => Ok(vec![
                 at.index_back(*relation, at.index_removed(*relation)?)?,
@@ -567,18 +548,18 @@ impl Cx<'_> {
                         "the default",
                     )?);
                 }
-                apply(text, of)
+                apply(text)
             }
             Op::Field(FieldOp::DropDefault { relation, .. }) => {
                 let fields = at.defaults_changed(at.before_m, at.after_m, *relation);
-                apply(at.defaults_back(Some(*relation), &fields)?, of)
+                apply(at.defaults_back(Some(*relation), &fields)?)
             }
             Op::Field(FieldOp::AddComputed {
                 relation, field, ..
             }) => {
                 let mut text = Term::from("drop computed ");
                 text.append(at.default_path(*relation, None, field)?);
-                apply(text, of)
+                apply(text)
             }
             Op::Field(
                 FieldOp::RedefineComputed {
@@ -632,7 +613,6 @@ impl Cx<'_> {
         Ok(vec![Inverse::Redeclare {
             decl: DeclOf::Object(KeyKind::Function, function),
             text: Some(at.decl(i)?),
-            of: at.of(),
         }])
     }
 
@@ -658,7 +638,6 @@ impl Cx<'_> {
             logged: Box::new(logged.clone()),
             texts,
             again: self.src.recreated_by(k, at.before, at.after),
-            of: at.of(),
         }])
     }
 
@@ -669,7 +648,7 @@ impl Cx<'_> {
         let (m, t) = (at.module_of(&path.ty), &path.ty.name.text);
         let c = path.ctor.as_ref().map(|c| c.text.as_str());
         let key = self.named_now(at.before, &m, t, c, &path.field.text);
-        let fill = self.fill_for(at.fills, at.before, Some(f), at.of(), || {
+        let fill = self.fill_for(at.fills, at.before, Some(f), || {
             let ty = ObjectKey::named(KeyKind::Type, Owner::Module(m.clone()), t);
             let owner = (at.before.ids.get(&ty).copied().into_iter())
                 .chain(c.and_then(|c| at.before.ctor_key_id(&m, t, c)))
@@ -696,7 +675,7 @@ impl Cx<'_> {
         text.push(" fill ");
         text.push(fill);
         text.append(at.defaults_back(None, &[f])?);
-        Ok(vec![Inverse::Apply { text, of: at.of() }, at.reorder(f)])
+        Ok(vec![Inverse::Apply { text }, at.reorder(f)])
     }
 
     fn rekey_inverse(&self, at: Inverting, rel: u64, carry: &[ast::FieldPath]) -> R<Vec<Inverse>> {
@@ -732,11 +711,10 @@ impl Cx<'_> {
             text.append(at.path(p)?);
         }
         Ok(vec![
-            Inverse::Apply { text, of: at.of() },
+            Inverse::Apply { text },
             Inverse::KeyClause {
                 relation: rel,
                 text: at.decl_range(i, ranges[k].clone())?,
-                of: at.of(),
             },
         ])
     }
@@ -761,7 +739,7 @@ impl Cx<'_> {
         text.append(ty.clone());
         text.push(" = ");
         text.append(expr.clone());
-        apply(text, at.of())
+        apply(text)
     }
 }
 
@@ -824,11 +802,6 @@ impl Inverting<'_> {
             }
             None => (None, m.types[&t].header.clone().unwrap_or_default()),
         };
-        Inverse::Reorder {
-            ty: t,
-            ctor,
-            order,
-            of: self.of(),
-        }
+        Inverse::Reorder { ty: t, ctor, order }
     }
 }

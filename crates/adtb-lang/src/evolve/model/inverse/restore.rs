@@ -25,7 +25,7 @@ pub(super) fn after_awaited(steps: &mut [Undoing]) {
     for i in 1..steps.len() {
         let mut k = 0;
         while k < steps[i].0.len() {
-            let to = match &steps[i].0[k] {
+            let to = match &steps[i].0[k].inverse {
                 Inverse::RestoreIndex { awaits, .. } => {
                     (0..i).find(|&j| steps[j].1.iter().any(|(key, _)| awaits.contains(key)))
                 }
@@ -93,7 +93,6 @@ impl Inverting<'_> {
             index: id,
             text,
             awaits,
-            of: self.of(),
         })
     }
 

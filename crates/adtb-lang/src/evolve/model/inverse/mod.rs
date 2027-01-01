@@ -43,7 +43,7 @@ impl<'a> Fills<'a> {
 
 /// The parts of the inverse of an operator, with each object the operator removed, by its key
 /// before it, and its id.
-pub(in crate::evolve::model) type Undoing = (Vec<Inverse>, Vec<(ObjectKey, u64)>);
+pub(in crate::evolve::model) type Undoing = (Vec<Step>, Vec<(ObjectKey, u64)>);
 
 /// A declaration an inverse puts back.
 #[derive(Clone, Debug)]
@@ -53,32 +53,35 @@ pub(in crate::evolve) struct PutBack {
     pub(in crate::evolve) text: Term,
 }
 
-/// One part of the inverse of an operator.
+/// One part of the inverse of an operator, with the operator's text.
+#[derive(Clone, Debug)]
+pub(in crate::evolve::model) struct Step {
+    pub(in crate::evolve::model) inverse: Inverse,
+    pub(in crate::evolve::model) of: String,
+}
+
+/// What one part of the inverse of an operator does.
 #[derive(Clone, Debug)]
 pub(in crate::evolve::model) enum Inverse {
-    /// Rename object `object`, a `word`, to `to`; `of` is the text of the operator inverted.
+    /// Rename object `object`, a `word`, to `to`.
     Rename {
         object: Obj,
         word: &'static str,
         to: String,
-        of: String,
     },
-    /// Drop the named set of an id, whatever its current name and relation; `of` is the text of
-    /// the operator inverted.
-    DropSet { set: u64, of: String },
-    /// Add named set `name` of a relation over constructors, each by id; `of` is the text of the
-    /// operator inverted.
+    /// Drop the named set of an id, whatever its current name and relation.
+    DropSet { set: u64 },
+    /// Add named set `name` of a relation over constructors, each by id.
     AddSet {
         relation: u64,
         name: String,
         members: Vec<u64>,
-        of: String,
     },
     /// Drop each unique and index of `drops`, then apply operator `op` with each arm clause of
     /// `arms` after it as `how` says, setting each check of `checks` to its text in the same step,
     /// then the operators of `adds`, each a text whose names are held by id applied in the
     /// migration's module; `arms` holds each clause with the function or constraint it gives
-    /// arms to; `of` is the text of the operator inverted.
+    /// arms to.
     Restructure {
         drops: Vec<u64>,
         op: Term,
@@ -86,32 +89,21 @@ pub(in crate::evolve::model) enum Inverse {
         adds: Term,
         how: Undo,
         checks: Vec<(u64, Term)>,
-        of: String,
     },
-    /// Apply operators, as a text whose names are held by id, in the migration's module; `of` is
-    /// the text of the operator inverted.
-    Apply { text: Term, of: String },
+    /// Apply operators, as a text whose names are held by id, in the migration's module.
+    Apply { text: Term },
     /// Refuse with `why`, an inverse lacking the fill it needs, after the refusal of an object of
-    /// `owner`, each a type or constructor by id, that a later migration dropped; `of` is the text
-    /// of the operator inverted.
-    Unfilled {
-        owner: Vec<u64>,
-        why: String,
-        of: String,
-    },
+    /// `owner`, each a type or constructor by id, that a later migration dropped.
+    Unfilled { owner: Vec<u64>, why: String },
     /// Remove the constructor of an id, with its arms; with `record`, then set its type, when a
     /// sum of one constructor named after it, to a record of its fields, those of `record` in
-    /// that order first; `of` is the text of the operator inverted.
-    Unadd {
-        ctor: u64,
-        record: Option<Vec<u64>>,
-        of: String,
-    },
+    /// that order first.
+    Unadd { ctor: u64, record: Option<Vec<u64>> },
     /// Put back constructor `name` of a type as `text`, after the first constructor of `after`
     /// the type holds, else first, as a member of each set of `joins`, with its arms in each constraint of `arms`, in
     /// the match over the type at the position among those of the constraint, after the arm over
     /// the constructor beside them, else last, or first without one; `ctor` is the id it held,
-    /// which the arms name it by; `of` is the text of the operator inverted.
+    /// which the arms name it by.
     Readd {
         ty: u64,
         ctor: u64,
@@ -120,56 +112,39 @@ pub(in crate::evolve::model) enum Inverse {
         after: Vec<u64>,
         joins: Vec<u64>,
         arms: Vec<PlacedArms>,
-        of: String,
     },
     /// Set the mark of the constraint, check, unique or newtype `rule`.
-    Mark {
-        rule: Obj,
-        marking: ast::Marking,
-        of: String,
-    },
-    /// Set write states back, `None` removing the state; `of` is the text of the operator
-    /// inverted.
+    Mark { rule: Obj, marking: ast::Marking },
+    /// Set write states back, `None` removing the state.
     States {
         states: Vec<(StateKey, Option<State>)>,
-        of: String,
     },
-    /// Set what each role holds of a privilege back; `of` is the text of the operator inverted.
-    Grants { back: Vec<HeldGrant>, of: String },
-    /// Add declaration `text`, of kind `kind` and name `name`, to module `module`; `of` is the
-    /// text of the operator inverted.
+    /// Set what each role holds of a privilege back.
+    Grants { back: Vec<HeldGrant> },
+    /// Add declaration `text`, of kind `kind` and name `name`, to module `module`.
     Restore {
         module: String,
         kind: OpKind,
         name: String,
         text: Term,
-        of: String,
     },
     /// Apply operator `text`, as [`Inverse::Apply`] does, adding back unique or index `index`
-    /// once each object of `awaits`, by its catalog key, is back; `of` is the text of the
-    /// operator inverted.
+    /// once each object of `awaits`, by its catalog key, is back.
     RestoreIndex {
         index: u64,
         text: Term,
         awaits: Vec<ObjectKey>,
-        of: String,
     },
     /// Add back the declaration `text` of relation variable `name` of module `module`, `typed`
-    /// when the migration also drops its type; `of` is the text of the operator inverted.
+    /// when the migration also drops its type.
     RestoreRelation {
         module: String,
         name: String,
         text: Term,
-        of: String,
         typed: bool,
     },
-    /// Set the declaration of an object to `text`, `None` removing it; `of` is the text of the
-    /// operator inverted.
-    Redeclare {
-        decl: DeclOf,
-        text: Option<Term>,
-        of: String,
-    },
+    /// Set the declaration of an object to `text`, `None` removing it.
+    Redeclare { decl: DeclOf, text: Option<Term> },
     /// Add module `name` with the declarations `decls`, each its kind, name and text, or with
     /// `present` false remove it.
     Module {
@@ -177,40 +152,30 @@ pub(in crate::evolve::model) enum Inverse {
         present: bool,
         installed: bool,
         decls: Vec<PutBack>,
-        of: String,
     },
     /// Apply a logged migration's operators again, each as its text of `texts` spelled with the
     /// names the model holds as it reaches the operator, a `revert` among them naming each
     /// object the migration removed and the operator inverted created again by its id in
-    /// `again`; `of` is the text of the operator inverted.
+    /// `again`.
     Replay {
         logged: Box<Logged>,
         texts: Vec<Term>,
         again: Recreated,
-        of: String,
     },
-    /// Set a relation's key clause to its text, generator included; `of` is the text of the
-    /// operator inverted.
-    KeyClause {
-        relation: u64,
-        text: Term,
-        of: String,
-    },
-    /// Put the fields of a constructor, or of the header when `ctor` is `None`, in `order`; `of`
-    /// is the text of the operator inverted.
+    /// Set a relation's key clause to its text, generator included.
+    KeyClause { relation: u64, text: Term },
+    /// Put the fields of a constructor, or of the header when `ctor` is `None`, in `order`.
     Reorder {
         ty: u64,
         ctor: Option<u64>,
         order: Vec<u64>,
-        of: String,
     },
     /// Put each constructor of `placed` of a type, in turn, after the nearest constructor before
-    /// it in `order` the type holds, else first; `of` is the text of the operator inverted.
+    /// it in `order` the type holds, else first.
     PlaceCtors {
         ty: u64,
         order: Vec<u64>,
         placed: Vec<u64>,
-        of: String,
     },
 }
 
@@ -226,8 +191,8 @@ struct GrantSteps {
 /// held it, from `after`: the first removes what `after` holds and `before` does not, named by
 /// the ids of `after`, and runs before the operator's inverse; the second restores what `before`
 /// held, named by the ids of `before`, and runs after it. Either is `None` when it changes
-/// nothing. `of` is the text of the operator.
-fn grants_back(before: &Source, after: &Source, of: &str) -> GrantSteps {
+/// nothing.
+fn grants_back(before: &Source, after: &Source) -> GrantSteps {
     let held = |grants: &[LogGrant], g: &LogGrant| {
         grants
             .iter()
@@ -259,14 +224,8 @@ fn grants_back(before: &Source, after: &Source, of: &str) -> GrantSteps {
     let (gone, kept): (Vec<HeldGrant>, Vec<HeldGrant>) =
         back.into_iter().partition(|h| h.held.is_none());
     GrantSteps {
-        before: (!gone.is_empty()).then(|| Inverse::Grants {
-            back: gone,
-            of: of.to_string(),
-        }),
-        after: (!kept.is_empty()).then(|| Inverse::Grants {
-            back: kept,
-            of: of.to_string(),
-        }),
+        before: (!gone.is_empty()).then(|| Inverse::Grants { back: gone }),
+        after: (!kept.is_empty()).then(|| Inverse::Grants { back: kept }),
     }
 }
 
@@ -400,7 +359,7 @@ fn linked(steps: &[Undoing], logged: &Logged) -> Vec<Expected> {
                 name,
                 typed,
                 ..
-            } = inv
+            } = &inv.inverse
             {
                 out.push(Expected::new(
                     module.clone(),
@@ -606,9 +565,9 @@ impl Transient {
     /// drop each step naming by id only transient objects.
     fn drop_named(&self, steps: &mut [Undoing]) {
         for (step, _) in steps {
-            step.retain_mut(|inv| {
-                inv.shed(&self.objects);
-                let (named, _) = inv.named();
+            step.retain_mut(|s| {
+                s.inverse.shed(&self.objects);
+                let named = s.inverse.named();
                 named.is_empty() || !named.iter().all(|o| self.objects.contains(o))
             });
         }
@@ -716,13 +675,18 @@ impl Cx<'_> {
                 let GrantSteps {
                     before: gone,
                     after: kept,
-                } = grants_back(before, state, &logged.text()[op.span.range()]);
+                } = grants_back(before, state);
                 if let Some(gone) = gone {
                     step.insert(0, gone);
                 }
                 step.extend(at.states_back().into_iter().chain(kept));
             }
-            steps.push((step, removed(before, state)));
+            let of = at.of();
+            let step = (step.into_iter()).map(|inverse| Step {
+                inverse,
+                of: of.clone(),
+            });
+            steps.push((step.collect(), removed(before, state)));
         }
         transient.drop_named(&mut steps);
         restore::after_awaited(&mut steps);
@@ -730,8 +694,8 @@ impl Cx<'_> {
             last.extend(mark::undone(&models, &logged));
         }
         // An unfilled step refuses the revert, so a fill it left untaken is not refused first.
-        let unfilled =
-            (steps.iter().flat_map(|(s, _)| s)).any(|s| matches!(s, Inverse::Unfilled { .. }));
+        let unfilled = (steps.iter().flat_map(|(s, _)| s))
+            .any(|s| matches!(s.inverse, Inverse::Unfilled { .. }));
         if !self.replaying && !unfilled {
             self.untaken(migration, &fills)?;
         }
@@ -762,7 +726,7 @@ impl Cx<'_> {
     }
 
     /// Returns the text of the first fill not yet taken whose path names field `id` of `src`,
-    /// taking it, else the one step [`Inverse::Unfilled`] of operator text `of` with the objects and
+    /// taking it, else the one step [`Inverse::Unfilled`] with the objects and
     /// refusal `unfilled` returns.
     ///
     /// A path names the field by its key in the source the revert applies to: the field's own
@@ -772,12 +736,11 @@ impl Cx<'_> {
         fills: &Fills,
         src: &Source,
         id: Option<u64>,
-        of: String,
         unfilled: impl FnOnce() -> (Vec<u64>, String),
     ) -> Result<Written, Vec<Inverse>> {
         self.taken_fill(fills, src, id).ok_or_else(|| {
             let (owner, why) = unfilled();
-            vec![Inverse::Unfilled { owner, why, of }]
+            vec![Inverse::Unfilled { owner, why }]
         })
     }
 

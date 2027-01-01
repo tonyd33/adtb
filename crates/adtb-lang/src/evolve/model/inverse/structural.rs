@@ -235,7 +235,6 @@ impl Inverting<'_> {
             adds: Term::default(),
             how,
             checks,
-            of: self.of(),
         }];
         out.extend(adds);
         Ok(out)
@@ -283,7 +282,6 @@ impl Cx<'_> {
                 placed: (named.iter().copied())
                     .filter(|c| m.ctors.contains_key(c))
                     .collect(),
-                of: at.of(),
             });
         }
         Ok(out)
@@ -486,7 +484,7 @@ impl Cx<'_> {
                 if schema.ty(def).ctors().len() > names.len() {
                     let key = self.named_now(after, &m, t, Some(first), f);
                     let id = after.field_key_id(&m, t, Some(first), f);
-                    let fill = self.fill_for(at.fills(), after, id, at.of(), || {
+                    let fill = self.fill_for(at.fills(), after, id, || {
                         self.move_down_unfilled(before, after, &m, t, &names, path, &key)
                     });
                     let fill = match fill {
@@ -578,11 +576,7 @@ impl Cx<'_> {
             Some(TypeBody::Record { .. })
         )
         .then(|| before.fields_of(ty));
-        Ok(vec![Inverse::Unadd {
-            ctor,
-            record,
-            of: at.of(),
-        }])
+        Ok(vec![Inverse::Unadd { ctor, record }])
     }
 
     /// Returns the inverse of removing constructor `ctor` of type `ty`: adding it back after the
@@ -647,7 +641,6 @@ impl Cx<'_> {
             after,
             joins,
             arms,
-            of: at.of(),
         }];
         let (drops, restores) = at.clauses_back(&m, &t)?;
         let fields = at.before_m().ctors[&ctor]
@@ -664,7 +657,6 @@ impl Cx<'_> {
                 adds,
                 how: Undo::Written,
                 checks,
-                of: at.of(),
             });
         }
         out.extend(restores);

@@ -12,15 +12,6 @@ pub(in crate::evolve) enum DeclOf {
     Store(u64),
 }
 
-impl DeclOf {
-    pub(in crate::evolve) fn mapped(self, again: &Recreated) -> DeclOf {
-        match self {
-            DeclOf::Object(kind, id) => DeclOf::Object(kind, again_id(again, kind.space(), id)),
-            DeclOf::Store(v) => DeclOf::Store(again_id(again, Space::Shared, v)),
-        }
-    }
-}
-
 /// The id each object an inverse created again takes, by the space and id it had.
 pub(in crate::evolve) type Recreated = BTreeMap<Obj, u64>;
 
@@ -98,48 +89,77 @@ impl Source {
 }
 
 impl Inverse {
-    /// Returns the step with each id an earlier step of the revert created again replaced by
-    /// the id `again` maps it to.
-    pub(in crate::evolve) fn mapped(mut self, again: &Recreated) -> Inverse {
-        let id = |space: Space, x: &mut u64| *x = again_id(again, space, *x);
-        let shared = |x: &mut u64| id(Space::Shared, x);
-        let all = |space: Space, xs: &mut Vec<u64>| xs.iter_mut().for_each(|x| id(space, x));
-        let term = |t: &mut Term| *t = std::mem::take(t).mapped(again);
-        match &mut self {
-            Inverse::Rename { object, .. } => id(object.space, &mut object.id),
-            Inverse::DropSet { set, .. } => id(Space::Set, set),
-            Inverse::AddSet {
-                relation, members, ..
-            } => {
-                shared(relation);
-                all(Space::Shared, members);
+    /// Take each id an earlier step of the revert created again to the id `again` maps it to.
+    pub(in crate::evolve) fn remap(&mut self, again: &Recreated) {
+        if let Inverse::Replay {
+            texts, again: own, ..
+        } = self
+        {
+            let mut every = again.clone();
+            for (&k, &v) in own.iter() {
+                every.insert(k, again_id(again, k.space, v));
             }
-            Inverse::States { states, .. } => {
-                for (s, _) in states {
-                    s.relation.iter_mut().for_each(shared);
-                    shared(&mut s.ctor);
-                }
+            for t in texts {
+                *t = std::mem::take(t).mapped(&every);
             }
-            Inverse::Mark { rule, .. } => id(rule.space, &mut rule.id),
-            Inverse::Grants { back, .. } => {
-                for h in back {
-                    h.privilege = h
-                        .privilege
+            *own = every;
+        }
+        for part in self.parts() {
+            match part {
+                Part::Id { space, id, .. } => *id = again_id(again, space, *id),
+                Part::Text(t) => *t = std::mem::take(t).mapped(again),
+                Part::Privilege(p) => {
+                    *p = p
                         .mapped(&mut |kind, x| Some(again_id(again, kind.key_kind().space(), x)))
                         .expect("a map of ids drops no id");
                 }
             }
-            Inverse::Replay {
-                texts, again: own, ..
+        }
+    }
+
+    /// Returns each object the step names by id that it needs the model to hold, in the order the
+    /// gate asks for them.
+    pub(super) fn named(&mut self) -> Vec<Obj> {
+        let mut out = Vec::new();
+        for part in self.parts() {
+            match part {
+                Part::Id {
+                    space,
+                    id,
+                    asked: true,
+                } => out.push(space.obj(*id)),
+                Part::Privilege(p) => {
+                    out.extend((p.named().into_iter()).map(|(k, x)| k.key_kind().space().obj(x)));
+                }
+                Part::Id { .. } | Part::Text(_) => {}
+            }
+        }
+        out
+    }
+
+    /// Returns each id the step holds, with its space and whether the gate asks for it, and each
+    /// text and privilege, whose names hold ids; nothing of an [`Inverse::Replay`].
+    fn parts(&mut self) -> Vec<Part<'_>> {
+        let (shared, field) = (Space::Shared, Space::Field);
+        let mut out = Vec::new();
+        match self {
+            Inverse::Rename { object, .. } => out.push(asked(object.space, &mut object.id)),
+            Inverse::Mark { rule, .. } => out.push(asked(rule.space, &mut rule.id)),
+            Inverse::DropSet { set } => out.push(asked(Space::Set, set)),
+            Inverse::AddSet {
+                relation, members, ..
             } => {
-                let mut every = again.clone();
-                for (&k, &v) in own.iter() {
-                    every.insert(k, again_id(again, k.space, v));
+                out.push(asked(shared, relation));
+                out.extend(members.iter_mut().map(|x| asked(shared, x)));
+            }
+            Inverse::States { states } => {
+                for (s, _) in states {
+                    out.extend(s.relation.iter_mut().map(|x| asked(shared, x)));
+                    out.push(asked(shared, &mut s.ctor));
                 }
-                for t in texts {
-                    *t = std::mem::take(t).mapped(&every);
-                }
-                *own = every;
+            }
+            Inverse::Grants { back } => {
+                out.extend(back.iter_mut().map(|h| Part::Privilege(&mut h.privilege)));
             }
             Inverse::Restructure {
                 drops,
@@ -148,34 +168,30 @@ impl Inverse {
                 adds,
                 how,
                 checks,
-                ..
             } => {
-                all(Space::Index, drops);
-                term(op);
-                for (Obj { space, id: owner }, t) in arms {
-                    id(*space, owner);
-                    term(t);
+                for (c, t) in checks {
+                    out.extend([asked(Space::Constraint, c), Part::Text(t)]);
                 }
-                term(adds);
                 match how {
-                    Undo::UpFrom(cs) => all(Space::Shared, cs),
+                    Undo::UpFrom(cs) => out.extend(cs.iter_mut().map(|x| asked(shared, x))),
                     Undo::Unnest(ty, products) => {
-                        shared(ty);
-                        products.iter_mut().for_each(|(c, _)| shared(c));
+                        out.push(asked(shared, ty));
+                        out.extend(products.iter_mut().map(|(c, _)| asked(shared, c)));
                     }
                     Undo::Written | Undo::Derived => {}
                 }
-                for (c, t) in checks {
-                    id(Space::Constraint, c);
-                    term(t);
+                out.extend(drops.iter_mut().map(|x| asked(Space::Index, x)));
+                for (o, t) in arms {
+                    out.extend([free(o.space, &mut o.id), Part::Text(t)]);
                 }
+                out.extend([Part::Text(op), Part::Text(adds)]);
             }
-            Inverse::Unfilled { owner, .. } => all(Space::Shared, owner),
-            Inverse::Unadd { ctor, record, .. } => {
-                shared(ctor);
-                if let Some(fs) = record {
-                    all(Space::Field, fs);
-                }
+            Inverse::Unfilled { owner, .. } => {
+                out.extend(owner.iter_mut().map(|x| asked(shared, x)));
+            }
+            Inverse::Unadd { ctor, record } => {
+                out.push(asked(shared, ctor));
+                out.extend(record.iter_mut().flatten().map(|x| free(field, x)));
             }
             Inverse::Readd {
                 ty,
@@ -186,173 +202,77 @@ impl Inverse {
                 arms,
                 ..
             } => {
-                shared(ty);
-                shared(ctor);
-                term(text);
-                all(Space::Shared, after);
-                all(Space::Set, joins);
-                for PlacedArms {
-                    constraint: c,
-                    beside,
-                    arms: ts,
-                    ..
-                } in arms
-                {
-                    id(Space::Constraint, c);
-                    if let Some(b) = beside {
-                        shared(b);
-                    }
-                    ts.iter_mut().for_each(term);
+                out.extend([asked(shared, ty), free(shared, ctor), Part::Text(text)]);
+                out.extend(after.iter_mut().map(|x| free(shared, x)));
+                out.extend(joins.iter_mut().map(|x| asked(Space::Set, x)));
+                for a in arms {
+                    out.push(asked(Space::Constraint, &mut a.constraint));
+                    out.extend(a.beside.iter_mut().map(|x| asked(shared, x)));
+                    out.extend(a.arms.iter_mut().map(Part::Text));
                 }
             }
             Inverse::RestoreIndex { index, text, .. } => {
-                id(Space::Index, index);
-                term(text);
+                out.extend([asked(Space::Index, index), Part::Text(text)]);
             }
-            Inverse::Apply { text, .. }
+            Inverse::Apply { text }
             | Inverse::Restore { text, .. }
-            | Inverse::RestoreRelation { text, .. } => term(text),
-            Inverse::Redeclare { decl, text, .. } => {
-                *decl = decl.mapped(again);
-                if let Some(t) = text {
-                    term(t);
-                }
+            | Inverse::RestoreRelation { text, .. } => {
+                out.push(Part::Text(text));
+            }
+            Inverse::Redeclare { decl, text } => {
+                out.push(match decl {
+                    DeclOf::Object(kind, id) => asked(kind.space(), id),
+                    DeclOf::Store(v) => asked(shared, v),
+                });
+                out.extend(text.iter_mut().map(Part::Text));
             }
             Inverse::Module { decls, .. } => {
-                decls.iter_mut().for_each(|d| term(&mut d.text));
+                out.extend(decls.iter_mut().map(|d| Part::Text(&mut d.text)));
             }
-            Inverse::KeyClause { relation, text, .. } => {
-                shared(relation);
-                term(text);
+            Inverse::KeyClause { relation, text } => {
+                out.extend([asked(shared, relation), Part::Text(text)]);
             }
-            Inverse::Reorder {
-                ty, ctor, order, ..
-            } => {
-                shared(ty);
-                if let Some(c) = ctor {
-                    shared(c);
-                }
-                all(Space::Field, order);
+            Inverse::Reorder { ty, ctor, order } => {
+                out.extend(ctor.iter_mut().map(|x| asked(shared, x)));
+                out.extend(order.iter_mut().map(|x| asked(field, x)));
+                out.push(asked(shared, ty));
             }
-            Inverse::PlaceCtors {
-                ty, order, placed, ..
-            } => {
-                shared(ty);
-                all(Space::Shared, order);
-                all(Space::Shared, placed);
+            Inverse::PlaceCtors { ty, order, placed } => {
+                out.push(asked(shared, ty));
+                out.extend(order.iter_mut().chain(placed).map(|x| free(shared, x)));
             }
+            Inverse::Replay { .. } => {}
         }
-        self
-    }
-
-    /// Returns each object the step names by id outside its texts, with the text of the operator
-    /// inverted.
-    pub(super) fn named(&self) -> (Vec<Obj>, &str) {
-        let shared = |x: &u64| Space::Shared.obj(*x);
-        match self {
-            Inverse::Rename { object, of, .. } => (vec![*object], of),
-            Inverse::DropSet { set, of } => (vec![Space::Set.obj(*set)], of),
-            Inverse::Mark { rule, of, .. } => (vec![*rule], of),
-            Inverse::AddSet {
-                relation,
-                members,
-                of,
-                ..
-            } => (
-                [relation].into_iter().chain(members).map(shared).collect(),
-                of,
-            ),
-            Inverse::States { states, of } => {
-                let named = |(s, _): &(StateKey, _)| s.relation.into_iter().chain([s.ctor]);
-                (
-                    (states.iter().flat_map(named))
-                        .map(|x| shared(&x))
-                        .collect(),
-                    of,
-                )
-            }
-            Inverse::Grants { back, of } => (
-                back.iter()
-                    .flat_map(|h| h.privilege.named())
-                    .map(|(kind, x)| kind.key_kind().space().obj(x))
-                    .collect(),
-                of,
-            ),
-            Inverse::Restructure {
-                drops,
-                how,
-                checks,
-                of,
-                ..
-            } => {
-                let mut out: Vec<Obj> = checks
-                    .iter()
-                    .map(|(c, _)| Space::Constraint.obj(*c))
-                    .collect();
-                match how {
-                    Undo::UpFrom(cs) => out.extend(cs.iter().map(shared)),
-                    Undo::Unnest(ty, products) => {
-                        out.push(shared(ty));
-                        out.extend(products.iter().map(|(c, _)| shared(c)));
-                    }
-                    Undo::Written | Undo::Derived => {}
-                }
-                out.extend(drops.iter().map(|&i| Space::Index.obj(i)));
-                (out, of)
-            }
-            Inverse::Unadd { ctor, of, .. } => (vec![shared(ctor)], of),
-            Inverse::Unfilled { owner, of, .. } => (owner.iter().map(shared).collect(), of),
-            Inverse::RestoreIndex { index, of, .. } => (vec![Space::Index.obj(*index)], of),
-            Inverse::Readd {
-                ty,
-                joins,
-                arms,
-                of,
-                ..
-            } => {
-                let mut out = vec![shared(ty)];
-                out.extend(joins.iter().map(|&s| Space::Set.obj(s)));
-                for PlacedArms {
-                    constraint: c,
-                    beside,
-                    ..
-                } in arms
-                {
-                    out.push(Space::Constraint.obj(*c));
-                    out.extend(beside.iter().map(shared));
-                }
-                (out, of)
-            }
-            Inverse::Apply { of, .. }
-            | Inverse::Restore { of, .. }
-            | Inverse::RestoreRelation { of, .. }
-            | Inverse::Module { of, .. }
-            | Inverse::Replay { of, .. } => (Vec::new(), of),
-            Inverse::Redeclare { decl, of, .. } => (vec![decl.obj()], of),
-            Inverse::KeyClause { relation, of, .. } => (vec![shared(relation)], of),
-            Inverse::Reorder {
-                ty,
-                ctor,
-                order,
-                of,
-            } => {
-                let mut out: Vec<Obj> = ctor.iter().map(shared).collect();
-                out.extend(order.iter().map(|&f| Space::Field.obj(f)));
-                out.push(shared(ty));
-                (out, of)
-            }
-            Inverse::PlaceCtors { ty, of, .. } => (vec![shared(ty)], of),
-        }
+        out
     }
 }
 
-impl DeclOf {
-    /// Returns the object the declaration declares.
-    fn obj(self) -> Obj {
-        match self {
-            DeclOf::Object(kind, id) => kind.space().obj(id),
-            DeclOf::Store(v) => Space::Shared.obj(v),
-        }
+/// What a step of an inverse holds ids in.
+enum Part<'a> {
+    Id {
+        space: Space,
+        id: &'a mut u64,
+        asked: bool,
+    },
+    Text(&'a mut Term),
+    Privilege(&'a mut Granted),
+}
+
+/// Returns an id of `space` the step needs the model to hold.
+fn asked(space: Space, id: &mut u64) -> Part<'_> {
+    Part::Id {
+        space,
+        id,
+        asked: true,
+    }
+}
+
+/// Returns an id of `space` of an object that may be gone.
+fn free(space: Space, id: &mut u64) -> Part<'_> {
+    Part::Id {
+        space,
+        id,
+        asked: false,
     }
 }
 
@@ -376,12 +296,15 @@ impl Inverse {
 }
 
 impl Model {
-    /// Refuse step `inv` of a revert when it names by id an object the model lacks and `late`,
-    /// the source after the reverted migration, holds.
-    pub(in crate::evolve::model) fn gate(&self, inv: &Inverse, late: &Late) -> Res<()> {
-        let (named, of) = inv.named();
-        match named
-            .into_iter()
+    /// Refuse step `inv` of a revert, which undoes operator text `of`, when it names by id an
+    /// object the model lacks and `late`, the source after the reverted migration, holds.
+    pub(in crate::evolve::model) fn gate(
+        &self,
+        inv: &mut Inverse,
+        of: &str,
+        late: &Late,
+    ) -> Res<()> {
+        match (inv.named().into_iter())
             .filter(|&o| !self.holds(o))
             .find_map(|o| late.get(&o))
         {
