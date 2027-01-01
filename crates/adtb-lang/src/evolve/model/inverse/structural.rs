@@ -277,6 +277,9 @@ impl Cx<'_> {
         let mut out = at.restructure(&ty, text, arms, how, checks)?;
         if matches!(op, Structural::Merge | Structural::Nest) {
             out.push(self.placed_back(at, image.ty(), named)?);
+            out.push(at.states_back(|s| match s {
+                StateKey::Relation(_, c) | StateKey::Value(c) => named.contains(&c),
+            }));
         }
         Ok(out)
     }

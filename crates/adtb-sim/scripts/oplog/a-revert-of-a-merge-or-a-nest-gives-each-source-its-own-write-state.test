@@ -1,0 +1,60 @@
+# A revert of a merge or a nest of an enabled constructor and a declared one puts each back in the state
+# it had, of the relation variable and of the type.
+schema
+  module app
+  type T { id: I64 } = A | B
+  relation r : T key id
+  type H = { id: I64, t: T }
+  relation h : H key id
+
+migrate
+  module app
+  add constructor T.C
+  add constructor T.D
+  enable r.C
+  enable T.D
+
+migrate
+  module app
+  add type K = C | D
+  merge constructor T.(C | D) into E { k: K }
+
+migrate
+  module app
+  revert 0003
+
+run
+  insert r.C { id: 1 }
+
+error NotOpen { ctor: "r.D", stage: "Declared" }
+  insert r.D { id: 2 }
+
+run
+  insert h { id: 1, t: D { id: 1 } }
+
+error NotOpen { ctor: "T.C", stage: "Declared" }
+  insert h { id: 2, t: C { id: 1 } }
+
+run
+  delete x in h where true
+
+migrate
+  module app
+  add type K = C | D
+  nest constructor T.(C | D) into E { k: K }
+
+migrate
+  module app
+  revert 0005
+
+run
+  insert r.C { id: 3 }
+
+error NotOpen { ctor: "r.D", stage: "Declared" }
+  insert r.D { id: 4 }
+
+run
+  insert h { id: 3, t: D { id: 1 } }
+
+error NotOpen { ctor: "T.C", stage: "Declared" }
+  insert h { id: 4, t: C { id: 1 } }
