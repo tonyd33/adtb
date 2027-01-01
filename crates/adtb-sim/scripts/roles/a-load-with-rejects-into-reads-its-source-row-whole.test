@@ -1,0 +1,49 @@
+seed 832
+use charging
+grant
+  grant adhoc to keeper
+migrate
+  module app
+  grant read left (id, public) to keeper with grant option
+  grant insert right to keeper with grant option
+  grant insert rejects to keeper with grant option
+
+as keeper error Denied { detail: "role `keeper` reads left.Row (secret) by `rejects into` and lacks read" }
+  insert right from (from l in left select if l.public == "p" then reject "no" else Row { id: l.id, public: "", secret: "" }) rejects into rejects
+
+as keeper error Denied { detail: "role `keeper` reads left.Row (secret) by `rejects into` and lacks read" }
+  explain insert right from (from l in left select if l.public == "p" then reject "no" else Row { id: l.id, public: "", secret: "" }) rejects into rejects
+
+# The field read by the query as well is named as read by it.
+as keeper error Denied { detail: "role `keeper` reads left.Row (secret) and lacks read" }
+  insert right from (from l in left select if l.secret == "s" then reject "no" else Row { id: l.id, public: "", secret: "" }) rejects into rejects
+
+as keeper register load-1.0 pins 2 edition "2026-10" error Denied { detail: "load reads left.Row (secret) by `rejects into`; keeper lacks read with grant option" }
+  import app
+  txn load () -> I64 =
+    transact
+      insert right from (from l in left select if l.public == "p" then reject "no" else Row { id: l.id, public: "", secret: "" }) rejects into rejects
+      return 1
+
+# Without `rejects into` the refusal prints no row, and the load reads what its query reads.
+as keeper failed BadInput { source: "left", line: 1, detail: "no" }
+  insert right from (from l in left select if l.public == "p" then reject "no" else Row { id: l.id, public: "", secret: "" })
+
+migrate
+  module app
+  grant read left (secret) to keeper with grant option
+
+as keeper register load-1.0 pins 3 edition "2026-10"
+  import app
+  txn load () -> I64 =
+    transact
+      insert right from (from l in left select if l.public == "p" then reject "no" else Row { id: l.id, public: "", secret: "" }) rejects into rejects
+      return 1
+
+as keeper run
+  insert right from (from l in left select if l.public == "p" then reject "no" else Row { id: l.id, public: "", secret: "" }) rejects into rejects
+
+query
+  from r in rejects select { source: r.source, raw: r.raw, reason: r.reason }
+----
+{ source: "left", raw: "Row { id: 1, public: \"p\", secret: \"s\" }", reason: "no" }

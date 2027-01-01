@@ -612,7 +612,9 @@ or Arrow IPC file, or the rows of the source relation in the order of
 its key. `raw` is the record as the file held it, in the file's
 own text where it has one and in the textual syntax otherwise.
 `reason` is the conversion error, naming the column, or the `reject`
-message.
+message. A load from a relation with `rejects into` reads every field
+of the rows of its source, whether or not it rejects one
+([security.md §3.3](security.md#33-field-lists)).
 
 Files that a pattern names (§3.1) each have a record of number 1, so
 only `source` keeps their rejects apart. A load whose path is a text

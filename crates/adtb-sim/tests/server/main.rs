@@ -22,6 +22,7 @@ mod pipeline_search;
 mod principal;
 mod registered;
 mod registry;
+mod reject_reads;
 mod request_crash;
 mod resent_replies;
 mod server_adhoc;

@@ -27,6 +27,8 @@ pub struct Target {
 pub enum Requirement {
     ReadConstructor(Target),
     ReadField(Target, CatFieldId),
+    /// Read a field only as part of a source record `rejects into` may print whole.
+    ReadRejected(Target, CatFieldId),
     Insert(Target),
     Delete(Target),
     UpdateField(Target, CatFieldId),
@@ -104,15 +106,22 @@ impl Requirements {
         }
     }
 
-    /// Add reading field `f` of the rows of constructor `c` of `rel`, and ranging them; a temp
-    /// relation requires nothing.
+    /// Add reading field `f` of the rows of constructor `c` of `rel`, as `how` states it, and
+    /// ranging them; a temp relation requires nothing.
     ///
     /// Preconditions: as [`Requirements::range`], and `f` has a catalog id.
-    fn read_field(&mut self, schema: &Schema, rel: RelId, c: u32, f: FieldRef) {
+    fn read_field(
+        &mut self,
+        schema: &Schema,
+        rel: RelId,
+        c: u32,
+        f: FieldRef,
+        how: impl FnOnce(Target, CatFieldId) -> Requirement,
+    ) {
         self.range(schema, rel, c);
         if let Some(target) = target_of(schema, rel, c) {
             let id = held_id(schema.ids().field_id(f));
-            self.required.insert(Requirement::ReadField(target, id));
+            self.required.insert(how(target, id));
         }
     }
 }
@@ -149,7 +158,7 @@ impl ReadNeeds {
     ///
     /// Preconditions: as [`ReadNeeds::range`], and `f` has a catalog id.
     pub(crate) fn read_field(&mut self, schema: &Schema, rel: RelId, c: u32, f: FieldRef) {
-        self.0.read_field(schema, rel, c, f);
+        self.0.read_field(schema, rel, c, f, Requirement::ReadField);
     }
 }
 
@@ -185,13 +194,21 @@ pub fn reads(schema: &Schema, reads: &ReadSet) -> ReadNeeds {
             out.range(schema, *r, c);
         }
     }
-    for &Charge {
-        rel: r,
-        ctor: c,
-        field: f,
-    } in reads.charged().keys()
+    for (
+        &Charge {
+            rel: r,
+            ctor: c,
+            field: f,
+        },
+        uses,
+    ) in reads.charged()
     {
-        out.read_field(schema, r, c, f);
+        let how = if uses.only_rejected() {
+            Requirement::ReadRejected
+        } else {
+            Requirement::ReadField
+        };
+        out.0.read_field(schema, r, c, f, how);
     }
     out
 }

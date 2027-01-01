@@ -44,6 +44,7 @@ impl Requirement {
         match self {
             Requirement::ReadConstructor(t)
             | Requirement::ReadField(t, _)
+            | Requirement::ReadRejected(t, _)
             | Requirement::Insert(t)
             | Requirement::Delete(t)
             | Requirement::UpdateField(t, _) => Some(t.relation),
@@ -72,9 +73,10 @@ impl Requirements {
 
     fn covered(&self, requirement: &Requirement, right: &Right) -> bool {
         match (requirement, right) {
-            (Requirement::ReadField(a, f), Right::Read { target: b, fields }) => {
-                a == b && (fields.contains(f) || self.keys.contains(&(*a, *f)))
-            }
+            (
+                Requirement::ReadField(a, f) | Requirement::ReadRejected(a, f),
+                Right::Read { target: b, fields },
+            ) => a == b && (fields.contains(f) || self.keys.contains(&(*a, *f))),
             (Requirement::ReadConstructor(a), Right::Read { target: b, .. })
             | (Requirement::Insert(a), Right::Insert(b))
             | (Requirement::Delete(a), Right::Delete(b)) => a == b,

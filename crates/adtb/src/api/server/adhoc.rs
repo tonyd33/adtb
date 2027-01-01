@@ -144,7 +144,7 @@ impl Holds {
             out.extend(
                 needs
                     .iter()
-                    .filter(|r| matches!(r, Requirement::ReadField(_, f) if REVEALING.contains(f)))
+                    .filter(|r| matches!(r, Requirement::ReadField(_, f) | Requirement::ReadRejected(_, f) if REVEALING.contains(f)))
                     .cloned(),
             );
         }
@@ -327,7 +327,9 @@ pub(in super::super) fn holds_monitor(deployed: &[DeployedGrant], role: &str) ->
 pub(in super::super) fn monitored(schema: &Schema, r: &Requirement) -> bool {
     if !matches!(
         r,
-        Requirement::ReadConstructor(_) | Requirement::ReadField(..)
+        Requirement::ReadConstructor(_)
+            | Requirement::ReadField(..)
+            | Requirement::ReadRejected(..)
     ) {
         return false;
     }

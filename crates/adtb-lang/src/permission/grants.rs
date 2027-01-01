@@ -116,6 +116,10 @@ impl Requirement {
         match self {
             Requirement::ReadConstructor(t) => (format!("reads {}", at(t)), "read"),
             Requirement::ReadField(t, f) => (format!("reads {} ({})", at(t), field(f)), "read"),
+            Requirement::ReadRejected(t, f) => (
+                format!("reads {} ({}) by `rejects into`", at(t), field(f)),
+                "read",
+            ),
             Requirement::Insert(t) => (format!("inserts {}", at(t)), "insert"),
             Requirement::Delete(t) => (format!("deletes {}", at(t)), "delete"),
             Requirement::UpdateField(t, f) => {

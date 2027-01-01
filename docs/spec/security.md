@@ -452,7 +452,10 @@ Evaluating a variable, or passing a row whole to a function, inspects
 none of its fields; the body of a function the schema declares with a
 body reads the argument as it inspects its parameter, so passing a row
 to such a function that uses some fields of it reads only those, and
-passing it to one that ignores it reads nothing. The argument a function
+passing it to one that ignores it reads nothing. An insert with
+`rejects into` reads each row of its source relation whole, since a
+rejected row is stored as text
+([interop.md §4.5](interop.md#45-rejects)). The argument a function
 value is applied to, and each argument of a Wasm or host function, is
 read whole. Matching a row and using only some fields of its binder
 reads only those fields. Code reads nothing only where evaluation never
@@ -473,8 +476,9 @@ and enabling a constructor
 ([evolution.md §8.1](evolution.md#81-enabling-a-constructor)).
 
 A query that reads a field outside the role's grants is refused, naming
-the field to a role that reads the schema catalog relations and with
-one fixed `Denied` to any other. The key field of a relation is granted
+the field, and `rejects into` for a field read only by it, to a role
+that reads the schema catalog relations and with one fixed `Denied` to
+any other. The key field of a relation is granted
 implicitly with any `read` on the relation.
 
 ### 3.4 Grants are exhaustive over the granted set

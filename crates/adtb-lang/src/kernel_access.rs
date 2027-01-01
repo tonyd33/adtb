@@ -60,6 +60,8 @@ impl Kind {
         as_if -> (Tm, Tm, Tm) { Kind::If(c, a, b) => (*c, *a, *b) }
         /// Returns the variable, bound value and body of a `let`.
         as_let -> (Var, Tm, Tm) { Kind::Let(x, e, body) => (*x, *e, *body) }
+        /// Returns the variable, source and body of a comprehension.
+        as_for -> (Var, Tm, Tm) { Kind::For(x, source, body) => (*x, *source, *body) }
         /// Returns the fields of a record value.
         as_record -> &[(String, Tm)] { Kind::Record(fs) => fs }
         /// Returns the relation a relation read reads and the constructors it keeps.
@@ -94,6 +96,8 @@ impl Kind {
     }
 
     accessors! {
+        /// Returns whether this is a value given as written: a constant, a variable or a key of one.
+        is_given is Kind::Const(..) | Kind::Var(..) | Kind::KeyOf(..),
         is_empty_set is Kind::EmptySet,
         is_unreachable is Kind::Unreachable,
         /// Returns whether this is a comprehension.
