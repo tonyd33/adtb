@@ -19,12 +19,12 @@
 
 [prod]
 "crates/adtb-client" = 8139
-"crates/adtb" = 363000
+"crates/adtb" = 362914
 "crates/adtb-codegen" = 4698
-"crates/adtb-exec" = 120790
+"crates/adtb-exec" = 120742
 "crates/adtb-file" = 6967
 "crates/adtb-heap" = 49881
-"crates/adtb-lang" = 397296
+"crates/adtb-lang" = 391340
 "crates/adtb-server" = 12401
 "crates/adtb-wire" = 14587
 "crates/adtb-shell" = 10344
@@ -43,7 +43,7 @@
 "crates/adtb-file" = 1524
 "crates/adtb-heap" = 29215
 "crates/adtb-heap-cap" = 4787
-"crates/adtb-lang" = 91472
+"crates/adtb-lang" = 91448
 "crates/adtb-reference" = 31364
 "crates/adtb-server" = 435
 "crates/adtb-wire" = 9955
