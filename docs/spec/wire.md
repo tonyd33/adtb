@@ -743,7 +743,15 @@ stream idle limit, the server cancels the call and answers it with Error
 bytes of the stream since it last began. It stands still while the
 stream waits for the server. Credit alone never begins it again: a
 client that grants a few bytes at a time and takes them is cut off as
-one that grants none. Once the client has taken no byte of the
+one that grants none. Once a stream of a connection was ended so for want
+of credit, each of its streams without credit is ended so once its client
+has kept it waiting for a tenth of the limit, or for 1 second where that is
+more, and never for more than the limit. That counts from the end of that
+stream, or from when the time of the waiting one last began, if later. It
+holds until the connection has since sent Credit of 16,384 bytes in all to
+streams that were waiting for credit. Credit to a stream that has some or
+is not open, the initial credit of a call and bytes taken count for nothing
+in that. Once the client has taken no byte of the
 connection for the limit, each of its streams that has something for it
 is answered so at once. A stream opened on such a connection shares that
 wait: it does not begin anew. The limit is a file setting

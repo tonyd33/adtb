@@ -252,8 +252,10 @@ Postconditions of a connection:
 - No phase of it waits for its peer without an end. Before Ready the
   handshake limit ends it. While it serves, its streams have their idle
   limits, each over as soon as its client has taken nothing of the
-  connection for the limit, and it stays open for as long as its client
-  keeps it or until its session serves no more: once `terminate session`
+  connection for the limit, or a tenth of it, 1 second at least, for a
+  stream without credit after another ended so, until the client grants to
+  those that wait, and it stays open for as long as its client keeps it or
+  until its session serves no more: once `terminate session`
   ended it, which wakes the connection, or a fatal I/O failure stopped the
   database. It then reads nothing more, stops its streams, and has the linger
   limit from that turn as its drain deadline. A client that has ended its

@@ -24,7 +24,7 @@ use adtb_wire::wire::{
 use crate::link::{Served, Service, Turn};
 use auth::{Challenge, Mechanism, failed};
 use replies::Replies;
-use stream::{Msg, Stop, Stream, shutdown};
+use stream::{Msg, Stop, Stream, TAKEN, shutdown};
 
 /// The credit of a Begin, Commit or Rollback stream, whose replies consume none.
 const CONTROL_CREDIT: u64 = u64::MAX;
@@ -115,6 +115,8 @@ struct Session<R: Runtime> {
     highest: u32,
     /// The stream whose frame the next round sends first.
     turn: u32,
+    /// The bytes of credit it has yet to grant since a stream of it ended for want of any.
+    owes: u64,
     /// The failure a fatal stop of the database answers every request with.
     failed: Option<Error>,
 }
@@ -348,6 +350,9 @@ impl<R: Runtime> Wire<R> {
             }
             ClientMessage::Credit(n) => {
                 if let Some(st) = s.streams.get_mut(&stream.0) {
+                    if st.starved() {
+                        s.owes = s.owes.saturating_sub(u64::from(n));
+                    }
                     st.credit(u64::from(n));
                 } else if let Some(w) = s.waiting.iter_mut().find(|w| w.stream == stream) {
                     w.credit = w.credit.saturating_add(u64::from(n));
@@ -670,6 +675,7 @@ impl<R: Runtime> Wire<R> {
             waiting: VecDeque::new(),
             highest: 0,
             turn: 0,
+            owes: 0,
             failed: None,
         };
         Ok((ready, session))
@@ -697,9 +703,17 @@ impl<R: Runtime> Wire<R> {
         let Phase::Serving(s) = &mut self.phase else {
             return None;
         };
-        (s.streams.values_mut())
-            .filter_map(|st| st.idle_at(turn))
-            .min()
+        let (owes, mut cut) = (s.owes > 0, false);
+        let at = (s.streams.values_mut())
+            .filter_map(|st| st.idle_at(turn, owes, &mut cut))
+            .min();
+        if cut {
+            s.owes = TAKEN;
+            if !owes {
+                s.streams.values_mut().for_each(|st| st.mark(turn.now));
+            }
+        }
+        at
     }
 
     /// Frame what is queued into `out` while it has room: the messages of no stream's call

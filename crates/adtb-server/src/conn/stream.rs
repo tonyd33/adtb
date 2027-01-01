@@ -19,8 +19,13 @@ use crate::link::Turn;
 /// The most task capacity a stream supplies at once.
 const SUPPLY: u64 = 64 << 10;
 
-/// The bytes of a stream its client takes to have its whole idle limit again.
-const TAKEN: u64 = 16 << 10;
+/// The bytes of a stream its client takes to have its whole idle limit again, and those of credit
+/// a connection grants to have it for its streams once one ended for want of credit.
+pub(super) const TAKEN: u64 = 16 << 10;
+
+/// The least time a stream without credit has once another of its connection ended for want of it,
+/// where its idle limit is no less.
+const LEAST: Duration = Duration::from_secs(1);
 
 /// A message formed for a stream, framed from `at` on.
 #[derive(Debug)]
@@ -98,6 +103,8 @@ pub(super) struct Stream<R: Runtime> {
     /// How long it may yet, and until when while it does.
     left: Duration,
     by: Option<Instant>,
+    /// What was left as the connection came to owe credit, or as the limit last began again.
+    mark: Duration,
     /// The bytes framed toward the next [`TAKEN`].
     run: u64,
 }
@@ -133,6 +140,7 @@ impl<R: Runtime> Stream<R> {
             limit,
             left: limit,
             by: None,
+            mark: limit,
             run: 0,
         }
     }
@@ -310,6 +318,7 @@ impl<R: Runtime> Stream<R> {
         self.run += len as u64;
         if self.run >= TAKEN {
             (self.run, self.left, self.by) = (0, self.limit, None);
+            self.mark = self.limit;
         }
         if self.last.is_some() {
             return Some(true);
@@ -328,12 +337,31 @@ impl<R: Runtime> Stream<R> {
         self.last.as_ref().is_some_and(|m| m.at == m.body.len())
     }
 
+    /// Returns whether its client keeps it waiting for credit.
+    pub(super) fn starved(&self) -> bool {
+        let sent = self.last.is_some() || self.produced && self.framed();
+        self.credit == 0 && !sent
+    }
+
+    /// Count the time it has while its connection owes credit from `now`.
+    pub(super) fn mark(&mut self, now: Instant) {
+        self.mark = (self.by).map_or(self.left, |by| by.saturating_since(now));
+    }
+
     /// Stop the call, giving back the grant its error keeps, once its client has kept it waiting for
     /// its limit, and take another turn to answer it. Returns when that will be, or `None` while
     /// the client does not: it does where it leaves the stream without credit, or with bytes not
     /// taken. Credit alone never lengthens the time left, and a client that takes nothing of the
-    /// connection has kept every stream waiting since.
-    pub(super) fn idle_at(&mut self, turn: &Turn<'_>) -> Option<Instant> {
+    /// connection has kept every stream waiting since. While its connection `owes` credit, a stream
+    /// without any has a tenth of the limit from its mark, and [`LEAST`] at least. Set `cut` when it
+    /// is stopped without credit.
+    pub(super) fn idle_at(
+        &mut self,
+        turn: &Turn<'_>,
+        owes: bool,
+        cut: &mut bool,
+    ) -> Option<Instant> {
+        let starved = self.starved();
         let waits = if self.last.is_some() || self.stop.is_some() {
             self.grant.is_some()
         } else {
@@ -341,12 +369,19 @@ impl<R: Runtime> Stream<R> {
         };
         if waits {
             let by = *self.by.get_or_insert(turn.now + self.left);
+            let mut left = by.saturating_since(turn.now);
+            if starved && owes {
+                let most = LEAST.max(self.limit / 10);
+                left = left.min(most.saturating_sub(self.mark.saturating_sub(left)));
+            }
+            let by = turn.now + left;
             let at = turn.stuck.map_or(by, |since| by.min(since + self.limit));
             let at = at.max(turn.spare);
             if at > turn.now {
                 return Some(at);
             }
             self.grant = None;
+            *cut |= starved;
             self.stop(Stop::Idle);
             self.pump(turn.waker, turn.sent);
             turn.waker.wake_by_ref();

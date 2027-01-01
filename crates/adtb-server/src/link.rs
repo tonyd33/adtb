@@ -60,8 +60,8 @@ pub struct Turn<'a> {
     pub sent: u64,
     /// Since when the peer has taken nothing of what it is sent, `None` while nothing waits for it.
     pub stuck: Option<Instant>,
-    /// Until when no wait for the peer ends anything: the deadline the turn before left, or, where
-    /// the server stood still past it, a moment in which what the peer did meanwhile arrives.
+    /// Until when no wait for the peer ends anything: now, or, where the server stood still past the
+    /// deadline the turn before left, a moment in which what the peer did meanwhile arrives.
     pub spare: Instant,
     /// Set once the server shuts down or the service said that it drains.
     pub draining: bool,
@@ -633,7 +633,7 @@ impl<R: Runtime> Link<R> {
             seat: &self.watch.seat,
             sent: self.sent,
             stuck: self.send.map(|_| self.sent_at),
-            spare: if now > told + LATE { now + LATE } else { told },
+            spare: if now > told + LATE { now + LATE } else { now },
             draining,
             ended: self.peer_ended,
         };

@@ -169,6 +169,49 @@ fn a_silent_client_has_each_stream_and_then_its_connection_ended_at_the_idle_lim
     });
 }
 
+/// Contract: once a stream was ended for want of credit, another without credit is ended after a
+/// tenth of the limit counted from then, and after the whole of it once the connection granted
+/// 16,384 bytes to streams without credit, none of it counted for a closed stream or one with some.
+#[test]
+fn a_connection_that_let_a_stream_end_for_want_of_credit_has_a_tenth_of_the_limit_until_it_grants()
+{
+    let second = Duration::from_secs(1);
+    let prepare = |db: &Database<SimRuntime>| {
+        long_names(db);
+        write(db, "set setting StreamIdleLimit = { limit: 20s }");
+    };
+    served_db(54, 60, Ending::Shutdown, prepare, move |rt, addr, _| {
+        let (mut c, _) = ready(rt, addr, bound());
+        let stall = |c: &mut Client, s| {
+            c.message(s, Kind::CallText, &every(CREDIT));
+            until_stalled(c, s);
+        };
+        let ended = |c: &mut Client, s, due| {
+            let began = rt.now();
+            let m = c
+                .next_within(due + PROMPT)
+                .unwrap_or_else(|| panic!("{s} is not ended by {due:?}"));
+            assert_eq!((StreamId(s), Kind::Error), (m.stream, m.kind));
+            let took = rt.now().saturating_since(began);
+            assert!(took.abs_diff(due) < PROMPT, "stream {s}: {took:?}");
+        };
+        let grant = |s, n: u64| framed(s, Kind::Credit, &(n as u32).to_le_bytes());
+        stall(&mut c, 1);
+        nap(rt, 15 * second);
+        stall(&mut c, 2);
+        ended(&mut c, 1, 5 * second);
+        nap(rt, second);
+        c.send(&[grant(2, 1), grant(2, CREDIT), grant(1, CREDIT)].concat());
+        until_stalled(&mut c, 2);
+        ended(&mut c, 2, 2 * second);
+        stall(&mut c, 3);
+        c.send(&grant(3, CREDIT));
+        until_stalled(&mut c, 3);
+        ended(&mut c, 3, 20 * second);
+        c.close();
+    });
+}
+
 /// A bad request and Pings whose answers the client does not take are read no further than the
 /// bound on what the server holds of them, while another client is answered; once it reads, each is
 /// answered in order.
