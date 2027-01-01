@@ -5,7 +5,7 @@ use std::fmt;
 
 use crate::ast::FnBody;
 use crate::kernel::Bounds;
-use crate::kernel::{Agg, Prim, Terms, Tm, TmSet, Var};
+use crate::kernel::{Role, Terms, Tm, TmSet, Var};
 use crate::limit::{Pass, charge};
 use crate::schema::Schema;
 use crate::types::*;
@@ -351,28 +351,28 @@ fn scanned(
             continue;
         }
         let kind = terms.kind(t);
-        let rel = (kind.as_rel().map(|(r, _)| (r, Reach::Relation)))
-            .or_else(|| kind.as_transition().map(|(_, r, _)| (r, Reach::Transition)));
-        if let Some((r, reach)) = rel {
-            reaches.extend([Reach::Relation, reach]);
-            reaches.extend((schema.relation(r).volatile).then_some(Reach::Volatile));
-        }
-        calls.extend(kind.as_call().map(|(f, _)| Root::Function(f)));
-        if let Some((Agg::User(i), ..)) = kind.as_agg() {
-            calls.insert(Root::Aggregate(i as usize));
-            reaches.insert(Reach::UserAggregate);
-        }
-        reaches.extend(if kind.is_caller() {
-            Some(Reach::Caller)
-        } else if kind.deref_key().is_some() {
-            Some(Reach::Deref)
-        } else if kind.is_fresh() {
-            Some(Reach::Generate)
-        } else if let Some((p, _)) = kind.as_prim() {
-            matches!(p, Prim::ReadFile { .. }).then_some(Reach::File)
-        } else {
-            (kind.write().is_some() || kind.is_fail()).then_some(Reach::Write)
-        });
+        let reach = match kind.role() {
+            Role::Relation(r) | Role::Transition(r) => {
+                reaches.insert(Reach::Relation);
+                reaches.extend((schema.relation(r).volatile).then_some(Reach::Volatile));
+                kind.as_transition().map(|_| Reach::Transition)
+            }
+            Role::Function(f) => {
+                calls.insert(Root::Function(f));
+                None
+            }
+            Role::Aggregate(i) => {
+                calls.insert(Root::Aggregate(i as usize));
+                Some(Reach::UserAggregate)
+            }
+            Role::Caller => Some(Reach::Caller),
+            Role::Deref => Some(Reach::Deref),
+            Role::Fresh => Some(Reach::Generate),
+            Role::File => Some(Reach::File),
+            Role::Write(_) | Role::Fail => Some(Reach::Write),
+            Role::Part(_) | Role::Reduced(_) | Role::Plain => None,
+        };
+        reaches.extend(reach);
         kind.each_child(&mut |c, _| todo.push(c));
     }
     (reaches, calls, seen.len())

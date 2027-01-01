@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use super::build::own_key_ty;
 use super::prim_ty::{Bounds, prim_ty};
-use super::{Agg, Apart, Build, Const, Frees, Kind, Prim, Terms, Tm, TmSet, Transition, Var};
+use super::{
+    Agg, Apart, Build, Const, Frees, Kind, Prim, Role, Terms, Tm, TmSet, Transition, Var, Write,
+};
 use crate::ast::FnBody;
 use crate::kernel::CaseArm;
 use crate::schema::{
@@ -200,24 +202,33 @@ pub fn validate_normal(
         if !seen.insert(t) {
             continue;
         }
-        let kind = terms.kind(t);
-        let refused = if let Some((_, _, f)) = kind.as_replace() {
-            replacing.insert(f);
-            (!terms.kind(f).is_lam()).then_some("the new value of a `Replace` is not a `Lam`")
-        } else if kind.is_lam() {
-            (!replacing.contains(&t)).then_some("a `Lam` remains")
-        } else if let Some((f, _)) = kind.as_call() {
-            matches!(schema.function(f).body, FnBody::Expr(_))
-                .then_some("a call of a schema function remains")
-        } else if kind.is_app() {
-            Some("an `App` remains")
-        } else {
-            (kind.as_only()).map(|_| "an `Only` remains")
+        let refused = match terms.kind(t).role() {
+            Role::Write(Write::Replace { by, .. }) => {
+                replacing.insert(by);
+                (!terms.kind(by).is_lam())
+                    .then(|| "the new value of a `Replace` is not a `Lam`".to_owned())
+            }
+            Role::Reduced(what) => (!replacing.contains(&t)).then(|| format!("{what} remains")),
+            Role::Function(f) => matches!(schema.function(f).body, FnBody::Expr(_))
+                .then(|| "a call of a schema function remains".to_owned()),
+            Role::Relation(_)
+            | Role::Transition(_)
+            | Role::Caller
+            | Role::Deref
+            | Role::Fresh
+            | Role::File
+            | Role::Aggregate(_)
+            | Role::Write(_)
+            | Role::Fail
+            | Role::Part(_)
+            | Role::Plain => None,
         };
-        let refused = refused.or((terms.ty(t).mentions_fn() && !replacing.contains(&t))
-            .then_some("a term of function type remains"));
+        let refused = refused.or_else(|| {
+            (terms.ty(t).mentions_fn() && !replacing.contains(&t))
+                .then(|| "a term of function type remains".to_owned())
+        });
         if let Some(reason) = refused {
-            return Err(Invalid::new(t, reason.to_string()));
+            return Err(Invalid::new(t, reason));
         }
         todo.extend(terms.children(t));
     }

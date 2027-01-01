@@ -931,7 +931,7 @@ impl<'a> Normaliser<'a> {
     /// and it does not branch or `body` uses `var` at most once.
     fn substitutes(&mut self, t: Tm, var: Var, body: Tm, cx: &Cx) -> Result<bool, Cause> {
         Ok(self.copyable(t)
-            && (!self.out.kind(t).is_branch() || self.uses(cx.arena, body, var)? <= 1))
+            && (!self.out.kind(t).chooses() || self.uses(cx.arena, body, var)? <= 1))
     }
 
     fn uses(&mut self, arena: usize, t: Tm, var: Var) -> Result<usize, Cause> {

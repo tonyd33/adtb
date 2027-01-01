@@ -148,6 +148,7 @@
 "crates/adtb-lang/src/norm/totality.rs" = 1
 "crates/adtb-lang/src/reads/mod.rs" = 2
 "crates/adtb-lang/src/reads/origin.rs" = 1
+"crates/adtb-lang/src/translate/walk.rs" = 1
 "crates/adtb-reference/src/eval.rs" = 1
 "crates/adtb-reference/src/stmt.rs" = 2
 "crates/adtb-testkit/tests/soundness/reads.rs" = 1

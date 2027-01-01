@@ -447,12 +447,8 @@ impl Inverting<'_> {
     }
 
     /// Returns the step setting back each write state the operator changed of what the model before
-    /// it holds. A merge or nest undoing a split or unnest gives its own.
+    /// it holds.
     pub(super) fn states_back(&self) -> Option<Inverse> {
-        let op = self.image().map(Image::op);
-        if matches!(op, Some(Structural::Split | Structural::Unnest)) {
-            return None;
-        }
         let (was, is) = (&self.before_m.states, &self.after_m.states);
         let new = |k: &&StateKey| !was.contains_key(k) && self.before_m.holds_state(**k);
         let states: Vec<_> = (was.keys().chain(is.keys().filter(new)))

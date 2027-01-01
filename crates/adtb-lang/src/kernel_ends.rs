@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Kind, Search, Terms, Tm, Var};
+use super::{Agg, Kind, Prim, Search, Terms, Tm, Var};
 use crate::kernel::CaseArm;
-use crate::types::RelId;
+use crate::types::{FnId, RelId};
 
 /// A write a term makes itself, by what it charges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,25 +40,71 @@ impl Write {
     }
 }
 
+/// What a term reaches, or is of another set, beside the values of its operands.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Role {
+    /// The rows of a relation.
+    Relation(RelId),
+    /// The rows of a relation a statement changes.
+    Transition(RelId),
+    Caller,
+    Deref,
+    /// A value drawn from a generator.
+    Fresh,
+    File,
+    Function(FnId),
+    /// The user aggregate at this position of the schema.
+    Aggregate(u32),
+    Write(Write),
+    Fail,
+    /// A part of this set or its value: the source of a restriction, a `top` or a presentation,
+    /// the body of an `at` or a fixpoint.
+    Part(Tm),
+    /// A form normalising removes, as a message names it.
+    Reduced(&'static str),
+    /// Nothing but what its operands do.
+    Plain,
+}
+
 impl Kind {
-    /// Returns the write this term makes itself; `None` for a term that makes none or only joins
-    /// the writes of its subterms.
-    pub fn write(&self) -> Option<Write> {
-        Some(match self {
-            Kind::Insert(rel, rows) | Kind::Upsert { rel, rows, .. } => Write::Insert {
+    /// Returns what this term itself reaches or is.
+    pub(crate) fn role(&self) -> Role {
+        match self {
+            Kind::Rel(r, _) => Role::Relation(*r),
+            Kind::Transition(_, r, _) => Role::Transition(*r),
+            Kind::Caller => Role::Caller,
+            Kind::Deref { .. } => Role::Deref,
+            Kind::Fresh(..) => Role::Fresh,
+            Kind::Prim(Prim::ReadFile { .. }, _) => Role::File,
+            Kind::Call { func, .. } => Role::Function(*func),
+            Kind::Agg {
+                op: Agg::User(i), ..
+            } => Role::Aggregate(*i),
+            Kind::Insert(rel, rows) | Kind::Upsert { rel, rows, .. } => {
+                Role::Write(Write::Insert {
+                    rel: *rel,
+                    rows: *rows,
+                })
+            }
+            Kind::Delete(rel, rows) => Role::Write(Write::Delete {
                 rel: *rel,
                 rows: *rows,
-            },
-            Kind::Delete(rel, rows) => Write::Delete {
-                rel: *rel,
-                rows: *rows,
-            },
-            Kind::Replace(rel, rows, by) => Write::Replace {
+            }),
+            Kind::Replace(rel, rows, by) => Role::Write(Write::Replace {
                 rel: *rel,
                 rows: *rows,
                 by: *by,
-            },
-            Kind::Rejects { into, .. } => Write::Rejects { into: *into },
+            }),
+            Kind::Rejects { into, .. } => Role::Write(Write::Rejects { into: *into }),
+            Kind::Fail(_) => Role::Fail,
+            Kind::Restrict(x, _)
+            | Kind::Top { source: x, .. }
+            | Kind::Present { source: x, .. }
+            | Kind::At { body: x, .. }
+            | Kind::Fix(_, x) => Role::Part(*x),
+            Kind::Lam(..) => Role::Reduced("a `Lam`"),
+            Kind::App(..) => Role::Reduced("an `App`"),
+            Kind::Only(_) => Role::Reduced("an `Only`"),
             Kind::Var(_)
             | Kind::Const(_)
             | Kind::Prim(..)
@@ -68,18 +114,10 @@ impl Kind {
             | Kind::Case { .. }
             | Kind::If(..)
             | Kind::Let(..)
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Call { .. }
-            | Kind::Caller
             | Kind::Key(_)
             | Kind::KeyOf(..)
-            | Kind::Deref { .. }
             | Kind::Tag(_)
             | Kind::Try(_)
-            | Kind::Rel(..)
-            | Kind::Transition(..)
-            | Kind::Restrict(..)
             | Kind::EmptySet
             | Kind::Singleton(_)
             | Kind::Union(..)
@@ -88,23 +126,25 @@ impl Kind {
             | Kind::Exists(_)
             | Kind::Agg { .. }
             | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Fresh(..)
             | Kind::Placeholder { .. }
-            | Kind::Only(_)
-            | Kind::At { .. }
             | Kind::AtApart { .. }
-            | Kind::Present { .. }
             | Kind::Reject(_)
             | Kind::Unreachable
             | Kind::Skip
             | Kind::Par(_)
-            | Kind::Fail(_)
             | Kind::LetBang(..)
             | Kind::Block(..)
-            | Kind::Transact(..) => return None,
-        })
+            | Kind::Transact(..) => Role::Plain,
+        }
+    }
+
+    /// Returns the write this term makes itself; `None` for a term that makes none or only joins
+    /// the writes of its subterms.
+    pub fn write(&self) -> Option<Write> {
+        let Role::Write(write) = self.role() else {
+            return None;
+        };
+        Some(write)
     }
 }
 

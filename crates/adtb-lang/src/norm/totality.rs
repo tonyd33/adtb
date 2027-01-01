@@ -1,6 +1,6 @@
 use crate::ast::FnBody;
 use crate::capability::{self, RootKind};
-use crate::kernel::{Agg, Const, Kind, Prim, Terms, Tm, TmMap};
+use crate::kernel::{Agg, Const, Kind, Prim, Role, Terms, Tm, TmMap};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -101,7 +101,7 @@ impl<'s> Totality<'s> {
             }
         } else if kind.is_lam() {
             Abort::Never
-        } else if kind.is_branch() {
+        } else if kind.chooses() {
             let reached = kind.children().into_iter();
             self.within(terms, reached.filter(|c| !terms.kind(*c).is_unreachable()))
         } else {
@@ -139,17 +139,27 @@ impl<'s> Totality<'s> {
         if let Some(&d) = self.draws.get(&t) {
             return d;
         }
-        let kind = terms.kind(t);
-        let volatile = |f: FnId| {
-            matches!(
+        let here = match terms.kind(t).role() {
+            Role::Fresh => true,
+            Role::Function(f) => matches!(
                 self.schema.function(f).body,
                 FnBody::Host {
                     deterministic: false,
                     ..
                 }
-            )
+            ),
+            Role::Relation(_)
+            | Role::Transition(_)
+            | Role::Caller
+            | Role::Deref
+            | Role::File
+            | Role::Aggregate(_)
+            | Role::Write(_)
+            | Role::Fail
+            | Role::Part(_)
+            | Role::Reduced(_)
+            | Role::Plain => false,
         };
-        let here = kind.as_fresh().is_some() || kind.as_call().is_some_and(|(f, _)| volatile(f));
         let d = here || terms.children(t).into_iter().any(|c| self.draws(terms, c));
         self.draws.insert(t, d);
         d

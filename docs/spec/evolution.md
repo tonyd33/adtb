@@ -1213,8 +1213,9 @@ carries it (§6.2): each image of a deprecated unique is deprecated. An
 operator that would make one unique of a deprecated one and one that is
 not is refused. A `revert` gives each rule that its migration marked,
 enabled or dropped the mark it had before. It is refused, naming the
-rule, when a later migration dropped a rule its migration marked or split
-its unique, also where a later `revert` put the rule back. A rule the
+rule, when a later migration dropped a rule its migration marked, or split,
+merged or nested a constructor its unique ranges over, also where a later
+`revert` put the rule back. A rule the
 reverted migration itself added goes with it. The mark is the `stage` of
 the rule's row in `catalog::constraints`
 ([catalog.md](catalog.md#23-constraints-functions-and-extensions)).

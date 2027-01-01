@@ -125,23 +125,13 @@ pub trait Named {
         if let Kind::Rel(r, s) | Kind::Transition(_, r, s) = &mut k {
             *s = self.rows(*r, s);
         }
-        let mut k = k.with_relation(|r| self.relation(r).ok_or(())).ok()?;
-        if let Kind::Call {
-            func, type_args, ..
-        } = &mut k
-        {
-            *func = self.function(*func)?;
-            for t in type_args {
-                *t = self.ty(t)?;
-            }
-        }
-        if let Kind::Agg {
-            op: Agg::User(i), ..
-        } = &mut k
-        {
-            *i = self.aggregate(*i)?;
-        }
-        Some(k)
+        k.with_objects(
+            |r| self.relation(r).ok_or(()),
+            |f| self.function(f).ok_or(()),
+            |i| self.aggregate(i).ok_or(()),
+            |t| self.ty(t).ok_or(()),
+        )
+        .ok()
     }
 
     /// Returns `t` with each type and relation it names taken to its image; `None` when one has

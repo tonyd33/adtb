@@ -1,7 +1,7 @@
-use super::{Agg, Const, Kind, Prim, StatedVersion, Tm, Transition, TxnOptions, Var};
+use super::{Agg, Const, Kind, Prim, Role, StatedVersion, Tm, Transition, TxnOptions, Var};
 use crate::kernel::CaseArm;
 use crate::schema::Generator;
-use crate::types::{CtorSet, FnId, RelId};
+use crate::types::{CtorSet, FnId, RelId, Ty};
 
 /// Define, for each variant given, a method returning its parts, `None` for any other term, or
 /// returning whether the term is of the variants named.
@@ -81,19 +81,8 @@ impl Kind {
         }
         /// Returns the function and arguments of a call.
         as_call -> (FnId, &[Tm]) { Kind::Call { func, args, .. } => (*func, args) }
-        /// Returns the value whose constructor tag this reads.
-        as_tag -> Tm { Kind::Tag(x) => *x }
         /// Returns the key a dereference follows.
         deref_key -> Tm { Kind::Deref { key, .. } => *key }
-        /// Returns the set this one is a part of or the value of: the source of a restriction, a
-        /// `top` or a presentation, the body of an `at` or a fixpoint.
-        as_part -> Tm {
-            Kind::Restrict(x, _)
-            | Kind::Top { source: x, .. }
-            | Kind::Present { source: x, .. }
-            | Kind::At { body: x, .. }
-            | Kind::Fix(_, x) => *x
-        }
         /// Returns the variable this term binds to each element of a set, and the set.
         as_range -> (Var, Tm) {
             Kind::For(x, s, _)
@@ -109,11 +98,7 @@ impl Kind {
         is_unreachable is Kind::Unreachable,
         /// Returns whether this is a comprehension.
         is_for is Kind::For(..),
-        /// Returns whether this chooses one of its subterms by a value: an `if` or a `case`.
-        is_branch is Kind::If(..) | Kind::Case { .. },
         is_exists is Kind::Exists(_),
-        is_caller is Kind::Caller,
-        is_fail is Kind::Fail(_),
         is_lam is Kind::Lam(..),
         is_app is Kind::App(..),
         is_union is Kind::Union(..),
@@ -139,6 +124,16 @@ impl Kind {
     }
 }
 
+impl Kind {
+    /// Returns the set this one is a part of or the value of.
+    pub(crate) fn as_part(&self) -> Option<Tm> {
+        let Role::Part(x) = self.role() else {
+            return None;
+        };
+        Some(x)
+    }
+}
+
 /// A term's form as a walk through sets, branches, bindings and statements sees it.
 #[derive(Clone, Copy, Debug)]
 pub enum Form<'k> {
@@ -161,11 +156,14 @@ pub enum Form<'k> {
 }
 
 impl Kind {
-    /// Returns this term with the relation variable it names itself, if it names one, taken to its
-    /// image under `to`.
-    pub(crate) fn with_relation<E>(
+    /// Returns this term with the relation variable, or the function or user aggregate and the
+    /// types given it, that it names itself taken to their images.
+    pub(crate) fn with_objects<E>(
         mut self,
-        to: impl FnOnce(RelId) -> Result<RelId, E>,
+        relation: impl FnOnce(RelId) -> Result<RelId, E>,
+        function: impl FnOnce(FnId) -> Result<FnId, E>,
+        aggregate: impl FnOnce(u32) -> Result<u32, E>,
+        ty: impl Fn(&Ty) -> Result<Ty, E>,
     ) -> Result<Kind, E> {
         let named = match &mut self {
             Kind::KeyOf(r, _)
@@ -178,6 +176,21 @@ impl Kind {
             | Kind::Replace(r, ..)
             | Kind::Upsert { rel: r, .. }
             | Kind::Rejects { into: r, .. } => r,
+            Kind::Call {
+                func, type_args, ..
+            } => {
+                *func = function(*func)?;
+                for t in type_args {
+                    *t = ty(t)?;
+                }
+                return Ok(self);
+            }
+            Kind::Agg {
+                op: Agg::User(i), ..
+            } => {
+                *i = aggregate(*i)?;
+                return Ok(self);
+            }
             Kind::At { .. }
             | Kind::AtApart { .. }
             | Kind::Prim(..)
@@ -191,7 +204,6 @@ impl Kind {
             | Kind::Let(..)
             | Kind::Lam(..)
             | Kind::App(..)
-            | Kind::Call { .. }
             | Kind::Caller
             | Kind::Key(_)
             | Kind::Deref { .. }
@@ -219,7 +231,7 @@ impl Kind {
             | Kind::Block(..)
             | Kind::Transact(..) => return Ok(self),
         };
-        *named = to(*named)?;
+        *named = relation(*named)?;
         Ok(self)
     }
 

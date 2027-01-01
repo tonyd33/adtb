@@ -1,0 +1,45 @@
+# A constructor deprecated before a split or an unnest replaced it is removed in the migration that reverts the split or unnest.
+schema
+  module app
+  type K = KA | KB
+  type N0 = B { g: I64 } | C { g: I64 }
+  type T { id: I64 } = A { k: K, g: I64 } | B { g: I64 } | C { g: I64 } | D
+  relation r : T key id
+
+migrate
+  module app
+  deprecate r.A
+
+migrate
+  module app
+  split constructor T.A into A1 { g: I64 } | A2 { g: I64 }
+    by match
+      | A { k: KA, g } -> A1 { g: g }
+      | A { k: KB, g } -> A2 { g: g }
+
+migrate
+  module app
+  revert 0003
+  remove constructor T.A
+
+migrate
+  module app
+  nest constructor T.(B | C) into N { f: N0 }
+
+migrate
+  module app
+  deprecate r.N
+
+migrate
+  module app
+  unnest constructor T.N
+
+migrate
+  module app
+  revert 0007
+  remove constructor T.N
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "T" and c.dropped == None select c.name
+----
+"D"

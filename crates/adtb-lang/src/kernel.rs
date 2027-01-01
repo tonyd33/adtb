@@ -33,6 +33,7 @@ mod valid;
 
 pub use access::Form;
 pub use build::Build;
+pub(crate) use ends::Role;
 pub use ends::{Kept, Write};
 pub use frees::{Frees, Vars};
 pub use named::{Compared, Itself, Named};
@@ -918,7 +919,7 @@ impl Kind {
 
     /// Returns whether this is a write term, `fail` included.
     pub fn is_write(&self) -> bool {
-        self.written().is_some() || matches!(self, Kind::Fail(_))
+        matches!(self.role(), Role::Write(_) | Role::Fail)
     }
 
     /// Returns the relation this write term writes, `None` for `fail` and every other term.

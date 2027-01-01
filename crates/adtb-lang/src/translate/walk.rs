@@ -416,101 +416,139 @@ impl<'p, 'a> Walk<'p, 'a> {
             return self.stored_whole(x, site);
         }
         !(kind.as_ctor().is_some()
-            || kind.is_branch()
+            || kind.chooses()
             || kind.is_unreachable()
             || kind.is_empty_set()
             || kind.carries().contains(&true))
     }
 
+    #[deny(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants
+    )]
     fn kind(&mut self, out: &mut Terms, t: Tm, site: Option<Site>) -> R<Tm> {
         let kind = self.src.kind(t).clone();
         let src_ty = self.src.ty(t).clone();
         let known = self.compared(&kind, &src_ty)?;
-        if let Some(v) = kind.as_var() {
-            if self.rows.contains_key(&v) {
+        let kind = match kind {
+            Kind::Var(v) if self.rows.contains_key(&v) => {
                 return Err(refused(
                     None,
                     "the fill of a field it writes uses the whole row",
                 ));
             }
-            if self.probed.contains(&v) {
+            Kind::Field(x, name) => return self.field(out, &src_ty, x, &name),
+            Kind::KeyOf(rel, x) => return self.key_of(out, rel, x),
+            Kind::Prim(Prim::KeyValue, xs) => return self.key_value(out, &src_ty, xs[0]),
+            Kind::Ctor { ctor, fields } => {
+                return self.ctor(out, &src_ty, ctor, &fields, site);
+            }
+            Kind::Case { scrutinee, arms } => {
+                return self.case(out, t, scrutinee, &arms, site);
+            }
+            Kind::At {
+                instant,
+                point,
+                pins,
+                body,
+            } if let Some(typed) = self.typed => {
+                return self.apart(out, t, instant, point, pins, typed, body);
+            }
+            Kind::Prim(Prim::ReadFile { .. }, _) => {
+                self.map
+                    .shown(elem(&src_ty))
+                    .map_err(|l| self.p.lost(&l, "reads a file of"))?;
+                self.generic(out, &kind, site, &known)?
+            }
+            Kind::Insert(rel, rows) => {
+                let (to, rows) = self.rows_into(out, rel, rows)?;
+                Kind::Insert(to, rows)
+            }
+            Kind::Replace(rel, rows, f) => return self.replace(out, rel, rows, f),
+            Kind::Restrict(..) => {
+                let only = site.map(|s| Site { only: Some(t), ..s });
+                self.generic(out, &kind, only, &known)?
+            }
+            Kind::Upsert {
+                rel,
+                rows,
+                on,
+                old,
+                new,
+                otherwise,
+                single,
+            } => {
+                let (to, rows) = self.rows_into(out, rel, rows)?;
+                let on = match on {
+                    Conflict::Key => {
+                        self.same_key(rel)?;
+                        Conflict::Key
+                    }
+                    Conflict::Unique(i) => Conflict::Unique(self.unique(rel, i)?),
+                };
+                Kind::Upsert {
+                    rel: to,
+                    rows,
+                    on,
+                    old: self.bind_probed(out, old, to, &on)?,
+                    new: self.var(out, new)?,
+                    otherwise: self.tm(out, otherwise, None)?,
+                    single,
+                }
+            }
+            Kind::Var(v) if self.probed.contains(&v) => {
                 let x = self.var(out, v)?;
                 return Ok(self.b(out).var(x));
             }
-        }
-        if let Some((x, name)) = kind.as_field() {
-            return self.field(out, &src_ty, x, name);
-        }
-        if let Kind::KeyOf(rel, x) = kind {
-            return self.key_of(out, rel, x);
-        }
-        if let Some((ctor, fields)) = kind.as_ctor() {
-            return self.ctor(out, &src_ty, ctor, fields, site);
-        }
-        if let Kind::Case { scrutinee, arms } = &kind {
-            return self.case(out, t, *scrutinee, arms, site);
-        }
-        if let Some((rel, rows, f)) = kind.as_replace() {
-            return self.replace(out, rel, rows, f);
-        }
-        if let Kind::Prim(Prim::KeyValue, xs) = &kind {
-            return self.key_value(out, &src_ty, xs[0]);
-        }
-        if let Kind::Prim(Prim::ReadFile { .. }, _) = kind {
-            (self.map.shown(elem(&src_ty))).map_err(|l| self.p.lost(&l, "reads a file of"))?;
-        }
-        if let Kind::At {
-            instant,
-            point,
-            pins,
-            body,
-        } = &kind
-            && let Some(typed) = self.typed
-        {
-            return self.apart(out, t, *instant, *point, pins.clone(), typed, *body);
-        }
-        let kind = if let Kind::Insert(rel, rows) = kind {
-            let (to, rows) = self.rows_into(out, rel, rows)?;
-            Kind::Insert(to, rows)
-        } else if let Kind::Upsert {
-            rel,
-            rows,
-            on,
-            old,
-            new,
-            otherwise,
-            single,
-        } = kind
-        {
-            let (to, rows) = self.rows_into(out, rel, rows)?;
-            let on = match on {
-                Conflict::Key => {
-                    self.same_key(rel)?;
-                    Conflict::Key
+            other @ (Kind::Var(..)
+            | Kind::Const(..)
+            | Kind::Prim(..)
+            | Kind::Record(..)
+            | Kind::If(..)
+            | Kind::Let(..)
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(..)
+            | Kind::Deref { .. }
+            | Kind::Tag(..)
+            | Kind::Try(..)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::EmptySet
+            | Kind::Singleton(..)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(..)
+            | Kind::Exists(..)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(..)
+            | Kind::At { .. }
+            | Kind::AtApart { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(..)
+            | Kind::Unreachable
+            | Kind::Skip
+            | Kind::Delete(..)
+            | Kind::Rejects { .. }
+            | Kind::Par(..)
+            | Kind::Fail(..)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..)) => {
+                if let Kind::Let(v, value, _) = &other
+                    && forms::reads_probed(self.src, &self.probed, *value)
+                {
+                    self.probed.insert(*v);
                 }
-                Conflict::Unique(i) => Conflict::Unique(self.unique(rel, i)?),
-            };
-            Kind::Upsert {
-                rel: to,
-                rows,
-                on,
-                old: self.bind_probed(out, old, to, &on)?,
-                new: self.var(out, new)?,
-                otherwise: self.tm(out, otherwise, None)?,
-                single,
+                self.generic(out, &other, site, &known)?
             }
-        } else {
-            if let Some((v, value, _)) = kind.as_let()
-                && forms::reads_probed(self.src, &self.probed, value)
-            {
-                self.probed.insert(v);
-            }
-            let whole = kind.as_restrict().map(|_| t);
-            let site = site.map(|s| Site {
-                only: whole.or(s.only),
-                ..s
-            });
-            self.generic(out, &kind, site, &known)?
         };
         if let Kind::Deref { key, reference, .. } = kind {
             let admits = self.admits(t)?;
@@ -640,41 +678,36 @@ impl<'p, 'a> Walk<'p, 'a> {
         if let Kind::Rel(r, set) = &mut kind {
             *set = (self.map).set(self.map.from.relation(*r).elem_def, set, true);
         }
-        let mut kind = kind.with_relation(|r| self.relation(r))?;
+        let (p, from) = (self.p, self.map.from);
+        let mut kind = kind.with_objects(
+            |r| self.relation(r),
+            |f| {
+                p.function(f).ok_or_else(|| {
+                    refused(
+                        p.blame_code(from.ids().function_id(f)),
+                        format!(
+                            "it calls `{}`, whose code changed since the pin",
+                            from.function(f).name
+                        ),
+                    )
+                })
+            },
+            |a| {
+                p.aggregate(a).ok_or_else(|| {
+                    refused(
+                        p.blame_code(from.ids().aggregate_id(a as usize)),
+                        "it folds by an aggregate whose code changed since the pin",
+                    )
+                })
+            },
+            |t| self.ty(t),
+        )?;
         if let Kind::Restrict(x, set) = &mut kind
             && let Ty::Data { def, .. } = elem(out.ty(*x))
         {
             let from = self.earlier_def(*def);
             *set = (self.map.set(from, &Some(set.clone()), false))
                 .unwrap_or_else(|| (0..self.map.to.ty(*def).ctors().len() as u32).collect());
-        }
-        if let Kind::Call {
-            func, type_args, ..
-        } = &mut kind
-        {
-            let from = self.map.from;
-            *func = self.p.function(*func).ok_or_else(|| {
-                let name = &from.function(*func).name;
-                refused(
-                    self.p.blame_code(from.ids().function_id(*func)),
-                    format!("it calls `{name}`, whose code changed since the pin"),
-                )
-            })?;
-            for t in type_args {
-                *t = self.ty(t)?;
-            }
-        }
-        if let Kind::Agg {
-            op: Agg::User(a), ..
-        } = &mut kind
-        {
-            *a = self.p.aggregate(*a).ok_or_else(|| {
-                let id = self.map.from.ids().aggregate_id(*a as usize);
-                refused(
-                    self.p.blame_code(id),
-                    "it folds by an aggregate whose code changed since the pin",
-                )
-            })?;
         }
         Ok(kind)
     }
