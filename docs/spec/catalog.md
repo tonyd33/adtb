@@ -418,8 +418,9 @@ held in the one field its clause names. The relation variables of
 ### 2.3 Constraints, functions and extensions
 
 ```adt
+type RuleStage = Promised | Deprecated
 type Constraint = { id: Key constraints, module: Text, name: Text, text: Text,
-                    dropped: Option Key migrations }
+                    stage: RuleStage, dropped: Option Key migrations }
 relation constraints : Constraint key id
 
 type Function { id: Key functions, module: Text, name: Text, signature: Text,
@@ -470,7 +471,9 @@ its kind: the rows of the relation variable's constructors in its
 scope two of which agree on the fields of the key or unique, the rows
 whose reference field holds a key no row of the target's constructor
 set has, or the rows holding a value of the newtype outside its
-domain. A stored view's key and uniques generate none. Renaming the
+domain. `stage` is `Deprecated` while `deprecate` has marked the rule
+and no `enable` has taken the mark away, and else `Promised`
+([evolution.md §4.12](evolution.md#412-constraints)). A stored view's key and uniques generate none. Renaming the
 relation variable, a field or a constructor renames the constraint
 and keeps its id.
 
@@ -542,6 +545,8 @@ type Operator
   | DropConstraint    { constraint: I64 }
   | AddCheck          { constraint: I64, body: Term }
   | DropCheck         { constraint: I64 }
+  | DeprecateRule     { constraint: I64 }
+  | EnableRule        { constraint: I64 }
   | Store             { view: I64, function: I64, decl: Term }
   | Unstore           { view: I64 }
   | AddComputed       { computed: I64, relation: I64, name: Text,
@@ -1053,8 +1058,9 @@ anonymous sum included ([wire.md](wire.md#72-resulttype)). It is
 encoded at the version the call is pinned to: a registered call's
 bundle version, and the current version for ad hoc text. A violating
 row that has no value at that version, because that version lacks its
-constructor or a field's value has no representation in that
-version's type of the field, is left out and counted in `redacted`.
+constructor, a field's value has no representation in that
+version's type of the field, or the row holds a key of a relation that
+version keys by other fields, is left out and counted in `redacted`.
 The rows of a unique or a reference are the rows of the relation variable that violate it, of
 its row type, and the rows of a domain are the values of the newtype that fail it; an anonymous
 record's fields and an anonymous sum's constructors are in the order the constraint's text writes
@@ -1224,7 +1230,7 @@ Module `catalog`, types:
 | 360 | `PeerMapping` | 361 (one constructor) |
 | 373 | `CtorTarget` | 374 `InRelation`, 375 `OfType` |
 | 376 | `Place` | 377 `Last`, 378 `Before`, 379 `After` |
-| 380 | `Operator` | 381 `AddModule`, 382 `DropModule`, 383 `Install`, 384 `Uninstall`, 385 `AddType`, 386 `DropType`, 387 `AddRelation`, 388 `DropRelation`, 389 `AddSet`, 390 `DropSet`, 391 `AddConstructor`, 392 `RemoveConstructor`, 393 `Enable`, 394 `Disable`, 395 `Deprecate`, 396 `RenameConstructor`, 397 `RenameType`, 398 `RenameRelation`, 399 `RenameSet`, 400 `RenameField`, 401 `Split`, 402 `Merge`, 403 `Nest`, 404 `Unnest`, 405 `AddField`, 406 `DropField`, 407 `MoveField`, 408 `AddUnique`, 409 `DropUnique`, 410 `Rekey`, 411 `AddIndex`, 412 `DropIndex`, 413 `AddDefault`, 414 `DropDefault`, 415 `DefineFn`, 416 `RedefineFn`, 417 `DropFn`, 418 `DefineAggregate`, 419 `DropAggregate`, 420 `AddConstraint`, 421 `DropConstraint`, 422 `AddCheck`, 423 `DropCheck`, 424 `Store`, 425 `Unstore`, 426 `AddComputed`, 427 `RedefineComputed`, 428 `DropComputed`, 429 `Grant`, 430 `Revoke`, 431 `AdoptTzdb`, 432 `Script`, 433 `Revert`, 468 `AlterField` |
+| 380 | `Operator` | 381 `AddModule`, 382 `DropModule`, 383 `Install`, 384 `Uninstall`, 385 `AddType`, 386 `DropType`, 387 `AddRelation`, 388 `DropRelation`, 389 `AddSet`, 390 `DropSet`, 391 `AddConstructor`, 392 `RemoveConstructor`, 393 `Enable`, 394 `Disable`, 395 `Deprecate`, 396 `RenameConstructor`, 397 `RenameType`, 398 `RenameRelation`, 399 `RenameSet`, 400 `RenameField`, 401 `Split`, 402 `Merge`, 403 `Nest`, 404 `Unnest`, 405 `AddField`, 406 `DropField`, 407 `MoveField`, 408 `AddUnique`, 409 `DropUnique`, 410 `Rekey`, 411 `AddIndex`, 412 `DropIndex`, 413 `AddDefault`, 414 `DropDefault`, 415 `DefineFn`, 416 `RedefineFn`, 417 `DropFn`, 418 `DefineAggregate`, 419 `DropAggregate`, 420 `AddConstraint`, 421 `DropConstraint`, 422 `AddCheck`, 423 `DropCheck`, 424 `Store`, 425 `Unstore`, 426 `AddComputed`, 427 `RedefineComputed`, 428 `DropComputed`, 429 `Grant`, 430 `Revoke`, 431 `AdoptTzdb`, 432 `Script`, 433 `Revert`, 468 `AlterField`, 501 `DeprecateRule`, 502 `EnableRule` |
 | 434 | `MigrationOp` | 435 (one constructor) |
 | 436 | `ArmTarget` | 437 `OfFn`, 438 `OfConstraint`, 439 `OfComputed` |
 | 440 | `ClauseBody` | 441 `Joins`, 442 `Member`, 443 `Arm`, 444 `Replacement`, 445 `Carry`, 446 `Fill`, 472 `Privilege`, 476 `Scope` |
@@ -1234,6 +1240,7 @@ Module `catalog`, types:
 | 458 | `Term` | 459 (one constructor) |
 | 482 | `Decoy` | 483 (one constructor) |
 | 488 | `Request` | 489 (one constructor) |
+| 498 | `RuleStage` | 499 `Promised`, 500 `Deprecated` |
 
 Module `catalog`, relation variables:
 
@@ -1339,7 +1346,7 @@ Ids from 341 to 478 are listed in the rows of the types they belong
 to. `Person` and the other types of examples are not engine types and
 have no fixed id, nor has a `Principal` the schema declares
 ([security.md](security.md#11-the-principal-sum)). Ids 287 to 290, 300,
-301, 306 to 309, 336 and from 498 to 1023 are unassigned.
+301, 306 to 309, 336 and from 503 to 1023 are unassigned.
 
 Fields and indexes have fixed ids in their own spaces. In edition
 2026-10 and catalog version 1, the engine's original fields take ids from 0:
@@ -1367,8 +1374,10 @@ or the constructor of a field, at id 578, `Decoy` its field `key` at id 579,
 `Request` its fields at ids 583 to 589, `AuditEvent.Truncate` its
 field `reached` at id 590, `RejectReason.RequestCommitted` its
 fields `position` and `unreturned` at ids 591 and 592, `Position` its field
-`history` at id 593, and `RejectReason.HistoryForgotten` its field `position`
-at id 594.
+`history` at id 593, `RejectReason.HistoryForgotten` its field `position`
+at id 594, `Constraint` its field `stage` at id 595, and
+`Operator.DeprecateRule` and `Operator.EnableRule` their fields
+`constraint` at ids 596 and 597.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;

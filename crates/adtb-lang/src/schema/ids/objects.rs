@@ -4,7 +4,7 @@ use crate::ast::{self, Decl, RelationClause};
 use crate::ids::PRINCIPAL;
 use crate::schema::{
     Atom, CtorRef, FieldRef, File, IndexDef, Ref, ReferenceIndex, Schema, ScopePart, Tree,
-    TypeDefKind, ValueDef, tree,
+    TypeDefKind, Uniqueness, ValueDef, tree,
 };
 use crate::span::{FileId, Span};
 use crate::types::*;
@@ -407,7 +407,7 @@ impl Objects<'_> {
             self.push(Slot::Rule(Rule::Key(rel)), KeyKind::Rule, owner, Vec::new());
         }
         for (ix, def) in r.indexes.iter().enumerate() {
-            if def.unique {
+            if def.unique != Uniqueness::Plain {
                 let owner = Holder::Object(Slot::Index(rel, ix));
                 let rule = Slot::Rule(Rule::Unique(rel, ix));
                 self.push(rule, KeyKind::Rule, owner, Vec::new());

@@ -1339,6 +1339,7 @@ parametric sum maps every instantiation by the same `φ`.
 | define, redefine or drop a function | identity | identity | none |
 | enable, disable, deprecate | identity; changes `stage(Σ)` of `r.C`, or of a value-level `T.C` for every field; `disable r.C` requires `r.C` empty, and `disable T.C` that no stored value holds `C` | identity | none |
 | install an extension, adopt zone rules | identity on stored values; zoned values keep their civil time and zone | identity | none |
+| deprecate or enable a constraint, a check, a unique or a domain | identity; the rule is checked in both states | identity | none |
 | renormalise text to a new Unicode version | renormalise every text value | identity | values that become equal |
 | script | the script's change set | identity | not invertible |
 

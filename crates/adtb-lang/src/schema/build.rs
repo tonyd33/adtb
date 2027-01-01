@@ -75,6 +75,7 @@ impl<'a> Builder<'a> {
                 ids: Arc::default(),
                 stages: BTreeMap::new(),
                 value_stages: BTreeMap::new(),
+                deprecated: BTreeSet::new(),
                 temps: BTreeMap::new(),
             },
             diags: Vec::new(),

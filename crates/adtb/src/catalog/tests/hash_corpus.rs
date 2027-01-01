@@ -172,6 +172,7 @@ revoke read us from support",
     "module law\ndrop field T.m",
     "module law\nrevert 0036\n  fill T.m = \"m\"",
     "module law\nadd set Named of us = U\nadd unique (label) in us.Named",
+    "module law\ndeprecate unique (label) in us.Named\nenable unique (label) in us.Named",
 ];
 
 /// The hex of the version hash after each migration of `SAMPLE_LOG`, then of `BASE` and
@@ -215,6 +216,7 @@ const HASHES: &[&str] = &[
     "bcf2ecbc2911bb6b5dc0e5b7546a6f72c2a67a070de20a2c46c55b377c9f67b1",
     "e1c6faed891731df3b6bce6d4cf930a1879d6f291dffc1c17cb4cd2bd3e308ac",
     "0a3ef16153422446a9b5a413696c46d2af8af103df1b73607e368dc2cbb75098",
+    "917de1425dbef0f9243e7befc7b391457e36977577007a037ee2dba14ed3805f",
 ];
 
 fn migrated(from: &Source, text: &str) -> Source {

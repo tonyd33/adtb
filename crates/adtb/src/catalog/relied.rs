@@ -6,7 +6,7 @@ use adtb_lang::check::{AsSchema, Compiled};
 use adtb_lang::evolve::Source;
 use adtb_lang::meaning::{Meanings, Promise, Same};
 use adtb_lang::reads;
-use adtb_lang::schema::{FieldDef, Schema, TypeDefKind};
+use adtb_lang::schema::{FieldDef, Schema, TypeDefKind, Uniqueness};
 use adtb_lang::types::{DenialIdx, RelId, Ty};
 
 use super::ids::{CatFieldId, CatRelId, CatTypeId, ctor_id, field_id, rel_id, relation};
@@ -21,16 +21,26 @@ fn key_fields(schema: &Schema, r: RelId, names: &[String]) -> Option<Vec<CatFiel
     names.iter().map(|n| field_id(schema, def, 0, n)).collect()
 }
 
-/// Returns whether the key `new` of a relation implies its key `old`.
-fn implies(new: &[CatFieldId], old: &[CatFieldId]) -> bool {
-    new.iter().all(|f| old.contains(f))
-}
-
-/// Returns whether the key `schema` gives relation `id` implies the key `old` of it.
+/// Returns whether `schema` keeps the key `old` of relation `id`: its key of it, or a unique over
+/// every constructor of it, is of fields of `old` alone.
 fn keeps_key(schema: &Schema, id: CatRelId, old: &[CatFieldId]) -> bool {
-    relation(schema, id)
-        .and_then(|r| key_fields(schema, r, &schema.relation(r).key))
-        .is_some_and(|new| implies(&new, old))
+    let Some(r) = relation(schema, id) else {
+        return false;
+    };
+    let rel = schema.relation(r);
+    let uniques = rel.indexes.iter().filter(|ix| {
+        let over = ix.scope.as_ref().map_or(0, Vec::len);
+        ix.unique != Uniqueness::Plain
+            && (ix.scope.is_none() || over == ctor_count(schema, r) as usize)
+    });
+    let fields = uniques.filter_map(|ix| {
+        let names = (0..ix.fields.len()).map(|k| ix.stored_field(k).map(str::to_owned));
+        names.collect()
+    });
+    std::iter::once(rel.key.clone())
+        .chain(fields)
+        .filter_map(|names: Vec<String>| key_fields(schema, r, &names))
+        .any(|new| new.iter().all(|f| old.contains(f)))
 }
 
 /// What a version enforces: a constraint, a check, a unique, the key of a relation or the domain
@@ -67,12 +77,10 @@ impl Object {
         })
     }
 
-    /// Returns whether `other` is this object in another version.
-    pub(super) fn is(&self, other: &Object) -> bool {
-        match (&self.kind, &other.kind) {
-            (Kind::Key { relation: a, .. }, Kind::Key { relation: b, .. }) => a == b,
-            (a, b) => a == b,
-        }
+    /// Returns whether `schema`, which enforces it, promises it.
+    pub(super) fn promised(&self, schema: &Schema) -> bool {
+        self.promise()
+            .is_none_or(|p| !schema.is_deprecated(p.stated_by()))
     }
 }
 

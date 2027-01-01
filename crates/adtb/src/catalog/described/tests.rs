@@ -276,22 +276,32 @@ impl Sampled for IndexCtorRow {
 }
 
 impl Sampled for ConstraintRow {
-    fn samples(_: &Schema) -> Vec<Sample<ConstraintRow>> {
-        let fields = vec![
-            ("id", Value::I64(71)),
-            ("module", text("app")),
-            ("name", text("positive")),
-            ("text", text("constraint positive = ...")),
-            ("dropped", none()),
-        ];
-        let want = ConstraintRow {
-            id: 71,
-            module: "app".into(),
-            name: "positive".into(),
-            text: "constraint positive = ...".into(),
-            dropped: None,
-        };
-        vec![(k::CONSTRAINT, fields, want)]
+    fn samples(schema: &Schema) -> Vec<Sample<ConstraintRow>> {
+        ids(CONSTRAINT_STAGE)
+            .into_iter()
+            .map(|stage| {
+                let fields = vec![
+                    ("id", Value::I64(71)),
+                    ("module", text("app")),
+                    ("name", text("positive")),
+                    ("text", text("constraint positive = ...")),
+                    (
+                        "stage",
+                        nullary::<ConstraintRow>(schema, k::CONSTRAINT, "stage", stage),
+                    ),
+                    ("dropped", none()),
+                ];
+                let want = ConstraintRow {
+                    id: 71,
+                    module: "app".into(),
+                    name: "positive".into(),
+                    text: "constraint positive = ...".into(),
+                    stage,
+                    dropped: None,
+                };
+                (k::CONSTRAINT, fields, want)
+            })
+            .collect()
     }
 }
 

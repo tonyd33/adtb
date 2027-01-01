@@ -137,6 +137,8 @@ struct Clause {
     field: String,
     ctors: Option<Vec<usize>>,
     name: String,
+    /// Whether a unique or a check is deprecated.
+    marked: bool,
 }
 
 /// The write state of a constructor relation.
@@ -155,6 +157,7 @@ struct Constraint {
     ctors: Vec<usize>,
     field: String,
     name: String,
+    marked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -465,6 +468,7 @@ impl Schema {
                 field: f.name.clone(),
                 ctors: None,
                 name: format!("chk{i}x{}", rel.checks.len()),
+                marked: false,
             };
             match rng.below(4) {
                 0 => rel.uniques.push(whole),
@@ -493,6 +497,7 @@ impl Schema {
                 field: name.clone(),
                 ctors: Some(rel.holding(name, ty)),
                 name: String::new(),
+                marked: false,
             });
         }
         for (name, ty) in fields {
@@ -513,6 +518,7 @@ impl Schema {
                 field: name.clone(),
                 ctors: rel.sum.then_some(holding.clone()),
                 name: format!("chk{i}x{}", rel.checks.len()),
+                marked: false,
             };
             match rng.below(5) {
                 0 | 1 => rel.uniques.push(clause),
@@ -525,6 +531,7 @@ impl Schema {
                         ctors: vec![holding[0]],
                         field: name,
                         name: String::new(),
+                        marked: false,
                     };
                     if rng.below(2) == 0 {
                         constraints.push(c.clone());

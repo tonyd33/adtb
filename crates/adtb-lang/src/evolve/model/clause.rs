@@ -213,19 +213,19 @@ impl Model {
             .unwrap_or_default()
     }
 
-    /// Drop the one unique or index over `fields` of the relation variable `on` names whose
-    /// scope is the one `on` writes. The drop's names resolve as the checker resolves them
+    /// Returns the clause of the one unique or index over `fields` of the relation variable `on`
+    /// names whose scope is the one `on` writes. The names resolve as the checker resolves them
     /// against the declarations without the uniques and indexes naming an object the migration
     /// dropped; a name that resolves to none is one only with such an object of the clause it is
     /// compared with.
-    pub(super) fn drop_index(
-        &mut self,
+    pub(super) fn index_named(
+        &self,
         run: &mut Run,
         kind: IndexKind,
         r: u64,
         fields: &[Expr],
         on: &ast::RelationRef,
-    ) -> Res<Applied> {
+    ) -> Res<usize> {
         let word = kind.word();
         let rname = self.relations[&r].name.clone();
         let want: Vec<&str> = fields.iter().map(|e| &run.text()[e.span.range()]).collect();
@@ -302,6 +302,19 @@ impl Model {
                 .map(|cs| cs.into_iter().collect::<BTreeSet<u64>>());
             run.note(&schema, &refs(reach.as_ref()).0);
         }
+        Ok(k)
+    }
+
+    /// Drop the unique or index [`Model::index_named`] finds.
+    pub(super) fn drop_index(
+        &mut self,
+        run: &mut Run,
+        kind: IndexKind,
+        r: u64,
+        fields: &[Expr],
+        on: &ast::RelationRef,
+    ) -> Res<Applied> {
+        let k = self.index_named(run, kind, r, fields, on)?;
         let Some(index) = self.relations[&r].index_at(k).and_then(Held::id) else {
             return broken("a dropped index held no id");
         };

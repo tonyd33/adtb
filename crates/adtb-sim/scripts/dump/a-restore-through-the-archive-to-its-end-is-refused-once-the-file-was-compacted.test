@@ -40,7 +40,7 @@ advance 5s
 query
   from a in sys::archive select a.failure
 ----
-Some { value: "the log before 3542087906/376832@857032106815686215 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }
+Some { value: "the log before 3542087906/393216@6846160985383829575 is not in the archive's last run: a restore through it needs a new backup, one that ends past there" }
 
 run
   backup to "bk2"
@@ -48,6 +48,8 @@ run
 run
   insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "fourth " ++ print(a * 10 + b) })
   insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "fifth " ++ print(a * 10 + b) })
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "sixth " ++ print(a * 10 + b) })
+  insert users from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { name: "seventh " ++ print(a * 10 + b) })
 
 advance 5s
 
@@ -58,7 +60,7 @@ None
 
 close
 
-restore bk to a.adt error Invalid { detail: "the run of the log archive that holds the log of the backup ends at 1/327168@5078570653385552175, and the log goes on past it, in a later run or after a compaction in the archive of the new file: restore to position 1/327168@5078570653385552175 for the end of that run, or a later backup" }
+restore bk to a.adt error Invalid { detail: "the run of the log archive that holds the log of the backup ends at 1/321024@5078570653385552175, and the log goes on past it, in a later run or after a compaction in the archive of the new file: restore to position 1/321024@5078570653385552175 for the end of that run, or a later backup" }
 
 restore bk2 to b.adt
 ----

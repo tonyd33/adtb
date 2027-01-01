@@ -20,14 +20,17 @@ use super::structural::applied;
 /// `catalog::Operator` constructor that logs it: `script`, `revert` and `adopt tzdb` have no
 /// inverse a revert applies, and the generator installs no package. It draws a `rekey` only of a
 /// relation keyed by a generated `id`, with a `drop field` of that `id` beside it, whose values
-/// no fill can give back.
-const UNJUDGED: [&str; 6] = [
+/// no fill can give back. The search of generated migrations over an engine judges the revert of a
+/// mark of a rule.
+const UNJUDGED: [&str; 8] = [
     "Script",
     "Revert",
     "AdoptTzdb",
     "Install",
     "Uninstall",
     "Rekey",
+    "DeprecateRule",
+    "EnableRule",
 ];
 
 /// How many seeds each kind may draw for each time its floor asks it.

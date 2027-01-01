@@ -4,7 +4,7 @@ use std::rc::Rc;
 use adtb_lang::ast::{MigrationFile, Operator};
 use adtb_lang::evolve::{self, OpSteps, RowMap, Step};
 use adtb_lang::ids::{CatCtorId, CatIndexId};
-use adtb_lang::schema::Schema;
+use adtb_lang::schema::{Schema, Uniqueness};
 use adtb_lang::textual::key_names;
 use adtb_lang::translate::operator_text;
 
@@ -222,7 +222,7 @@ fn unique_reach(schema: &Schema) -> BTreeMap<CatIndexId, BTreeSet<CatCtorId>> {
             Some(cs) => cs.iter().map(|&c| ctor_id(schema, r, c)).collect(),
             None => all(r).collect(),
         };
-        def.unique.then_some((id, ctors))
+        (def.unique != Uniqueness::Plain).then_some((id, ctors))
     });
     keys.chain(uniques).collect()
 }

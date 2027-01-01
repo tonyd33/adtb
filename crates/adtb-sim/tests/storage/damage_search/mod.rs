@@ -1657,7 +1657,7 @@ const PINNED_PAIRS: &[PinnedPair] = &[
         3,
         (978, Kind::CommitLog),
         Point {
-            at: 1007,
+            at: 1005,
             injection: Injection::Torn,
         },
         Kind::Engine,

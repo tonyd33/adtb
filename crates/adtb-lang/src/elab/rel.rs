@@ -52,23 +52,30 @@ impl Checker<'_> {
         }
     }
 
-    /// Returns whether ordering by `keys`, each over `x`, gives distinct values to distinct elements.
-    pub(super) fn determinate(&self, x: Var, elem: &Ty, rows: Option<RelId>, keys: &[Tm]) -> bool {
+    /// Returns `None` when ordering by `keys`, each over `x`, gives distinct values to distinct
+    /// elements, else what a refusal of the order says of a deprecated unique they cover.
+    pub(super) fn indeterminate(
+        &self,
+        x: Var,
+        elem: &Ty,
+        rows: Option<RelId>,
+        keys: &[Tm],
+    ) -> Option<String> {
         if self.sums.inferring() {
-            return true;
+            return None;
         }
         let is_x = |t: Tm| self.terms.kind(t).as_var() == Some(x);
         if matches!(elem, Ty::Key { .. }) {
-            return keys.iter().any(|&k| is_x(k));
+            return (!keys.iter().any(|&k| is_x(k))).then(String::new);
         }
         let Some(rel) = rows else {
-            return false;
+            return Some(String::new());
         };
         if keys
             .iter()
             .any(|&k| self.terms.kind(k).as_key().is_some_and(is_x))
         {
-            return true;
+            return None;
         }
         let fields: Vec<&str> = keys
             .iter()
@@ -79,20 +86,32 @@ impl Checker<'_> {
             .collect();
         let r = self.schema.relation(rel);
         if r.key.iter().all(|k| fields.contains(&k.as_str())) {
-            return true;
+            return None;
         }
         let ctors = Self::ctors_of(elem);
-        r.indexes.iter().any(|ix| {
-            ix.unique
-                && match (&ix.scope, &ctors) {
-                    (None, _) => true,
-                    (Some(_), None) => false,
-                    (Some(s), Some(c)) => c.iter().all(|i| s.contains(i)),
+        let covered = |ix: &schema::IndexDef| {
+            let over = match (&ix.scope, &ctors) {
+                (None, _) => true,
+                (Some(_), None) => false,
+                (Some(s), Some(c)) => c.iter().all(|i| s.contains(i)),
+            };
+            over && ix.fields.iter().all(|e| match &e.kind {
+                ast::ExprKind::Name(q) => fields.contains(&q.name.text.as_str()),
+                _ => false,
+            })
+        };
+        let mut deprecated = String::new();
+        for (i, ix) in r.indexes.iter().enumerate().filter(|(_, ix)| covered(ix)) {
+            match ix.unique {
+                Uniqueness::Promised => return None,
+                Uniqueness::Deprecated => {
+                    let name = self.schema.field_unique_name(rel, i);
+                    let name = name.expect("its elements are fields");
+                    deprecated = format!("; `{name}` is deprecated, so it covers none");
                 }
-                && ix.fields.iter().all(|e| match &e.kind {
-                    ast::ExprKind::Name(q) => fields.contains(&q.name.text.as_str()),
-                    _ => false,
-                })
-        })
+                Uniqueness::Plain => {}
+            }
+        }
+        Some(deprecated)
     }
 }

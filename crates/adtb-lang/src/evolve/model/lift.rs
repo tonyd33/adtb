@@ -65,6 +65,7 @@ fn outside(src: &Source) -> Model {
                 .map(|(&c, &s)| (c.raw(), s))
                 .collect(),
         ),
+        deprecated: Arc::new(src.deprecated.clone()),
         grants: src.grants.clone(),
         next: src.next.clone(),
         version: src.version,

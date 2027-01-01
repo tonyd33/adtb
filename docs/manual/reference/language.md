@@ -608,6 +608,7 @@ clauses. These run in the engine:
 | `add default r.f = e`, `add default r.C.f = e`, `drop default r.f`, `drop default r.C.f` | defaults for omitted fields on later inserts |
 | `add computed r.f: T = e`, `redefine computed r.f: T = e`, `drop computed r.f` | fields evaluated on read, with `self` bound to the row |
 | `add check ...`, `drop check c`, `add constraint ...`, `drop constraint c` | checks and constraints |
+| `deprecate constraint c`, `deprecate check c`, `deprecate unique (f) in r`, `deprecate domain T`, and `enable` of each | mark a rule that stays enforced and may later be dropped while programs pinned past the mark run, or take the mark away |
 | `revert N` | undo migration `N` of the log, by its position |
 
 `fill` gives existing rows a value for a new field; it is not a default

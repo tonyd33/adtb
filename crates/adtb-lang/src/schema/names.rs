@@ -1,4 +1,4 @@
-use super::{IndexDef, Schema, ScopePart};
+use super::{IndexDef, Schema, ScopePart, Uniqueness};
 use crate::ast::{CtorSel, Expr, ExprKind, Ident};
 use crate::ids::Rule;
 use crate::types::RelId;
@@ -101,9 +101,9 @@ impl IndexDef {
     /// constructor by its name in `ctors` and a named set by its name in `sets`.
     pub(crate) fn shown(&self, ctors: &[&str], sets: &[&str]) -> String {
         let verb = match (self.unique, self.interval) {
-            (true, _) => "unique",
-            (false, true) => "interval index",
-            (false, false) => "index",
+            (Uniqueness::Promised | Uniqueness::Deprecated, _) => "unique",
+            (Uniqueness::Plain, true) => "interval index",
+            (Uniqueness::Plain, false) => "index",
         };
         let texts: Vec<&str> = (0..self.fields.len()).map(|k| self.text(k)).collect();
         let mut out = format!("{verb} ({})", texts.join(", "));

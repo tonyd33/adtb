@@ -40,6 +40,7 @@ mod field;
 mod indexes;
 mod inverse;
 mod lift;
+mod mark;
 mod moved;
 mod naming;
 mod op;
@@ -205,6 +206,8 @@ pub(super) struct Model {
     stores: Shared<StoreM>,
     states: Arc<BTreeMap<CtorOf, State>>,
     value_states: Arc<BTreeMap<u64, State>>,
+    /// The constraint, check, unique or newtype of each rule the version does not promise.
+    deprecated: Arc<BTreeSet<Obj>>,
     grants: Vec<LogGrant>,
     next: BTreeMap<Space, u64>,
     version: u64,

@@ -258,6 +258,7 @@ impl Model {
                 field: (*field).to_owned(),
                 ctors: Some(ctors.clone()),
                 name: String::new(),
+                marked: false,
             };
             match *what {
                 "check" => {

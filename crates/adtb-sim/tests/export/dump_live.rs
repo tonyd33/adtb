@@ -39,12 +39,12 @@ add relation a0 : X0 key id
   unique (h)
   index (abs(k))
 add constraint low0 = from x in a0 where bad0(x.k) select x.id
-add relation a1 : X1 key id
+add relation a1 : X1 key (id, h)
   unique (h)
 add relation a2 : X2 key id
   unique (h) in A
 ";
-const KEYS: [&[&str]; 4] = [&["id"], &["k"], &["id", "k"], &["h", "k"]];
+const KEYS: [&[&str]; 4] = [&["id"], &["k"], &["id", "h"], &["h", "k"]];
 
 /// A relation as a version has it.
 #[derive(Clone, Debug)]
@@ -61,7 +61,13 @@ struct Rel {
     age: u64,
     /// The constructor its rows and its unique are of, when its type has two.
     ctor: Option<String>,
+    /// Which of its unique, its constraint and the domain of `Age` are deprecated.
+    marks: BTreeSet<&'static str>,
 }
+
+const UNIQUE: &str = " unique ";
+const RULE: &str = "constraint";
+const DOMAIN: &str = "domain";
 
 /// An object of a relation, named as a refusal names it.
 type Object = (&'static str, String);
@@ -95,23 +101,51 @@ impl Rel {
         }
     }
 
-    /// Returns what of this version's rules on the relation `new`, a later version of it, drops or
-    /// changes, each named as `shown`, a version between the two, has it.
+    /// Returns the relation with the rules its version promises alone.
+    fn promised(&self) -> Rel {
+        let kept = |kind: &str| !self.marks.contains(kind);
+        Rel {
+            unique: self.unique.filter(|_| kept(UNIQUE)),
+            rule: self.rule.filter(|_| kept(RULE)),
+            age: if kept(DOMAIN) { self.age } else { u64::MAX },
+            ..self.clone()
+        }
+    }
+
+    /// Returns the names of its deprecated rules.
+    fn marked(&self) -> impl Iterator<Item = String> + '_ {
+        self.marks.iter().map(|kind| match *kind {
+            UNIQUE => self.unique_rule(),
+            RULE => format!("app::low{}", self.id),
+            _ => "app::Age.domain".to_owned(),
+        })
+    }
+
+    /// Returns its unique named as a violation names it.
+    fn unique_rule(&self) -> String {
+        self.unique_shown().replace(" unique ", ".unique")
+    }
+
+    /// Returns what of the rules this version promises on the relation `new`, a later version of it,
+    /// drops or changes, each named as `shown`, a version between the two, has it.
     fn lost(&self, new: &Rel, shown: &Rel) -> BTreeSet<Object> {
         let mut out = BTreeSet::new();
-        if self.unique.is_some() && new.unique != self.unique {
+        let promised = self.promised();
+        if promised.unique.is_some() && new.unique != self.unique {
             out.insert(("dropped", shown.unique_shown()));
         }
         let low = format!("constraint app::low{}", self.id);
-        if self.rule.is_some() && new.rule != self.rule {
+        if promised.rule.is_some() && new.rule != self.rule {
             out.insert(("dropped", low));
-        } else if self.rule.is_some() && new.limit != self.limit {
+        } else if promised.rule.is_some() && new.limit != self.limit {
             out.insert(("changed", low));
         }
-        if self.id == 0 && new.age != self.age {
+        if self.id == 0 && promised.age == self.age && new.age != self.age {
             out.insert(("changed", "domain of app::Age".to_owned()));
         }
-        if !implies(new.key, self.key) {
+        let stands = new.unique.is_some() && new.ctor.is_none() && self.key.contains(&"h");
+        if !implies(new.key, self.key) && !stands {
+            let shown = if shown.key == self.key { shown } else { self };
             out.insert(("dropped", shown.key_shown()));
         }
         out
@@ -129,9 +163,7 @@ impl Rel {
             out.insert(format!("app::{}", self.name));
         }
         if self.unique.is_some() && taken(&["h"]) {
-            let of = self.ctor.as_ref().map(|c| format!(" in {c}"));
-            let of = of.unwrap_or_default();
-            out.insert(format!("app::{}.unique(h){of}", self.name));
+            out.insert(self.unique_rule());
         }
         if self.rule.is_some() && row[2] > self.limit {
             out.insert(format!("app::low{}", self.id));
@@ -217,7 +249,24 @@ fn entry(rel: &Rel, how: Use) -> String {
 fn operator(rng: &mut Rng, rel: &Rel, version: u64) -> (Option<Rel>, String) {
     let mut to = rel.clone();
     let Rel { id, name, .. } = rel;
-    let text = match rng.below(12) {
+    let at = if rel.ctor.is_some() && rng.below(2) == 0 {
+        10
+    } else {
+        3
+    };
+    let rules = [
+        rel.unique
+            .map(|_| (UNIQUE, at, format!("unique (h) in {}", rel.target()))),
+        rel.rule.map(|_| (RULE, 5, format!("constraint low{id}"))),
+        (*id == 0).then(|| (DOMAIN, 6, "domain Age".to_owned())),
+    ];
+    let rules: Vec<_> = rules.into_iter().flatten().collect();
+    // Two in three operators of a relation with a deprecated rule drop or change that, or split the
+    // constructor its unique ranges over.
+    let marked = (rules.iter())
+        .find(|(kind, ..)| rel.marks.contains(kind))
+        .filter(|_| rng.below(3) > 0);
+    let text = match marked.map_or_else(|| rng.below(16), |(_, at, _)| *at) {
         0..=2 => {
             to.key = match rel.key {
                 ["id"] => rng.pick(&KEYS),
@@ -229,11 +278,13 @@ fn operator(rng: &mut Rng, rel: &Rel, version: u64) -> (Option<Rel>, String) {
         }
         3 | 4 => {
             let verb = rel.unique.map_or("add", |_| "drop");
+            to.marks.remove(UNIQUE);
             to.unique = rel.unique.is_none().then_some(version);
             format!("{verb} unique (h) in {}", rel.target())
         }
         5 if rel.rule.is_some() => {
             to.rule = None;
+            to.marks.remove(RULE);
             format!("drop constraint low{id}")
         }
         5 => {
@@ -277,7 +328,23 @@ fn operator(rng: &mut Rng, rel: &Rel, version: u64) -> (Option<Rel>, String) {
             to.unique = rel.unique.map(|_| version);
             text
         }
-        _ => return (None, format!("drop relation {name}")),
+        12..=15 if !rules.is_empty() => {
+            let (kind, _, rule) = rng.pick(&rules);
+            if to.marks.remove(kind) {
+                format!("enable {rule}")
+            } else {
+                to.marks.insert(kind);
+                format!("deprecate {rule}")
+            }
+        }
+        _ => {
+            let types = if rel.id == 0 {
+                "\ndrop type X0\ndrop type Age"
+            } else {
+                ""
+            };
+            return (None, format!("drop relation {name}{types}"));
+        }
     };
     (Some(to), text)
 }
@@ -382,6 +449,15 @@ struct Reached {
     split: usize,
     /// The functions stated again as they were beside a live bundle.
     kept: usize,
+    /// The drops and changes, by kind, applied beside a live bundle that uses what they take and
+    /// pins a version that deprecates it.
+    marked: BTreeMap<&'static str, usize>,
+    /// The versions that deprecate a rule whose drop or change is refused, past the one its bundle
+    /// pins, and before that.
+    before: usize,
+    enabled: usize,
+    /// The drops of a unique refused that stands for the key a live bundle pins.
+    fallen: usize,
     /// The rows live bundles read back through a version before the last.
     answered: usize,
     restored: usize,
@@ -468,6 +544,11 @@ impl World {
         label: &str,
         reached: &mut Reached,
     ) {
+        let marks = "from c in catalog::constraints where c.stage == Deprecated and c.dropped == None select \"app::\" ++ c.name";
+        let marked = self.last().iter().flat_map(Rel::marked);
+        let want: BTreeSet<_> = marked.map(|n| format!("{n:?}")).collect();
+        let got = api::query(db, marks).into_iter().collect();
+        assert_eq!(want, got, "{label}: the marks of {:#?}", self.log);
         let last = self.versions.len() as u64;
         for l in &mut self.live {
             let mut called = false;
@@ -492,7 +573,11 @@ impl World {
                 assert_eq!(want, got, "{}", of());
                 let rels = &self.versions[l.pins as usize - 1];
                 let rel = rels.iter().find(|r| r.id == *id).expect("what it reads");
-                assert!(rel.holds(rows), "{}: {got:?} break a rule of {rel:?}", of());
+                assert!(
+                    rel.promised().holds(rows),
+                    "{}: {got:?} break a rule of {rel:?}",
+                    of()
+                );
                 reached.answered += usize::from(l.pins < last && !got.is_empty());
                 called = true;
             }
@@ -752,11 +837,22 @@ fn applied(w: &mut World, m: Drawn, label: &str, reached: &mut Reached) {
             ..l.clone()
         };
         reached.ignored += usize::from(!w.lost(&others, &m.next, false).is_empty());
+        for id in l.uses.keys() {
+            let Some(new) = m.next.iter().find(|r| r.id == *id) else {
+                continue;
+            };
+            let old = w.at(l.pins, *id).expect("its version has what it uses");
+            let mut old = old.clone();
+            old.marks.clear();
+            for (_, object) in old.lost(new, &old) {
+                *reached.marked.entry(kind(&object)).or_default() += 1;
+            }
+        }
     }
     let was = |r: &Rel| w.last().iter().find(|n| n.id == r.id).cloned();
     let renamed = |r: &Rel| was(r).is_some_and(|n| n.name != r.name);
     reached.renamed += usize::from(!w.live.is_empty() && m.next.iter().any(renamed));
-    let split = |r: &Rel| was(r).is_some_and(|n| n.ctor != r.ctor);
+    let split = |r: &Rel| was(r).is_some_and(|n| n.ctor != r.ctor && n.marks.contains(UNIQUE));
     reached.split += usize::from(m.next.iter().any(split));
     let text = w.log.last().expect("its text");
     let restated = ["define fn bad", "define fn over"]
@@ -770,6 +866,12 @@ fn applied(w: &mut World, m: Drawn, label: &str, reached: &mut Reached) {
     let same = limits(w.last()) == limits(&m.next);
     reached.kept += usize::from(restated && same && !w.live.is_empty());
     w.versions.push(m.next);
+}
+
+/// Returns the kind of the object a refusal names `object`.
+fn kind(object: &str) -> &'static str {
+    let mut kinds = [RULE, UNIQUE, " key ", DOMAIN].into_iter();
+    kinds.find(|k| object.contains(k)).expect("a kind")
 }
 
 /// Check that `m` is refused by `detail` for what the model says of it.
@@ -792,16 +894,30 @@ fn refused(w: &World, m: &Drawn, detail: &str, label: &str, reached: &mut Reache
     }
     assert_eq!(m.lost, named, "{}", shown());
     for (bundle, ((how, object), relation)) in &named {
-        let mut kinds = ["constraint", " unique ", " key ", "domain"].into_iter();
-        let kind = kinds.find(|k| object.contains(k)).expect("a kind");
+        let kind = kind(object);
         *reached.refused.entry((how, kind)).or_default() += 1;
         let l = w.live.iter().find(|l| l.name == *bundle);
         let l = l.expect("a live bundle");
         let rel = m.next.iter().find(|r| r.name == *relation);
-        let of = l.uses[&rel.expect("a relation of the next version").id];
+        let rel = rel.expect("a relation of the next version");
+        let of = l.uses[&rel.id];
         reached.writers += usize::from(of == Use::Insert);
         reached.deleters += usize::from(of == Use::Delete);
         reached.others += usize::from(of == Use::Other);
+        for (version, rels) in (1..).zip(&w.versions) {
+            if rels
+                .iter()
+                .any(|r| r.id == rel.id && r.marks.contains(kind))
+            {
+                if version > l.pins {
+                    reached.before += 1;
+                } else {
+                    reached.enabled += 1;
+                }
+            }
+        }
+        let keyed = w.last().iter().any(|r| r.id == rel.id && r.key == rel.key);
+        reached.fallen += usize::from(kind == " key " && keyed);
     }
     let bundles: BTreeSet<&String> = named.iter().map(|(b, _)| b).collect();
     reached.several += usize::from(bundles.len() > 1);
@@ -906,12 +1022,13 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
     let rel = |id| Rel {
         id,
         name: format!("a{id}"),
-        key: &["id"],
+        key: KEYS[usize::from(id == 1) * 2],
         unique: Some(1),
         rule: (id == 0).then_some(1),
         limit: 2,
         age: 3,
         ctor: (id == 2).then(|| "A".to_owned()),
+        marks: BTreeSet::new(),
     };
     let mut w = World {
         versions: vec![(0..3).map(rel).collect()],
@@ -946,25 +1063,28 @@ fn case(rt: &SimRuntime, seed: u64, reached: &mut Reached) {
 }
 
 /// The seeds of every run, which meet each floor sooner than the first ones do.
-const SEEDS: [u64; 3] = [151, 196, 334];
+const SEEDS: [u64; 4] = [20183, 20841, 22358, 23232];
 
 /// The seeds the nextest profile `deep` adds.
 const MORE: Range<u64> = 0..30;
 
-/// Contract: a migration that drops a constraint, a unique or a key, or by whose end a constraint or
-/// the domain of a newtype means otherwise, is refused exactly while a live bundle pinned at a
-/// version that has it uses its relation, and names each such bundle and object; a registration is
-/// refused exactly when its version has such an object since dropped or changed. So every open
-/// succeeds, a restored and a compacted file's too, and what a live bundle reads satisfies every
-/// rule of the version it pins.
+/// Contract: a migration that drops a constraint, a unique or a key, or by whose end a constraint
+/// or the domain of a newtype means otherwise, is refused exactly while a live bundle pinned at a
+/// version that has it, not deprecated, uses its relation, and names each such bundle and object; a
+/// registration is refused exactly when its version has such an object since dropped or changed. So
+/// every open succeeds, a restored and a compacted file's too, and what a live bundle reads
+/// satisfies every rule of the version it pins promises. A key is kept by one of fewer of its
+/// fields and by a unique of them over every constructor. The catalog gives as deprecated what the
+/// operators left so.
 ///
 /// Space: 12 drawn steps, some after 8 hours, each a migration of up to three relations by a rekey,
-/// a unique or a constraint added or dropped, the function a constraint or a domain calls redefined,
-/// or dropped and defined again, to another body or the same, a rename, a split or a drop, or a
-/// revert of the last migration; or a session of four acts: the registration of a bundle pinned at
-/// any version that reads, inserts into, deletes from or ignores each relation, by a role, some for
-/// a lease of 5 hours, or by the open, up to four live at once, the retirement of the one registered
-/// first, or an insert. An open now and then ships a bundle no more.
+/// a unique or a constraint added or dropped, one of them or a domain deprecated or enabled, the
+/// function a constraint or a domain calls redefined, or dropped and defined again, to another body
+/// or the same, a rename, a split or a drop, or a revert of the last migration; or a session of
+/// four acts: the registration of a bundle pinned at any version that reads, inserts into, deletes
+/// from or ignores each relation, by a role, some for a lease of 5 hours, or by the open, up to
+/// four live at once, the retirement of the one registered first, or an insert. An open now and
+/// then ships a bundle no more.
 #[test]
 fn a_drop_is_refused_exactly_while_a_live_bundle_uses_what_it_ranges_over() {
     let mut reached = Reached::default();
@@ -982,6 +1102,7 @@ fn a_drop_is_refused_exactly_while_a_live_bundle_uses_what_it_ranges_over() {
 /// Returns what the search must reach, with how often it did.
 fn floors(r: &Reached) -> Vec<(&'static str, usize)> {
     let refused = |how, kind| r.refused.get(&(how, kind)).copied().unwrap_or_default();
+    let marked = |kind| r.marked.get(kind).copied().unwrap_or_default();
     let released = |why| r.released.get(why).copied().unwrap_or_default();
     vec![
         ("a drop of a unique refused", refused("dropped", " unique ")),
@@ -992,6 +1113,12 @@ fn floors(r: &Reached) -> Vec<(&'static str, usize)> {
         ),
         ("a redefinition refused", refused("changed", "constraint")),
         ("one of a domain refused", refused("changed", "domain")),
+        ("a drop of a deprecated unique", marked(UNIQUE)),
+        ("one of a deprecated constraint", marked(RULE)),
+        ("a change of a deprecated domain", marked(DOMAIN)),
+        ("one refused for a bundle from before the mark", r.before),
+        ("one refused for a bundle from after an enable", r.enabled),
+        ("a drop of a unique that stands for a key refused", r.fallen),
         ("a redefinition back beside a live bundle", r.kept),
         ("a refusal naming several bundles", r.several),
         ("a refusal for a bundle that only inserts", r.writers),
@@ -1006,7 +1133,7 @@ fn floors(r: &Reached) -> Vec<(&'static str, usize)> {
         ("a registration past a drop it does not use", r.passed),
         ("a registration an open refuses", r.unopened),
         ("a rename under a live bundle", r.renamed),
-        ("a split", r.split),
+        ("a split under a deprecated unique", r.split),
         ("an answer through an earlier version", r.answered),
         ("a restore with a live bundle", r.restored),
         ("a compaction with one", r.compacted),

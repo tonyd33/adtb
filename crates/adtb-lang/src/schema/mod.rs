@@ -4,7 +4,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::ast;
-use crate::ids::{CatCtorId, CatRelId, CatalogIds, PRINCIPAL, TempRelId, is_prelude_type};
+use crate::ids::{
+    CatConstraintId, CatCtorId, CatRelId, CatalogIds, Obj, PRINCIPAL, Space, TempRelId,
+    is_prelude_type,
+};
 use crate::span::{Diag, FileDiag, FileId, Span};
 use crate::types::*;
 
@@ -278,7 +281,16 @@ pub struct IndexDef {
     pub scope: Option<CtorSet>,
     written: Option<Vec<ScopePart>>,
     pub interval: bool,
-    pub unique: bool,
+    pub unique: Uniqueness,
+}
+
+/// Whether two rows may hold one value of an index, and whether its version promises they do not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uniqueness {
+    Plain,
+    Promised,
+    /// Enforced, and no fact of a text.
+    Deprecated,
 }
 
 impl IndexDef {
@@ -444,6 +456,9 @@ pub struct Schema {
     stages: BTreeMap<(RelId, u32), Stage>,
     /// The write state of each value-level constructor that is not enabled.
     value_stages: BTreeMap<(TypeId, u32), Stage>,
+    /// The constraints, checks, uniques and newtypes of each rule the version enforces and does not
+    /// promise.
+    deprecated: BTreeSet<Obj>,
     /// The id of each temp relation of ad hoc text.
     temps: BTreeMap<RelId, TempRelId>,
 }

@@ -58,12 +58,12 @@ reopen
 command
   verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:01:01.930881Z, where: "constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:01:01.927187Z, where: "constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
 
 query
   from f in sys::verify_findings select f
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:01:01.930881Z, where: "constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:01:01.927187Z, where: "constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
 
 command
   compact into "g.adt"
@@ -75,7 +75,7 @@ advance 1m
 query
   from f in sys::verify_findings select f
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:01:01.930881Z, where: "constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
-Structure { id: verify_findings.key(2), run: RunId(2), at: 2026-01-01T00:01:02.885624Z, where: "compact into g.adt: constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:01:01.927187Z, where: "constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
+Structure { id: verify_findings.key(2), run: RunId(2), at: 2026-01-01T00:01:02.904270Z, where: "compact into g.adt: constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }
 
 restore d to h.adt error Invalid { detail: "constraint app::c is not judged for want of memory: its query needs more than the query memory of 786432 bytes, which the open setting `query_memory_bytes` raises" }

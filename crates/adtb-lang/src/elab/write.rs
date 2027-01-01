@@ -890,12 +890,18 @@ impl Checker<'_> {
                     }
                 };
                 let found = r.indexes.iter().position(|ix| {
-                    ix.unique
+                    ix.unique != Uniqueness::Plain
                         && self.schema.selected(def, &ix.scope) == self.schema.selected(def, &want)
                         && ix.fields.len() == es.len()
                         && ix.fields.iter().zip(es).all(|(a, b)| same_expr(a, b))
                 });
                 match found {
+                    Some(i) if r.indexes[i].unique == Uniqueness::Deprecated => {
+                        return Err(diag(
+                            span,
+                            "`unless conflict on` names a deprecated unique: name `key` or another unique",
+                        ));
+                    }
                     Some(i) => (Conflict::Unique(i as u32), want),
                     None => {
                         return Err(diag(

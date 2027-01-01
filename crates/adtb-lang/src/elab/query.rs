@@ -681,11 +681,13 @@ impl Checker<'_> {
         let source = self.finish(body, elem.as_ref());
         let key_tms: Vec<Tm> = keys.iter().map(|(k, _)| *k).collect();
         if (order.take.is_some() || order.after.is_some())
-            && !self.determinate(x, &elem_ty, rows, &key_tms)
+            && let Some(why) = self.indeterminate(x, &elem_ty, rows, &key_tms)
         {
             return Err(diag(
                 e.span,
-                "`take` and `after` need a determinate order: include the row's key, or a field a key or unique covers",
+                format!(
+                    "`take` and `after` need a determinate order: include the row's key, or a field a key or unique covers{why}"
+                ),
             ));
         }
         let take = match &order.take {
@@ -808,10 +810,12 @@ impl Checker<'_> {
         let rows = b.select.rows;
         let source = self.finish(b, elem);
         let key_tms: Vec<Tm> = ks.iter().map(|(k, _)| *k).collect();
-        if !self.determinate(x, &elem_ty, rows, &key_tms) {
+        if let Some(why) = self.indeterminate(x, &elem_ty, rows, &key_tms) {
             return Err(diag(
                 span,
-                "`top` needs a determinate order: include the row's key, or a field a key or unique covers",
+                format!(
+                    "`top` needs a determinate order: include the row's key, or a field a key or unique covers{why}"
+                ),
             ));
         }
         let ty = source.ty.clone();

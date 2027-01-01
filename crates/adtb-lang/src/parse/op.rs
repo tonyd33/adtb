@@ -93,7 +93,10 @@ impl Parser<'_> {
             "redefine" => matches!(next_word, Some("fn" | "computed")),
             "unstore" | "uninstall" | "install" => next.tok == Tok::Lower,
             "enable" | "disable" | "deprecate" => {
-                matches!(next.tok, Tok::Lower | Tok::Upper)
+                matches!(
+                    next.tok,
+                    Tok::Lower | Tok::Upper | Tok::Kw(Kw::Constraint | Kw::Check)
+                )
             }
             "revert" => next.tok == Tok::Int,
             "script" => matches!(
@@ -188,15 +191,11 @@ impl Parser<'_> {
                 }
             }
             "unstore" => Ok(OperatorKind::Unstore(self.qlower("a view name")?)),
-            "enable" => Ok(OperatorKind::Ctor(CtorOperator::Enable(
-                self.ctor_target()?,
-            ))),
+            "enable" => self.mark(Marking::Enable, CtorOperator::Enable),
             "disable" => Ok(OperatorKind::Ctor(CtorOperator::Disable(
                 self.ctor_target()?,
             ))),
-            "deprecate" => Ok(OperatorKind::Ctor(CtorOperator::Deprecate(
-                self.ctor_target()?,
-            ))),
+            "deprecate" => self.mark(Marking::Deprecate, CtorOperator::Deprecate),
             "revert" => self.revert_op(),
             "script" => Ok(OperatorKind::Script(Box::new(self.write_expr()?))),
             "install" => {
@@ -697,6 +696,30 @@ impl Parser<'_> {
         } else {
             Ok(Fill::Expr(self.expr()?))
         }
+    }
+
+    /// Parse the rule `deprecate` or `enable` names, or the constructor, whose operator is `ctor`.
+    fn mark(
+        &mut self,
+        marking: Marking,
+        ctor: fn(CtorTarget) -> CtorOperator,
+    ) -> PResult<OperatorKind> {
+        let rule = if self.eat_kw(Kw::Constraint) {
+            RuleTarget::Constraint(self.qlower("a constraint name")?)
+        } else if self.eat_kw(Kw::Check) {
+            RuleTarget::Check(self.qlower("a check name")?)
+        } else if self.at_word("unique") && self.peek(1).tok == Tok::LParen {
+            self.bump();
+            let fields = self.index_fields()?;
+            self.expect_kw(Kw::In)?;
+            RuleTarget::Unique(fields, self.relation_ref()?)
+        } else if self.at_word("domain") && matches!(self.peek(1).tok, Tok::Upper | Tok::Lower) {
+            self.bump();
+            RuleTarget::Domain(self.qupper("a type name")?)
+        } else {
+            return Ok(OperatorKind::Ctor(ctor(self.ctor_target()?)));
+        };
+        Ok(OperatorKind::Mark(marking, rule))
     }
 
     fn ctor_target(&mut self) -> PResult<CtorTarget> {

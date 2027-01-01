@@ -380,6 +380,7 @@ impl Model {
         for (&c, s) in self.value_states.iter().filter(|(_, s)| held(s)) {
             states.set_value(cat_ctor(c), s.stage);
         }
+        states.deprecate(&self.deprecated);
         states
     }
 }

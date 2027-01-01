@@ -1,0 +1,195 @@
+# `deprecate` marks a promised constraint, check, unique or domain and `enable` takes the mark away,
+# each refused on a rule in the other state. The rule stays enforced. The mark stays on its rule through
+# a rename, each image of a split takes it, a merge of a marked unique and a promised one is refused,
+# and a revert puts back the mark its migration changed or dropped.
+schema
+  module app
+  type Tone = Hi | Lo
+  type Which = A | C
+  type Small = new I64 where self < 100
+  type T { id: I64, v: I64 } = A { k: Tone, g: I64, d: Small } | B { h: I64 } | C { g: I64 }
+  relation r : T key id
+    unique (v)
+    unique (g) in A
+    unique (h) in B
+    unique (g) in C
+    index (v)
+  constraint low = from x in r where x.v > 50 select x.id
+  check pos on r (v >= 0)
+
+migrate
+  module app
+  deprecate constraint low
+  deprecate check pos
+  deprecate unique (v) in r
+  deprecate unique (g) in r.A
+  deprecate domain Small
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.stage == Deprecated select c.name
+----
+"Small.domain"
+"low"
+"pos"
+"r.unique(g) in A"
+"r.unique(v)"
+
+query rowsort
+  from o in catalog::migration_ops where o.migration == catalog::migrations.key(2) select o.op
+----
+DeprecateRule { constraint: 1024 }
+DeprecateRule { constraint: 1026 }
+DeprecateRule { constraint: 1027 }
+DeprecateRule { constraint: 1030 }
+DeprecateRule { constraint: 1031 }
+
+error Violated { constraint: "app::low", report: 1 rows, redacted: 0 }
+  insert r.B { id: 1, v: 60, h: 1 }
+
+error Violated { constraint: "app::pos", report: 1 rows, redacted: 0 }
+  insert r.B { id: 1, v: 0 - 1, h: 1 }
+
+error Violated { constraint: "app::r.unique(v)", report: 2 rows, redacted: 0 }
+  insert r from [B { id: 1, v: 1, h: 1 }, B { id: 2, v: 1, h: 2 }]
+
+error Violated { constraint: "app::Small.domain", report: 1 rows, redacted: 0 }
+  insert r.A { id: 1, v: 1, k: Hi, g: 1, d: Small(100) }
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "deprecate constraint low", detail: "the rule is already deprecated" } } }
+  module app
+  deprecate constraint low
+
+reopen
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "deprecate unique (v) in r", detail: "the rule is already deprecated" } } }
+  module app
+  deprecate unique (v) in r
+
+reopen
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "enable unique (h) in r.B", detail: "the rule is not deprecated" } } }
+  module app
+  enable unique (h) in r.B
+
+reopen
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "deprecate unique (v) in r.A", detail: "`r` has no unique (v) in A" } } }
+  module app
+  deprecate unique (v) in r.A
+
+reopen
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "deprecate domain T", detail: "type `T` has no domain" } } }
+  module app
+  deprecate domain T
+
+reopen
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add unique (v) in r", detail: "`unique (v)` of `r` is one with `unique (v)`, which `r` already holds" } } }
+  module app
+  add unique (v) in r
+
+reopen
+
+migrate
+  module app
+  rename relation r to s
+  rename type Small to Little
+  split constructor T.A into A1 { g: I64, d: Little } | A2 { g: I64, d: Little }
+    by match
+      | A { k: Hi, g, d } -> A1 { g: g, d: d }
+      | A { k: Lo, g, d } -> A2 { g: g, d: d }
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.stage == Deprecated and c.dropped == None select c.name
+----
+"Little.domain"
+"low"
+"pos"
+"s.unique(g) in (A1 | A2)"
+"s.unique(v)"
+
+migrate
+  module app
+  revert 0003
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.stage == Deprecated and c.dropped == None select c.name
+----
+"Small.domain"
+"low"
+"pos"
+"r.unique(g) in A"
+"r.unique(v)"
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | C) into D { of: Which, g: I64 }", detail: "merging or nesting a deprecated unique with one that is not is refused: deprecate or enable both first" } } }
+  module app
+  merge constructor T.(A | C) into D { of: Which, g: I64 }
+    by match
+      | A { k, g, d } -> D { of: A, g: g }
+      | C { g } -> D { of: C, g: g }
+
+reopen
+
+migrate
+  module app
+  drop constraint low
+  drop check pos
+  drop unique (v) in r
+
+migrate
+  module app
+  revert 0005
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.stage == Deprecated and c.dropped == None select c.name
+----
+"Small.domain"
+"low"
+"pos"
+"r.unique(g) in A"
+"r.unique(v)"
+
+migrate
+  module app
+  enable constraint low
+  enable check pos
+  enable unique (v) in r
+  enable unique (g) in r.A
+  enable domain Small
+
+query
+  from c in catalog::constraints where c.module == "app" and c.stage == Deprecated and c.dropped == None select c.name
+----
+
+migrate
+  module app
+  revert 0007
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.stage == Deprecated and c.dropped == None select c.name
+----
+"Small.domain"
+"low"
+"pos"
+"r.unique(g) in A"
+"r.unique(v)"
+
+migrate
+  module app
+  deprecate unique (h) in r.B
+
+migrate
+  module app
+  revert 0009
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.stage == Deprecated and c.dropped == None select c.name
+----
+"Small.domain"
+"low"
+"pos"
+"r.unique(g) in A"
+"r.unique(v)"
+
+reopen

@@ -451,6 +451,8 @@ with their inverses; §5 states what an inverse is.
 | `enable r.C`, `enable T.C` | `disable` of it from declared, `deprecate` of it from deprecated | yes |
 | `disable r.C`, `disable T.C` | `enable r.C`, `enable T.C` | yes; refused while any row of `r.C`, or any stored value of `T.C`, exists |
 | `deprecate r.C`, `deprecate T.C` | `enable r.C`, `enable T.C` | yes; applies only to an enabled constructor |
+| `deprecate constraint c`, `deprecate check c`, `deprecate unique ...`, `deprecate domain T` | `enable` of the same rule | yes; applies only to a rule that is not deprecated (§4.12) |
+| `enable constraint c`, `enable check c`, `enable unique ...`, `enable domain T` | `deprecate` of the same rule | yes; applies only to a deprecated rule |
 | `rename constructor T.C to D` | `rename constructor T.D to C` | yes |
 | `rename type T to U` | `rename type U to T` | yes |
 | `rename relation r to s` | `rename relation s to r` | yes |
@@ -473,7 +475,7 @@ with their inverses; §5 states what an inverse is.
 | `redefine fn f ...` | `redefine fn f` with the previous body | yes |
 | `define aggregate`, `drop aggregate` | each other | yes ([interop.md §10](interop.md#10-user-defined-aggregates)) |
 | `add constraint`, `add check` | `drop constraint`, `drop check` | yes |
-| `drop constraint`, `drop check` | `add constraint`, `add check` | yes, validated as an add (§6.3); a drop is refused while a live bundle relies on it (§6.4) |
+| `drop constraint`, `drop check` | `add constraint`, `add check`, and the mark of a deprecated one | yes, validated as an add (§6.3); a drop is refused while a live bundle relies on it (§6.4) |
 | `store f`, `unstore f` | each other | yes ([derived.md §2](derived.md#2-stored-views)) |
 | `add computed`, `drop computed` | each other | yes ([derived.md §5](derived.md#5-computed-fields)) |
 | `redefine computed` | `redefine computed` with the previous expression | yes |
@@ -1132,10 +1134,14 @@ the same migration. The inverse is `rekey relation r key` with the old
 key, carrying the same fields; it is exact while the old key's fields
 remain. A rekey is relaxing when the new key has a field outside
 the old key; it drops the old key, and is refused while a live bundle
-relies on that key (§6.4). Migration 0051 is
+relies on that key (§6.4), unless a unique keeps it. A unique keeps an
+old key when it is over every constructor of `r` and each of its fields
+is a field of the old key. Migration 0051 is
 such a rekey, since `sku` and `during` lie outside the old key `id`:
 it is refused while a live bundle that uses `prices` is pinned at
-version 50 or earlier, and applies once none is.
+version 50 or earlier, and applies once none is. With `id` kept and
+`add unique (id) in prices` before it, it would apply beside each such
+bundle that has a translation (§7.2).
 
 ### 4.11 Definitions
 
@@ -1174,6 +1180,41 @@ the definitions of their version (§7.1).
 
 `add constraint`, `add check`, `drop constraint` and `drop check`
 change constraints without changing structure. §6 states their rules.
+
+```adt fragment
+-- 0060
+module auth
+deprecate unique (email) in identities.EmailPass
+```
+
+`deprecate` marks a constraint, a check, a unique or the domain of a
+newtype: the version still enforces the rule and no longer promises it.
+`enable` takes the mark away. `deprecate` of a deprecated rule and
+`enable` of one that is not are refused, as are both of a newtype
+without a domain. A key and a reference take no mark.
+
+- Every write is checked against a deprecated rule as against any other,
+  whatever version the writer is pinned at, and fails as it did.
+- No text checked at a version may take a unique it deprecates as a
+  fact: the unique makes no order determinate
+  ([queries.md §14.2](queries.md#142-determinate-orders)) and is no
+  target of an upsert ([writes.md §6.1](writes.md#61-form)). The refusal
+  names the unique. A `deprecate` whose version has a function, a
+  constraint or another definition that takes it so is refused. A bundle
+  pinned at an earlier version keeps what it was checked with.
+- A bundle pinned at a version that deprecates a rule holds back neither
+  its drop nor a change of what it means (§6.4).
+- The index of a deprecated unique still admits a constraint
+  ([constraints.md §5](constraints.md#5-admission)). Dropping the unique is then
+  refused while a constraint needs it.
+
+A rule starts promised, and keeps its mark under every operator that
+carries it (§6.2): each image of a deprecated unique is deprecated. An
+operator that would make one unique of a deprecated one and one that is
+not is refused. A `revert` gives each rule that its migration marked,
+enabled or dropped the mark it had before. The mark is the `stage` of
+the rule's row in `catalog::constraints`
+([catalog.md](catalog.md#23-constraints-functions-and-extensions)).
 
 ### 4.13 Retire a bundle
 
@@ -1310,7 +1351,8 @@ Rulings: evolution/smo, evolution/revert, evolution/merge-tag/discriminator, evo
 ### 6.1 Constraint operators
 
 `add constraint name = query`, `add check name on r.C (e)`, `drop
-constraint name` and `drop check name` are operators. The forms of
+constraint name`, `drop check name`, and `deprecate` and `enable` of a
+rule (§4.12) are operators. The forms of
 constraints are in [constraints.md](constraints.md).
 
 ### 6.2 Carrying
@@ -1362,8 +1404,9 @@ the constraint fails at call time as an ordinary constraint violation.
 ### 6.4 Dropping a constraint
 
 Every reader sees data that satisfies every constraint, check, unique,
-key and domain of a newtype of the version it reads that ranges over a
-relation it uses. A
+key and domain of a newtype that the version it reads promises and that
+ranges over a relation it uses: each the version has and does not
+deprecate (§4.12). A
 bundle uses each relation that one of its queries or transactions
 ranges over, follows a reference to, inserts into, updates or deletes
 from, itself or through the functions, stored views and computed fields
@@ -1376,15 +1419,18 @@ the bundle reads none of them.
 
 A migration that drops such an object or changes what it means is
 refused while a live bundle that uses a relation the object ranges over
-is pinned at a version that has the object. What it means is compared
+is pinned at a version that promises the object. What it means is compared
 before the migration's first operator and after its last, by the ids of
 what it names and with the functions, aggregates, computed fields and
 named sets it uses resolved to what they state, over the constructors
 both versions have:
 
 - an object whose id the schema no longer holds is dropped, one added
-  alike in the same migration being another; so is a key whose `rekey`
-  names a field outside it (§4.10);
+  alike in the same migration being another; so is a key while the
+  current key names a field outside it and no unique keeps it (§4.10):
+  a later drop of the unique that keeps it, deprecated or not, drops the
+  key for a bundle pinned while it was the key, as does a migration that
+  leaves the unique short of a constructor;
 - an object is changed when it no longer means the same, whether it
   allows more or less, and whichever operators did it: a `redefine`, a
   drop and a definition under the old name, or a `revert`;
@@ -1401,8 +1447,8 @@ the refusal every change a live reader could not bear gets (§3.2): the
 migration applies when presented again once no such bundle is live (§8).
 That is so once each is retired or its lease has run out, or superseded
 by a release that uses none of the relations: a release registered by
-command can pin only a version of the log, which has the object until
-the migration applies. A program that ships its bundles with its log can
+command can pin only a version of the log, which promises the object until a
+migration deprecates or drops it. A program that ships its bundles with its log can
 instead ship, with the migration, a release of each that pins the
 version the migration makes. An object over only
 constructors that a `remove constructor` of the log, or of the same
@@ -1410,12 +1456,43 @@ migration, removed is no longer relied on: no row is left for it to
 speak of. A lease that has run out as a migration is judged is ended for
 good: no clock set back makes its bundle live again (§7.3).
 
-A bundle does not register at a version that has an object it would
+A bundle does not register at a version that promises an object it would
 rely on which the current version lacks or gives another meaning: it is
 stale
 ([applications.md §4.1](applications.md#41-registration)). An object
 added again under the name of a dropped one is a new one, validated as
 an add (§6.3).
+
+A rolling deploy, in which programs of two releases run at once, changes
+a rule in these steps.
+
+To drop a rule:
+
+1. A migration deprecates it. It applies beside every live bundle.
+2. Each program is released with bundles pinned at that version or a
+   later one, and the bundles pinned before it are retired, superseded
+   or expire.
+3. A migration drops it.
+
+To tighten a constraint, a check or a unique:
+
+1. A migration adds the tighter rule beside the old one. It applies
+   beside every live bundle, whose writes are checked against it from
+   then on (§6.3).
+2. The old rule is dropped as above.
+
+A newtype has one domain, so to tighten or loosen it, and to loosen any
+other rule in place, a migration deprecates the rule, the programs are
+released past that version as in step 2 above, and a later migration
+redefines the function the rule calls and enables the rule.
+
+To change a key:
+
+1. One migration adds a unique over the old key's fields and rekeys the
+   relation. It applies beside each bundle that has a translation (§7.2);
+   one that has none is retired first.
+2. The unique is dropped as above. The bundles pinned before the `rekey`
+   hold that drop back as those pinned before the `deprecate` do.
 
 ### 6.5 Grants
 
@@ -1502,6 +1579,7 @@ Definitions under pinning:
 | install, uninstall | the definitions of `v`, under the host function rule above |
 | adopt tzdb | the current zone rules: every bundle converts with the release in force now; stored zoned values keep their civil time and zone |
 | add constraint | no change; its writes are checked against it (§6.3) |
+| deprecate or enable a rule | no change: the rule is enforced in both states, and the text keeps what `v` promises |
 | drop constraint, drop check, drop unique, relaxing rekey | no change: refused at apply if it relies on the object (§6.4) |
 | grant, revoke | the current grants of the bundle's owner |
 | unique, index, default, store | no change to results |
@@ -1713,8 +1791,9 @@ rows and its rows may be moved out.
 ### 8.3 Dropping a constraint
 
 A drop, and a change of what the constraint means, is refused while a
-reader that relies on the constraint is pinned at a version that has it
-(§6.4).
+reader that relies on the constraint is pinned at a version that
+promises it (§6.4). `deprecate` of the constraint is refused by no
+reader, so a program released past it frees the drop.
 
 ### 8.4 Embedded databases
 

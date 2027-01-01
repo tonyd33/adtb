@@ -26,8 +26,8 @@ query
 query
   from q in sys::query_stats select q.fingerprint
 ----
-Fingerprint(0x1bef3a46636bec1a)
-Fingerprint(0x5813d5f03f35d049)
-Fingerprint(0x59c17b33e40b4cdd)
-Fingerprint(0xa3620039a8252650)
-Fingerprint(0xe25b55ee15a890aa)
+Fingerprint(0x13e9eee6c9dde295)
+Fingerprint(0x72e1202085b869a6)
+Fingerprint(0x975c2e2313c17c49)
+Fingerprint(0x9dd19ec75a87fe53)
+Fingerprint(0xf471716cfb94343e)

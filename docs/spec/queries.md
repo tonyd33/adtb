@@ -1096,7 +1096,8 @@ in an unspecified order among themselves.
 determinate order, in which distinct elements have distinct ordering
 values. They are accepted exactly when the selected value is a row and
 the ordering value includes the row's key or a field covered by a key
-or unique of its constructor set, or when the selected value is a key
+or unique of its constructor set, other than a unique the version
+deprecates ([evolution.md §4.12](evolution.md#412-constraints)), or when the selected value is a key
 and the ordering value includes it.
 
 A compound ordering is a parenthesised list of keys, each with its own

@@ -4,6 +4,7 @@
 use std::sync::Mutex;
 
 use adtb_lang::canon::Names;
+use adtb_lang::schema::Uniqueness;
 
 use super::*;
 
@@ -133,7 +134,7 @@ fn covers(
                 .iter()
                 .filter_map(|e| e.split([' ', '.']).next().map(str::to_owned))
                 .collect();
-            let (obj, verb) = if x.unique {
+            let (obj, verb) = if x.unique != Uniqueness::Plain {
                 (Obj::Unique, "unique")
             } else {
                 (Obj::Index, "index")

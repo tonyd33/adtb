@@ -11,7 +11,7 @@ use crate::ast::{
 };
 use crate::canon::Names;
 use crate::check::{self, Compiled, Ref};
-use crate::ids::{CatCtorId, CatFieldId, CatFunctionId, CatRelId, CatSetId};
+use crate::ids::{CatCtorId, CatFieldId, CatFunctionId, CatRelId, CatSetId, Obj};
 use crate::lex::{Tok, lex};
 use crate::parse::{Options, parse_schema};
 use crate::schema::{self, Committed, ObjectKey, Schema, TypeDefKind, ValueDef};
@@ -140,6 +140,9 @@ pub struct Source {
     pub states: BTreeMap<(CatRelId, CatCtorId), State>,
     /// The write state of each value-level constructor, by its id.
     pub value_states: BTreeMap<CatCtorId, State>,
+    /// The constraint, check, unique or newtype of each rule the version enforces and does not
+    /// promise.
+    deprecated: BTreeSet<Obj>,
     version: u64,
     log: Vec<Logged>,
     /// The catalog id of each object of the user modules, by its key.

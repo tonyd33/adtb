@@ -568,8 +568,8 @@ impl<'s> Bodies<'s, '_> {
             let Some(xt) = xt else { continue };
             let held = o.indexes[..i].iter().zip(trees).position(|(y, yt)| {
                 let Some(yt) = yt else { return false };
-                match (x.unique, y.unique) {
-                    (true, true) => schema::same_unique(
+                match (x.unique == Uniqueness::Plain, y.unique == Uniqueness::Plain) {
+                    (false, false) => schema::same_unique(
                         &schema::UniqueShape {
                             reach: &reach(x),
                             trees: xt,
@@ -580,7 +580,7 @@ impl<'s> Bodies<'s, '_> {
                         },
                         &eq,
                     ),
-                    (false, false) => {
+                    (true, true) => {
                         let (xw, yw): (Option<BTreeSet<_>>, Option<BTreeSet<_>>) =
                             (written(x), written(y));
                         schema::same_index(

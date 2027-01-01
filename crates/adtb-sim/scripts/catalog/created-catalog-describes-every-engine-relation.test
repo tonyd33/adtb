@@ -227,12 +227,13 @@ catalog::Field order Header < Payload
 catalog::Function order Language < Wasm < Host < Aggregate
 catalog::GrantKind order Log < Deployment
 catalog::IndexKind order PrimaryKey < Unique < Plain < Interval < Implied
-catalog::Operator order AddModule < DropModule < Install < Uninstall < AddType < DropType < AddRelation < DropRelation < AddSet < DropSet < AddConstructor < RemoveConstructor < Enable < Disable < Deprecate < RenameConstructor < RenameType < RenameRelation < RenameSet < RenameField < Split < Merge < Nest < Unnest < AddField < DropField < AlterField < MoveField < AddUnique < DropUnique < Rekey < AddIndex < DropIndex < AddDefault < DropDefault < DefineFn < RedefineFn < DropFn < DefineAggregate < DropAggregate < AddConstraint < DropConstraint < AddCheck < DropCheck < Store < Unstore < AddComputed < RedefineComputed < DropComputed < Grant < Revoke < AdoptTzdb < Script < Revert
+catalog::Operator order AddModule < DropModule < Install < Uninstall < AddType < DropType < AddRelation < DropRelation < AddSet < DropSet < AddConstructor < RemoveConstructor < Enable < Disable < Deprecate < RenameConstructor < RenameType < RenameRelation < RenameSet < RenameField < Split < Merge < Nest < Unnest < AddField < DropField < AlterField < MoveField < AddUnique < DropUnique < Rekey < AddIndex < DropIndex < AddDefault < DropDefault < DefineFn < RedefineFn < DropFn < DefineAggregate < DropAggregate < AddConstraint < DropConstraint < AddCheck < DropCheck < DeprecateRule < EnableRule < Store < Unstore < AddComputed < RedefineComputed < DropComputed < Grant < Revoke < AdoptTzdb < Script < Revert
 catalog::Place order Last < Before < After
 catalog::PlanState order Current < Pinned < Reverted < Superseded
 catalog::Priority order AdHoc < Background < Regular
 catalog::Registered order Query < Txn < ImportedFn
 catalog::RelKind order Base < Stored < Catalog < Volatile
+catalog::RuleStage order Promised < Deprecated
 catalog::Setting order StatementLimit < TransactionLimit < IdleLimit < StreamIdleLimit < RequestWindow < SafePointDelay < ReplicaWait < DefaultLease < FeedRetention < StatsWindow < StatsRetention < WaitSampling < ConflictLog < VacuumBudget < ScrubInterval < LeaseGrace < BlockingNoticePeriod < ReplicaVacuumWait < RetryLimit < RetentionWindow < QueryStatsLimit
 catalog::TypeDef order SumType < Newtype
 prelude::Bool order False < True

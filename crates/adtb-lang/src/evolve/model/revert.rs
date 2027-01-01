@@ -422,7 +422,7 @@ impl Model {
                 }
             }
         }
-        Ok(())
+        self.carry_marks()
     }
 
     /// Returns the id of each object of the declarations by its key; of each named one alone
@@ -541,6 +541,10 @@ impl Model {
                 self.readd(run, readded, &of, gone)
             }
             Inverse::States { states, .. } => self.set_states(states),
+            Inverse::Mark { rule, marking, .. } => {
+                self.set_mark(rule, marking);
+                Ok(())
+            }
             Inverse::Grants { back, .. } => {
                 crate::evolve::grant::hold(&mut self.grants, back);
                 Ok(())

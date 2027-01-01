@@ -14,10 +14,13 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use adtb::testing::{Holder, Object, Pid};
 use adtb::{Database, Error, OpenError, RejectReason};
 use adtb_lang::ast::{BinOp, Expr, ExprKind, FnBody, Lit, UnOp};
+use adtb_lang::check::{check_adhoc, check_schema};
 use adtb_lang::evolve::Source;
-use adtb_lang::parse::{Options, parse_migration};
+use adtb_lang::parse::{Options, parse_adhoc, parse_migration};
 use adtb_lang::sampled;
-use adtb_lang::schema::{DefaultValue, ObjectKey, OnDelete, Schema, Stage, TypeDefKind};
+use adtb_lang::schema::{
+    DefaultValue, ObjectKey, OnDelete, Schema, Stage, TypeDefKind, Uniqueness,
+};
 use adtb_lang::types::{ModuleId, RelId};
 use adtb_reference::Value;
 use adtb_sim::{Config, Sim, SimRuntime};
@@ -25,6 +28,9 @@ use adtb_testkit::corpus;
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::profile::{assert_reached, every_case};
 use adtb_testkit::schemas::{self, Kind, Migration, Reach, Rows};
+
+pub(super) use shape::schema_shape;
+use shape::shape;
 
 use super::schemas::{Reached as Written, statements};
 use super::{Got, close, engine_eval, panic_message, process, seeds_of, try_open};
@@ -35,6 +41,8 @@ pub(super) mod earlier;
 mod kept;
 #[path = "migrations/reasons.rs"]
 pub(super) mod reasons;
+#[path = "migrations/shape.rs"]
+mod shape;
 
 /// Cases per default run, times [`adtb_testkit::profile::DEEP`] under the profile `deep`, unless
 /// `ADTB_DIFF_CASES` says otherwise.
@@ -66,6 +74,9 @@ const DROPPED_LAST: (Kind, bool, Option<Reach>) = (Kind::DropField, false, None)
 fn dropped_last(k: u64) -> bool {
     !every_case() && k == migrations() - 1
 }
+
+/// The period of the slots of a case before which rules are deprecated and enabled.
+const MARKED_EVERY: u64 = 24;
 
 /// The period of the slots of a case that take one of [`WANTED`] under the profile `deep`.
 const WANTED_EVERY: u64 = 3;
@@ -184,6 +195,9 @@ struct Reached {
     /// The committed migrations that kept each structure [`kept::roots`] finds, `verify` run after
     /// each.
     grown: usize,
+    /// The texts refused for an order and for a conflict target once [`Run::mark`] deprecated the
+    /// unique they rest on.
+    marks: [usize; 2],
 }
 
 impl Reached {
@@ -206,6 +220,7 @@ impl Reached {
         self.kept.0 += other.kept.0;
         self.kept.1 += other.kept.1;
         self.grown += other.grown;
+        (0..2).for_each(|i| self.marks[i] += other.marks[i]);
         self.every_ctor.extend(other.every_ctor);
         self.unsteered.0 += other.unsteered.0;
         self.unsteered.1 += other.unsteered.1;
@@ -416,6 +431,7 @@ struct Run {
     /// The committed migrations that kept each structure [`kept::roots`] finds, `verify` run after
     /// each.
     grown: usize,
+    marks: [usize; 2],
 }
 
 /// Returns the contents of each relation of `case` on `db`.
@@ -493,198 +509,6 @@ pub(super) fn stored_hash(db: &Database<SimRuntime>, version: usize) -> Option<V
 /// Returns the source `log` replays to, or why it does not.
 fn replayed(log: &[String]) -> Result<Source, String> {
     adtb_lang::signature::replay(log.iter().map(String::as_str)).map_err(|e| format!("{e:?}"))
-}
-
-/// Returns the text of a literal, a name, a sum, a negation or an addition `e` writes, as
-/// [`schemas::Case::shape`] writes it; `query` for a comprehension.
-fn expr_text(e: &Expr) -> String {
-    match &e.kind {
-        ExprKind::Lit(Lit::Int(n)) => n.clone(),
-        ExprKind::Lit(Lit::Text(t)) => format!("{t:?}"),
-        ExprKind::Lit(Lit::Bool(b)) => b.to_string(),
-        ExprKind::Name(q) => q.name.text.clone(),
-        ExprKind::Ctor { path, .. } => path.name.text.clone(),
-        ExprKind::Unary(UnOp::Neg, x) => format!("-{}", expr_text(x)),
-        ExprKind::Binary(BinOp::Add, a, b) => format!("{} + {}", expr_text(a), expr_text(b)),
-        ExprKind::Comprehension(_) => "query".into(),
-        other => format!("{other:?}"),
-    }
-}
-
-/// Returns each line of the shape of module `app` on `db`, as [`schemas::Case::shape`] writes
-/// it.
-fn shape(db: &Database<SimRuntime>) -> Vec<String> {
-    let mut out = schema_shape(&db.schema());
-    let grants = engine_eval(
-        db,
-        &format!(
-            "from g in catalog::grants where g.grantee == \"{}\" select {{ p: g.privilege, t: g.target }}",
-            schemas::ROLE
-        ),
-    );
-    match grants {
-        Got::Rows(rows) => out.extend(rows.iter().map(grant_line)),
-        other => out.push(format!("grants do not read: {other:?}")),
-    }
-    out.sort();
-    out
-}
-
-/// Returns each line of the shape of module `app` of `schema` but its grants, as
-/// [`schemas::Case::shape`] writes it, in line order.
-pub(super) fn schema_shape(schema: &Schema) -> Vec<String> {
-    let Some(app) = schema.module_named("app") else {
-        return vec!["no module `app`".into()];
-    };
-    let mut out = relations_shape(schema, app);
-    for t in schema.types.iter().filter(|t| t.module == app) {
-        if let TypeDefKind::Sum { .. } = t.kind {
-            let names: Vec<&str> = t.ctors().iter().map(|c| c.name.as_str()).collect();
-            out.push(format!("type {} = {}", t.name, names.join(" | ")));
-        }
-    }
-    for c in schema.checks.iter().filter(|c| c.module == app) {
-        out.push(format!("check {}", c.name));
-    }
-    for c in schema.constraints.iter().filter(|c| c.module == app) {
-        out.push(format!("constraint {}", c.name));
-    }
-    for f in schema.functions.iter().filter(|f| f.module == app) {
-        let body = match &f.body {
-            FnBody::Expr(e) => expr_text(e),
-            other => format!("{other:?}"),
-        };
-        out.push(format!("fn {} = {body}", f.name));
-        if f.stored.is_some() {
-            out.push(format!("stored {}", f.name));
-        }
-    }
-    for f in schema.aggregates.iter().filter(|f| f.module == app) {
-        out.push(format!("aggregate {}", f.name));
-    }
-    for m in &schema.modules {
-        if !m.engine && m.name != "app" {
-            out.push(format!("module {}", m.name));
-        }
-    }
-    out.sort();
-    out
-}
-
-/// Returns `grant P T` for a row `{ p, t }` of the grants relation, `T` the target up to its
-/// first space.
-fn grant_line(row: &Value) -> String {
-    fn text(v: &Value) -> Option<&str> {
-        match v {
-            Value::Text(t) => Some(t),
-            Value::Ctor(_, fs) | Value::Record(fs) => fs.iter().find_map(|(_, v)| text(v)),
-            _ => None,
-        }
-    }
-    let Value::Record(fs) = row else {
-        return format!("grant {row:?}");
-    };
-    let field = |n: &str| fs.iter().find(|(f, _)| f == n).and_then(|(_, v)| text(v));
-    let target = field("t").and_then(|t| t.split(' ').next()).unwrap_or("-");
-    format!("grant {} {target}", field("p").unwrap_or("-"))
-}
-
-/// Returns the lines of the shape of the relations of module `app` of `schema`.
-fn relations_shape(schema: &Schema, app: ModuleId) -> Vec<String> {
-    let mut out = Vec::new();
-    for (k, r) in schema.relations.iter().enumerate() {
-        if r.module != app {
-            continue;
-        }
-        let t = schema.ty(r.elem_def);
-        out.push(format!(
-            "relation {} : {} key ({})",
-            r.name,
-            t.name,
-            r.key.join(", ")
-        ));
-        let ctors = t.ctors();
-        let field = |f: &adtb_lang::schema::FieldDef| {
-            let ty = schema.show_ty(&f.ty);
-            let action = match &f.on_delete {
-                _ if !ty.starts_with("Key ") && !ty.starts_with("Option (Key ") => String::new(),
-                OnDelete::Restrict => " on delete restrict".into(),
-                OnDelete::Cascade => " on delete cascade".into(),
-                OnDelete::Clear => " on delete clear".into(),
-                OnDelete::Retag(c, _) => format!(" on delete retag {}", ctors[*c as usize].name),
-            };
-            format!("{}: {ty}{action}", f.name)
-        };
-        let header: Vec<String> = t.header().iter().map(field).collect();
-        let record = matches!(t.kind, TypeDefKind::Sum { record: true, .. });
-        if !record {
-            out.push(format!("header {}: {}", r.name, header.join(", ")));
-        }
-        for (c, ctor) in ctors.iter().enumerate() {
-            let mut fs: Vec<String> = if record { header.clone() } else { Vec::new() };
-            fs.extend(ctor.fields.iter().map(field));
-            let stage = match schema.stage(RelId(k as u32), c as u32) {
-                Stage::Enabled => "Enabled",
-                Stage::Declared => "Declared",
-                Stage::Deprecated => "Deprecated",
-            };
-            out.push(format!(
-                "constructor {}.{} {stage}: {}",
-                r.name,
-                ctor.name,
-                fs.join(", ")
-            ));
-        }
-        let names = |cs: &Option<Vec<u32>>| match cs {
-            Some(cs) if !record => {
-                let mut ns: Vec<&str> = cs
-                    .iter()
-                    .map(|c| ctors[*c as usize].name.as_str())
-                    .collect();
-                ns.sort_unstable();
-                format!(" in {}", ns.join(" | "))
-            }
-            _ => String::new(),
-        };
-        for x in &r.indexes {
-            let verb = if x.unique { "unique" } else { "index" };
-            out.push(format!(
-                "{verb} {} ({}){}",
-                r.name,
-                x.text(0),
-                names(&x.scope)
-            ));
-        }
-        for s in &r.sets {
-            out.push(format!(
-                "set {} of {}{}",
-                s.name,
-                r.name,
-                names(&Some(s.ctors.clone()))
-            ));
-        }
-        for d in &r.defaults {
-            let DefaultValue::Expr(e) = &d.value else {
-                continue;
-            };
-            let at = match d.field.ctor() {
-                Some(c) if !record => format!("{}.{}", r.name, ctors[c as usize].name),
-                _ => r.name.clone(),
-            };
-            let name = &t.field_def(d.field).name;
-            out.push(format!("default {at}.{name} = {}", expr_text(e)));
-        }
-        for c in &r.computed {
-            out.push(format!(
-                "computed {}.{}: {} = {}",
-                r.name,
-                c.name,
-                schema.show_ty(&c.ty),
-                expr_text(&c.expr)
-            ));
-        }
-    }
-    out
 }
 
 /// Returns, in line order, each copy of a line `a` holds more often than `b` marked `-`, and each
@@ -1106,6 +930,7 @@ impl Run {
             shapes: BTreeMap::new(),
             kept: (0, 0),
             grown: 0,
+            marks: [0; 2],
         })
     }
 
@@ -1147,6 +972,43 @@ impl Run {
             )
         })??;
         self.rows = held(&fx, &self.case)?;
+        Ok(())
+    }
+
+    /// Deprecate and enable rules drawn with `k`, and check that a text is refused beside the rules
+    /// deprecated exactly when it is with them dropped.
+    fn mark(&mut self, k: u64) -> Result<(), Finding> {
+        let Some(m) = self.case.marks(self.seed << 8 | k) else {
+            return Ok(());
+        };
+        let source = self.source.clone();
+        self.step(&m, k)?;
+        let texts = self.case.resting();
+        let refused = |source: &Source| {
+            let compiled = check_schema(source.committed().expect("it builds")).expect("it checks");
+            let refused = |t: &&String| {
+                let items = parse_adhoc(t, Options::default()).ok().expect("it parses");
+                check_adhoc(&compiled, &items, &BTreeMap::new())
+                    .err()
+                    .is_some()
+            };
+            texts.iter().filter(refused).collect::<BTreeSet<_>>()
+        };
+        let text = m.text().replace("deprecate ", "drop ");
+        let file = parse_migration(&text, Options::default())
+            .ok()
+            .expect("it parses");
+        let dropped = source.migrate(&file, &text).expect("it applies");
+        let marked = refused(&self.source);
+        assert_eq!(
+            refused(&dropped),
+            marked,
+            "with the rules dropped, and deprecated: {text}"
+        );
+        let before = refused(&source);
+        for text in marked.difference(&before) {
+            self.marks[usize::from(text.contains("conflict"))] += 1;
+        }
         Ok(())
     }
 
@@ -1516,16 +1378,18 @@ impl Run {
         let mut reverted = log.to_vec();
         reverted.push(format!("module app\nrevert {:04}\n", log.len()));
         let before = &self.case;
-        let restored = opened(&mut copy, &reverted, |db| rows(db, before)).map_err(|e| {
+        let (stored, restored) = opened(&mut copy, &reverted, |db| (shape(db), rows(db, before)))
+            .map_err(|e| {
             found(
                 "the revert of an exact migration is refused",
                 format!("{e:?}"),
             )
-        })??;
-        if restored != self.rows {
+        })?;
+        let (was, restored) = (before.shape(), restored?);
+        if stored != was || restored != self.rows {
             return Err(found(
-                "the revert of an exact migration does not restore the data",
-                rows_diff(before, &self.rows, &restored),
+                "the revert of an exact migration does not restore the shape or the data",
+                diff(&was, &stored) + &rows_diff(before, &self.rows, &restored),
             ));
         }
         let now = replayed(&reverted).map_err(|e| found("the revert does not replay", e))?;
@@ -1665,6 +1529,11 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
         };
         let mut pending = Vec::new();
         for k in 0..=last {
+            if k % MARKED_EVERY == 2
+                && let Err(finding) = run.mark(k)
+            {
+                return Some((run.log.clone(), None, finding));
+            }
             let alone = dropped_last(k) || k >= migrations() + structural();
             if alone {
                 pending.insert(0, slot(seed, k));
@@ -1749,6 +1618,7 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
             shapes: run.shapes,
             kept: run.kept,
             grown: run.grown,
+            marks: run.marks,
             ..Reached::default()
         });
         None
@@ -1892,6 +1762,9 @@ fn generated_migrations_keep_their_invariants() {
         reached.kept.1,
         1,
     );
+    let [orders, conflicts] = reached.marks;
+    assert_reached("an order refused once its unique is deprecated", orders, 1);
+    assert_reached("a conflict target refused so", conflicts, 1);
     assert_reached(
         "a verify after a migration that kept every structure",
         reached.grown,

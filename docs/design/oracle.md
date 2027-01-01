@@ -119,7 +119,8 @@ Without a measure no row is too large.
 
 Constraint checking is naive: every key, unique, reference, domain,
 check and declared constraint of the schema is evaluated over the
-whole transition at every statement boundary.
+whole transition at every statement boundary, a deprecated one as any
+other.
 
 A constructor relation or value-level constructor whose stage in the
 schema ([kernel.md §6](kernel.md#6-the-schema-a-term-refers-to)) is

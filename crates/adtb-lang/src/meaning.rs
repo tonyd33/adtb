@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::{AsSchema, Compiled, Program};
 use crate::depends::{by_root, same_code};
-use crate::ids::{CatConstraintId, CatIndexId, CatRelId, CatTypeId};
+use crate::ids::{CatConstraintId, CatIndexId, CatRelId, CatTypeId, Obj, Space};
 use crate::kernel::{Named, Tm, alpha_equal_under};
 use crate::norm::Root;
 use crate::refs::FieldRef;
@@ -20,6 +20,17 @@ pub enum Promise {
     Unique(CatIndexId),
     /// The domain of a newtype.
     Domain(CatTypeId),
+}
+
+impl Promise {
+    /// Returns what states it, as a source holds the mark of it.
+    pub fn stated_by(self) -> Obj {
+        match self {
+            Promise::Denial(id) => Space::Constraint.obj(id.raw()),
+            Promise::Unique(id) => Space::Index.obj(id.raw()),
+            Promise::Domain(id) => Space::Shared.obj(id.raw()),
+        }
+    }
 }
 
 /// Whether a promise means the same in two versions.

@@ -148,6 +148,13 @@ pub enum ResolvedBody {
     DropCheck {
         constraint: u64,
     },
+    /// The rule is a declared constraint or one the schema generates.
+    DeprecateRule {
+        constraint: u64,
+    },
+    EnableRule {
+        constraint: u64,
+    },
     Store {
         view: u64,
         function: u64,
@@ -389,7 +396,9 @@ impl ResolvedBody {
             ResolvedBody::AddConstraint { constraint, .. }
             | ResolvedBody::AddCheck { constraint, .. }
             | ResolvedBody::DropConstraint { constraint }
-            | ResolvedBody::DropCheck { constraint } => {
+            | ResolvedBody::DropCheck { constraint }
+            | ResolvedBody::DeprecateRule { constraint }
+            | ResolvedBody::EnableRule { constraint } => {
                 vec![named(Space::Constraint, constraint)]
             }
             ResolvedBody::Store { view, function, .. } => {

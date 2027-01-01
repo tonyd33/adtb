@@ -38,18 +38,18 @@ call view-1.0 1
 ----
 7
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (k) in vs", detail: "`drop unique (k) in vs` is refused: bundle view-1.0, pinned at version 1, reads or writes vs, which the dropped app::vs unique (k) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (k) in vs", detail: "`drop unique (k) in vs` is refused: bundle view-1.0, pinned at version 1, reads or writes vs, which the dropped app::vs unique (k) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that" } } }
   module app
   drop unique (k) in vs
 
 reopen
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (n) in us", detail: "`drop unique (n) in us` is refused: bundle follow-1.0, pinned at version 1, reads or writes us, which the dropped app::us unique (n) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (n) in us", detail: "`drop unique (n) in us` is refused: bundle follow-1.0, pinned at version 1, reads or writes us, which the dropped app::us unique (n) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that" } } }
   module app
   drop unique (n) in us
 
 reopen
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (k) in ds", detail: "`drop unique (k) in ds` is refused: bundle gone-1.0, pinned at version 1, reads or writes ds, which the dropped app::ds unique (k) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (k) in ds", detail: "`drop unique (k) in ds` is refused: bundle gone-1.0, pinned at version 1, reads or writes ds, which the dropped app::ds unique (k) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that" } } }
   module app
   drop unique (k) in ds

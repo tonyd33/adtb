@@ -4,7 +4,7 @@ use adtb_lang::check::{AsSchema, Compiled};
 use adtb_lang::evolve::Source;
 use adtb_lang::meaning::Promise;
 use adtb_lang::norm::Root;
-use adtb_lang::schema::{Schema, Stage};
+use adtb_lang::schema::{Schema, Stage, Uniqueness};
 use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 
@@ -385,8 +385,16 @@ impl Catalog {
                 let ops = stepped.ops().nth(at);
                 let op = ops.map_or_else(String::new, |(op, _)| operator_text(text, op));
                 let current = objects(&self.source, self.schema())?;
-                let current = current.iter().find(|o| o.is(&l.object));
-                let shown = current.unwrap_or(&l.object).shown();
+                let current = current.iter().find(|o| o.kind == l.object.kind);
+                let current = current.unwrap_or(&l.object);
+                let shown = current.shown();
+                let way = match (&current.kind, current.promised(self.schema())) {
+                    (Kind::Key { .. }, _) => {
+                        "keep the key as a unique of its fields over every constructor"
+                    }
+                    (_, true) => "deprecate it first and ship one that pins a version after that",
+                    (_, false) => "ship one that pins a version since its deprecation",
+                };
                 let how = if l.changed { "changed" } else { "dropped" };
                 let reads = format!(
                     "reads or writes {}, which the {how} {shown} ranges over",
@@ -395,7 +403,7 @@ impl Catalog {
                 let why = blocked(&op, bundle, p, &reads);
                 out.push((
                     at,
-                    format!("{why}: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes"),
+                    format!("{why}: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or {way}"),
                 ));
             }
         }
@@ -533,6 +541,8 @@ fn pinned(source: &Source, reader: &Reader) -> Result<Pinned, Error> {
         )]));
     };
     let schema = &schema;
+    let mut promised = objects(&at, schema)?;
+    promised.retain(|o| o.promised(schema));
     let mut p = Pinned {
         version: reader.version,
         hides_new: reader.hides_new,
@@ -542,7 +552,7 @@ fn pinned(source: &Source, reader: &Reader) -> Result<Pinned, Error> {
         writes: BTreeSet::new(),
         uses: reader.uses.clone(),
         ctors: schema.ids().ctor_ids().map(|(_, id)| id).collect(),
-        objects: objects(&at, schema)?,
+        objects: promised,
     };
     let lacks = |verb: &str, named: &dyn Fn(&Schema) -> Option<String>| {
         Error::Refused(vec![missing(source, reader, verb, named)])
@@ -705,7 +715,7 @@ pub(super) fn unique_ids(schema: &Schema) -> BTreeSet<CatIndexId> {
     schema
         .ids()
         .index_ids()
-        .filter(|&((r, i), _)| schema.relation(r).indexes[i].unique)
+        .filter(|&((r, i), _)| schema.relation(r).indexes[i].unique != Uniqueness::Plain)
         .map(|(_, id)| id)
         .collect()
 }

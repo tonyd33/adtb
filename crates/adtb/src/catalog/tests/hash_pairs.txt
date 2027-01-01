@@ -340,6 +340,21 @@ pair drop check
   drop check {0}
 with k1
 with k2
+pair deprecate rule
+  module law
+  deprecate {0}
+with constraint c1
+with constraint c2
+with check k1
+with unique (x) in ts.A
+with unique (x) in ts.B
+pair enable rule
+  module law
+  deprecate constraint c1
+  deprecate constraint c2
+  enable constraint {0}
+with c1
+with c2
 pair store
   module law
   store {0}

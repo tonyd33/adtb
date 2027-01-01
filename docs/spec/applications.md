@@ -456,6 +456,10 @@ refused: bundle ios-4.2 pins 12 (c41e...): txn link_apple inserts identities.App
 `adtb migrate` wraps the command `apply migrations`
 ([catalog.md](catalog.md#91-commands)).
 
+A program that takes up a drop of a constraint while its earlier release
+still runs deprecates the constraint first
+([evolution.md §6.4](evolution.md#64-dropping-a-constraint)).
+
 A refused migration does not wait: it applies only when presented
 again after the bundle is released (retired, superseded or expired),
 or with changed operators. For the file setting `BlockingNoticePeriod` (24 hours by

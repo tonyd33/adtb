@@ -139,9 +139,24 @@ pub(super) enum Op {
         release: String,
         from: String,
     },
+    Mark {
+        marking: ast::Marking,
+        of: RuleOf,
+    },
     Revert {
         migration: String,
         fills: Vec<(ast::FieldPath, ast::Fill)>,
+    },
+}
+
+/// The rule a mark is set on: a constraint, a check or a newtype, or a unique its clause names.
+#[derive(Clone, Debug)]
+pub(super) enum RuleOf {
+    Object(Obj),
+    Unique {
+        relation: u64,
+        fields: Vec<Expr>,
+        on: ast::RelationRef,
     },
 }
 
@@ -850,6 +865,35 @@ impl<'a> Resolving<'a> {
         Term::verbatim(&self.text[span.range()], Some(self.copy(span).start))
     }
 
+    /// Returns the rule `target` names.
+    fn rule(&self, target: &ast::RuleTarget) -> Res<RuleOf> {
+        let declared = |kind: Kind, q: &QName| {
+            let held = self.model.named_obj(self.decl(kind, q)?);
+            held.map_or_else(
+                || broken("a declared rule has no id"),
+                |o| Ok(RuleOf::Object(o)),
+            )
+        };
+        match target {
+            ast::RuleTarget::Constraint(q) => declared(Kind::Constraint, q),
+            ast::RuleTarget::Check(q) => declared(Kind::Check, q),
+            ast::RuleTarget::Unique(fields, on) => Ok(RuleOf::Unique {
+                relation: self.relation(&on.relation)?,
+                fields: fields.clone(),
+                on: on.clone(),
+            }),
+            ast::RuleTarget::Domain(q) => {
+                let t = self.ty(q)?;
+                match &self.model.types[&t].body {
+                    TypeBody::New {
+                        domain: Some(_), ..
+                    } => Ok(RuleOf::Object(Space::Shared.obj(t))),
+                    _ => refuse_at(q.span(), format!("type `{}` has no domain", q.name.text)),
+                }
+            }
+        }
+    }
+
     /// Returns `op` with the names it writes resolved, or why it does not apply.
     pub(super) fn op(&self, op: &OperatorKind) -> Res<Op> {
         let add = |kind: Kind, name: &str, span: Span| {
@@ -928,6 +972,10 @@ impl<'a> Resolving<'a> {
                 fields,
                 on,
             } => self.add_index(index_kind(*interval), fields, on),
+            OperatorKind::Mark(marking, target) => Ok(Op::Mark {
+                marking: *marking,
+                of: self.rule(target)?,
+            }),
             OperatorKind::DropUnique(fields, on) => Ok(Op::DropIndex {
                 kind: IndexKind::Unique,
                 relation: self.relation(&on.relation)?,
@@ -1370,6 +1418,7 @@ impl Resolving<'_> {
             }
             OperatorKind::AddUnique(_, on)
             | OperatorKind::DropUnique(_, on)
+            | OperatorKind::Mark(_, ast::RuleTarget::Unique(_, on))
             | OperatorKind::AddIndex { on, .. }
             | OperatorKind::DropIndex { on, .. } => self.found_relation_ref(on),
             OperatorKind::Rekey {
@@ -1453,6 +1502,7 @@ impl Resolving<'_> {
             | OperatorKind::DropConstraint(_)
             | OperatorKind::AddCheck(_)
             | OperatorKind::DropCheck(_)
+            | OperatorKind::Mark(..)
             | OperatorKind::Store(_)
             | OperatorKind::Unstore(_)
             | OperatorKind::DefineAggregate(_)
@@ -1522,6 +1572,7 @@ impl Resolving<'_> {
             | OperatorKind::DropConstraint(_)
             | OperatorKind::AddCheck(_)
             | OperatorKind::DropCheck(_)
+            | OperatorKind::Mark(..)
             | OperatorKind::Store(_)
             | OperatorKind::Unstore(_)
             | OperatorKind::DefineAggregate(_)

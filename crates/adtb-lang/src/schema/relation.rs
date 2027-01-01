@@ -191,7 +191,7 @@ impl Builder<'_> {
                         scope,
                         written,
                         interval: false,
-                        unique: true,
+                        unique: Uniqueness::Promised,
                     });
                 }
                 ast::RelationClause::Index {
@@ -208,7 +208,7 @@ impl Builder<'_> {
                         scope,
                         written,
                         interval: *interval,
-                        unique: false,
+                        unique: Uniqueness::Plain,
                     });
                 }
                 ast::RelationClause::Default { ctor, field, value } => {
@@ -323,14 +323,14 @@ impl Builder<'_> {
         for c in &s.clauses {
             let (fields, texts, scope, interval, unique) = match c {
                 ast::RelationClause::Unique(fields, scope, texts) => {
-                    (fields, texts, scope, false, true)
+                    (fields, texts, scope, false, Uniqueness::Promised)
                 }
                 ast::RelationClause::Index {
                     interval,
                     fields,
                     texts,
                     scope,
-                } => (fields, texts, scope, *interval, false),
+                } => (fields, texts, scope, *interval, Uniqueness::Plain),
                 _ => continue,
             };
             let (scope, written) = match scope.as_ref().map(|sc| self.view_scope(s, row, sc)) {

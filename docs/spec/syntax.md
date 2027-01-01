@@ -112,7 +112,7 @@ add adhoc adopt after aggregate alter analyze apply archive arm asc
 assert at audit backup before budget call cancel carry cascade catalog
 clear commit compact computed configure conflict constructor
 constructors create decrypt default deferrable define dek deprecate desc
-destroy deterministic disable drop dump durability edition enable encrypt except explain
+destroy deterministic disable domain drop dump durability edition enable encrypt except explain
 export feed field fill finalize finish frozen generate grant hide host
 incremental index init install instant interval joins kek lease limit
 local maintain map merge migrations monitor move nest new of offline on
@@ -1334,11 +1334,14 @@ definition_op = "define" fn_decl | "redefine" fn_decl | "drop" "fn" QLOWER
               | "redefine" "computed" QLOWER "." LOWER ":" type "=" expr
               | "drop" "computed" QLOWER "." LOWER
               | "define" aggregate_decl | "drop" "aggregate" QLOWER
-lifecycle_op  = "enable" ctor_target
+lifecycle_op  = "enable" ( ctor_target | rule_target )
               | "disable" ctor_target
-              | "deprecate" ctor_target
+              | "deprecate" ( ctor_target | rule_target )
               | "revert" MIGRATION { "fill" field_path "=" fill }
 ctor_target   = relation_ref | ctor_path
+rule_target   = "constraint" QLOWER | "check" QLOWER
+              | "unique" index_fields "in" relation_ref
+              | "domain" QUPPER
 script_op     = "script" write_expr
 extension_op  = "install" LOWER TEXT "from" TEXT | "uninstall" LOWER
               | "adopt" "tzdb" TEXT "from" TEXT
@@ -1388,6 +1391,11 @@ disable identities.Saml
   and `deprecate` when it was deprecated. `deprecate` applies only to an
   enabled constructor
   ([evolution.md](evolution.md#4-operators)).
+- `deprecate constraint c`, `deprecate check c`, `deprecate unique (f)
+  in r.S` and `deprecate domain T` mark a rule the version enforces and
+  no longer promises, and `enable` takes the mark away. A unique is
+  named as `drop unique` names it, and `T` is a newtype with a `where`
+  ([evolution.md §4.12](evolution.md#412-constraints)).
 - `revert n` takes one `fill T.C.f = e` per inverse that adds a field
   the log holds no values for; `e` is read as an `add field` fill is
   ([evolution.md §5.4](evolution.md#54-revert)).

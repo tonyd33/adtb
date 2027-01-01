@@ -488,20 +488,27 @@ impl Decode for IndexCtorRow {
     })];
 }
 
-const CONSTRAINT: Fields = ctor_fields(k::CONSTRAINT, &["id", "module", "name", "text", "dropped"]);
+const RULE_STAGES: &[Payload] = &[nullary(k::RULE_PROMISED), nullary(k::RULE_DEPRECATED)];
+
+const CONSTRAINT: Fields = ctor_fields(
+    k::CONSTRAINT,
+    &["id", "module", "name", "text", "stage", "dropped"],
+);
 pub(crate) const CONSTRAINT_ID: Field = field(CONSTRAINT, "id");
 pub(crate) const CONSTRAINT_MODULE: Field = field(CONSTRAINT, "module");
 pub(crate) const CONSTRAINT_NAME: Field = field(CONSTRAINT, "name");
 pub(crate) const CONSTRAINT_TEXT: Field = field(CONSTRAINT, "text");
+pub(crate) const CONSTRAINT_STAGE: Sum = sum(field(CONSTRAINT, "stage"), RULE_STAGES);
 pub(crate) const CONSTRAINT_DROPPED: Field = field(CONSTRAINT, "dropped");
 
-/// A row of `catalog::constraints`.
+/// A row of `catalog::constraints`, its stage by the fixed id of its `RuleStage` constructor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ConstraintRow {
     id: i64,
     module: String,
     name: String,
     text: String,
+    stage: CatCtorId,
     dropped: Option<i64>,
 }
 
@@ -517,9 +524,11 @@ impl Decode for ConstraintRow {
             module: r.text(CONSTRAINT_MODULE)?.to_owned(),
             name: r.text(CONSTRAINT_NAME)?.to_owned(),
             text: r.text(CONSTRAINT_TEXT)?.to_owned(),
+            stage: r.ctor(CONSTRAINT_STAGE)?.0,
             dropped: r.optional_int(CONSTRAINT_DROPPED)?,
         })
-    })];
+    })
+    .with_sums(&[CONSTRAINT_STAGE])];
 }
 
 /// The fields of the header of `catalog::Function`.

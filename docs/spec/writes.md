@@ -665,7 +665,9 @@ else match old
 An upsert is an insert followed by `unless conflict on K else w`. `K`
 names one key or unique of the target relation variable: `key` for its
 key, or the fields and constructor set of a declared unique, `(gid) in
-Google`. A `K` that names no declared key or unique is a type error.
+Google`. A `K` that names no declared key or unique is a type error, and
+so is one that names a unique the version deprecates
+([evolution.md §4.12](evolution.md#412-constraints)).
 The insert's target constructor set must be a subset of the
 constructor set `K` ranges over; otherwise the upsert is a type error.
 For a unique over expressions, `K` is written as the unique is

@@ -721,3 +721,57 @@ unmap peer 1 on main
   (peer_statement
     (int)
     (lower)))
+
+================================================================================
+marks of rules
+================================================================================
+
+module m
+deprecate constraint c
+deprecate check c
+deprecate unique (f, lower(g)) in r.(A | B)
+deprecate domain T
+enable unique (f) in r
+enable domain m::T
+deprecate domain.A
+
+---
+
+(source_file
+  (module_header
+    (lower))
+  (state_operator
+    (lower))
+  (state_operator
+    (lower))
+  (state_operator
+    (index_fields
+      (name
+        (lower))
+      (call
+        (lower)
+        (arguments
+          (name
+            (lower)))))
+    (relation_ref
+      (lower)
+      (ctor_selection
+        (upper)
+        (upper))))
+  (state_operator
+    (upper))
+  (state_operator
+    (index_fields
+      (name
+        (lower)))
+    (relation_ref
+      (lower)))
+  (state_operator
+    (qualified_upper
+      (lower)
+      (upper)))
+  (state_operator
+    (relation_ref
+      (lower)
+      (ctor_selection
+        (upper)))))

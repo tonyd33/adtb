@@ -648,7 +648,8 @@ impl Cx<'_> {
             Op::Field(FieldOp::Move {
                 field, path, sel, ..
             }) => self.move_inverse(&at, *field, path, sel.as_ref()),
-            Op::Grant(_) | Op::Revoke(_) | Op::AdoptTzdb { .. } => Ok(Vec::new()),
+            // `mark::undone` gives the step of each mark.
+            Op::Mark { .. } | Op::Grant(_) | Op::Revoke(_) | Op::AdoptTzdb { .. } => Ok(Vec::new()),
             Op::Script(_) => self.err("a `script` has no inverse"),
             Op::Revert { migration, .. } => self.replay_inverse(at, migration),
         }

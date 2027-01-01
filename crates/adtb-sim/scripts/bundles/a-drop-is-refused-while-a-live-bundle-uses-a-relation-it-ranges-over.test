@@ -29,37 +29,37 @@ register ys-1.0 pins 1 edition "2026-10"
     insert ys { id: i, h: i, k: i }
     return 0
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop constraint low", detail: "`drop constraint low` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop constraint low", detail: "`drop constraint low` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that" } } }
   module app
   drop constraint low
 
 reopen
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop constraint both", detail: "`drop constraint both` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped constraint app::both ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes\n`drop constraint both` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::both ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop constraint both", detail: "`drop constraint both` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped constraint app::both ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that\n`drop constraint both` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::both ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that" } } }
   module app
   drop constraint both
 
 reopen
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop check small", detail: "`drop check small` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped check app::small ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop check small", detail: "`drop check small` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped check app::small ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that" } } }
   module app
   drop check small
 
 reopen
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (h) in xs", detail: "`drop unique (h) in xs` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped app::xs unique (h) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (h) in xs", detail: "`drop unique (h) in xs` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped app::xs unique (h) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that" } } }
   module app
   drop unique (h) in xs
 
 reopen
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rekey relation xs key (id, h)", detail: "`rekey relation xs key (id, h)` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped app::xs key id ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rekey relation xs key (id, h)", detail: "`rekey relation xs key (id, h)` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped app::xs key id ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or keep the key as a unique of its fields over every constructor" } } }
   module app
   rekey relation xs key (id, h)
 
 reopen
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (h) in xs", detail: "`drop unique (h) in xs` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped app::xs unique (h) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes\n`drop constraint low` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (h) in xs", detail: "`drop unique (h) in xs` is refused: bundle xs-1.0, pinned at version 1, reads or writes xs, which the dropped app::xs unique (h) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that\n`drop constraint low` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that" } } }
   module app
   add type W = { id: I64 }
   drop unique (h) in xs
@@ -88,7 +88,7 @@ migrate
 command
   retire bundle xs-1.0
 ----
-Bundle { id: bundles.key(2), name: "xs-1.0", family: "xs", owner: "owner", pins: migrations.key(1), hash: 0x901d0913fcbbc34cc517653f4b886eb661531f0559d571e4361a8b70a063de9e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014891Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:03.154453Z } }
+Bundle { id: bundles.key(2), name: "xs-1.0", family: "xs", owner: "owner", pins: migrations.key(1), hash: 0x901d0913fcbbc34cc517653f4b886eb661531f0559d571e4361a8b70a063de9e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014891Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:03.183893Z } }
 
 migrate
   module app
@@ -96,7 +96,7 @@ migrate
   drop check small
   rekey relation xs key (id, h)
 
-migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "drop constraint both", detail: "`drop constraint both` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::both ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes" } } }
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "drop constraint both", detail: "`drop constraint both` is refused: bundle ys-1.0, pinned at version 1, reads or writes ys, which the dropped constraint app::both ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that" } } }
   module app
   drop constraint both
 
@@ -105,7 +105,7 @@ reopen
 command
   retire bundle ys-1.0
 ----
-Bundle { id: bundles.key(3), name: "ys-1.0", family: "ys", owner: "owner", pins: migrations.key(1), hash: 0x901d0913fcbbc34cc517653f4b886eb661531f0559d571e4361a8b70a063de9e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.015013Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:03.840939Z } }
+Bundle { id: bundles.key(3), name: "ys-1.0", family: "ys", owner: "owner", pins: migrations.key(1), hash: 0x901d0913fcbbc34cc517653f4b886eb661531f0559d571e4361a8b70a063de9e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.015013Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:03.875903Z } }
 
 migrate
   module app

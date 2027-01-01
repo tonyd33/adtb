@@ -158,6 +158,7 @@ impl Model {
                 field: f.name.clone(),
                 ctors: Some(vec![c]),
                 name: String::new(),
+                marked: false,
             });
         }
         let literal_field = fields
@@ -421,6 +422,7 @@ impl Model {
             field: f.name,
             ctors: Some(holding),
             name: String::new(),
+            marked: false,
         });
         Some(vec![
             op(Kind::AddField, text).with(effect),
@@ -778,6 +780,7 @@ impl Model {
             field: field.clone(),
             ctors: ctors.clone(),
             name: String::new(),
+            marked: false,
         };
         if kind == Kind::AddUnique {
             fields.retain(|f| !r.holds_unique(&clause(f)));
@@ -1309,6 +1312,7 @@ impl Model {
                         field: f,
                         ctors: Some(vec![c]),
                         name,
+                        marked: false,
                     });
                     return Some(vec![data(kind, text)]);
                 }
@@ -1317,6 +1321,7 @@ impl Model {
                     ctors: vec![c],
                     field: f,
                     name,
+                    marked: false,
                 };
                 let text = format!("add {}", self.s.constraint_decl(&k));
                 if broke {

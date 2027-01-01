@@ -191,6 +191,8 @@ payloads! {
         ADD_CHECK_BODY "body": TEXT,
     ];
     DROP_CHECK = k::OP_DROP_CHECK [DROP_CHECK_CONSTRAINT "constraint": I64];
+    DEPRECATE_RULE = k::OP_DEPRECATE_RULE [DEPRECATE_RULE_CONSTRAINT "constraint": I64];
+    ENABLE_RULE = k::OP_ENABLE_RULE [ENABLE_RULE_CONSTRAINT "constraint": I64];
     STORE = k::OP_STORE [
         STORE_VIEW "view": I64,
         STORE_FUNCTION "function": I64,

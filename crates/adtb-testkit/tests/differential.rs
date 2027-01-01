@@ -15,6 +15,7 @@ use adtb::{
     CallOptions, Called, CreateOptions, Database, Error, Limit, Log, OpenError, OpenOptions,
     Registration, RejectReason, TxnCallOptions, TxnOptions,
 };
+use adtb_lang::schema::Uniqueness;
 use adtb_lang::textual;
 use adtb_lang::translate::Refused;
 use adtb_reference::Limit as ReferenceLimit;
@@ -1213,7 +1214,7 @@ fn constraints_differ(log: &[String], case: &Case) -> Option<String> {
         .iter()
         .filter(|r| app(r.module))
         .flat_map(|r| &r.indexes)
-        .filter(|i| i.unique)
+        .filter(|i| i.unique != Uniqueness::Plain)
         .count();
     let checks = schema.checks.iter().filter(|c| app(c.module)).count();
     let lines = |word: &str| {

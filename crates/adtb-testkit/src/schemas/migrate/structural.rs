@@ -662,6 +662,7 @@ impl Model {
             field: f,
             ctors: Some(vec![c]),
             name,
+            marked: false,
         });
         data(Kind::AddCheck, text)
     }
@@ -682,6 +683,7 @@ impl Model {
             field: f,
             ctors: Some(vec![c]),
             name: String::new(),
+            marked: false,
         });
         data(Kind::AddUnique, text)
     }

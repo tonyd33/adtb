@@ -26,6 +26,7 @@ enum Symbol {
   KW_DEFERRABLE, KW_DURABILITY, KW_UNLESS, KW_REJECTS, KW_PINS, KW_SUMS, KW_ONLINE, KW_OFFLINE,
   KW_INCREMENTAL, KW_ENCRYPT, KW_DECRYPT, KW_WASM, KW_HOST, KW_ON_DELETE, KW_TO, KW_AT, KW_REJECT,
   KW_AT_RESTORE, KW_DEFAULT_GENERATE, KW_INSERT_FROM, KW_EXISTS_WHERE, KW_ORDER, KW_ANALYZE,
+  KW_DOMAIN,
   TYPE_ARG, VERIFY_TARGET, ANON_FIRST, ANON_NEXT, PRELUDE_RECORD, CALL_LPAREN, TCALL_LPAREN,
   KEYS_LPAREN, GEN_COMMA, CTOR_DOT, TCALL_DOT, KEY_DOT, FIELD_CALL_BAD, ELISION_DOT, CTOR_LBRACE,
   MIDLINE_BAD, NEVER, END, UNION_OP, OR_OP, AND_OP, CMP_OP, ADD_OP, MUL_OP, FIELD_DOT, SELECTION_DOT,
@@ -97,6 +98,11 @@ static bool next_lower_or_upper(const Next *next) {
 }
 static bool next_name(const Next *next) {
   return next->kind == K_LOWER || next->kind == K_UPPER || next->kind == K_RESERVED;
+}
+
+static bool next_marked(const Next *next) {
+  static const char *const list[] = {"constraint", "check", NULL};
+  return next_lower_or_upper(next) || next_word_in(next, list);
 }
 
 #define NEXT_WORDS(fn, ...)                                 \
@@ -171,8 +177,8 @@ static const Contextual CONTEXTUAL[] = {
   {"alter", KW_ALTER, next_alter}, {"rekey", KW_REKEY, next_relation},
   {"define", KW_DEFINE, next_define}, {"redefine", KW_REDEFINE, next_redefine},
   {"unstore", KW_UNSTORE, next_lower}, {"uninstall", KW_UNINSTALL, next_lower},
-  {"install", KW_INSTALL, next_lower}, {"enable", KW_ENABLE, next_lower_or_upper},
-  {"disable", KW_DISABLE, next_lower_or_upper}, {"deprecate", KW_DEPRECATE, next_lower_or_upper},
+  {"install", KW_INSTALL, next_lower}, {"enable", KW_ENABLE, next_marked},
+  {"disable", KW_DISABLE, next_lower_or_upper}, {"deprecate", KW_DEPRECATE, next_marked},
   {"revert", KW_REVERT, next_int}, {"script", KW_SCRIPT, next_write_start},
   {"adopt", KW_ADOPT, next_tzdb}, {"grant", KW_GRANT, NULL}, {"revoke", KW_REVOKE, NULL},
   {"store", KW_STORE, next_lower}, {"feed", KW_FEED, next_lower},
@@ -208,6 +214,7 @@ static const Contextual CONTEXTUAL[] = {
   {"generate", KW_DEFAULT_GENERATE, next_lower}, {"from", KW_INSERT_FROM, NULL},
   {"at", KW_AT, next_commit_or_instant}, {"reject", KW_REJECT, next_reject_operand},
   {"where", KW_EXISTS_WHERE, NULL}, {"order", KW_ORDER, NULL}, {"analyze", KW_ANALYZE, NULL},
+  {"domain", KW_DOMAIN, next_lower_or_upper},
   {"union", UNION_OP, NULL}, {"or", OR_OP, NULL}, {"and", AND_OP, NULL},
 };
 

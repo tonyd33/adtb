@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use adtb_lang::schema::{OnDelete, Stage as SchemaStage, TypeDefKind, ctor};
+use adtb_lang::schema::{OnDelete, Stage as SchemaStage, TypeDefKind, Uniqueness, ctor};
 use adtb_lang::types::{CtorSet, KeyCtors, RelId, RelRef, Ty, TypeId};
 
 use crate::eval::{
@@ -516,7 +516,7 @@ impl Interpreter<'_> {
             let keys = key_of_a(rel, &report);
             found(format!("{name}.key"), Constraint::Key(rel, keys), report);
             for (ix_at, ix) in r.indexes.iter().enumerate() {
-                if !ix.unique {
+                if ix.unique == Uniqueness::Plain {
                     continue;
                 }
                 let mut groups: BTreeMap<Vec<Value>, Vec<Value>> = BTreeMap::new();

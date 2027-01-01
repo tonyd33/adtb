@@ -8,7 +8,7 @@ use adtb_lang::kernel::Tm;
 use adtb_lang::norm::{self, NormalAdhoc, NormalProgram, NormalQuery};
 use adtb_lang::parse::{Options, parse_adhoc, parse_example, parse_schema, parse_type};
 use adtb_lang::resolve::Visible;
-use adtb_lang::schema::{Committed, ReferenceIndex, Schema, ValueDef, build};
+use adtb_lang::schema::{Committed, ReferenceIndex, Schema, Uniqueness, ValueDef, build};
 use adtb_lang::span::FileId;
 use adtb_lang::types::{RelId, Ty};
 
@@ -155,7 +155,7 @@ pub fn catalog(schema: &Schema) -> Catalog {
                 id: IndexId::of(ids.index_id(rel, j).unwrap()),
                 ctors: def.scope.clone().unwrap_or_else(|| all.clone()),
                 elements: declared_elements(j, def),
-                unique: def.unique,
+                unique: def.unique != Uniqueness::Plain,
                 ordered: true,
             });
         }

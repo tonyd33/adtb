@@ -5,6 +5,9 @@ use super::*;
 pub struct States {
     relations: BTreeMap<(CatRelId, CatCtorId), Stage>,
     values: BTreeMap<CatCtorId, Stage>,
+    /// The constraints, checks, uniques and newtypes of each rule the version enforces and does not
+    /// promise.
+    deprecated: BTreeSet<Obj>,
 }
 
 impl States {
@@ -16,6 +19,11 @@ impl States {
     /// Set the write state of value-level constructor `ctor`.
     pub fn set_value(&mut self, ctor: CatCtorId, stage: Stage) {
         self.values.insert(ctor, stage);
+    }
+
+    /// Enforce the rule each of `rules` states without promising it.
+    pub fn deprecate(&mut self, rules: &BTreeSet<Obj>) {
+        self.deprecated.extend(rules);
     }
 }
 
@@ -51,7 +59,25 @@ impl Schema {
             .iter()
             .filter_map(|(&(t, c), &s)| Some((ctor(t, c)?, s)))
             .collect();
-        States { relations, values }
+        States {
+            relations,
+            values,
+            deprecated: self.deprecated.clone(),
+        }
+    }
+
+    /// Returns whether the version enforces the rule `rule`, a constraint, check, unique or newtype,
+    /// states and does not promise it.
+    pub fn is_deprecated(&self, rule: Obj) -> bool {
+        self.deprecated.contains(&rule)
+    }
+
+    /// Returns the constraint id, declared or generated, of each rule the version enforces and does
+    /// not promise.
+    pub fn deprecated(&self) -> BTreeSet<CatConstraintId> {
+        let ids = &self.ids;
+        let marked = self.deprecated.iter();
+        marked.filter_map(|&o| ids.constraint_of(o)).collect()
     }
 
     /// Returns the schema [`build_with`] builds from the files and ahead relations this schema was
@@ -82,11 +108,27 @@ impl Schema {
             }
         }
         let ids = Arc::new(besides(&self, ids));
+        let mut defs = self.defs;
+        if !(self.deprecated.is_empty() && states.deprecated.is_empty()) {
+            for (r, rel) in (0..).zip(&mut Arc::make_mut(&mut defs).relations) {
+                for (i, x) in Arc::make_mut(rel).indexes.iter_mut().enumerate() {
+                    let id = ids.index_id(RelId(r), i).map(|i| Space::Index.obj(i.raw()));
+                    x.unique = match x.unique {
+                        Uniqueness::Plain => Uniqueness::Plain,
+                        _ if id.is_some_and(|o| states.deprecated.contains(&o)) => {
+                            Uniqueness::Deprecated
+                        }
+                        _ => Uniqueness::Promised,
+                    };
+                }
+            }
+        }
         Schema {
-            defs: self.defs,
+            defs,
             ids,
             stages,
             value_stages,
+            deprecated: states.deprecated.clone(),
             temps: BTreeMap::new(),
         }
     }

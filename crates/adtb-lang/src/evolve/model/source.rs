@@ -40,6 +40,7 @@ impl Model {
                 .iter()
                 .map(|(&c, &s)| (cat_ctor(c), s))
                 .collect(),
+            deprecated: (*self.deprecated).clone(),
             version: self.version,
             log: (*self.logged).clone(),
             next,

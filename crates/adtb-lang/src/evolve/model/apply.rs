@@ -326,6 +326,7 @@ impl Model {
                         next.faithful(&model, &mut run)?;
                     }
                     next.identify();
+                    next.carry_marks()?;
                     next.ids_fit().map(|()| x)
                 });
                 match applied {
@@ -719,12 +720,13 @@ impl Model {
     fn operator_as(&mut self, run: &mut Run, op: &OperatorKind) -> Res<OperatorRun> {
         if matches!(
             op,
-            OperatorKind::Ctor(
-                CtorOperator::Rename(..)
-                    | CtorOperator::Enable(_)
-                    | CtorOperator::Disable(_)
-                    | CtorOperator::Deprecate(_)
-            )
+            OperatorKind::Mark(..)
+                | OperatorKind::Ctor(
+                    CtorOperator::Rename(..)
+                        | CtorOperator::Enable(_)
+                        | CtorOperator::Disable(_)
+                        | CtorOperator::Deprecate(_)
+                )
         ) {
             self.schema_now(run)?;
         }
@@ -805,6 +807,7 @@ impl Model {
                 fields,
                 on,
             } => self.drop_index(run, kind, relation, &fields, &on)?,
+            Op::Mark { marking, of } => plain(self.mark_rule(run, marking, &of)?),
             Op::Rekey {
                 relation,
                 key,

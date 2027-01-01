@@ -605,6 +605,16 @@ impl CatalogIds {
         }
     }
 
+    /// Returns the constraint id of the rule `o`, a constraint, check, unique or newtype, states.
+    pub(crate) fn constraint_of(&self, o: Obj) -> Option<CatConstraintId> {
+        match *self.holder(o.space, o.id)? {
+            Slot::Index(r, at) => self.rule_id(Rule::Unique(r, at)),
+            Slot::Type(t) => self.rule_id(Rule::Domain(t)),
+            Slot::Constraint(_) | Slot::Check(_) => Some(CatConstraintId(o.id)),
+            _ => None,
+        }
+    }
+
     pub fn rule_id(&self, r: Rule) -> Option<CatConstraintId> {
         self.get(|l| &l.rules, &r)
     }

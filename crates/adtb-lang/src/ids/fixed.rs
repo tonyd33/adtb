@@ -418,6 +418,8 @@ pub const TYPES: &[FixedType] = &[
             ("DropConstraint", 421),
             ("AddCheck", 422),
             ("DropCheck", 423),
+            ("DeprecateRule", 501),
+            ("EnableRule", 502),
             ("Store", 424),
             ("Unstore", 425),
             ("AddComputed", 426),
@@ -458,6 +460,12 @@ pub const TYPES: &[FixedType] = &[
     ("catalog", "Term", 458, &[("Term", 459)]),
     ("catalog", "Decoy", 482, &[("Decoy", 483)]),
     ("catalog", "Request", 488, &[("Request", 489)]),
+    (
+        "catalog",
+        "RuleStage",
+        498,
+        &[("Promised", 499), ("Deprecated", 500)],
+    ),
     ("sys", "Collation", 243, &[("Collation", 244)]),
     ("sys", "CtorStats", 245, &[("CtorStats", 246)]),
     ("sys", "FieldStats", 247, &[("FieldStats", 248)]),
@@ -679,6 +687,15 @@ pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] = &[
     (
         fixed_ctor("prelude", "RejectReason", "HistoryForgotten"),
         "position",
+    ),
+    (fixed_ctor("catalog", "Constraint", "Constraint"), "stage"),
+    (
+        fixed_ctor("catalog", "Operator", "DeprecateRule"),
+        "constraint",
+    ),
+    (
+        fixed_ctor("catalog", "Operator", "EnableRule"),
+        "constraint",
     ),
 ];
 
@@ -1092,6 +1109,10 @@ pub mod engine_ctor {
             STAGE_ENABLED "Enabled",
             STAGE_DEPRECATED "Deprecated",
         }
+        "catalog" "RuleStage" {
+            RULE_PROMISED "Promised",
+            RULE_DEPRECATED "Deprecated",
+        }
         "catalog" "RelKind" {
             REL_BASE "Base",
             REL_STORED "Stored",
@@ -1175,6 +1196,8 @@ pub mod engine_ctor {
             OP_DROP_CONSTRAINT "DropConstraint",
             OP_ADD_CHECK "AddCheck",
             OP_DROP_CHECK "DropCheck",
+            OP_DEPRECATE_RULE "DeprecateRule",
+            OP_ENABLE_RULE "EnableRule",
             OP_STORE "Store",
             OP_UNSTORE "Unstore",
             OP_ADD_COMPUTED "AddComputed",

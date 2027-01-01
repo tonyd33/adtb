@@ -983,6 +983,60 @@ impl Case {
         self.drawn(seed, kind, false, Some(reach), Some(way), version)
     }
 
+    /// Returns a migration that deprecates, or enables when it is deprecated, each unique, check
+    /// and constraint drawn with `seed`; `None` when it draws none.
+    pub fn marks(&self, seed: u64) -> Option<Migration> {
+        let mut rng = Rng::new(seed);
+        let mut after = self.schema.clone();
+        let mut ops = Vec::new();
+        let mut mark = |marked: &mut bool, rule: String| {
+            if rng.below(2) == 0 {
+                let (kind, verb) = match *marked {
+                    true => (Kind::Enable, "enable"),
+                    false => (Kind::Deprecate, "deprecate"),
+                };
+                *marked = !*marked;
+                ops.push(op(kind, format!("{verb} {rule}")));
+            }
+        };
+        for (r, was) in after.rels.iter_mut().zip(&self.schema.rels) {
+            for u in &mut r.uniques {
+                let at = was.target(u.ctors.as_ref());
+                mark(&mut u.marked, format!("unique ({}) in {at}", u.field));
+            }
+            for k in &mut r.checks {
+                mark(&mut k.marked, format!("check {}", k.name));
+            }
+        }
+        for k in &mut after.constraints {
+            mark(&mut k.marked, format!("constraint {}", k.name));
+        }
+        (!ops.is_empty()).then(|| Migration {
+            steps: Vec::new(),
+            ops,
+            after,
+            keys: self.keys.clone(),
+        })
+    }
+
+    /// Returns, for each unique, two texts whose order rests on it and one whose conflict target
+    /// names it.
+    pub fn resting(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for r in &self.schema.rels {
+            for u in &r.uniques {
+                let (at, f) = (r.target(u.ctors.as_ref()), &u.field);
+                let scope = at[r.name.len()..].replace('.', " in ");
+                out.extend([
+                    format!("from x in {at} select x order by x.{f} take 1"),
+                    format!("top 1 by x.{f} (from x in {at} select x)"),
+                    format!("insert {} from (from x in {at} select x) unless conflict on ({f}){scope} else skip", r.name),
+                ]);
+            }
+        }
+        out
+    }
+
     fn drawn(
         &self,
         seed: u64,
@@ -1104,6 +1158,8 @@ impl Case {
                 }
             };
             for u in &r.uniques {
+                let name = r.unique_name(u).replace("app::", "");
+                out.extend(u.marked.then(|| format!("Text({name:?})")));
                 out.push(format!(
                     "unique {} ({}){}",
                     r.name,
@@ -1119,10 +1175,12 @@ impl Case {
             }
             for k in &r.checks {
                 out.push(format!("check {}", k.name));
+                out.extend(k.marked.then(|| format!("Text({:?})", k.name)));
             }
         }
         for k in &s.constraints {
             out.push(format!("constraint {}", k.name));
+            out.extend(k.marked.then(|| format!("Text({:?})", k.name)));
         }
         out.extend(s.extra.shape(s));
         out.sort();

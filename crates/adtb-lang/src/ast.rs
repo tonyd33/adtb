@@ -791,6 +791,22 @@ pub enum CtorTarget {
     Type(CtorPath),
 }
 
+/// A rule `deprecate` and `enable` name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RuleTarget {
+    Constraint(QName),
+    Check(QName),
+    Unique(Vec<Expr>, RelationRef),
+    Domain(QName),
+}
+
+/// What an operator does to the mark of a rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marking {
+    Deprecate,
+    Enable,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CtorPlace {
     Before(Ident),
@@ -840,6 +856,7 @@ pub enum OperatorKind {
     Unstore(QName),
     DefineAggregate(Box<AggregateDecl>),
     DropAggregate(QName),
+    Mark(Marking, RuleTarget),
     Revert {
         migration: String,
         fills: Vec<(FieldPath, Fill)>,

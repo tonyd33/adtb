@@ -14,8 +14,9 @@ use crate::limit::{self, Pass};
 use crate::resolve::{Scope, Visible};
 use crate::schema::{
     self, Committed, CtorField, DefaultValue, FN_RELATION, FN_TYPE_ARGUMENT, FieldRef, FnTypes,
-    PRELUDE, Schema, Seg, TypeDefKind, TypeMode, TypeName, TypeScope, ValueDef, ctor, ctor_fields,
-    ctor_names, ctor_path, elem, held_fields, join, occurs_in_field, restrict, subtype,
+    PRELUDE, Schema, Seg, TypeDefKind, TypeMode, TypeName, TypeScope, Uniqueness, ValueDef, ctor,
+    ctor_fields, ctor_names, ctor_path, elem, held_fields, join, occurs_in_field, restrict,
+    subtype,
 };
 use crate::span::{Diag, DiagKind, FileDiag, FileId, Span};
 use crate::types::*;
@@ -1211,7 +1212,9 @@ impl Checker<'_> {
                 };
             }
             Some(KeyForm::Value) => return Ok(()),
-            Some(KeyForm::Entries) if !ix.unique && !ix.interval => return Ok(()),
+            Some(KeyForm::Entries) if ix.unique == Uniqueness::Plain && !ix.interval => {
+                return Ok(());
+            }
             Some(KeyForm::Entries) => "a unique or interval index element is not a set",
             None => "its type contains a set or function type",
         };

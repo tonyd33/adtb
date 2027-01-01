@@ -1,0 +1,95 @@
+# A rekey applies beside a live bundle that uses the relation where a unique over every constructor
+# is of fields of the old key alone, marked or not. Such a unique is then not dropped, nor narrowed to
+# some constructors, while a bundle pinned at the old key is live, and one not deprecated while a bundle
+# pinned at it is.
+schema
+  module app
+  type X { id: I64, h: I64 } = A | B
+  relation xs : X key (id, h)
+  relation ys : X key id
+  relation zs : X key id
+
+register old-1.0 pins 1 edition "2026-10"
+  import app
+  query all () -> Set I64 = from x in xs select x.h
+  query some () -> Set I64 = from y in ys from z in zs where y.id == z.id select y.h
+  txn put (i: I64) -> I64 = transact
+    insert xs.A { id: i, h: i }
+    return 0
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rekey relation ys key h", detail: "`rekey relation ys key h` is refused: bundle old-1.0, pinned at version 1, reads or writes ys, which the dropped app::ys key id ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or keep the key as a unique of its fields over every constructor" } } }
+  module app
+  rekey relation ys key h
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rekey relation ys key h", detail: "`rekey relation ys key h` is refused: bundle old-1.0, pinned at version 1, reads or writes ys, which the dropped app::ys key id ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or keep the key as a unique of its fields over every constructor" } } }
+  module app
+  add unique (id) in ys.A
+  rekey relation ys key h
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rekey relation ys key h", detail: "`rekey relation ys key h` is refused: bundle old-1.0, pinned at version 1, reads or writes ys, which the dropped app::ys key id ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or keep the key as a unique of its fields over every constructor" } } }
+  module app
+  add unique (h, id) in ys
+  rekey relation ys key h
+
+reopen
+
+migrate
+  module app
+  add unique (id) in ys
+  add unique (id) in zs.(A | B)
+  rekey relation zs key h
+  rekey relation ys key h
+
+call old-1.0 3 committed
+  1
+----
+0
+
+run
+  insert ys.B { id: 4, h: 5 }
+  insert zs.B { id: 4, h: 6 }
+
+call old-1.0 2
+----
+5
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop unique (id) in ys", detail: "`drop unique (id) in ys` is refused: bundle old-1.0, pinned at version 1, reads or writes ys, which the dropped app::ys key id ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or keep the key as a unique of its fields over every constructor" } } }
+  module app
+  drop unique (id) in ys
+
+reopen
+
+migrate
+  module app
+  deprecate unique (id) in ys
+
+register at-1.0 pins 3 edition "2026-10"
+  import app
+  query some () -> Set I64 = from y in ys select y.h
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "drop unique (id) in ys", detail: "`drop unique (id) in ys` is refused: bundle old-1.0, pinned at version 1, reads or writes ys, which the dropped app::ys key id ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or keep the key as a unique of its fields over every constructor" } } }
+  module app
+  drop unique (id) in ys
+
+reopen
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "add constructor X.C", detail: "`add constructor X.C` is refused: bundle old-1.0, pinned at version 1, reads or writes zs, which the dropped app::zs key id ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or keep the key as a unique of its fields over every constructor" } } }
+  module app
+  add constructor X.C
+
+reopen
+
+command
+  retire bundle old-1.0
+----
+Bundle { id: bundles.key(1), name: "old-1.0", family: "old", owner: "owner", pins: migrations.key(1), hash: 0xc3db055bc2083bed98768aee9dd658304a24e30499cc62f9f0a66caeb2e26b9d, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.013934Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:02.945571Z } }
+
+migrate
+  module app
+  drop unique (id) in ys
+
+reopen

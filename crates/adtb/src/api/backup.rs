@@ -25,7 +25,7 @@ use super::{
 };
 
 /// The catalog version of this engine's edition.
-pub(super) const CATALOG_VERSION: u64 = 10;
+pub(super) const CATALOG_VERSION: u64 = 11;
 
 /// Where a backup lives: a file system path.
 #[derive(Clone, Debug, PartialEq, Eq)]

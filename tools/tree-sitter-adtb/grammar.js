@@ -21,7 +21,7 @@ const CONTEXTUAL = [
   'hide', 'catalog', 'deterministic', 'arm', 'joins', 'before', 'carry', 'fill', 'retry',
   'read_only', 'deferrable', 'durability', 'unless', 'rejects', 'pins', 'sums', 'online', 'offline',
   'incremental', 'encrypt', 'decrypt', 'wasm', 'host', 'on_delete', 'to', 'at', 'reject', 'at_restore',
-  'default_generate', 'insert_from', 'exists_where', 'order', 'analyze',
+  'default_generate', 'insert_from', 'exists_where', 'order', 'analyze', 'domain',
 ];
 
 const SPELLING = {
@@ -529,7 +529,15 @@ module.exports = grammar({
     define_operator: ($) => seq(k($, 'define'), choice($.aggregate_declaration, $.function_declaration)),
     redefine_operator: ($) => seq(k($, 'redefine'), choice(seq(k($, 'computed'), $._computed_definition), $.function_declaration)),
     unstore_operator: ($) => seq(k($, 'unstore'), field('view', $._qlower)),
-    state_operator: ($) => seq(choice(k($, 'enable'), k($, 'disable'), k($, 'deprecate')), field('target', choice($.ctor_path, $.relation_ref))),
+    state_operator: ($) => choice(
+      seq(choice(k($, 'enable'), k($, 'disable'), k($, 'deprecate')), field('target', choice($.ctor_path, $.relation_ref))),
+      seq(choice(k($, 'enable'), k($, 'deprecate')), choice(
+        seq('constraint', field('constraint', $._qlower)),
+        seq('check', field('check', $._qlower)),
+        seq(k($, 'unique'), $.index_fields, 'in', field('on', $.relation_ref)),
+        seq(k($, 'domain'), field('type', $._qupper)),
+      )),
+    ),
     revert_operator: ($) => prec.right(seq(k($, 'revert'), field('migration', $.migration), repeat($.revert_fill))),
     revert_fill: ($) => seq(k($, 'fill'), field('path', $.field_path), '=', $._fill_value),
     script_operator: ($) => seq(k($, 'script'), $._write),

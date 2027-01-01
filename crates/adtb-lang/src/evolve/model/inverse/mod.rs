@@ -9,7 +9,7 @@ use crate::schema::{KeyKind, Owner, is_named};
 
 use super::apply::Input;
 use super::op::{CtorOp, FieldOp, Kind as OpKind, Op, StateKey};
-use super::{IndexKind, Item, Model, Obj, TypeBody};
+use super::{IndexKind, Item, Model, TypeBody, mark};
 
 type R<T> = Replaying<T>;
 
@@ -120,6 +120,12 @@ pub(in crate::evolve::model) enum Inverse {
         after: Vec<u64>,
         joins: Vec<u64>,
         arms: Vec<PlacedArms>,
+        of: String,
+    },
+    /// Set the mark of the constraint, check, unique or newtype `rule`.
+    Mark {
+        rule: Obj,
+        marking: ast::Marking,
         of: String,
     },
     /// Set write states back, `None` removing the state; `of` is the text of the operator
@@ -719,6 +725,9 @@ impl Cx<'_> {
         }
         transient.drop_named(&mut steps);
         restore::after_awaited(&mut steps);
+        if let Some((last, _)) = steps.first_mut() {
+            last.extend(mark::undone(&models, &logged));
+        }
         // An unfilled step refuses the revert, so a fill it left untaken is not refused first.
         let unfilled =
             (steps.iter().flat_map(|(s, _)| s)).any(|s| matches!(s, Inverse::Unfilled { .. }));

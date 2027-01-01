@@ -69,6 +69,7 @@
   "deterministic"
   "digest"
   "disable"
+  "domain"
   "drop"
   "dump"
   "durability"

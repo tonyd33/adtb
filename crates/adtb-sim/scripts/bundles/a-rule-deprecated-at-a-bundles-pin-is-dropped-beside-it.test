@@ -1,0 +1,106 @@
+# A constraint, check or unique a bundle's pin deprecates is dropped, and a domain it deprecates is
+# changed, while the bundle is live and uses what the rule ranges over, whether or not it is enabled
+# between. A bundle pinned before the mark or at a version that enabled it again still holds the change
+# back.
+schema
+  module app
+  fn high (k: I64) -> Bool = k >= 100
+  type Small = new I64 where not high(self)
+  type X = { id: I64, h: I64, k: I64, s: Small }
+  relation xs : X key id
+    unique (h)
+  constraint low = from x in xs where x.k > 100 select x.id
+  check pos on xs (k >= 0)
+
+register before-1.0 pins 1 edition "2026-10"
+  import app
+  query all () -> Set I64 = from x in xs select x.h
+  txn put (i: I64) -> I64 = transact
+    insert xs { id: i, h: i, k: i, s: Small(1) }
+    return 0
+
+migrate
+  module app
+  deprecate constraint low
+  deprecate check pos
+  deprecate unique (h) in xs
+  deprecate domain Small
+
+register at-1.0 pins 2 edition "2026-10"
+  import app
+  query all () -> Set I64 = from x in xs select x.h
+  txn put (i: I64) -> I64 = transact
+    insert xs { id: i, h: i, k: i, s: Small(1) }
+    return 0
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop constraint low", detail: "`drop constraint low` is refused: bundle before-1.0, pinned at version 1, reads or writes xs, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or ship one that pins a version since its deprecation\n`drop check pos` is refused: bundle before-1.0, pinned at version 1, reads or writes xs, which the dropped check app::pos ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or ship one that pins a version since its deprecation\n`drop unique (h) in xs` is refused: bundle before-1.0, pinned at version 1, reads or writes xs, which the dropped app::xs unique (h) ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or ship one that pins a version since its deprecation" } } }
+  module app
+  drop constraint low
+  drop check pos
+  drop unique (h) in xs
+
+reopen
+
+command
+  retire bundle before-1.0
+----
+Bundle { id: bundles.key(1), name: "before-1.0", family: "before", owner: "owner", pins: migrations.key(1), hash: 0xe9dbeb8355f7cf24accb216a36f493d9e6af45fe7aa9cbedf18ed47e4cb126ab, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.013934Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:00.702502Z } }
+
+migrate
+  module app
+  enable constraint low
+  enable domain Small
+
+register after-1.0 pins 3 edition "2026-10"
+  import app
+  query all () -> Set I64 = from x in xs select x.h
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "drop constraint low", detail: "`drop constraint low` is refused: bundle after-1.0, pinned at version 3, reads or writes xs, which the dropped constraint app::low ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that" } } }
+  module app
+  drop constraint low
+
+reopen
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "redefine fn high (k: I64) -> Bool = k >= 200", detail: "`redefine fn high (k: I64) -> Bool = k >= 200` is refused: bundle after-1.0, pinned at version 3, reads or writes xs, which the changed domain of app::Small ranges over; a bundle stops blocking only when it is released: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or deprecate it first and ship one that pins a version after that" } } }
+  module app
+  redefine fn high (k: I64) -> Bool = k >= 200
+
+reopen
+
+command
+  retire bundle after-1.0
+----
+Bundle { id: bundles.key(3), name: "after-1.0", family: "after", owner: "owner", pins: migrations.key(3), hash: 0x33815f81c157d99b197dd4005f938425acff1a5d2cec2d4f79dec48cfb53bea5, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.807033Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:01.570112Z } }
+
+migrate
+  module app
+  drop constraint low
+  drop check pos
+  drop unique (h) in xs
+  redefine fn high (k: I64) -> Bool = k >= 200
+
+call at-1.0 2 committed
+  150
+----
+0
+
+call at-1.0 2 committed
+  0 - 5
+----
+0
+
+run
+  insert xs { id: 7, h: 150, k: 0 - 7, s: Small(199) }
+
+call at-1.0 1 rowsort
+----
+-5
+150
+
+register before-2.0 pins 1 edition "2026-10" error BundleStale { bundle: "before-2.0", ctor: "constraint app::low" }
+  import app
+  query all () -> Set I64 = from x in xs select x.h
+
+command
+  verify
+----

@@ -94,6 +94,7 @@ impl Source {
         for (&c, s) in &self.value_states {
             states.set_value(c, s.stage);
         }
+        states.deprecate(&self.deprecated);
         states
     }
 

@@ -1,0 +1,50 @@
+# A text at a version that deprecates a unique may not take it as a fact: neither an order nor the
+# conflict target of an upsert may rest on it. The refusal names it. The mark is refused while a
+# function of the schema rests on the unique. A bundle from before the mark keeps both.
+schema
+  module app
+  type R = { id: I64, v: I64, w: I64 }
+  relation r : R key id
+    unique (v)
+    unique (w)
+  fn firsts () -> Set I64 = from y in top 1 by x.w (from x in r select x) select y.id
+
+register old-1.0 pins 1 edition "2026-10"
+  import app
+  query page () -> Set R = from x in r select x order by x.v take 1
+  txn put (i: I64, v: I64) -> I64 = transact
+    insert r { id: i, v: v, w: i } unless conflict on (v) else update old set { old with w: new.w }
+    return 0
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "deprecate unique (w) in r", detail: "`top` needs a determinate order: include the row's key, or a field a key or unique covers; `app::r.unique(w)` is deprecated, so it covers none" } } }
+  module app
+  deprecate unique (w) in r
+
+reopen
+
+migrate
+  module app
+  deprecate unique (v) in r
+
+error Invalid { detail: "`take` and `after` need a determinate order: include the row's key, or a field a key or unique covers; `app::r.unique(v)` is deprecated, so it covers none" }
+  from x in r select x order by x.v take 1
+
+error Invalid { detail: "`top` needs a determinate order: include the row's key, or a field a key or unique covers; `app::r.unique(v)` is deprecated, so it covers none" }
+  top 1 by x.v (from x in r select x)
+
+error Invalid { detail: "`unless conflict on` names a deprecated unique: name `key` or another unique" }
+  insert r { id: 1, v: 1, w: 1 } unless conflict on (v) else update old set { old with w: new.w }
+
+query
+  from x in r select x order by (x.v, x.id) take 1
+----
+
+call old-1.0 2 committed
+  1
+  1
+----
+0
+
+call old-1.0 1
+----
+R { id: 1, v: 1, w: 1 }

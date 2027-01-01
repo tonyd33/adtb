@@ -716,12 +716,15 @@ add constraint balanced = ...
 A `drop constraint`, a `drop unique`, a `drop check`, a `rekey`
 that relaxes a key and a change of what a constraint, a domain among
 them, means are each refused while a live bundle that uses a
-relation the constraint ranges over is pinned to a version that has it,
-for a `rekey` the stricter key, naming the bundles
+relation the constraint ranges over is pinned to a version that promises
+it, for a `rekey` the stricter key, naming the bundles
 ([evolution.md §6.4](evolution.md#64-dropping-a-constraint),
 [applications.md](applications.md#6-what-a-schema-change-does-to-bundles)).
 So every reader sees only data that satisfies every constraint, of the
-version it reads, over the relations it uses. The inverse of a drop is the matching add, and of a relaxing
+version it reads promises, over the relations it uses. A version promises
+each constraint it has and does not deprecate; a deprecated one is
+enforced as any other
+([evolution.md §4.12](evolution.md#412-constraints)). The inverse of a drop is the matching add, and of a relaxing
 `rekey` the `rekey` back, validated against the data as in §9.2.
 
 A constraint is always checked with the current definitions of the

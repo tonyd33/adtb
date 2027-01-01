@@ -579,6 +579,12 @@ fn body_operator(op: &ResolvedBody) -> Nested {
         ResolvedBody::DropCheck { constraint: c } => {
             one(o::DROP_CHECK, o::DROP_CHECK_CONSTRAINT, *c)
         }
+        ResolvedBody::DeprecateRule { constraint: c } => {
+            one(o::DEPRECATE_RULE, o::DEPRECATE_RULE_CONSTRAINT, *c)
+        }
+        ResolvedBody::EnableRule { constraint: c } => {
+            one(o::ENABLE_RULE, o::ENABLE_RULE_CONSTRAINT, *c)
+        }
         ResolvedBody::Store {
             view,
             function,

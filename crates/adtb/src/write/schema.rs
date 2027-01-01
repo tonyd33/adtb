@@ -3,7 +3,9 @@ use std::sync::{Arc, LazyLock};
 
 use adtb_lang::ids::{CatIndexId, Rule, Stored};
 use adtb_lang::norm::NormalProgram;
-use adtb_lang::schema::{Committed, FieldRef, Generator, OnDelete, ReferenceIndex, ctor};
+use adtb_lang::schema::{
+    Committed, FieldRef, Generator, OnDelete, ReferenceIndex, Uniqueness, ctor,
+};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
@@ -202,7 +204,7 @@ pub(super) fn rels(
             .collect::<Vec<_>>();
         let mut uniques = Vec::new();
         for (i, ix) in r.indexes.iter().enumerate() {
-            if !ix.unique {
+            if ix.unique == Uniqueness::Plain {
                 continue;
             }
             let scope = ix

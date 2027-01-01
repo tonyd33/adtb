@@ -14221,9 +14221,47 @@
     "type": "state_operator",
     "named": true,
     "fields": {
+      "check": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "lower",
+            "named": true
+          },
+          {
+            "type": "qualified_lower",
+            "named": true
+          }
+        ]
+      },
+      "constraint": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "lower",
+            "named": true
+          },
+          {
+            "type": "qualified_lower",
+            "named": true
+          }
+        ]
+      },
+      "on": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "relation_ref",
+            "named": true
+          }
+        ]
+      },
       "target": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "ctor_path",
@@ -14234,7 +14272,31 @@
             "named": true
           }
         ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qualified_upper",
+            "named": true
+          },
+          {
+            "type": "upper",
+            "named": true
+          }
+        ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "index_fields",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -16957,6 +17019,10 @@
   },
   {
     "type": "disable",
+    "named": false
+  },
+  {
+    "type": "domain",
     "named": false
   },
   {

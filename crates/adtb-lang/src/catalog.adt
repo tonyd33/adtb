@@ -40,8 +40,9 @@ relation indexes : Index key id
 type IndexCtor = { index: Key indexes, ctor: Key constructors }
 relation index_ctors : IndexCtor key (index, ctor)
 
+type RuleStage = Promised | Deprecated
 type Constraint = { id: Key constraints, module: Text, name: Text, text: Text,
-                    dropped: Option Key migrations }
+                    stage: RuleStage, dropped: Option Key migrations }
 relation constraints : Constraint key id
 
 type Function { id: Key functions, module: Text, name: Text, signature: Text,
@@ -119,6 +120,8 @@ type Operator
   | DropConstraint    { constraint: I64 }
   | AddCheck          { constraint: I64, body: Term }
   | DropCheck         { constraint: I64 }
+  | DeprecateRule     { constraint: I64 }
+  | EnableRule        { constraint: I64 }
   | Store             { view: I64, function: I64, decl: Term }
   | Unstore           { view: I64 }
   | AddComputed       { computed: I64, relation: I64, name: Text,

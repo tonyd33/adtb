@@ -12,8 +12,8 @@ use adtb_lang::ids::{
 use adtb_lang::kernel::{IndexFieldAt, PathStep};
 use adtb_lang::lex::lex;
 use adtb_lang::schema::{
-    DefaultValue, File, IndexDef, RuleName, Schema, ScopePart, Stage, TypeDefKind, anonymous_row,
-    field_path,
+    DefaultValue, File, IndexDef, RuleName, Schema, ScopePart, Stage, TypeDefKind, Uniqueness,
+    anonymous_row, field_path,
 };
 use adtb_lang::span::{FileId, Span};
 use adtb_lang::textual::key_names;
@@ -31,17 +31,18 @@ use super::codec::{
 use super::described::{
     AGGREGATE_BODY, AGGREGATE_HEAD, COMPUTED_DROPPED, COMPUTED_FIELD_TYPE, COMPUTED_ID,
     COMPUTED_NAME, COMPUTED_RELATION, COMPUTED_TEXT, CONSTRAINT_DROPPED, CONSTRAINT_ID,
-    CONSTRAINT_MODULE, CONSTRAINT_NAME, CONSTRAINT_TEXT, CONSTRUCTOR_DROPPED, CONSTRUCTOR_ID,
-    CONSTRUCTOR_NAME, CONSTRUCTOR_POSITION, CONSTRUCTOR_SUM, CTOR_STATE_CTOR, CTOR_STATE_RELATION,
-    CTOR_STATE_STAGE, ComputedRow, ConstraintRow, ConstructorRow, CtorStateRow, DEFAULT_DROPPED,
-    DEFAULT_FIELD, DEFAULT_ID, DEFAULT_RELATION, DEFAULT_TEXT, DefaultRow, FIELD_CTOR,
-    FIELD_HEADER_HEAD, FIELD_PAYLOAD_HEAD, FIELD_SUM, FieldRow, FunctionRow, HOST_HEAD,
-    HOST_SYMBOL, HOST_VERSION, INDEX_CLAUSE, INDEX_CTOR_CTOR, INDEX_CTOR_INDEX, INDEX_DROPPED,
-    INDEX_ID, INDEX_KIND, INDEX_RELATION, IndexCtorRow, IndexRow, LANGUAGE_BODY, LANGUAGE_HEAD,
-    NAMED_SET_DROPPED, NAMED_SET_ID, NAMED_SET_NAME, NAMED_SET_RELATION, NamedSetRow,
-    RELATION_DROPPED, RELATION_ID, RELATION_KIND, RELATION_MODULE, RELATION_NAME, RELATION_SUM,
-    RelationRow, SET_MEMBER_CTOR, SET_MEMBER_SET, SetMemberRow, TYPE_NEWTYPE_HEAD, TYPE_ORDERED,
-    TYPE_OVER, TYPE_SUM_HEAD, TypeRow, VALUE_STATE_CTOR, VALUE_STATE_STAGE, ValueStateRow,
+    CONSTRAINT_MODULE, CONSTRAINT_NAME, CONSTRAINT_STAGE, CONSTRAINT_TEXT, CONSTRUCTOR_DROPPED,
+    CONSTRUCTOR_ID, CONSTRUCTOR_NAME, CONSTRUCTOR_POSITION, CONSTRUCTOR_SUM, CTOR_STATE_CTOR,
+    CTOR_STATE_RELATION, CTOR_STATE_STAGE, ComputedRow, ConstraintRow, ConstructorRow,
+    CtorStateRow, DEFAULT_DROPPED, DEFAULT_FIELD, DEFAULT_ID, DEFAULT_RELATION, DEFAULT_TEXT,
+    DefaultRow, FIELD_CTOR, FIELD_HEADER_HEAD, FIELD_PAYLOAD_HEAD, FIELD_SUM, FieldRow,
+    FunctionRow, HOST_HEAD, HOST_SYMBOL, HOST_VERSION, INDEX_CLAUSE, INDEX_CTOR_CTOR,
+    INDEX_CTOR_INDEX, INDEX_DROPPED, INDEX_ID, INDEX_KIND, INDEX_RELATION, IndexCtorRow, IndexRow,
+    LANGUAGE_BODY, LANGUAGE_HEAD, NAMED_SET_DROPPED, NAMED_SET_ID, NAMED_SET_NAME,
+    NAMED_SET_RELATION, NamedSetRow, RELATION_DROPPED, RELATION_ID, RELATION_KIND, RELATION_MODULE,
+    RELATION_NAME, RELATION_SUM, RelationRow, SET_MEMBER_CTOR, SET_MEMBER_SET, SetMemberRow,
+    TYPE_NEWTYPE_HEAD, TYPE_ORDERED, TYPE_OVER, TYPE_SUM_HEAD, TypeRow, VALUE_STATE_CTOR,
+    VALUE_STATE_STAGE, ValueStateRow,
 };
 use super::ids::{CatCtorId, engine_relation, held_id, type_ctor_id};
 use super::operators::{
@@ -495,9 +496,9 @@ fn key_clause(fields: &[impl AsRef<str>]) -> String {
 
 fn index_kind(def: &IndexDef) -> CatCtorId {
     match (def.unique, def.interval) {
-        (true, _) => k::INDEX_UNIQUE,
-        (false, true) => k::INDEX_INTERVAL,
-        (false, false) => k::INDEX_PLAIN,
+        (Uniqueness::Promised | Uniqueness::Deprecated, _) => k::INDEX_UNIQUE,
+        (Uniqueness::Plain, true) => k::INDEX_INTERVAL,
+        (Uniqueness::Plain, false) => k::INDEX_PLAIN,
     }
 }
 
@@ -528,7 +529,7 @@ fn indexes_of(
         let spec = IndexSpec {
             id,
             relation: r,
-            unique: def.unique,
+            unique: def.unique != Uniqueness::Plain,
             ctors: def.scope.clone().unwrap_or_else(|| all_ctors(schema, r)),
             clause: clause(schema, r, def, &fields),
             elements,
@@ -591,7 +592,7 @@ pub(super) fn index_heads(schema: &Schema) -> BTreeMap<u64, IndexHead> {
             id.raw(),
             IndexHead {
                 rel: r,
-                unique: def.unique,
+                unique: def.unique != Uniqueness::Plain,
                 ctors,
             },
         )
@@ -736,9 +737,9 @@ fn written_clause(
     name: impl Fn(&ScopePart) -> String,
 ) -> String {
     let verb = match (def.unique, def.interval) {
-        (true, _) => "unique",
-        (false, true) => "interval index",
-        (false, false) => "index",
+        (Uniqueness::Promised | Uniqueness::Deprecated, _) => "unique",
+        (Uniqueness::Plain, true) => "interval index",
+        (Uniqueness::Plain, false) => "index",
     };
     let mut out = format!("{verb} ({})", fields.join(", "));
     if let Some(written) = def.written() {
@@ -1210,12 +1211,22 @@ impl Builder<'_> {
             all.push((id, m, name, stated));
         }
         let codec = Codec::<ConstraintRow>::new(schema);
+        let deprecated = schema.deprecated();
         for (id, module, name, text) in all {
+            let stage = if deprecated.contains(&id) {
+                k::RULE_DEPRECATED
+            } else {
+                k::RULE_PROMISED
+            };
             let fields = vec![
                 (CONSTRAINT_ID, key(id.raw())),
                 (CONSTRAINT_MODULE, Value::Text(module)),
                 (CONSTRAINT_NAME, Value::Text(name)),
                 (CONSTRAINT_TEXT, Value::Text(text)),
+                (
+                    CONSTRAINT_STAGE.field(),
+                    tag(&codec, CONSTRAINT_STAGE, stage),
+                ),
                 (CONSTRAINT_DROPPED, self.none()),
             ];
             self.put(&codec, k::CONSTRAINT, fields);
