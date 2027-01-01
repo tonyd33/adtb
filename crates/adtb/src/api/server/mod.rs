@@ -65,7 +65,7 @@ pub use binding::{Binding, CallDescriptor, CallKind, Pins, RoleBinding};
 pub use credential::Credential;
 pub use peer::TxnLimits;
 pub use requests::RequestId;
-pub use result::{Completion, Format, Layout, ResultBatch};
+pub use result::{Completion, Format, Kept, Layout, ResultBatch};
 pub use session::RoleSession;
 pub use tables::Login;
 pub use task::{Observation, Task, TaskOptions};

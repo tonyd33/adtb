@@ -474,6 +474,9 @@ pub(super) fn reindexed(compiled: &Compiled, rel: RelId, index: Option<usize>) -
         .collect()
 }
 
+/// The least `StreamIdleLimit` a command sets, in microseconds.
+const LEAST_STREAM_IDLE: i64 = 1_000_000;
+
 impl<R: Runtime> Engine<R> {
     /// Returns the one row of `print schema` run by `p`: the folded schema, its version and hash,
     /// then each module's declarations.
@@ -847,6 +850,14 @@ impl<R: Runtime> Engine<R> {
             }
             decoded => decoded.map_err(write::Rot::Catalog)?,
         };
+        if let SettingRow::StreamIdleLimit(l) = decoded
+            && l.micros() < LEAST_STREAM_IDLE
+        {
+            let n = l.micros();
+            let detail =
+                format!("the `limit` of setting StreamIdleLimit is {n}us, outside its range");
+            return Err(write::Error::Rejected(Rejection::Invalid { detail }));
+        }
         if Settings::default().set(&decoded) == Effect::NotYet {
             let ctor = &schema.ty(def).ctors()[setting as usize].name;
             return Err(write::Error::Rejected(Rejection::Invalid {

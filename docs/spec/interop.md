@@ -610,7 +610,9 @@ relation the rows were read from. `line` is the row's number, from 1, in `source
 among the records of that CSV or NDJSON file, the rows of that Parquet
 or Arrow IPC file, or the rows of the source relation in the order of
 its key. `raw` is the record as the file held it, in the file's
-own text where it has one and in the textual syntax otherwise.
+own text where it has one and in the textual syntax otherwise. For a
+load of a registered bundle, the record of a relation has the fields,
+and it and `source` have the names, of the version the bundle pins.
 `reason` is the conversion error, naming the column, or the `reject`
 message. A load from a relation with `rejects into` reads every field
 of the rows of its source, whether or not it rejects one

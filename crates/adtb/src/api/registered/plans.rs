@@ -19,7 +19,7 @@ use super::super::command::Old;
 use super::super::server::service;
 use super::super::stop::Stops;
 use super::super::text::Payer;
-use super::super::{Engine, Error, OWNER_ROLE, OpenError, TxnId};
+use super::super::{Engine, Error, OWNER_ROLE, OpenError, TxnId, pinned};
 use super::{Callable, Checked, Entry, prepared};
 use crate::plan::{HeapId, Node, json_text};
 
@@ -326,7 +326,9 @@ impl<R: Runtime> Engine<R> {
                     }
                 };
                 let held = |plan, terms| {
-                    let held = self.db.held_plan(plan, name, terms, quarantined.clone());
+                    let served = c.entries[at].served.as_ref();
+                    let told = served.map(|_| pinned::told(c.compiled.shared_schema(), schema));
+                    let held = (self.db).held_plan(plan, name, terms, quarantined.clone(), told);
                     PlannedRun {
                         registration: ci,
                         callable: at,

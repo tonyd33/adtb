@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use adtb::runtime::{Instant, Runtime};
 use adtb::{
-    Completion, Error, FatalReason, Layout, Observation, RejectReason, ResultBatch, RetryReason,
-    Task,
+    Completion, Error, FatalReason, Kept, Layout, Observation, RejectReason, ResultBatch,
+    RetryReason, Task,
 };
 use adtb_wire::wire::{End, Kind, Position, Writer};
 
@@ -17,6 +17,9 @@ use super::frame;
 
 /// The most task capacity a stream supplies at once.
 const SUPPLY: u64 = 64 << 10;
+
+/// The bytes of a stream its client takes to have its whole idle limit again.
+const TAKEN: u64 = 16 << 10;
 
 /// A message formed for a stream, framed from `at` on.
 #[derive(Debug)]
@@ -84,11 +87,18 @@ pub(super) struct Stream<R: Runtime> {
     data_end: u64,
     drained: bool,
     supplied: bool,
-    done: Option<Completion>,
+    /// The final message, once the task has settled.
+    last: Option<Msg>,
+    /// The grant of the call, where it is a violation, which covers it.
+    grant: Option<Kept>,
     stop: Option<Stop>,
-    blocked_since: Option<Instant>,
-    /// How long its client may keep it waiting.
+    /// How long its client may keep it waiting until it has taken [`TAKEN`] bytes.
     limit: Duration,
+    /// How long it may yet, and until when while it does.
+    left: Duration,
+    by: Option<Instant>,
+    /// The bytes framed toward the next [`TAKEN`].
+    run: u64,
 }
 
 /// Returns `n` bytes as a `uvarint`'s length.
@@ -116,10 +126,13 @@ impl<R: Runtime> Stream<R> {
             data_end: 0,
             drained: false,
             supplied: false,
-            done: None,
+            last: None,
+            grant: None,
             stop: None,
-            blocked_since: None,
             limit,
+            left: limit,
+            by: None,
+            run: 0,
         }
     }
 
@@ -130,7 +143,7 @@ impl<R: Runtime> Stream<R> {
     /// Stop the call for `why`, dropping the result data not framed, the rest of a message framed
     /// in part included.
     pub(super) fn stop(&mut self, why: Stop) {
-        if self.stop.is_some() || self.done.is_some() {
+        if self.stop.is_some() || self.last.is_some() {
             return;
         }
         match why {
@@ -141,12 +154,18 @@ impl<R: Runtime> Stream<R> {
         self.drop_unsent();
     }
 
-    /// Returns the bytes its result data not yet framed holds, within the grant of its call but for
-    /// the descriptions of its results.
+    /// Returns whether the grant of its call covers what it holds, but for the descriptions of its
+    /// results.
+    pub(super) fn granted(&self) -> bool {
+        self.last.is_none() || self.grant.is_some()
+    }
+
+    /// Returns the bytes its result data and final message not yet framed hold.
     pub(super) fn held(&self) -> usize {
         let pending =
             (self.pending.iter()).map(|(Unit::ResultType(b) | Unit::Row(b))| b.capacity());
-        pending.chain(self.msgs.iter().map(Msg::held)).sum()
+        let msgs = self.msgs.iter().chain(&self.last);
+        pending.chain(msgs.map(Msg::held)).sum()
     }
 
     /// Returns whether all it took of its task is framed or dropped.
@@ -164,7 +183,7 @@ impl<R: Runtime> Stream<R> {
     /// capacity within that credit. Stop the call when a batch has no wire encoding.
     pub(super) fn pump(&mut self, waker: &Waker, sent: u64) {
         loop {
-            if self.done.is_some() {
+            if self.last.is_some() {
                 self.drop_unsent();
                 return;
             }
@@ -174,7 +193,7 @@ impl<R: Runtime> Stream<R> {
                 self.task.drained();
                 self.drained = true;
             }
-            match self.task.observe(waker) {
+            match self.task.observe_keeping(waker, &mut self.grant) {
                 Observation::Layout(l) => {
                     self.described += u64::from(self.text);
                     if self.text && self.stop.is_none() {
@@ -204,7 +223,10 @@ impl<R: Runtime> Stream<R> {
                         break;
                     }
                 }
-                Observation::Done(c) => self.done = Some(c),
+                Observation::Done(c) => {
+                    let (kind, body) = self.ending(&c);
+                    self.last = Some(Msg::new(kind, body));
+                }
                 Observation::Pending => break,
             }
         }
@@ -263,10 +285,10 @@ impl<R: Runtime> Stream<R> {
         }
     }
 
-    /// Append the next frame of its data to `out` as [`frame`] does, within its credit, which the
-    /// frame takes. Returns `None` when it has no data to frame or no credit, else whether `out`
-    /// had room.
-    pub(super) fn frame_data(
+    /// Append the next frame of its final message, or else of its data, to `out` as [`frame`]
+    /// does, the data within its credit, which the frame takes. Returns `None` when it has nothing
+    /// to frame or no credit, else whether `out` had room.
+    pub(super) fn frame_next(
         &mut self,
         id: u32,
         out: &mut Vec<u8>,
@@ -274,11 +296,23 @@ impl<R: Runtime> Stream<R> {
         appended: &mut u64,
         max: u32,
     ) -> Option<bool> {
-        let most = u32::try_from(self.credit).map_or(max, |c| c.min(max));
-        let msg = self.msgs.front_mut().filter(|_| most > 0)?;
+        let (msg, most) = match &mut self.last {
+            Some(last) => (last, max),
+            None => {
+                let most = u32::try_from(self.credit).map_or(max, |c| c.min(max));
+                (self.msgs.front_mut().filter(|_| most > 0)?, most)
+            }
+        };
         let Some(len) = frame(out, bound, appended, id, msg, most) else {
             return Some(false);
         };
+        self.run += len as u64;
+        if self.run >= TAKEN {
+            (self.run, self.left, self.by) = (0, self.limit, None);
+        }
+        if self.last.is_some() {
+            return Some(true);
+        }
         self.credit -= len as u64;
         self.data_end = *appended;
         if let Some(msg) = self.msgs.pop_front_if(|m| m.at == m.body.len()) {
@@ -288,56 +322,71 @@ impl<R: Runtime> Stream<R> {
         Some(true)
     }
 
-    /// Returns when its client has kept it waiting for its limit: blocked on credit, from `now`
-    /// when it becomes so, or with data past the `sent` bytes and none taken since it `took` some.
-    pub(super) fn idle_at(
-        &mut self,
-        now: Instant,
-        sent: u64,
-        took: Option<Instant>,
-    ) -> Option<Instant> {
-        if self.done.is_some() || self.stop.is_some() {
-            return None;
-        }
-        let held = !self.framed();
-        if self.credit > 0 || !held && self.produced {
-            self.blocked_since = None;
-        } else {
-            self.blocked_since.get_or_insert(now);
-        }
-        let took = took.filter(|_| held || sent < self.data_end);
-        let since = self.blocked_since.into_iter().chain(took).min()?;
-        Some(since + self.limit)
+    /// Returns whether its final message is framed whole.
+    pub(super) fn ended(&self) -> bool {
+        self.last.as_ref().is_some_and(|m| m.at == m.body.len())
     }
 
-    /// Returns the final message once the task has settled, which ends the stream whatever it has
-    /// framed of a message: End, TxnOpened naming the transaction a Begin opened, or Error with the encoded
-    /// prelude `Error`.
-    pub(super) fn last(&self) -> Option<(Kind, Vec<u8>)> {
-        let c = self.done.as_ref()?;
-        let incomplete = self.rows < self.produced_rows || self.described_sent < self.described;
-        let end = |commit: Option<adtb::Position>,
-                   snapshot: Option<adtb::Position>,
-                   attempts: u32,
-                   incomplete: bool| End {
+    /// Returns when its client will have kept it waiting for its limit, the connection having sent
+    /// `sent` bytes by `now`, or `None` while the client does not: it does where it leaves the
+    /// stream without credit, or with bytes not taken. Credit alone never lengthens the time left.
+    pub(super) fn idle_at(&mut self, now: Instant, sent: u64) -> Option<Instant> {
+        let waits = if self.last.is_some() || self.stop.is_some() {
+            self.grant.is_some()
+        } else {
+            !self.framed() || sent < self.data_end || self.credit == 0 && !self.produced
+        };
+        if waits {
+            return Some(*self.by.get_or_insert(now + self.left));
+        }
+        if let Some(by) = self.by.take() {
+            self.left = by.saturating_since(now);
+        }
+        None
+    }
+
+    /// Stop the call, or give back the grant its error keeps.
+    pub(super) fn expire(&mut self) {
+        self.grant = None;
+        self.stop(Stop::Idle);
+    }
+
+    /// Returns the final message of a task settled as `c`, which ends the stream whatever it has
+    /// framed of a message: End, TxnOpened naming the transaction a Begin opened, or Error with the
+    /// encoded prelude `Error`.
+    fn ending(&self, c: &Completion) -> (Kind, Vec<u8>) {
+        let cut = self.rows < self.produced_rows || self.described_sent < self.described;
+        let end = End {
             rows: self.rows,
-            attempts: u64::from(attempts),
-            commit: commit.map(wire_position),
-            snapshot: snapshot.map(wire_position),
-            incomplete,
+            attempts: 1,
+            commit: None,
+            snapshot: None,
+            incomplete: cut,
         };
         let end = match c {
-            Completion::Read { snapshot } if !incomplete => end(None, Some(*snapshot), 1, false),
+            Completion::Read { .. } if cut => return error(&self.stopped()),
+            Completion::Read { snapshot } => End {
+                snapshot: Some(wire_position(*snapshot)),
+                ..end
+            },
             Completion::Committed {
                 position,
                 attempts,
-                incomplete: cut,
-            } => end(Some(*position), None, *attempts, *cut || incomplete),
+                incomplete,
+            } => End {
+                attempts: u64::from(*attempts),
+                commit: Some(wire_position(*position)),
+                incomplete: *incomplete || cut,
+                ..end
+            },
             Completion::Provisional {
                 snapshot,
-                incomplete: cut,
-            } => end(None, Some(*snapshot), 1, *cut || incomplete),
-            Completion::Read { .. } => return Some(error(&self.stopped())),
+                incomplete,
+            } => End {
+                snapshot: Some(wire_position(*snapshot)),
+                incomplete: *incomplete || cut,
+                ..end
+            },
             Completion::Failed(e) => {
                 let cancelled = matches!(
                     e,
@@ -345,17 +394,17 @@ impl<R: Runtime> Stream<R> {
                         reason: RejectReason::Cancelled
                     }
                 );
-                return Some(match &self.stop {
+                return match &self.stop {
                     Some(Stop::Shutdown | Stop::Failed(_)) if cancelled => error(&self.stopped()),
                     _ => error(e),
-                });
+                };
             }
             Completion::Begun { txn } => {
-                return Some((Kind::TxnOpened, txn.to_wire().to_le_bytes().to_vec()));
+                return (Kind::TxnOpened, txn.to_wire().to_le_bytes().to_vec());
             }
-            Completion::RolledBack => end(None, None, 1, false),
+            Completion::RolledBack => end,
         };
-        Some((Kind::End, end.write()))
+        (Kind::End, end.write())
     }
 
     /// Returns the error a call stopped before its result was sent answers.

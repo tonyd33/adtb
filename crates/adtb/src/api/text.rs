@@ -14,7 +14,7 @@ use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::schema::{Schema, Scope};
 use adtb_lang::span::{Diag, Span};
 use adtb_lang::textual::Form;
-use adtb_lang::types::{FnId, KeyCtors, RelRef, Ty};
+use adtb_lang::types::{FnId, KeyCtors, RelId, RelRef, Ty};
 
 use crate::catalog::{Depths, too_deep};
 use crate::exec::Val;
@@ -742,7 +742,12 @@ impl Prepared {
             matches!(c.command, Command::CancelCall(k) | Command::TerminateSession(k)
                 if !self.terms.any(k, |k| !k.is_given()))
         };
-        self.items().is_empty() && self.commands.iter().all(stops)
+        let schema = self.schema();
+        let last = RelId(schema.relations.len() as u32 - 1);
+        schema.temp_id(last).is_none()
+            && self.items().is_empty()
+            && !self.commands.is_empty()
+            && self.commands.iter().all(stops)
     }
 
     pub(super) fn params(&self) -> &[(Var, Val)] {

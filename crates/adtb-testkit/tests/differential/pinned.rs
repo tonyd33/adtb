@@ -412,6 +412,7 @@ add type Order { id: Key orders, quoted: Price } = Placed { tier: Tier } | Kept 
 add relation orders : Order key id generate sequence
 add type Held = { id: Key helds, quoted: Price }
 add relation helds : Held key id generate sequence
+add relation told : RejectedRow key (load, line)
 ";
 
 /// An operator whose fill would decide the order of two values of `Tier` before `days` does.
@@ -422,11 +423,12 @@ add field Tier.rank: I64 fill match
   | Trial t -> (if t.days == 0 then 1 else 0)
 ";
 
-/// Statements that change no value they read: a copy into another relation, and an upsert of each row as
-/// it is.
-const COPIES: [&str; 2] = [
+/// Statements that change no value they read: a copy into another relation, an upsert of each row as
+/// it is, and a load that rejects each row.
+const COPIES: [&str; 3] = [
     "insert helds from (from o in orders select { quoted: o.quoted })",
     "insert orders from (from o in orders select o) unless conflict on key else update old set new",
+    "insert orders from (from o in orders select (if o.quoted.sku < 9 then reject \"no\" else o)) rejects into told",
 ];
 
 /// The operators the nested search crosses, together.
@@ -437,11 +439,13 @@ add field Tier.Trial.ends: I64 fill match | Trial t -> t.days
 add field Order.Placed.seen: I64 fill 1
 rename field Price.sku to code
 rename constructor Tier.Paid to Bought
+add constructor Order.Gone
+rename relation orders to sales
 ";
 
 /// Queries that unite, list, compare, group, count and order values of `orders` that lose a field at
-/// the pin.
-const NESTED: [&str; 10] = [
+/// the pin, and the last one of the rows a load rejected.
+const NESTED: [&str; 11] = [
     "from o in orders select o.quoted",
     "(from o in orders select o.quoted) union (from o in orders.Placed select o.quoted)",
     "count(p for p in (from o in orders select o.quoted))",
@@ -452,6 +456,7 @@ const NESTED: [&str; 10] = [
     "from o in orders, p in [o.quoted, Price { sku: 1, cents: 1 }] select p",
     "max(o.tier for o in orders.Placed)",
     "from t in (top 5 by (o.tier, key o) (from o in orders.Placed select o)) select key t",
+    "from r in told select r.source ++ r.raw",
 ];
 
 /// Returns the writes of `rows` drawn from `rng`, over a domain small enough that values repeat:
@@ -501,17 +506,27 @@ fn drawn(rng: &mut Rng, rows: u64) -> [Vec<String>; 2] {
     [pin, later].map(|rows| vec![format!("insert orders from [{}]", rows.join(", "))])
 }
 
+/// Returns the options of a database that serves bundle `web-1.0` of `items`, pinned to migration
+/// `log` alone.
+pub(super) fn pinned_to(log: &str, items: &str) -> OpenOptions {
+    let source = adtb_lang::signature::replay([log]).expect("the log replays");
+    let hash = migrations::hex(&adtb::version_hash(&source).expect("the log resolves"));
+    let head = format!("bundle web-1.0 pins 1 ({hash}) edition \"2026-10\"\nimport app\n");
+    let bundle = Registration::bundle(head + items).expect("a bundle file");
+    OpenOptions {
+        registrations: vec![bundle],
+        ..creating()
+    }
+}
+
 #[test]
 fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
     let log = [SHOP.to_owned(), WIDENS.to_owned()];
     let mut merged = 0;
     for seed in profile::sweep(0..1) {
         let [pin, later] = drawn(&mut Rng::new(seed), 16);
+        let sales = |text: &str| text.replace("orders", "sales");
         let mut sim = Sim::new(seed, Config::default());
-        let hash = {
-            let source = adtb_lang::signature::replay([SHOP]).expect("the log replays");
-            migrations::hex(&adtb::version_hash(&source).expect("the log resolves"))
-        };
         let queries: String = (NESTED.iter().enumerate())
             .map(|(i, q)| {
                 let ty = match i {
@@ -521,16 +536,19 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
                     6 => "Set { sku: I64, n: I64 }",
                     8 => "Option Tier",
                     9 => "Set (Key orders.Placed)",
+                    10 => "Set Text",
                     _ => "Set { a: Key orders, b: Key orders }",
                 };
                 format!("query q{i} () -> {ty} =\n  {q}\n")
             })
             .collect();
-        let bundle = Registration::bundle(format!(
-            "bundle nested-1.0 pins 1 ({hash}) edition \"2026-10\"\nimport app\n{queries}txn copy () -> I64 = transact\n  {}\n  return 1\n",
-            COPIES.join("\n  ")
-        ))
-        .expect("a bundle file");
+        let opts = pinned_to(
+            SHOP,
+            &format!(
+                "{queries}txn copy () -> I64 = transact\n  {}\n  return 1\n",
+                COPIES.join("\n  ")
+            ),
+        );
         let want = process(&mut sim, |rt| {
             let db = open(rt, &log[..1]);
             write(&db, &pin);
@@ -538,22 +556,18 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
             let want = NESTED.map(|q| ad_hoc(&db, q).unwrap_or_else(|| panic!("`{q}` fails")));
             write(
                 &db,
-                &["orders", "helds"].map(|r| format!("delete r in {r}")),
+                &["orders", "helds", "told"].map(|r| format!("delete r in {r}")),
             );
             close(db);
+            assert_eq!(16, want[10].len(), "each row is rejected");
             want
         });
         let (got, raw) = process(&mut sim, |rt| {
-            let options = OpenOptions {
-                create: Some(CreateOptions::default()),
-                registrations: vec![bundle],
-                ..OpenOptions::default()
-            };
-            let db = Database::open_in(rt, "differential.adt", &Log::new(log.to_vec()), &options)
+            let db = Database::open_in(rt, "differential.adt", &Log::new(log.to_vec()), &opts)
                 .unwrap_or_else(|e| panic!("seed {seed}: a whole form is refused: {e:?}"));
-            write(&db, &later);
-            let nested = db.registered("nested-1.0").expect("it is served");
-            let held = |at: &str| ad_hoc(&db, at).unwrap_or_else(|| panic!("`{at}` fails"));
+            write(&db, &[sales(&later[0])]);
+            let nested = db.registered("web-1.0").expect("it is served");
+            let held = |at: &str| ad_hoc(&db, &sales(at)).unwrap_or_else(|| panic!("`{at}` fails"));
             let before = (
                 held("from o in orders select o"),
                 held("from o in orders select o.quoted"),
@@ -571,7 +585,7 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
                     other => panic!("`{}` ends as {other:?}", NESTED[i]),
                 }
             });
-            let raw = ad_hoc(&db, NESTED[0]).map_or(0, |values| values.len());
+            let raw = ad_hoc(&db, &sales(NESTED[0])).map_or(0, |values| values.len());
             close(db);
             (got, raw)
         });

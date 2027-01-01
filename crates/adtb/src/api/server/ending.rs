@@ -26,7 +26,7 @@ use super::super::{
 };
 use super::activity::Wait;
 use super::requests::Runs;
-use super::result::{Completion, Layout, ResultBatch};
+use super::result::{Completion, Kept, Layout, ResultBatch};
 use super::session::RoleSession;
 use super::store::{self, Changes};
 use super::tables::{CallOrigin, CommitBy, Tables, service};
@@ -534,6 +534,8 @@ impl<D: Doing> Serving<D> {
             (None, None) => err,
         };
         let owed = self.0.owed();
+        let grant = owed.grant.clone();
+        let err = err.within(grant.as_ref().map_or(usize::MAX, |g| g.limit()));
         let Some(mut due) = owed.due.take() else {
             return owed.shared.defer(|s| {
                 s.abandon();
@@ -545,6 +547,12 @@ impl<D: Doing> Serving<D> {
             && let Err(err) = row.write(e, reply.0.as_ref().err(), owed.grant.as_ref())
         {
             reply = Reply(Err(served(err)));
+        }
+        if let Err(Error::Rejected {
+            reason: RejectReason::Violated { .. },
+        }) = &reply.0
+        {
+            owed.shared.state.lock(&owed.shared.rt).reply = grant;
         }
         due.give(&reply);
         reply.0.err()
@@ -733,6 +741,8 @@ pub(super) struct State {
     pub(super) grant: Weak<Grant>,
     /// Set while the call holds its grant, from its start until it is dropped.
     granted: bool,
+    /// The grant of a call that violated a constraint, kept for the report.
+    pub(super) reply: Option<Kept>,
     /// Wakers a step of the call notifies once it has left the engine.
     deferred: Vec<Waker>,
     /// What the call waits for, `None` while it runs a step or has returned.

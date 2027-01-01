@@ -346,13 +346,14 @@ impl Checked {
         let Some(served) = &entry.served else {
             return Ok(rows);
         };
-        let map = pinned::Versions::new(self.schema(), served.schema());
-        let ty = entry.element().clone();
+        let map = pinned::Versions::new(served.schema(), self.schema());
+        let (now, ty) = (rows.ty().clone(), entry.element().clone());
         let ordered = rows.ordered();
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
         for v in rows {
-            let v = pinned::back(&map, &ty, &v?);
+            let v = pinned::carried(&map, &now, &v?)
+                .expect("a returned value has a counterpart at both versions");
             if seen.insert(v.clone()) {
                 out.push(v);
             }
@@ -365,7 +366,7 @@ impl Checked {
     fn reported(&self, entry: &Entry, err: Error) -> Error {
         match &entry.served {
             Some(served) => {
-                pinned::reported(&pinned::Versions::new(self.schema(), served.schema()), err)
+                pinned::reported(&pinned::Versions::new(served.schema(), self.schema()), err)
             }
             None => err,
         }
@@ -1408,7 +1409,9 @@ fn prepared(checked: &Checked, entry: &Entry, args: &[Val], caller: Val) -> (Pre
         .as_ref()
         .map(|s| pinned::Versions::new(checked.schema(), s.schema()));
     let carried = |ty: &Ty, v: &Val| match &map {
-        Some(m) => pinned::forward(m, ty, v),
+        Some(m) => {
+            pinned::carried(m, ty, v).expect("a carried value has a counterpart at both versions")
+        }
         None => v.clone(),
     };
     let mut params: Vec<(Var, Val)> = vars

@@ -8,6 +8,7 @@ use crate::exec::{self, Footprint, Held, Val};
 use crate::runtime::Runtime;
 
 use super::eval::{Eff, Effects, Env, Stmt, bind};
+use super::held::{Planning, Runs};
 use super::input::Input;
 use super::keyed::KeyRow;
 use super::{Broken, Error, TermKind};
@@ -118,11 +119,17 @@ impl<R: Runtime> Stmt<'_, R> {
                 Ok(vs) => out.append(vs),
                 Err(Error::Exec(exec::Error::Rejected { detail, .. })) => match &mut rejected {
                     Some(js) => {
-                        let ty = self.terms().var_info(x).ty.clone();
+                        let ty = &self.terms().var_info(x).ty;
+                        let (source, raw) = match &self.planning {
+                            Planning::Held(Runs::Held(h)) if let Some(told) = &h.told => {
+                                told.0(r0, ty, &p).ok_or(Broken::Unreachable)?
+                            }
+                            _ => (source.clone(), exec::print(self.schema(), ty, &p)?),
+                        };
                         js.push(Rejected {
                             line,
-                            source: source.clone(),
-                            raw: exec::print(self.schema(), &ty, &p)?,
+                            source,
+                            raw,
                             reason: detail,
                         })?;
                     }

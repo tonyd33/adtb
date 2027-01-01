@@ -7,7 +7,7 @@ use adtb_lang::textual::Form;
 use adtb_lang::types::Ty;
 use adtb_wire::wire::{self, Type};
 
-use crate::exec::{Arena, Val};
+use crate::exec::{Arena, Grant, Val};
 
 use super::super::arrow::{self, ArrowField, ArrowSchema, RecordBatch};
 use super::super::error_value::unwired;
@@ -176,6 +176,9 @@ impl ResultBatch {
     /// Return the batch's reservation to its grant.
     pub fn release(self) {}
 }
+
+/// The memory grant of a call that failed, given back once dropped.
+pub type Kept = Arc<Grant>;
 
 /// How a task ended.
 #[derive(Clone, Debug, PartialEq, Eq)]

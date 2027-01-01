@@ -728,14 +728,22 @@ rows not yet sent are dropped, and the End then carries `incomplete`.
 
 ### 5.8 Stream idle limit
 
-A stream whose call has result data ready but no credit for longer
-than the stream idle limit is cancelled by the server and answered
-with Error `StreamIdle`, and so is one with result data the client has
-not taken, whatever its credit, once the client has taken no byte of
-the connection for the limit. A stream opened on such a connection
-shares that wait: it does not begin anew. The limit is a file setting
+A client keeps a stream waiting while the stream has used up its credit
+before its whole result is sent, and while the client has not taken what
+the server has for it within its credit. Once that time reaches the
+stream idle limit, the server cancels the call and answers it with Error
+`StreamIdle`. The time begins again once the client has taken 16,384
+bytes of the stream since it last began. It stands still while the
+stream waits for the server. Credit alone never begins it again: a
+client that grants a few bytes at a time and takes them is cut off as
+one that grants none. The limit is a file setting
 ([catalog.md](catalog.md#10-configuration)), 30 seconds by default; its
 value is sent in Ready.
+
+A call that violated a constraint keeps its memory until the server has
+written its Error, and for no longer than the limit while the client
+does not take it. The Error then counts toward what the connection makes
+the server hold (§8), and is sent whole while that is within its bound.
 
 A stream whose call has committed is never cancelled. If its client
 keeps it waiting so past the limit, the server drops the result rows not
@@ -1135,7 +1143,8 @@ Rulings: net/adhoc/principal, surface/adhoc/scoped, interop/load/append-api, spe
 Each listener bounds its open connections, by an open-time setting of
 the server process ([catalog.md](catalog.md#10-configuration)), by
 default the lower of 10,000 and half the descriptors the process may
-open. A connection beyond the bound is answered, once its role is
+open, which the listeners of one process that state no bound of their
+own share, as they share the quarter below. A connection beyond the bound is answered, once its role is
 authenticated, with Error `Overloaded` on stream 0 and closed.
 Connections that have not got so far are bounded apart, by a quarter of
 that bound and at least one: to let in another the server closes the
@@ -1146,7 +1155,11 @@ bytes of its requests that have not reached the queue below: a request
 past either is answered with Error `Overloaded`. While a client does not
 read, the server stops reading what it sends once the replies waiting
 for it pass a bound, and it closes, without a reply, a connection that
-makes it hold more than its bound by other means.
+makes it hold more than its bound by other means. What the memory of a
+call covers, its results and the report of its Error, counts toward
+neither. A connection the server ends has 2 seconds to take the last
+replies, and is closed then whether or not it took them, and one whose
+client has ended its sending side alike once no stream is open.
 
 A call that cannot start at once waits in the engine's admission queue,
 ordered by priority class and then by transaction start
@@ -1349,7 +1362,7 @@ The reasons this part produces:
 | `Retry` | `Serialization` | A transaction lost a serialization conflict and was not, or no longer, retried by the server | Rerun the transaction |
 | `Retry` | `Overloaded` | Connection, stream or queue bound reached (§8); carries `retry_after` after Ready | Retry, after `retry_after` when it is not 0 |
 | `Retry` | `Shutdown` | The server refused or stopped the call because it is shutting down (below) | Retry once the server serves again |
-| `Retry` | `StreamIdle` | No credit, or no byte taken, for longer than the limit before commit (§5.8) | Read faster or grant more credit |
+| `Retry` | `StreamIdle` | The client kept the stream waiting for the limit before commit (§5.8) | Read faster or grant more credit |
 | `Rejected` | `TransactionExpired` | The interactive transaction was aborted at its time or idle limit (§6.2) | Shorten the transaction |
 | `Rejected` | `TransactionBusy` | The transaction is in use from another connection (§6.2) | Wait for the other connection's request |
 | `Rejected` | `Cancelled` | The client cancelled the call (§5.7) | None |
@@ -1392,7 +1405,9 @@ smallest name, and carries its report: a ResultType descriptor (§7.2)
 followed by a Rows body of the denial query's rows the caller may
 read, and the number of rows redacted. A registered call reads with
 its bundle owner's rights, ad hoc text with its role's own grants
-([security.md](security.md#61-constraint-violations)).
+([security.md](security.md#61-constraint-violations)). A report longer
+than the memory its call was granted carries no row and counts every one among
+the rows redacted.
 The report is encoded at the version the call is pinned to: a
 registered call's bound version, and for ad hoc text the version its
 results are encoded at (§7.1). A violating row that has no value at
@@ -1435,12 +1450,16 @@ answers them.
 
 A malformed message on a stream other than 0 whose header was valid is
 answered with Error `Malformed` on that stream, once: the rest of its
-frames are dropped. The parameters and options of a call are read for a
-role that may make it: any other is answered with `Denied`
-([security.md](security.md)). A malformed frame
-header, a malformed message on stream 0, or any malformed message
-before Ready is answered with Error `Malformed` on stream 0, after
-which the server closes the connection. A client that receives a
+frames are dropped. Where the message itself reads, a value of an
+argument, a parameter or an option that its call does not take is told
+only to a role that may make the call: any other is answered with
+`Denied` ([security.md](security.md)). A message that does not read is
+`Malformed` to every role, as one with an option this protocol lacks, a
+parameter cut short or of no type, another `format` or too little
+`credit` is, and a call in a transaction that is not open is
+`UnknownTransaction`. A malformed frame header, a malformed message on
+stream 0, or any malformed message before Ready is answered with Error
+`Malformed` on stream 0, after which the server closes the connection. A client that receives a
 malformed message must close the connection.
 
 Rulings: net/errors/sum

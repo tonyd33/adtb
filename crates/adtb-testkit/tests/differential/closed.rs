@@ -160,13 +160,8 @@ impl Draw {
 
 /// Call each of `writes` on a file of `log` and a bundle of them pinned at version 1, on each row of
 /// that version, and roll it back.
-fn called(log: [String; 2], hash: &str, writes: &[String]) {
-    let head = format!("bundle web-1.0 pins 1 ({hash}) edition \"2026-10\"\nimport app\n");
-    let bundle = Registration::bundle(head + &writes.concat());
-    let opts = OpenOptions {
-        registrations: vec![bundle.expect("a bundle")],
-        ..creating()
-    };
+fn called(log: [String; 2], writes: &[String]) {
+    let opts = pinned::pinned_to(&log[0], &writes.concat());
     let mut sim = Sim::new(0, Config::default());
     migrations::opened(&mut sim, &log[..1], |db| {
         write(db, &ROWS.map(str::to_owned));
@@ -200,7 +195,6 @@ fn a_closing_is_refused_exactly_where_a_write_of_a_bundle_can_store_the_value() 
     let mut reached = BTreeSet::new();
     let close = "module app\ndeprecate S.Old\n";
     let pins = [vec![FIRST], vec![FIRST, close]].map(|log| replay(log).expect("the pin replays"));
-    let hash = migrations::hex(&adtb::version_hash(&pins[0]).expect("the log resolves"));
     let deep = profile::every_case();
     let seeds: Vec<u64> = match deep {
         true => (0..16).chain(17..24).collect(),
@@ -251,7 +245,7 @@ fn a_closing_is_refused_exactly_where_a_write_of_a_bundle_can_store_the_value() 
             passing.extend((!stores).then_some(item));
         }
         if !before && (deep || seed == 0) {
-            called([FIRST.to_owned(), later], &hash, &passing);
+            called([FIRST.to_owned(), later], &passing);
         }
     }
     // Each form and addition drawn both ways, but a delete, which stores nothing.

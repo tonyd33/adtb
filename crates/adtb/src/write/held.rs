@@ -10,9 +10,10 @@ use adtb_lang::ids::engine_rel;
 use adtb_lang::kernel::Tm;
 use adtb_lang::limit::Purse;
 use adtb_lang::schema::Committed;
+use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::{Lock, LockGuard};
 
-use crate::exec;
+use crate::exec::{self, Val};
 use crate::mvcc::{Conflict, On, Xid};
 use crate::plan::{HeapId, IndexId, Node};
 use crate::runtime::Runtime;
@@ -48,6 +49,14 @@ pub(crate) type HeldTerms = BTreeMap<Tm, Result<HeldTerm, Error>>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Quarantined(BTreeSet<IndexId>);
 
+/// Returns the name of the relation given and the text of the row of it given, of the type given, as
+/// the version a bundle pins has both.
+pub(crate) struct Told(pub(crate) Box<Tells>);
+
+type Tells = dyn Fn(RelId, &Ty, &Val) -> Option<(String, String)> + Send + Sync;
+
+adtb_sys::debug_name!(Told);
+
 /// The programs of one registered query, transaction or imported function.
 #[derive(Debug)]
 pub(crate) struct HeldPlan {
@@ -58,6 +67,8 @@ pub(crate) struct HeldPlan {
     terms: HeldTerms,
     /// The indexes quarantined before it was planned, which it reads none of.
     quarantined: Quarantined,
+    /// How its bundle sees a row it rejects, when the bundle pins a version before the current one.
+    pub(super) told: Option<Told>,
 }
 
 impl HeldPlan {
@@ -317,12 +328,14 @@ impl<R: Runtime> Database<R> {
         call: String,
         terms: HeldTerms,
         quarantined: Quarantined,
+        told: Option<Told>,
     ) -> HeldPlan {
         HeldPlan {
             plan,
             call,
             terms,
             quarantined,
+            told,
         }
     }
 

@@ -886,6 +886,7 @@ fn run(seed: u64) -> Run {
         server.listen(at, settings).expect("it listens")
     };
     served_with(
+        MAX_MESSAGE,
         seed,
         MANY,
         Ending::Shutdown,

@@ -146,10 +146,6 @@ pub struct Wire<R: Runtime> {
     ctl: Replies,
     /// The bytes appended to the connection's output, counted from the first.
     appended: u64,
-    /// The bytes of it the client had taken by the last turn.
-    taken: u64,
-    /// The last turn by which the client had taken more bytes, or all of them.
-    took: Option<Instant>,
     /// Set once Ready or the refusal of the handshake is queued.
     settled: bool,
     /// The bytes at the front of the input whose frames were taken, past which reading resumes.
@@ -174,8 +170,6 @@ impl<R: Runtime> Wire<R> {
             messages: Reassembler::new(limits),
             ctl: Replies::default(),
             appended: 0,
-            taken: 0,
-            took: None,
             settled: false,
             consumed: 0,
             opening: None,
@@ -191,8 +185,6 @@ impl<R: Runtime> Wire<R> {
             config: _,
             decoder: _,
             appended: _,
-            taken: _,
-            took: _,
             settled: _,
             consumed: _,
             opening: _,
@@ -202,7 +194,11 @@ impl<R: Runtime> Wire<R> {
             return (own, 0);
         };
         let waiting: usize = s.waiting.iter().map(|w| w.bytes).sum();
-        (own + waiting, s.streams.values().map(Stream::held).sum())
+        let (own, results) = (own + waiting, 0);
+        (s.streams.values()).fold((own, results), |(own, results), st| match st.granted() {
+            true => (own, results + st.held()),
+            false => (own + st.held(), results),
+        })
     }
 
     /// Queue `reason` before Ready and end the connection.
@@ -346,13 +342,9 @@ impl<R: Runtime> Wire<R> {
             ClientMessage::Cancel => {
                 if let Some(st) = s.streams.get_mut(&stream.0) {
                     st.stop(Stop::Cancel);
-                } else if let Some(at) = (s.waiting.iter()).position(
-                    |Waiting {
-                         stream: id,
-                         request: r,
-                         ..
-                     }| *id == stream && r.is_call(),
-                ) {
+                } else if let Some(at) =
+                    (s.waiting.iter()).position(|w| w.stream == stream && w.request.is_call())
+                {
                     s.waiting.remove(at);
                     self.ctl.error(stream.0, &rejected(RejectReason::Cancelled));
                 }
@@ -554,17 +546,10 @@ impl<R: Runtime> Wire<R> {
             listener: &turn.origin.listener,
             failed: session.as_ref().err(),
         };
-        if let Err(e) = authority.login(&login) {
-            let (reason, message) = refusal(&e);
-            return self.refuse(reason, &message);
-        }
-        match session {
-            Ok((session, last)) => self.ready(self.accept(hello, session, last)),
-            Err(e) => {
-                let (reason, message) = refusal(&e);
-                self.refuse(reason, &message);
-            }
-        }
+        let proven = authority.login(&login).and(session);
+        let accepted = (proven.map_err(|e| refusal(&e)))
+            .and_then(|(session, last)| self.accept(hello, session, last));
+        self.ready(accepted);
     }
 
     /// Queue Ready and serve the session `accepted`, or its refusal.
@@ -585,12 +570,8 @@ impl<R: Runtime> Wire<R> {
     /// initial bytes its mechanism takes none of.
     fn admit(&self, hello: &Hello) -> Result<(), (Refusal, String)> {
         if !(hello.proto_min <= PROTO && PROTO <= hello.proto_max) {
-            let Hello {
-                proto_min: min,
-                proto_max: max,
-                ..
-            } = hello;
-            let older = if *max < PROTO { "client" } else { "server" };
+            let (min, max) = (hello.proto_min, hello.proto_max);
+            let older = if max < PROTO { "client" } else { "server" };
             let versions = format!(
                 "{PROTO}..{PROTO}, and the client offers {min}..{max}: upgrade the {older}"
             );
@@ -675,34 +656,21 @@ impl<R: Runtime> Wire<R> {
         Ok((ready, session))
     }
 
-    /// Take each stream's results, stop the streams idle past the limit or stopped by shutdown,
-    /// and queue the final message of each stream that has settled.
+    /// Take each stream's results, and stop the streams idle past the limit or stopped by shutdown.
     fn pump(&mut self, turn: &Turn<'_>) {
-        if self.taken < turn.sent || self.appended == turn.sent {
-            self.took = Some(turn.now);
-        }
-        self.taken = turn.sent;
         let Phase::Serving(s) = &mut self.phase else {
             return;
         };
-        let mut settled = Vec::new();
-        for (&id, st) in &mut s.streams {
+        for st in s.streams.values_mut() {
             if turn.draining {
                 st.stop(Stop::Shutdown);
             }
             st.pump(turn.waker, turn.sent);
-            let idle = st.idle_at(turn.now, turn.sent, self.took);
+            let idle = st.idle_at(turn.now, turn.sent);
             if idle.is_some_and(|at| at <= turn.now) {
-                st.stop(Stop::Idle);
+                st.expire();
                 st.pump(turn.waker, turn.sent);
             }
-            if let Some(last) = st.last() {
-                settled.push((id, last));
-            }
-        }
-        for (id, (kind, body)) in settled {
-            s.streams.remove(&id);
-            self.ctl.push(id, kind, body);
         }
     }
 
@@ -712,7 +680,7 @@ impl<R: Runtime> Wire<R> {
             return None;
         };
         (s.streams.values_mut())
-            .filter_map(|st| st.idle_at(turn.now, turn.sent, self.took))
+            .filter_map(|st| st.idle_at(turn.now, turn.sent))
             .min()
     }
 
@@ -730,17 +698,21 @@ impl<R: Runtime> Wire<R> {
             return;
         };
         loop {
-            let (before, after): (Vec<u32>, Vec<u32>) =
-                s.streams.keys().partition(|&&id| id < s.turn);
+            let (before, after) = (s.streams.range(..s.turn), s.streams.range(s.turn..));
+            let ids: Vec<u32> = after.chain(before).map(|(&id, _)| id).collect();
             let mut any = false;
-            for id in after.into_iter().chain(before) {
+            for id in ids {
                 let st = s
                     .streams
                     .get_mut(&id)
                     .expect("the id was listed from the map");
-                match st.frame_data(id, out, bound, &mut self.appended, max) {
+                match st.frame_next(id, out, bound, &mut self.appended, max) {
                     None => continue,
-                    Some(true) => {}
+                    Some(true) => {
+                        if st.ended() {
+                            s.streams.remove(&id);
+                        }
+                    }
                     Some(false) => {
                         s.turn = id;
                         return;
@@ -764,11 +736,7 @@ impl<R: Runtime> Service for Wire<R> {
         self.write(turn.out, turn.bound);
         let wake_at = self.idle_at(turn).into_iter().chain(again).min();
         let (own, results) = self.held();
-        if own / 4 > self.config.max_message {
-            turn.out.clear();
-            self.ctl = Replies::default();
-            self.phase = Phase::Ended;
-        }
+        let cut = own / 4 > self.config.max_message;
         let (open, failed) = match &self.phase {
             Phase::Serving(s) => (
                 !s.streams.is_empty() || !s.waiting.is_empty(),
@@ -777,10 +745,12 @@ impl<R: Runtime> Service for Wire<R> {
             _ => (after.is_some(), false),
         };
         let done = self.ctl.held() == 0
-            && (matches!(self.phase, Phase::Ended) || !open && (turn.draining || failed));
+            && (matches!(self.phase, Phase::Ended)
+                || !open && (turn.draining || turn.ended || failed));
         Served {
             settled: self.settled,
             done,
+            cut,
             wake_at,
             held: own + results,
         }

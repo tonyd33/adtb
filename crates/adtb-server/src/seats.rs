@@ -1,16 +1,16 @@
-//! How many connections a listener serves at once.
+//! How many connections listeners serve at once.
 
 use std::sync::{Arc, OnceLock};
 
 use adtb_sys::os;
 
-/// The connections of a listener.
-#[derive(Debug)]
+/// The connections of a listener, or of all those of a server that state no bound of their own.
+#[derive(Debug, Default)]
 pub(crate) struct Seats {
-    /// The most it serves at once, by default the lower of 10,000 and half the descriptors the
+    /// The most served at once, by default the lower of 10,000 and half the descriptors the
     /// process may open.
     pub(crate) most: Option<usize>,
-    /// Held once here and once by each connection it serves.
+    /// Held once here and once by each connection served.
     pub(crate) served: Arc<()>,
 }
 
@@ -20,7 +20,7 @@ impl Seats {
     }
 }
 
-/// The place of a connection among those its listener serves, given back as it drops.
+/// The place of a connection among those [`Seats`] bounds, given back as it drops.
 #[derive(Debug)]
 pub struct Seat {
     pub(crate) of: Arc<Seats>,
@@ -28,7 +28,7 @@ pub struct Seat {
 }
 
 impl Seat {
-    /// Take one of the places the listener serves. Returns whether one was free: false as well
+    /// Take one of the places. Returns whether one was free: false as well
     /// where another connection asks at once for the last.
     pub fn take(&self) -> bool {
         let place = self.of.served.clone();

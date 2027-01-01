@@ -22,7 +22,7 @@ use super::call::{Call, RoleCall, Submission};
 use super::ending::{CallRow, Doing, GateRefusal, Owed, Request, Serving, Shared, refuse, served};
 use super::gate::{AdmittedAs, Coming, request_args};
 use super::requests::{Admission, RequestId, Sent};
-use super::result::{Completion, Format, Layout, ResultBatch};
+use super::result::{Completion, Format, Kept, Layout, ResultBatch};
 use super::session::text_hash;
 use super::tables::CallOrigin;
 use super::transaction::{Claim, Place};
@@ -247,6 +247,22 @@ impl<R: Runtime> Task<R> {
     /// Returns the next layout or batch, the end of the batches, the completion, or pending
     /// with `waker` registered. Never runs a statement.
     pub fn observe(&self, waker: &Waker) -> Observation {
+        self.observe_keeping(waker, &mut None)
+    }
+
+    /// Observe as `observe` does, leaving in `kept` the grant of a call that completes with a
+    /// violation, which counts the bytes of its report.
+    pub fn observe_keeping(&self, waker: &Waker, kept: &mut Option<Kept>) -> Observation {
+        let seen = self.seen(waker);
+        if let Observation::Done(_) = seen {
+            let parts = self.parts.enter();
+            let reply = parts.shared.state.lock(&parts.shared.rt).reply.take();
+            *kept = reply;
+        }
+        seen
+    }
+
+    fn seen(&self, waker: &Waker) -> Observation {
         let parts = self.parts.enter();
         let seen = parts.shared.state.lock(&parts.shared.rt).observed();
         if let Some(seen) = seen {

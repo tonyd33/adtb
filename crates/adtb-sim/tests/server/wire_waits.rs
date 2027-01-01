@@ -959,86 +959,94 @@ fn gated(seed: u64, gate: Gate, reached: &Arc<Mutex<BTreeMap<(Gate, &'static str
         };
         server.listen(at, settings).expect("it listens")
     };
-    served_with(seed, 0, Ending::Prompt, prepare, listen, move |rt, addr| {
-        let db = db.lock().expect("unpoisoned").take().expect("prepared");
-        let case = format!("seed {seed}, {gate:?}");
-        let mut idle: Vec<Client> = (0..IDLERS).map(|_| ready(rt, addr, None).0).collect();
-        let texts = texts_at(gate);
-        let mut calls: Vec<(Client, &'static str)> = (0..texts.len())
-            .map(|n| {
-                (
-                    ready(rt, addr, None).0,
-                    texts[(seed as usize + n) % texts.len()],
-                )
-            })
-            .collect();
-        let mut early = ready(rt, addr, None).0;
-        let [mut cancelled, mut left] = [0; 2].map(|_| ready(rt, addr, None).0);
-        let mut w = (gate == Gate::Audit).then(|| writer(rt, addr));
-        let controls: Vec<_> = (controls_at(gate).iter())
-            .map(|k| (*k, k.cancelled(rt, addr)))
-            .collect();
-        if gate == Gate::Audit {
-            sent(&mut early, VERIFY, None);
-            nap(rt, Duration::from_millis(20));
-        }
-        let before = logged_in(&db);
-        let shut = shut_gate(rt, &db, gate, &case);
-        for (c, text) in &mut calls {
-            sent(c, text, None);
-        }
-        let mut logins = greeted(rt, addr);
-        sent(&mut cancelled, texts[0], None);
-        sent(&mut left, texts[0], None);
-        let controls = held_controls(rt, controls, |k| {
-            *(reached.lock().expect("unpoisoned"))
-                .entry((gate, k.name()))
-                .or_default() += 1;
-        });
-        ended(cancelled, Cause::Cancel, &case);
-        ended(left, Cause::Disconnect, &case);
-        for c in &mut idle {
-            pinged(c, &case);
-        }
-        let waits = waiting_calls(&mut calls, &case);
-        if gate == Gate::Audit {
-            unrecorded(&mut early, logins, &db, before, &case);
-            logins = greeted(rt, addr);
-        }
-        shut.go.store(true, Ordering::Release);
-        shut.stop.cancel();
-        if let Some((w, t)) = &mut w {
-            w.message(5, Kind::Rollback, &t.to_le_bytes());
-        }
-        controls
-            .into_iter()
-            .for_each(|(k, c)| k.answered(gate, c, &case));
-        for ((mut c, text), waited) in calls.into_iter().zip(waits) {
-            let last = last_within(&mut c, WAIT, &format!("{case}, {text:?}"));
-            assert!(answers(gate, text, &last), "{case}, {text:?}: {last:?}");
-            *(reached.lock().expect("unpoisoned"))
-                .entry((gate, text))
-                .or_default() += usize::from(waited);
-            c.close();
-        }
-        let answered = logins.len();
-        for (mut c, kind) in logins {
-            assert_eq!(kind, c.next().kind, "{case}: a login is answered");
-            c.close();
-        }
-        let recorded = logged_in(&db);
-        assert_eq!(before + answered, recorded, "{case}: one row a login");
-        if gate == Gate::Audit {
-            let last = last_within(&mut early, WAIT, &case);
-            assert_eq!(reason(REJECTED, CANCELLED, &[]), error_of(&last), "{case}");
-        }
-        shut.threads.into_iter().for_each(|t| rt.join(t));
-        drop(db);
-        (idle.into_iter().chain([early]))
-            .chain(w.map(|(w, _)| w))
-            .for_each(Client::close);
-        Vec::new()
-    });
+    served_with(
+        MAX_MESSAGE,
+        seed,
+        0,
+        Ending::Prompt,
+        prepare,
+        listen,
+        move |rt, addr| {
+            let db = db.lock().expect("unpoisoned").take().expect("prepared");
+            let case = format!("seed {seed}, {gate:?}");
+            let mut idle: Vec<Client> = (0..IDLERS).map(|_| ready(rt, addr, None).0).collect();
+            let texts = texts_at(gate);
+            let mut calls: Vec<(Client, &'static str)> = (0..texts.len())
+                .map(|n| {
+                    (
+                        ready(rt, addr, None).0,
+                        texts[(seed as usize + n) % texts.len()],
+                    )
+                })
+                .collect();
+            let mut early = ready(rt, addr, None).0;
+            let [mut cancelled, mut left] = [0; 2].map(|_| ready(rt, addr, None).0);
+            let mut w = (gate == Gate::Audit).then(|| writer(rt, addr));
+            let controls: Vec<_> = (controls_at(gate).iter())
+                .map(|k| (*k, k.cancelled(rt, addr)))
+                .collect();
+            if gate == Gate::Audit {
+                sent(&mut early, VERIFY, None);
+                nap(rt, Duration::from_millis(20));
+            }
+            let before = logged_in(&db);
+            let shut = shut_gate(rt, &db, gate, &case);
+            for (c, text) in &mut calls {
+                sent(c, text, None);
+            }
+            let mut logins = greeted(rt, addr);
+            sent(&mut cancelled, texts[0], None);
+            sent(&mut left, texts[0], None);
+            let controls = held_controls(rt, controls, |k| {
+                *(reached.lock().expect("unpoisoned"))
+                    .entry((gate, k.name()))
+                    .or_default() += 1;
+            });
+            ended(cancelled, Cause::Cancel, &case);
+            ended(left, Cause::Disconnect, &case);
+            for c in &mut idle {
+                pinged(c, &case);
+            }
+            let waits = waiting_calls(&mut calls, &case);
+            if gate == Gate::Audit {
+                unrecorded(&mut early, logins, &db, before, &case);
+                logins = greeted(rt, addr);
+            }
+            shut.go.store(true, Ordering::Release);
+            shut.stop.cancel();
+            if let Some((w, t)) = &mut w {
+                w.message(5, Kind::Rollback, &t.to_le_bytes());
+            }
+            controls
+                .into_iter()
+                .for_each(|(k, c)| k.answered(gate, c, &case));
+            for ((mut c, text), waited) in calls.into_iter().zip(waits) {
+                let last = last_within(&mut c, WAIT, &format!("{case}, {text:?}"));
+                assert!(answers(gate, text, &last), "{case}, {text:?}: {last:?}");
+                *(reached.lock().expect("unpoisoned"))
+                    .entry((gate, text))
+                    .or_default() += usize::from(waited);
+                c.close();
+            }
+            let answered = logins.len();
+            for (mut c, kind) in logins {
+                assert_eq!(kind, c.next().kind, "{case}: a login is answered");
+                c.close();
+            }
+            let recorded = logged_in(&db);
+            assert_eq!(before + answered, recorded, "{case}: one row a login");
+            if gate == Gate::Audit {
+                let last = last_within(&mut early, WAIT, &case);
+                assert_eq!(reason(REJECTED, CANCELLED, &[]), error_of(&last), "{case}");
+            }
+            shut.threads.into_iter().for_each(|t| rt.join(t));
+            drop(db);
+            (idle.into_iter().chain([early]))
+                .chain(w.map(|(w, _)| w))
+                .for_each(Client::close);
+            Vec::new()
+        },
+    );
 }
 
 /// Hold each gate, and leave a worker free for every connection but those that wait.

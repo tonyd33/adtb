@@ -226,8 +226,11 @@ Postconditions of a connection:
   outbound buffer, which a client that does not read reaches.
 - What it makes the server hold is one count: the partial messages, the
   requests the engine has not let in, those queued messages and, apart
-  from them, the result data not yet framed, which the grants of their
-  calls bound. A request is refused `Overloaded` when the
+  from them, the result data and final messages not yet framed, which
+  the grants of their calls bound. A call that violated a constraint
+  keeps its grant until its Error is framed, or until its client has kept the
+  stream waiting for the idle limit, from when on the Error is in the
+  count. A request is refused `Overloaded` when the
   requests waiting and it pass the bound on one message, and a connection
   whose count outside the grants passes four times that bound is closed
   without a reply. Bytes that wait for credit pause no reading, since the
@@ -246,6 +249,16 @@ Postconditions of a connection:
 - It ends by sending its final frames, shutting its socket's sending
   side, then both sides, waiting for every op in flight on the socket
   and closing it. No socket is closed with an op in flight.
+- No phase of it waits for its peer without an end. Before Ready the
+  handshake limit ends it. While it serves, its streams have their idle
+  limits, and it stays open for as long as its client keeps it. Once its
+  service ends it has one drain deadline: that of the server's shutdown,
+  at once for a connection past its bound, else the listener's linger
+  limit from then. It sends its last frames until the deadline, then
+  reads and drops what its peer still sends until the peer ends, the
+  linger limit or the deadline passes. At the deadline it shuts both
+  sides, which completes every `Send` and `Recv` in flight without the
+  peer, and closes.
 - Once one of its steps raises the fatal I/O failure that stopped its
   database, it enters the engine no more: it stops each open stream's
   call and answers the stream, through the stream's final message, with
@@ -281,7 +294,8 @@ flight and hands each accepted socket, with its peer's address and
 credentials, to the server, which makes it a connection. On `Full` it
 sleeps before it accepts again. Its stop wakes it; it cancels its
 `Accept`, waits for both completions and closes the listening socket.
-A listener bounds its open connections as
+The listeners of a server that state no bound share one, and a listener
+bounds its open connections as
 [../spec/wire.md §8](../spec/wire.md#8-admission-and-overload) states:
 a connection takes one of its places once its role is authenticated and
 gives it back once closed. As it accepts one past the bound on those
@@ -289,8 +303,8 @@ without a place, it has the oldest of them shut its socket.
 
 One reaper daemon wakes at the earliest deadline of the server's
 connections: a stream its client has kept waiting past the stream idle
-limit, without credit or with data of it untaken since the client last
-took a byte of the connection, whose abandonment it requests (§1.3), and a connection neither ready
+limit, without credit or with bytes of it untaken, added up since the
+client last took 16,384 bytes of it, whose abandonment it requests (§1.3), and a connection neither ready
 nor refused within its listener's handshake limit
 ([../spec/wire.md §3.1](../spec/wire.md#31-sequence)), which the
 connection then closes without a reply. It wakes the connection and

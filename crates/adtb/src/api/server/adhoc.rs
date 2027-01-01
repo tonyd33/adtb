@@ -12,7 +12,7 @@ use adtb_lang::reads;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{DenialIdx, FnId, RelId};
 
-use crate::catalog::{GrantKind, engine_relation, saturated};
+use crate::catalog::{GrantKind, engine_relation};
 use crate::runtime::Runtime;
 use crate::write;
 
@@ -227,11 +227,7 @@ impl Holds {
             return err;
         };
         let reason = match reason {
-            RejectReason::Violated {
-                constraint,
-                report,
-                redacted,
-            } => {
+            RejectReason::Violated { .. } => {
                 let visible = match violated {
                     Some(write::Violated::Other(write::Violator::Denial(d))) => {
                         match self.reads_denial(e, d) {
@@ -241,20 +237,8 @@ impl Holds {
                     }
                     _ => false,
                 };
-                if visible {
-                    RejectReason::Violated {
-                        constraint,
-                        report,
-                        redacted,
-                    }
-                } else {
-                    let left = saturated(report.rows().len());
-                    RejectReason::Violated {
-                        constraint,
-                        report: report.withheld(),
-                        redacted: redacted.saturating_add(left),
-                    }
-                }
+                let most = if visible { usize::MAX } else { 0 };
+                return Error::Rejected { reason }.within(most);
             }
             RejectReason::KeyViolation { relation, key } => {
                 let held = match violated {

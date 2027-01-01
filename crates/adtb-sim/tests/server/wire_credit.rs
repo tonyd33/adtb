@@ -24,7 +24,7 @@ fn texts_named(all: Vec<(String, String)>) -> Vec<Param> {
         .collect()
 }
 
-fn param(value: String) -> Vec<Param> {
+pub(super) fn param(value: String) -> Vec<Param> {
     texts_named(vec![("p".into(), value)])
 }
 
@@ -72,7 +72,7 @@ fn drained(
     };
     let by = c.rt.now() + WAIT;
     let last = loop {
-        match c.next_within(IDLE / 8) {
+        match c.next_within(PAUSE) {
             Some(m) if matches!(m.kind, Kind::End | Kind::Error) => break m,
             Some(m) => data.push(m),
             None if granted != sent(c) => {

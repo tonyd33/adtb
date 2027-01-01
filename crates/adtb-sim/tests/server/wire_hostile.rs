@@ -3,6 +3,7 @@
 
 use adtb_simkit::api::query;
 
+use super::credit::param;
 use super::stop::{nap, served_db};
 use super::*;
 
@@ -14,9 +15,9 @@ fn none() -> Vec<u8> {
     call(2, &text_arg("none"), CREDIT, CallOptions::default())
 }
 
-/// Streams of two clients that grant all the credit there is and take no byte hold the whole
-/// query memory for no longer than the idle limit, and `terminate session` and `cancel call`
-/// run and free it before.
+/// Streams of two clients that take no byte hold the whole query memory for no longer than the idle
+/// limit, whether they grant all the credit there is or a byte at a time, and `terminate session`
+/// and `cancel call` run and free it before.
 #[test]
 fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_is_stopped() {
     let hour = Duration::from_secs(3600);
@@ -24,7 +25,9 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
         (40, None),
         (41, Some("terminate session")),
         (42, Some("cancel call")),
+        (47, None),
     ] {
+        let credit = if seed == 47 { CREDIT } else { 1 << 40 };
         let limit = if stop.is_some() { hour } else { IDLE };
         let prepare = move |db: &Database<SimRuntime>| {
             for c in [adtb::Capability::Cancel, adtb::Capability::Monitor] {
@@ -40,9 +43,9 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
                 &format!("set setting StreamIdleLimit = {{ limit: {ms}ms }}"),
             );
         };
-        served_db(seed, 200, Ending::Shutdown, prepare, move |rt, addr, db| {
+        served_db(seed, 60, Ending::Shutdown, prepare, move |rt, addr, db| {
             let (mut other, _) = ready(rt, addr, bound());
-            let every = text("from c in shop::customers select c.name", vec![], 1 << 40);
+            let every = text("from c in shop::customers select c.name", vec![], credit);
             let mut silent: Vec<(Client, Ready)> = Vec::new();
             let mut ids = String::new();
             for _ in 0..2 {
@@ -50,7 +53,7 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
                 for s in 1..=MAX_STREAMS {
                     c.message(s, Kind::CallText, &every);
                 }
-                nap(rt, IDLE / 4);
+                nap(rt, PAUSE);
                 if silent.is_empty() && stop == Some("cancel call") {
                     ids = query(&db, "from c in sys::calls select c.id").join("\n");
                 }
@@ -78,13 +81,14 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
                     ends += usize::from(m.kind == Kind::End);
                 }
             } else {
-                end_of(
-                    &other
-                        .next_within(limit + PROMPT)
-                        .expect("the limit frees memory"),
-                );
+                nap(rt, limit / 2);
+                for (c, _) in &mut silent {
+                    (1..=MAX_STREAMS).for_each(|s| c.message(s, Kind::Credit, &[1, 0, 0, 0]));
+                }
+                let first = other.next_within(limit / 2 + PROMPT);
+                end_of(&first.expect("the limit frees memory"));
                 let idle = (limit.as_micros() as i64).to_le_bytes();
-                for (at, (c, _)) in (3..).zip(&mut silent) {
+                for (at, (c, _)) in (3..).zip(silent.iter_mut().filter(|_| seed == 40)) {
                     c.message(MAX_STREAMS + 1, Kind::CallText, &every);
                     nap(rt, limit / 4);
                     other.message(at, Kind::Call, &none());
@@ -170,7 +174,11 @@ fn a_listener_serves_its_bound_and_closes_the_oldest_silent_connection() {
         let refused = Refused::read(&late.next().body).expect("a refusal before Ready");
         assert_eq!(Refusal::Overloaded, refused.reason);
         late.close();
-        served.remove(0).close();
+        // One the server ends, its replies unread, leaves its place to the last client below.
+        let long = param("x".repeat(200_000));
+        served[0].message(1, Kind::CallText, &text("p", long, 1 << 40));
+        nap(rt, PROMPT);
+        served[0].message(0, Kind::Hello, &[]);
         let mut silent: Vec<Client> = Vec::new();
         for _ in 0..2 * MOST {
             silent.push(Client::connect(rt, addr));
@@ -185,7 +193,15 @@ fn a_listener_serves_its_bound_and_closes_the_oldest_silent_connection() {
         (served.into_iter().chain(silent)).for_each(Client::close);
         Vec::new()
     };
-    served_with(44, 0, Ending::Shutdown, |_, db| db, listen, body);
+    served_with(
+        MAX_MESSAGE,
+        44,
+        0,
+        Ending::Shutdown,
+        |_, db| db,
+        listen,
+        body,
+    );
 }
 
 /// A role that may make neither call is answered Denied, with a row of the audit for each, where
@@ -224,15 +240,36 @@ fn a_role_without_the_right_is_denied_before_what_it_sent_is_read() {
     );
 }
 
-/// A message past the bound on one is answered once, whatever of it still comes.
+/// A client that reads gets each report whole that the grant of its call holds, each of them past
+/// what the server holds outside grants, and as many at once as it has streams. A message past the
+/// bound on one is answered once, whatever of it still comes.
 #[test]
-fn a_message_too_long_is_answered_once() {
-    served(46, 0, |rt, addr| {
+fn a_client_that_reads_gets_each_report_whole_and_one_answer_to_a_message_too_long() {
+    const LOW: &str = "module shop
+add constraint low = from c in customers select { x: c, a: c.name, b: c.name, d: c.name, e: c.name }
+";
+    let low = |rt: &SimRuntime, db: Database<SimRuntime>| {
+        db.close().expect("it closes");
+        let log = Log::new([SCHEMA, GRANTS, LOW]);
+        open::opened(rt, "wire.adt", &log, &open::options(WORKERS))
+    };
+    const MOST: usize = 1 << 16;
+    served_with(MOST, 46, 0, Ending::Shutdown, low, unix, |rt, addr| {
         let (mut c, _) = ready(rt, addr, bound());
-        c.message(1, Kind::CallText, &vec![0; (1 << 20) + (1 << 16)]);
-        c.message(2, Kind::Call, &none());
+        let long = "x".repeat(MOST - 999);
+        let insert = text(
+            "insert shop::customers { name: p }",
+            param(long.clone()),
+            CREDIT,
+        );
+        (1..=MAX_STREAMS).for_each(|s| c.message(s, Kind::CallText, &insert));
+        for _ in 0..MAX_STREAMS {
+            assert_eq!(5, error_of(&c.next()).len() / long.len());
+        }
+        c.message(4, Kind::CallText, &vec![0; 2 * MOST]);
+        c.message(5, Kind::Call, &none());
         let m = c.next();
-        assert!(m.stream == StreamId(1) && is_malformed(&m), "{m:?}");
+        assert!(m.stream == StreamId(4) && is_malformed(&m), "{m:?}");
         end_of(&c.next());
         c.close();
         Vec::new()

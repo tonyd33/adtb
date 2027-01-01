@@ -125,7 +125,7 @@ pub(super) struct Stmt<'a, R: Runtime> {
     pub(super) record: Cell<Option<i64>>,
     pub undo: RefCell<UndoLog>,
     plans: RefCell<HashMap<PlanKey, Arc<exec::Program>>>,
-    planning: Planning<'a>,
+    pub(super) planning: Planning<'a>,
     /// What the plans of its own terms pay from, `None` where no text pays.
     purse: Option<&'a Purse>,
     /// What each write and block term did over its runs, when the statement is metered.

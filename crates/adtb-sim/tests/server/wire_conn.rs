@@ -47,8 +47,11 @@ txn add (n: Text) -> Key customers =
 ";
 
 const BUNDLE: &str = "web-1.0";
-const IDLE: Duration = Duration::from_millis(40);
+const IDLE: Duration = Duration::from_secs(1);
 const MAX_STREAMS: u32 = 3;
+const MAX_MESSAGE: usize = 1 << 20;
+/// How long a stream that sends nothing is taken to wait for its client.
+const PAUSE: Duration = Duration::from_millis(5);
 const CREDIT: u64 = 16384;
 const WORKERS: usize = 2;
 
@@ -137,15 +140,18 @@ fn served_to(
     prepare: impl FnOnce(&SimRuntime, Database<SimRuntime>) -> Database<SimRuntime> + Send + 'static,
     body: impl FnOnce(&SimRuntime, &Addr) -> Vec<ThreadId> + Send + 'static,
 ) {
-    let unix = |server: &Server<SimRuntime>| {
-        let at = Endpoint::Unix(PathBuf::from("/run/adtb/wire.sock"));
-        (server.listen(at, Settings::default())).expect("it listens")
-    };
-    served_with(seed, rows, end, prepare, unix, body);
+    served_with(MAX_MESSAGE, seed, rows, end, prepare, unix, body);
 }
 
-/// As [`served_to`], the server listening where `listen` has it listen.
+fn unix(server: &Server<SimRuntime>) -> Addr {
+    let at = Endpoint::Unix(PathBuf::from("/run/adtb/wire.sock"));
+    (server.listen(at, Settings::default())).expect("it listens")
+}
+
+/// As [`served_to`], the server listening where `listen` has it listen and taking messages of at
+/// most `max_message` bytes.
 fn served_with(
+    max_message: usize,
     seed: u64,
     rows: usize,
     end: Ending,
@@ -207,7 +213,7 @@ fn served_with(
             release: "adtb test".into(),
             max_frame: 1 << 16,
             max_streams: MAX_STREAMS,
-            max_message: 1 << 20,
+            max_message,
         });
         let sched = db.scheduler().expect("the scheduler");
         let server = Server::new(rt.clone(), sched, move || {
@@ -1048,7 +1054,7 @@ fn a_call_text_answers_a_result_type_before_its_rows() {
 /// its final message if it came.
 fn until_stalled(c: &mut Client, stream: u32) -> (Vec<Message>, Option<Message>) {
     let mut got = Vec::new();
-    while let Some(m) = c.next_within(IDLE / 4) {
+    while let Some(m) = c.next_within(PAUSE) {
         assert_eq!(StreamId(stream), m.stream, "{m:?}");
         if matches!(m.kind, Kind::End | Kind::Error) {
             return (got, Some(m));

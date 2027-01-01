@@ -375,6 +375,22 @@ impl OpenError {
 }
 
 impl Error {
+    /// Returns the error, a violation whose report has more than `most` bytes with its rows
+    /// withheld and counted in `redacted`.
+    pub(super) fn within(mut self, most: usize) -> Error {
+        if let Error::Rejected {
+            reason: RejectReason::Violated {
+                report, redacted, ..
+            },
+        } = &mut self
+            && report.bytes().len() > most
+        {
+            *redacted = redacted.saturating_add(saturated(report.rows().len()));
+            *report = report.withheld();
+        }
+        self
+    }
+
     pub(super) fn rejected(reason: RejectReason) -> Error {
         Error::Rejected { reason }
     }

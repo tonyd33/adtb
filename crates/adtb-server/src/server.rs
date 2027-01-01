@@ -32,6 +32,8 @@ pub struct Server<R: Runtime> {
     hub: Arc<Hub<R>>,
     listeners: Lock<Vec<Arc<Daemon<R>>>>,
     reaper: Arc<Daemon<R>>,
+    /// Of the listeners that state no bound of their own.
+    seats: Arc<Seats>,
 }
 
 adtb_sys::debug_name!([R: Runtime] Server<R>);
@@ -54,6 +56,7 @@ impl<R: Runtime> Server<R> {
             hub,
             listeners: Lock::new(Vec::new()),
             reaper,
+            seats: Arc::default(),
         }
     }
 
@@ -78,7 +81,14 @@ impl<R: Runtime> Server<R> {
         };
         let listener = Daemon::new(self.rt.clone(), Role::Listener);
         let hub = self.hub.clone();
-        listener.start(move |run| listen(run, &hub, socket, &settings, tls.as_ref()));
+        let seats = match settings.max_connections {
+            None => self.seats.clone(),
+            most => Arc::new(Seats {
+                most,
+                ..Seats::default()
+            }),
+        };
+        listener.start(move |run| listen(run, &hub, socket, &settings, &seats, tls.as_ref()));
         self.listeners.lock(&self.rt).push(listener);
         Ok(addr)
     }
@@ -136,12 +146,9 @@ fn listen<R: Runtime>(
     hub: &Arc<Hub<R>>,
     socket: SocketId,
     s: &Settings,
+    seats: &Arc<Seats>,
     tls: Option<&Tls>,
 ) {
-    let seats = Arc::new(Seats {
-        most: s.max_connections,
-        served: Arc::default(),
-    });
     let mut accept = None;
     let mut nap = None;
     loop {
@@ -156,7 +163,7 @@ fn listen<R: Runtime>(
                             user: None,
                             tls: None,
                         };
-                        if !hub.attach(socket, origin, run.now(), s, &seats, tls) {
+                        if !hub.attach(socket, origin, run.now(), s, seats, tls) {
                             close(run, socket);
                         }
                     }

@@ -96,7 +96,9 @@ pub(crate) use error::{Awaited, Error, Rejection};
 pub(crate) use eval::Kept;
 pub(crate) use finish::{Recorded, either};
 pub(crate) use grant::{Ask, Charge, Share};
-pub(crate) use held::{HeldSlots, HeldTerms, Holding, Origin, Replan, Runs, unheld, unserved};
+pub(crate) use held::{
+    HeldSlots, HeldTerms, Holding, Origin, Replan, Runs, Told, unheld, unserved,
+};
 use holders::Tag;
 pub(crate) use holders::{RunningCall, RunsCall, StayingOpen};
 pub(crate) use input::Local;

@@ -59,6 +59,8 @@ pub struct Turn<'a> {
     pub sent: u64,
     /// Set once the server shuts down.
     pub draining: bool,
+    /// Set once the peer sends nothing more.
+    pub ended: bool,
 }
 
 /// What a turn left the connection to do.
@@ -68,6 +70,8 @@ pub struct Served {
     pub settled: bool,
     /// The service is done: the connection sends what `out` holds and closes.
     pub done: bool,
+    /// The connection closes at once, sending nothing more.
+    pub cut: bool,
     /// When the service next needs a turn that nothing else wakes it for.
     pub wake_at: Option<Instant>,
     /// The bytes of all it holds beside `inbound` and `out`.
@@ -93,12 +97,13 @@ pub struct Settings {
     /// How long a connection has to reach the end of its handshake, as its service settles it,
     /// before it is closed without a reply.
     pub handshake: Duration,
-    /// How long a connection whose sending side is shut reads and drops what its peer still
-    /// sends, waiting for the peer to end, before it closes.
+    /// How long a connection whose service has ended has to send its last replies, and then, its
+    /// sending side shut, reads and drops what its peer still sends, before it closes.
     pub linger: Duration,
     pub bounds: Bounds,
     /// The most connections it serves at once; by default, `None`, the lower of 10,000 and half
-    /// the descriptors the process may open. Of those not yet let in it keeps a quarter as many,
+    /// the descriptors the process may open, shared with every listener of its server that states
+    /// none. Of those not yet let in it keeps a quarter as many,
     /// closing the oldest for a later one.
     pub max_connections: Option<usize>,
 }
@@ -129,8 +134,8 @@ pub(crate) struct Watch {
     pub(crate) handshake_by: Instant,
     pub(crate) settled: AtomicBool,
     seat: Seat,
-    /// Set once the server shuts down, or to let in another connection where this one took no
-    /// seat: the connection ends, sending its replies until then.
+    /// Set once the server shuts down, once the service ends, or to let in another connection where
+    /// this one took no seat: the connection ends, sending its replies until then.
     pub(crate) drain_by: Due,
     /// When its service next needs a turn.
     pub(crate) wake_at: Due,
@@ -344,7 +349,6 @@ impl<R: Runtime> Hub<R> {
             peer_ended: false,
             failed: None,
             linger: settings.linger,
-            linger_by: None,
             phase: Phase::Open,
         };
         let mut conn: Box<dyn Connection<R>> = Box::new(link);
@@ -477,12 +481,12 @@ impl<R: Runtime> Hub<R> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Open,
-    /// Sending the replies left, reading nothing.
+    /// Sending the replies left until its drain deadline, reading nothing.
     Draining,
     /// Its sending side being shut.
     ShutSend,
     /// Its sending side shut, reading and dropping what the peer still sends until the peer
-    /// ends, a `Recv` fails or the linger limit passes, so closing resets no reply unread.
+    /// ends, a `Recv` fails or the drain deadline passes, so closing resets no reply unread.
     Lingering,
     ShutBoth,
     /// Both sides shut, waiting for its ops in flight.
@@ -516,8 +520,6 @@ struct Link<R: Runtime> {
     /// The error of the first `Recv` or `Send` that failed.
     failed: Option<IoError>,
     linger: Duration,
-    /// When it stops lingering, set as it starts.
-    linger_by: Option<Instant>,
     phase: Phase,
 }
 
@@ -578,12 +580,20 @@ impl<R: Runtime> Link<R> {
             Ok(closed) => self.peer_ended |= closed,
             Err(_) => {
                 self.out.clear();
-                self.phase = Phase::Draining;
+                return self.end(self.hub.rt.now() + self.linger);
             }
         }
         if self.origin.tls.is_none() {
             self.origin.tls = s.secured(self.hub.rt.wall());
         }
+    }
+
+    /// Serve nothing more, sending the replies left until `by` or the deadline set before.
+    fn end(&mut self, by: Instant) {
+        self.phase = Phase::Draining;
+        let set = self.watch.drain_by.get();
+        self.watch.drain_by.set(Some(set.map_or(by, |d| d.min(by))));
+        self.hub.poke_reaper();
     }
 
     /// Serve what has arrived, then end the connection if it must.
@@ -608,6 +618,7 @@ impl<R: Runtime> Link<R> {
             seat: &self.watch.seat,
             sent: self.sent,
             draining,
+            ended: self.peer_ended,
         };
         let served = self.service.serve(&mut turn);
         let held = self.inbound.len() + self.out.len() + served.held;
@@ -621,11 +632,13 @@ impl<R: Runtime> Link<R> {
             self.watch.settled.store(true, Ordering::Release);
         } else if now >= self.watch.handshake_by {
             self.out.clear();
-            self.phase = Phase::Draining;
+            self.end(now + self.linger);
             return;
         }
-        if served.done || (self.peer_ended && self.out.is_empty()) {
-            self.phase = Phase::Draining;
+        if served.cut {
+            self.end(now);
+        } else if served.done || (self.peer_ended && self.out.is_empty()) {
+            self.end(now + self.linger);
         }
     }
 
@@ -682,45 +695,21 @@ impl<R: Runtime> Link<R> {
         if self.ctl.is_some() {
             return;
         }
-        let shut = |how| Op::Shutdown {
-            socket: self.socket,
-            how,
+        let socket = self.socket;
+        let shut = |how| Op::Shutdown { socket, how };
+        let over = self.failed.is_some() || self.watch.drain_by.get().is_some_and(|d| now >= d);
+        let busy = self.send.is_some() || self.recv.is_some() || self.lookup.is_some();
+        let (phase, op) = match self.phase {
+            Phase::Draining if !over && !unsent && self.send.is_none() => {
+                (Phase::ShutSend, shut(Shut::Send))
+            }
+            Phase::Draining if over => (Phase::ShutBoth, shut(Shut::Both)),
+            Phase::Lingering if over || self.peer_ended => (Phase::ShutBoth, shut(Shut::Both)),
+            Phase::Settling if !busy => (Phase::Closing, Op::CloseSocket { socket }),
+            _ => return,
         };
-        let passed = self.watch.drain_by.get().is_some_and(|d| now >= d);
-        match self.phase {
-            Phase::Draining => {
-                if self.failed.is_some() || passed {
-                    self.ctl = Some(cx.submit(shut(Shut::Both)));
-                    self.phase = Phase::ShutBoth;
-                } else if !unsent && self.send.is_none() {
-                    self.ctl = Some(cx.submit(shut(Shut::Send)));
-                    self.phase = Phase::ShutSend;
-                }
-            }
-            Phase::Lingering => {
-                let by = *self.linger_by.get_or_insert(now + self.linger);
-                if self.peer_ended || self.failed.is_some() || now >= by || passed {
-                    self.ctl = Some(cx.submit(shut(Shut::Both)));
-                    self.phase = Phase::ShutBoth;
-                } else {
-                    let was = self.watch.wake_at.set(Some(by));
-                    if was != Some(by) {
-                        self.hub.poke_reaper();
-                    }
-                }
-            }
-            Phase::ShutBoth => {
-                self.ctl = Some(cx.submit(shut(Shut::Both)));
-            }
-            Phase::Settling
-                if self.send.is_none() && self.recv.is_none() && self.lookup.is_none() =>
-            {
-                let socket = self.socket;
-                self.ctl = Some(cx.submit(Op::CloseSocket { socket }));
-                self.phase = Phase::Closing;
-            }
-            _ => {}
-        }
+        self.ctl = Some(cx.submit(op));
+        self.phase = phase;
     }
 }
 

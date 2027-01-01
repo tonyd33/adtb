@@ -341,8 +341,8 @@ fn a_stream_opened_after_the_stream_idle_limit_changes_meets_the_new_limit() {
         |rt, addr, db| {
             let (mut c, ready) = ready(rt, addr, bound());
             assert_eq!(IDLE.as_micros() as i64, ready.stream_idle);
-            let longer = Duration::from_millis(120);
-            write(&db, "set setting StreamIdleLimit = { limit: 120ms }");
+            let longer = Duration::from_secs(2);
+            write(&db, "set setting StreamIdleLimit = { limit: 2s }");
             let sent: Instant = rt.now();
             c.message(1, Kind::Call, &call(1, &[], CREDIT, CallOptions::default()));
             let (_, last) = until_final(&mut c, 1);
