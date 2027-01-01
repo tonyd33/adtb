@@ -319,3 +319,50 @@ add constraint low = from c in customers select { x: c, a: c.name, b: c.name, d:
         Vec::new()
     });
 }
+
+/// Contract: a parameter is read only from a role that may send its text, and values that take more
+/// memory than a call may wait with are refused by that bound, a parameter's and an argument's.
+#[test]
+fn values_are_decoded_for_a_role_that_may_send_them_and_within_the_largest_call() {
+    const DENIED: u64 = 72;
+    let _largest = adtb_exec::exec::LARGEST_CALL.hold(1 << 18);
+    served_db(
+        49,
+        0,
+        Ending::Shutdown,
+        |_| (),
+        |rt, addr, db| {
+            let (mut c, _) = ready(rt, addr, bound());
+            let many = Param {
+                name: "p".into(),
+                ty: Type::Set(Box::new(Type::I16)),
+                value: Value::Set((0..20_000).map(Value::Int).collect()),
+            };
+            c.message(1, Kind::CallText, &text("1", vec![many], CREDIT));
+            let long = text_arg(&"n".repeat(1 << 18 | 1));
+            c.message(
+                2,
+                Kind::Call,
+                &call(2, &long, CREDIT, CallOptions::default()),
+            );
+            for _ in 0..2 {
+                let past = error_of(&c.next());
+                let most = (1i64 << 18).to_le_bytes();
+                assert!(past.windows(8).any(|w| w == most), "{past:?}");
+            }
+
+            let mut cut = text("1", vec![], CREDIT);
+            *cut.last_mut().expect("a count") = 1;
+            c.message(3, Kind::CallText, &cut);
+            assert!(is_malformed(&c.next()));
+            let authority = db.role_authority();
+            let owner = authority.session("owner").expect("the owner");
+            let revoked = authority.revoke(&owner, "revoke adhoc from web");
+            revoked.expect("it revokes");
+            c.message(4, Kind::CallText, &cut);
+            let m = c.next();
+            assert!(has_detail(&m, REJECTED, DENIED), "{m:?}");
+            c.close();
+        },
+    );
+}

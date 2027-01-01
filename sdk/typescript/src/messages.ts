@@ -5,7 +5,7 @@ import { type Type, writeType } from "./types.ts";
 import type { Codec, Duration, Instant, Value } from "./value.ts";
 
 /** The one protocol version this client speaks. */
-export const PROTOCOL = { major: 2, minor: 0 } as const;
+export const PROTOCOL = { major: 3, minor: 0 } as const;
 
 /** The least result credit a request grants. */
 export const LEAST_CREDIT = 16384;
@@ -273,6 +273,7 @@ export function writeText(
     about("the text", () => w.text(text));
     w.u8(0);
     w.u64(BigInt(credit));
+    w.options(callOptions(options, request));
     let place = 0;
     w.list(params, (p) => {
       about(`the name of the parameter ${place}`, () => w.text(p.name));
@@ -280,7 +281,6 @@ export function writeText(
       about(`the parameter ${p.name}`, () => codec.encode(p.type, p.value, w));
       place += 1;
     });
-    w.options(callOptions(options, request));
   });
 }
 

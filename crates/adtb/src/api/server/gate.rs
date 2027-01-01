@@ -11,7 +11,7 @@ use adtb_lang::types::{RelId, Ty};
 use crate::exec::{Priority, Val};
 use crate::runtime::Runtime;
 
-use super::super::admitted::{Admitted, Authority, CALL_BYTES, Queued};
+use super::super::admitted::{Admitted, Authority, CALL_BYTES, Queued, types_bytes};
 use super::super::bundle::bundle_name;
 use super::super::command::{Need, free_params, need};
 use super::super::registered::Callee;
@@ -172,7 +172,7 @@ impl<R: Runtime> RoleSession<R> {
             Priority::AdHoc,
             opts.call.priority,
             opts.call.deadline,
-            CALL_BYTES + text.len() + p.bytes(),
+            CALL_BYTES + text.len() + p.bytes() + types_bytes(params),
         );
         let admitted =
             e.admit_program(p, &queued, Authority::Role(Judged(issuer.map(Box::new))))?;

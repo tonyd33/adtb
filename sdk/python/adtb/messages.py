@@ -10,7 +10,7 @@ from .value import Codec, Value
 from .wire import Position, Reader, Version, Writer, integer, whole, written
 from .wiretype import Type, write_type
 
-_PROTOCOL = (2, 0)
+_PROTOCOL = (3, 0)
 """The one protocol version this client speaks, its major and its minor number."""
 
 _VERSIONS = re.compile(
@@ -431,6 +431,7 @@ def write_text(
         w.text(text)
     w.unsigned(0, 1)
     w.unsigned(credit, 8)
+    _request(w, _TEXT, options, request)
     w.uvarint(len(params))
     for place, param in enumerate(params):
         with _About(f"the name of the parameter {place}"):
@@ -439,7 +440,6 @@ def write_text(
             write_type(w, param.type)
         with _About(f"the parameter {param.name}"):
             codec.writer(param.type)(w, param.value)
-    _request(w, _TEXT, options, request)
     return bytes(w.data)
 
 

@@ -3,7 +3,9 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::exec::{self, Caller, Entry, Priority};
+use adtb_lang::types::Ty;
+
+use crate::exec::{self, Caller, Entry, Priority, Val};
 use crate::runtime::{Instant, Runtime};
 use crate::write::{Ask, Bounds, Leave, OnWait, Stop, Txn};
 
@@ -13,6 +15,19 @@ use super::{Entered, Error, TxnId};
 
 /// The bytes a queued call's metadata counts for besides its text and arguments.
 pub(super) const CALL_BYTES: usize = 256;
+
+/// Returns the bytes the names and the types of `params`, the parameters of a text, take.
+pub(super) fn types_bytes(params: &[(&str, Ty, Val)]) -> usize {
+    fn of(ty: &Ty) -> usize {
+        size_of::<Ty>()
+            + match ty {
+                Ty::Set(t) | Ty::NonEmpty(t) => of(t),
+                Ty::Record(fields) => fields.iter().map(|(n, t)| n.len() + of(t)).sum(),
+                _ => 0,
+            }
+    }
+    (params.iter()).map(|(n, t, _)| n.len() + of(t)).sum()
+}
 
 /// A checked program the database admits, holding no more than a call may wait with, with where
 /// it queues. Only [`Engine::admit_program`] builds one.

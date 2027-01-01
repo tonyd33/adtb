@@ -357,11 +357,16 @@ impl<R: Runtime> Database<R> {
     /// Refuse a call that would hold `bytes` while it waits with the statement limit of the most a
     /// call may wait with when they pass it.
     pub(crate) fn may_wait(&self, bytes: usize) -> Result<(), Error> {
-        let most = self.budget.largest_call();
+        let most = self.largest_call();
         if bytes > most {
             return Err(past(most));
         }
         Ok(())
+    }
+
+    /// Returns the most bytes a call may wait with.
+    pub(crate) fn largest_call(&self) -> usize {
+        self.budget.largest_call()
     }
 }
 

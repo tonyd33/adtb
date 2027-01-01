@@ -11,7 +11,7 @@ use crate::api::entered::Handle;
 use crate::exec::{Entry, Priority, Step, Val};
 use crate::runtime::Runtime;
 
-use super::super::admitted::{CALL_BYTES, Queued};
+use super::super::admitted::{CALL_BYTES, Queued, types_bytes};
 use super::super::{Entered, Error, micros};
 use super::activity::Facts;
 use super::call::{Call, Submission};
@@ -59,13 +59,13 @@ pub(super) fn submit<R: Runtime>(
     let row = session.judged(CallOrigin::AdHoc(text_hash(text)), |row| {
         (session.authority()).admit_caller(session, row, opts.call.assert.as_ref())
     })?;
-    let held: usize = params.iter().map(|(n, _, v)| n.len() + v.size()).sum();
+    let held: usize = params.iter().map(|(_, _, v)| v.size()).sum();
     let queued = Queued::new(
         session.live.caller(),
         Priority::AdHoc,
         opts.call.priority,
         opts.call.deadline,
-        CALL_BYTES + text.len() + held,
+        CALL_BYTES + text.len() + types_bytes(params) + held,
     );
     let (entry, clock) = {
         let e = handle.enter();

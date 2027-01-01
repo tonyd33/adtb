@@ -16,9 +16,9 @@ use adtb::{
 };
 use adtb_wire::cert::Presented;
 use adtb_wire::wire::{
-    self, Call, CallText, ClientMessage, Decoder, Direction, FAIR_CHUNK, HANDSHAKE_FRAME, Header,
-    Hello, Kind, Message, MessageLimits, PREFACE, Proto, Ready, Reassembler, Refusal, Refused,
-    StreamId,
+    self, Call, ClientMessage, Decoder, Direction, FAIR_CHUNK, HANDSHAKE_FRAME, Header, Hello,
+    Kind, Message, MessageLimits, PREFACE, Proto, Ready, Reassembler, Refusal, Refused, StreamId,
+    TextCall,
 };
 
 use crate::link::{Served, Service, Turn};
@@ -30,7 +30,7 @@ use stream::{Msg, Stop, Stream, shutdown};
 const CONTROL_CREDIT: u64 = u64::MAX;
 
 /// The only protocol version served.
-const PROTO: Proto = Proto { major: 2, minor: 0 };
+const PROTO: Proto = Proto { major: 3, minor: 0 };
 
 /// What a wire connection serves and its limits.
 #[derive(Clone, Debug)]
@@ -51,7 +51,7 @@ pub struct Config<R: Runtime> {
 /// A message that opens a stream.
 enum Request {
     Call(Call),
-    CallText(CallText),
+    CallText(TextCall),
     Begin(wire::Begin),
     Commit(wire::Commit),
     Rollback(u64),
@@ -69,7 +69,7 @@ impl Request {
     /// Returns whether it names an open transaction.
     fn is_within(&self) -> bool {
         match self {
-            Request::Call(Call { options, .. }) | Request::CallText(CallText { options, .. }) => {
+            Request::Call(Call { options, .. }) | Request::CallText(TextCall { options, .. }) => {
                 options.txn.is_some()
             }
             Request::Begin(_) => false,
@@ -80,7 +80,7 @@ impl Request {
     /// Returns the deadline of a call or a Begin.
     fn deadline(&self) -> Option<SystemTime> {
         let deadline = match self {
-            Request::Call(Call { options, .. }) | Request::CallText(CallText { options, .. }) => {
+            Request::Call(Call { options, .. }) | Request::CallText(TextCall { options, .. }) => {
                 options.deadline
             }
             Request::Begin(b) => b.deadline,
@@ -831,8 +831,11 @@ fn open_stream<R: Runtime>(
             (task, call.credit)
         }
         Request::CallText(text) => {
+            if text.has_params() {
+                s.role.may_send(&text.text)?;
+            }
             let (opts, params) = options(&text.options, text.format, s.client)
-                .and_then(|opts| Ok((opts, s.role.text_params(&text.params)?)))
+                .and_then(|opts| Ok((opts, s.role.text_params(text)?)))
                 .map_err(|e| s.role.unread(&text.text, e))?;
             let named: Vec<_> = (params.iter())
                 .map(|(n, t, v)| (n.as_str(), t.clone(), v.clone()))

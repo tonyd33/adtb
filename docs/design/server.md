@@ -578,8 +578,11 @@ Hello naming none. `RoleBinding::arguments` decodes a Call's `args`
 against the callable's parameter types at the pinned version, refusing
 `Malformed` naming the first argument that is no value of its type or
 the bytes past the last, and `UnknownQuery` past the callables.
-`RoleSession::text_params` turns a CallText's parameters into the ones
-`submit_text` takes; it takes base types, sets and anonymous records of
+`RoleSession::text_params` decodes a CallText's parameters, once
+`RoleSession::may_send` lets the role send the text, into the ones
+`submit_text` takes. Both stop decoding with the statement limit before the
+values take more bytes than the admission queue lets one call hold.
+`text_params` takes base types, sets and anonymous records of
 them and refuses any other with `Invalid`. `Layout::rows` returns each
 element of a rows batch in the wire encoding, which the server packs
 into Rows messages within the stream's credit. `RoleAuthority::txn_limits`

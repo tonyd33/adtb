@@ -80,8 +80,8 @@ fn version() -> Version {
 /// A Hello of role `role` by `mechanism`, bound to `binding`.
 fn hello(binding: Option<Bind>, mechanism: &str, role: &str) -> Hello {
     Hello {
-        proto_min: Proto { major: 2, minor: 0 },
-        proto_max: Proto { major: 2, minor: 0 },
+        proto_min: Proto { major: 3, minor: 0 },
+        proto_max: Proto { major: 3, minor: 0 },
         features: Vec::new(),
         codecs: Vec::new(),
         max_frame: 1 << 16,
@@ -610,7 +610,7 @@ fn ready_states_the_session_a_peer_mapped_role_opens() {
     served(1, 0, |rt, addr| {
         let (c, r) = ready(rt, addr, bound());
         let want = Ready {
-            proto: Proto { major: 2, minor: 0 },
+            proto: Proto { major: 3, minor: 0 },
             features: Vec::new(),
             codec: String::new(),
             max_frame: 1 << 16,
@@ -651,21 +651,21 @@ fn refusals() -> Vec<(Hello, Refusal, Option<&'static str>)> {
     vec![
         (
             Hello {
-                proto_min: Proto { major: 1, minor: 0 },
-                proto_max: Proto { major: 1, minor: 3 },
+                proto_min: Proto { major: 2, minor: 0 },
+                proto_max: Proto { major: 2, minor: 3 },
                 ..hello(bound(), "peer", "web")
             },
             Refusal::UnsupportedProtocol,
-            Some("2.0..2.0, and the client offers 1.0..1.3: upgrade the client"),
+            Some("3.0..3.0, and the client offers 2.0..2.3: upgrade the client"),
         ),
         (
             Hello {
-                proto_min: Proto { major: 2, minor: 1 },
-                proto_max: Proto { major: 3, minor: 0 },
+                proto_min: Proto { major: 3, minor: 1 },
+                proto_max: Proto { major: 4, minor: 0 },
                 ..hello(bound(), "peer", "web")
             },
             Refusal::UnsupportedProtocol,
-            Some("2.0..2.0, and the client offers 2.1..3.0: upgrade the server"),
+            Some("3.0..3.0, and the client offers 3.1..4.0: upgrade the server"),
         ),
         (
             hello(bound(), "SCRAM-SHA-256", "web"),

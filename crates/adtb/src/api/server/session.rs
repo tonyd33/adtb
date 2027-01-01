@@ -22,7 +22,7 @@ use super::super::stop::Stops;
 use super::super::wire::{change_set, from_wire, migration_change_set, structure};
 use super::super::{Engine, Entered, Error, OWNER_ROLE, TxnId};
 use super::activity::Live;
-use super::ending::{CallRow, served};
+use super::ending::{CallRow, served, undecoded};
 use super::store::{self, Changes};
 use super::tables::{CallOrigin, CommitBy, RoleId, Stated, Tables, owner_principal, service};
 use super::{Capability, RoleAuthority, require};
@@ -78,15 +78,20 @@ impl<R: Runtime> RoleSession<R> {
         Ok(Ok(f()))
     }
 
-    /// Returns `params`, the parameters of a CallText, as the names, types and values
+    /// Returns the parameters of `text` as the names, types and values
     /// [`RoleSession::submit_text`] takes.
     ///
     /// Fail with `Malformed` naming a parameter whose value no value of its type encodes as, and
     /// with `Invalid` naming one whose type is not a base type, a set or an anonymous record of
-    /// them, which the engine does not take as a parameter yet.
-    pub fn text_params(&self, params: &[wire::Param]) -> Result<Vec<(String, Ty, Val)>, Error> {
+    /// them, which the engine does not take as a parameter yet. Fail with the statement limit of
+    /// the most bytes a call may wait with before they take more.
+    ///
+    /// Precondition: [`RoleSession::may_send`] lets the role send the text.
+    pub fn text_params(&self, text: &wire::TextCall) -> Result<Vec<(String, Ty, Val)>, Error> {
         let e = self.engine.upgrade().ok_or_else(Error::closed)?;
-        let schema = e.enter().schema().clone();
+        let e = e.enter();
+        let schema = e.schema().clone();
+        let params = text.params(e.db.largest_call()).map_err(undecoded)?;
         (params.iter())
             .map(|p| {
                 let ty = param_ty(&p.ty).ok_or_else(|| {
@@ -103,14 +108,19 @@ impl<R: Runtime> RoleSession<R> {
             .collect()
     }
 
-    /// Returns what to answer a request to run `text` with, which did not read for `err`: a refusal
-    /// of the role, recorded as one of text that reads is, before `err`.
-    pub fn unread(&self, text: &str, err: Error) -> Error {
+    /// Refuse `text`, recording that, from a role that may send no text.
+    pub fn may_send(&self, text: &str) -> Result<(), Error> {
         self.judged(CallOrigin::AdHoc(text_hash(text)), |row| {
             self.authority().admit_caller(self, row, None)
         })
-        .err()
-        .map_or(err, served)
+        .map(drop)
+        .map_err(served)
+    }
+
+    /// Returns what to answer a request to run `text` with, which did not read for `err`: a refusal
+    /// of the role, recorded as one of text that reads is, before `err`.
+    pub fn unread(&self, text: &str, err: Error) -> Error {
+        self.may_send(text).err().unwrap_or(err)
     }
 
     /// Admit the role by `admit`, recording a refusal as one of a request from `origin`. Returns

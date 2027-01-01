@@ -1,7 +1,7 @@
 use super::frame::Kind;
 use super::primitives::{Limits, Position, Reader, Version, Writer};
 use super::value::{Type, Value, decode, encode};
-use super::{Error, Result};
+use super::{Error, Result, limit};
 
 /// The bytes a client sends before its Hello.
 pub const PREFACE: [u8; 4] = *b"adt\0";
@@ -539,26 +539,63 @@ pub struct CallText {
     pub options: CallOptions,
 }
 
-impl CallText {
-    /// Errors: those of [`Call::read`], of [`Type::read`] and of [`decode`], and `UnknownOption`
-    /// for `retry`.
-    pub fn read(body: &[u8]) -> Result<CallText> {
-        whole(body, |r| {
-            Ok(CallText {
-                text: r.text()?.to_owned(),
-                format: read_format(r)?,
-                credit: read_credit(r)?,
-                params: r.list(|r| {
-                    let name = r.text()?.to_owned();
-                    let ty = Type::read(r)?;
-                    let value = decode(&ty, r)?;
-                    Ok(Param { name, ty, value })
-                })?,
-                options: CallOptions::read(r, &TEXT_KEYS)?,
-            })
+/// The most parameters a CallText holds.
+const MOST_PARAMS: usize = 65_536;
+
+/// The most bytes of the type descriptor of a parameter.
+const MOST_TYPE: usize = 65_536;
+
+/// A CallText as it came, its parameters not read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextCall {
+    pub text: String,
+    pub format: Format,
+    pub credit: u64,
+    pub options: CallOptions,
+    /// The bytes that should be the list of its parameters.
+    params: Vec<u8>,
+}
+
+impl TextCall {
+    /// Errors: those of [`Call::read`], and `UnknownOption` for `retry`.
+    pub fn read(body: &[u8]) -> Result<TextCall> {
+        let mut r = reader(body);
+        Ok(TextCall {
+            text: r.text()?.to_owned(),
+            format: read_format(&mut r)?,
+            credit: read_credit(&mut r)?,
+            options: CallOptions::read(&mut r, &TEXT_KEYS)?,
+            params: r.remaining().to_vec(),
         })
     }
 
+    pub fn has_params(&self) -> bool {
+        self.params != [0]
+    }
+
+    /// Returns its parameters.
+    ///
+    /// Errors: those of [`Type::read`] and of [`decode`], `TrailingBytes`, `Limit` for more than
+    /// 65,536 parameters, before any is read, and for a type of more bytes than that, and `Memory`
+    /// before they take more than `most` bytes.
+    pub fn params(&self, most: usize) -> Result<Vec<Param>> {
+        let mut r = reader(&self.params).taking(most);
+        let count = usize::try_from(r.clone().uvarint()?).map_err(|_| Error::Overflow)?;
+        limit("parameters", count, MOST_PARAMS)?;
+        let params = r.list(|r| {
+            let name = r.text()?.to_owned();
+            let from = r.remaining().len();
+            let ty = Type::read(r)?;
+            limit("type descriptor", from - r.remaining().len(), MOST_TYPE)?;
+            let value = decode(&ty, r)?;
+            Ok(Param { name, ty, value })
+        })?;
+        r.finish()?;
+        Ok(params)
+    }
+}
+
+impl CallText {
     /// Errors: `NonNfcText` for a text not in NFC, those of [`encode`] for a parameter's value
     /// not of its type, and `InvalidField` for a `retry`, which CallText lacks.
     pub fn write(&self) -> Result<Vec<u8>> {
@@ -569,13 +606,13 @@ impl CallText {
         w.text(&self.text)?;
         w.u8(u8::from(self.format == Format::Arrow));
         w.u64(self.credit);
+        self.options.write(&mut w)?;
         w.uvarint(self.params.len() as u64);
         for p in &self.params {
             w.text(&p.name)?;
             p.ty.write(&mut w)?;
             encode(&p.ty, &p.value, &mut w)?;
         }
-        self.options.write(&mut w)?;
         Ok(w.into_bytes())
     }
 }
@@ -816,7 +853,7 @@ pub enum ClientMessage {
     Credit(u32),
     Goodbye,
     Call(Call),
-    CallText(CallText),
+    CallText(TextCall),
     Begin(Begin),
     Commit(Commit),
     /// The transaction it ends.
@@ -847,7 +884,7 @@ impl ClientMessage {
                 ClientMessage::Goodbye
             }
             Kind::Call => ClientMessage::Call(Call::read(body)?),
-            Kind::CallText => ClientMessage::CallText(CallText::read(body)?),
+            Kind::CallText => ClientMessage::CallText(TextCall::read(body)?),
             Kind::Begin => ClientMessage::Begin(Begin::read(body)?),
             Kind::Commit => ClientMessage::Commit(Commit::read(body)?),
             Kind::Rollback => ClientMessage::Rollback(read_txn(body)?),

@@ -27,10 +27,10 @@ export function frame(kind: number, stream: number, body: Uint8Array, more = fal
   });
 }
 
-/** Returns the body of a Ready of protocol 2.0 with no features, codec or limits. */
+/** Returns the body of a Ready of protocol 3.0 with no features, codec or limits. */
 export function ready(edition = "2026-10", minor = 0, final: Uint8Array = new Uint8Array()): Uint8Array {
   return written((w) => {
-    w.u16(2);
+    w.u16(3);
     w.u16(minor);
     w.fixed(hex("00 00"));
     w.u32(16384);

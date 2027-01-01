@@ -79,7 +79,7 @@ class ClientTest(unittest.TestCase):
                 ),
             )
         hello = (
-            "0200 0000 0200 0000 00 00 00000100" + "00" * 16 + "0174 0164 00"
+            "0300 0000 0300 0000 00 00 00000100" + "00" * 16 + "0174 0164 00"
             "04 70656572 03 776562 00 01 01 08 07 323032362d3130"
         )
         self.assertEqual(fake.asked, [Asked(Sent.HELLO, 0, bytes.fromhex(hello))])
@@ -89,16 +89,16 @@ class ClientTest(unittest.TestCase):
         with Fake() as fake:
             fake.connect(client_name="t", database="d", binding=binding, client_id=CLIENT_ID)
         bound = (
-            "0200 0000 0200 0000 00 00 00000100" + "07" * 16 + "0174 0164 01 03 772d31"
+            "0300 0000 0300 0000 00 00 00000100" + "07" * 16 + "0174 0164 01 03 772d31"
             "0c00000000000000" + "01" * 32 + "01 0300000000000000" + "02" * 32
             + "04 70656572 03 776562 00 00"
         )
         self.assertEqual(fake.asked, [Asked(Sent.HELLO, 0, bytes.fromhex(bound))])
 
     def test_a_refusal_states_its_code_and_reason_and_another_edition_is_refused(self) -> None:
-        newer = "3.0..3.0, and the client offers 2.0..2.0: upgrade the client"
+        newer = "4.0..4.0, and the client offers 3.0..3.0: upgrade the client"
         for text, shown in (
-            ("1.0..1.0", "1.0..1.0, and this client speaks 2.0: upgrade the server"),
+            ("1.0..1.0", "1.0..1.0, and this client speaks 3.0: upgrade the server"),
             (newer, newer),
         ):
             refusal = bytes([1, 0, len(text)]) + text.encode()
@@ -188,7 +188,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(got.results, want)
         self.assertEqual((got.end.commit, got.end.attempts), (adtb.Position(7, 9, 5), 1))
         sent = next(a for a in fake.asked if a.kind == Sent.CALL_TEXT)
-        want_sent = bytes.fromhex("0174 00 0040000000000000 01 0170 01 05 00")
+        want_sent = bytes.fromhex("0174 00 0040000000000000 00 01 0170 01 05")
         self.assertEqual(sent.body, want_sent)
 
     def test_each_option_is_sent_under_its_key(self) -> None:
@@ -231,7 +231,7 @@ class ClientTest(unittest.TestCase):
         want = [
             f"01 {head} 01 07 08 03 {shared} 04 02 0174 05 01 05 06 01 01 07 {position}"
             f"08 08 02{eight} 09 01 09 0a 02 ac02",
-            f"0174 {head} 00 02 01 08 06{eight} 03 {shared}",
+            f"0174 {head} 02 01 08 06{eight} 03 {shared} 00",
             f"08 01 00 02 {shared} 03 01 05 04 01 00 05 {position} 06 00 07 08 02{eight} 08 01 09",
         ]
         for asked, body in zip(fake.asked[1:] + begun.asked[1:], want, strict=True):

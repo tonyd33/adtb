@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use adtb_testkit::profile;
 use adtb_wire::wire::{
-    Ctor, DEPTH, Error, Field, Limits, Reader, ResultType, Type, Value, Writer, decode, encode,
+    Ctor, DEPTH, Error, Field, Limits, Reader, ResultType, TextCall, Type, Value, Writer, decode,
+    encode,
 };
 
 const LIMITS: Limits = Limits {
@@ -428,6 +429,51 @@ fn values_and_descriptors_round_trip_and_altered_bytes_refuse_or_reencode() {
     ] {
         profile::assert_reached(o, outcomes.get(o).copied().unwrap_or(0), 10);
     }
+}
+
+/// Contract: the parameters of a text are read up to 65,536 of them, each of a type of at most 65,536
+/// bytes, and no more memory than the reader may take is taken for them.
+#[test]
+fn a_text_holds_no_more_parameters_or_bytes_of_a_type_than_its_limits() {
+    let read = |count: usize, params: &[u8], most: usize| {
+        let mut w = Writer::new();
+        w.text("").expect("no text");
+        w.u8(0);
+        w.u64(1 << 14);
+        w.uvarint(0);
+        w.uvarint(count as u64);
+        w.fixed(params);
+        let call = TextCall::read(&w.into_bytes()).expect("its head reads");
+        call.params(most).map(|params| params.len())
+    };
+    let over = |resource| Error::Limit {
+        resource,
+        actual: 65_537,
+        max: 65_536,
+    };
+    let flag = [0, 1, 0];
+    let most = usize::MAX;
+    assert_eq!(Ok(65_536), read(65_536, &flag.repeat(65_536), most));
+    assert_eq!(Err(over("parameters")), read(65_537, &[], most));
+    let typed = |bytes: usize| {
+        let ty = |name: usize| Type::Record {
+            name: "n".repeat(name),
+            fields: Vec::new(),
+        };
+        let name = bytes - (described(&ty(1 << 14)).len() - (1 << 14));
+        let ty = described(&ty(name));
+        assert_eq!(bytes, ty.len());
+        [&[0][..], &ty].concat()
+    };
+    assert_eq!(Ok(1), read(1, &typed(65_536), most));
+    assert_eq!(Err(over("type descriptor")), read(1, &typed(65_537), most));
+
+    let set = Type::Set(Box::new(Type::I8));
+    let value = Value::Set((0..100).map(Value::Int).collect());
+    let set = [vec![0], described(&set), encoded(&set, &value)].concat();
+    let most = 100 * size_of::<Value>();
+    assert_eq!(Err(Error::Memory { most }), read(1, &set, most));
+    assert_eq!(Ok(1), read(1, &set, 2 * most));
 }
 
 /// The examples of the wire value encoding, written from the specification by hand.

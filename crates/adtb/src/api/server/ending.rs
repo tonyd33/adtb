@@ -10,6 +10,7 @@ use std::task::Waker;
 use std::time::Duration;
 
 use adtb_sys::lock::Lock;
+use adtb_wire::wire;
 
 use crate::api::entered::{Enters, Handle, RETRY, WeakHandle};
 use crate::catalog::saturated;
@@ -1034,6 +1035,14 @@ pub(super) fn refuse(unqueued: Unqueued) -> Error {
     let Unqueued { reason, call } = unqueued;
     call.stop(Stopped::Refused(reason));
     refusal(reason)
+}
+
+/// Returns the refusal of values of a call that `err` kept from decoding.
+pub(super) fn undecoded(err: wire::Error) -> Error {
+    match err {
+        wire::Error::Memory { most } => refusal(Refusal::TooLarge { most }),
+        other => Error::malformed(other.to_string()),
+    }
 }
 
 /// Returns the error of a call the admission queue refused.

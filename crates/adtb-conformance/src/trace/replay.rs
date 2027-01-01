@@ -806,7 +806,7 @@ mod tests {
     /// whose connection ended so fails, when the message came before the Goodbye or after it.
     #[test]
     fn a_goodbye_fails_once_the_server_broke_the_protocol_before_or_after_it() {
-        let ready = "31000000 00000000 41 00 0000 0200 0000 00 00 00400000 08000000 \
+        let ready = "31000000 00000000 41 00 0000 0300 0000 00 00 00400000 08000000 \
                      0100000000000000 05 7461626c65 07 323032362d3130 00 00 80c3c90100000000 00 00 00";
         let rows = "03000000 01000000 51 00 0000 01 01 61";
         let bytes = |frame: &str| unhex(&frame.replace(' ', "")).expect("the frame is spelled");

@@ -50,7 +50,7 @@ fn ended(rows: u64) -> Vec<u8> {
 
 fn ready_body() -> Vec<u8> {
     let ready = Ready {
-        proto: Proto { major: 2, minor: 0 },
+        proto: Proto { major: 3, minor: 0 },
         features: Vec::new(),
         codec: String::new(),
         max_frame: 16384,
@@ -227,11 +227,11 @@ fn committing(stream: Option<u32>, value: Vec<u8>) -> impl FnMut(&Message) -> Ve
 /// names the versions of both and the side to upgrade, once.
 #[test]
 fn a_server_of_another_major_version_is_left_at_the_greeting_naming_both() {
-    let newer = "3.0..3.0, and the client offers 2.0..2.0: upgrade the client";
+    let newer = "4.0..4.0, and the client offers 3.0..3.0: upgrade the client";
     for (range, message) in [
         (
             "1.0..1.0",
-            "1.0..1.0, and this client speaks 2.0: upgrade the server",
+            "1.0..1.0, and this client speaks 3.0: upgrade the server",
         ),
         (newer, newer),
     ] {

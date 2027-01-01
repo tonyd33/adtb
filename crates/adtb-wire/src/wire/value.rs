@@ -324,6 +324,7 @@ fn decode_at(ty: &Type, r: &mut Reader<'_>) -> Result<Value> {
 }
 
 fn decode_fields(fields: &[Field], r: &mut Reader<'_>) -> Result<Vec<Value>> {
+    r.charge(fields.len().saturating_mul(size_of::<Value>()))?;
     fields.iter().map(|f| decode_at(&f.ty, r)).collect()
 }
 
@@ -406,6 +407,7 @@ impl Type {
 
     fn read_at(r: &mut Reader<'_>, depth: usize) -> Result<Type> {
         limit("depth", depth, DEPTH)?;
+        r.charge(size_of::<Type>())?;
         let code = r.u8()?;
         if let Some(base) = Type::of_code(code) {
             return Ok(base);
@@ -428,10 +430,10 @@ impl Type {
                 if ctors.is_empty() {
                     return Err(Error::EmptySum);
                 }
-                for (i, c) in ctors.iter().enumerate() {
-                    if ctors[..i].iter().any(|d| d.tag == c.tag) {
-                        return Err(Error::DuplicateTag(c.tag));
-                    }
+                let mut tags: Vec<u64> = ctors.iter().map(|c| c.tag).collect();
+                tags.sort_unstable();
+                if let Some(twice) = tags.windows(2).find(|t| t[0] == t[1]) {
+                    return Err(Error::DuplicateTag(twice[0]));
                 }
                 Type::Sum { name, ctors }
             }

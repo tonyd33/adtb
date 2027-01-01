@@ -224,7 +224,7 @@ fn unoffered(body: &[u8]) -> Option<wire::Error> {
         Ok(ready) => ready,
         Err(e) => return Some(e),
     };
-    let field = if ready.proto != (Proto { major: 2, minor: 0 }) {
+    let field = if ready.proto != (Proto { major: 3, minor: 0 }) {
         "proto"
     } else if !ready.features.is_empty() {
         "features"
@@ -548,7 +548,7 @@ fn judge_refusal(c: &Case<'_>, connected: Result<(), client::Error>) -> bool {
         if refused.reason == Refusal::UnsupportedProtocol
             && !refused.message.contains("the client offers")
         {
-            refused.message += ", and this client speaks 2.0: upgrade the server";
+            refused.message += ", and this client speaks 3.0: upgrade the server";
         }
         let want = Err(client::Error::Handshake(refused));
         assert_eq!(want, connected, "{name}");

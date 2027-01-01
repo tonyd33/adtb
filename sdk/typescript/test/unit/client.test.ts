@@ -57,7 +57,7 @@ test("the Hello is the one the specification lays out, and Ready is read", async
     { clientName: "t", database: "d" },
   );
   const hello = [
-    "02 00 00 00 02 00 00 00",
+    "03 00 00 00 03 00 00 00",
     "00 00",
     "00 00 01 00",
     "00".repeat(16),
@@ -81,9 +81,9 @@ test("a refusal of the handshake states its code and reason, and another edition
     },
     refused,
   );
-  const newer = "3.0..3.0, and the client offers 2.0..2.0: upgrade the client";
+  const newer = "4.0..4.0, and the client offers 3.0..3.0: upgrade the client";
   for (const [range, shown] of [
-    ["1.0..1.0", "1.0..1.0, and this client speaks 2.0: upgrade the server"],
+    ["1.0..1.0", "1.0..1.0, and this client speaks 3.0: upgrade the server"],
     [newer, newer],
   ] as const) {
     const text = new TextEncoder().encode(range);
@@ -225,7 +225,7 @@ test("ad hoc text reads each result by its own type, and rows before a type are 
     { credit: 16384 },
   );
   const [text] = asked.filter((a) => a.kind === Sent.CallText);
-  assert.equal(shown(text?.body ?? NONE), shown(hex("01 74 00 00 40 00 00 00 00 00 00 01 01 70 01 05 00")));
+  assert.equal(shown(text?.body ?? NONE), shown(hex("01 74 00 00 40 00 00 00 00 00 00 00 01 01 70 01 05")));
 });
 
 test("each data frame's bytes are granted back while its stream is open", async () => {

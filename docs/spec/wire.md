@@ -204,10 +204,10 @@ Rulings: net/concurrency/multiplexed, net/concurrency/hol/chunked
 ### 3.1 Sequence
 
 ```text
--> 0 Hello { proto 2.0..2.0, auth SCRAM-SHA-256-PLUS, bundle web-2.4 at 12 (c41e...) }
+-> 0 Hello { proto 3.0..3.0, auth SCRAM-SHA-256-PLUS, bundle web-2.4 at 12 (c41e...) }
 <- 0 AuthChallenge { server-first }
 -> 0 AuthResponse { client-final }
-<- 0 Ready { proto 2.0, codec zstd, max_streams 256, ... }
+<- 0 Ready { proto 3.0, codec zstd, max_streams 256, ... }
 -> 1 Call login_key ...
 ```
 
@@ -231,7 +231,7 @@ not depend on any version:
 
 | Code | Reason |
 | --- | --- |
-| 1 | `UnsupportedProtocol`; the message states the server's range, the one the client offered and the side to upgrade: `2.0..2.0, and the client offers 1.0..1.0: upgrade the client` |
+| 1 | `UnsupportedProtocol`; the message states the server's range, the one the client offered and the side to upgrade: `3.0..3.0, and the client offers 2.0..2.0: upgrade the client` |
 | 2 | `AuthFailed` |
 | 3 | `Overloaded` |
 | 4 | `Malformed` |
@@ -359,7 +359,7 @@ Ready:
 | `stream_idle` | `i64` | Stream idle limit as a Duration (§5.8) |
 | `txn_limit` | `opt i64` | The `TransactionLimit` file setting as a Duration, absent for no limit (§6.2) |
 | `idle_limit` | `opt i64` | The `IdleLimit` file setting as a Duration, absent for no limit (§6.2) |
-| options | `list option` | None are defined in protocol 2.0 |
+| options | `list option` | None are defined in protocol 3.0 |
 
 ### 3.5 Ping and Goodbye
 
@@ -565,7 +565,9 @@ role holds no call grant for is answered with Error `Denied`. A call
 grant on the whole bundle covers its registered queries and
 transactions; a call of an imported function needs `grant call fn
 NAME` on that function. `args` whose length differs from what the
-signature implies are answered with Error `Malformed` on the stream.
+signature implies are answered with Error `Malformed` on the stream, and
+arguments that would take more memory than a call may wait with (§8) as that
+call is.
 `assert`, `durability`, `after`, `request` and `retry` are refused
 with Error `Malformed` when `txn` is present: `assert`, `durability`
 and `after` belong to Begin, a request number to Commit, and a call
@@ -1010,8 +1012,14 @@ has run a CallText, are refused.
 | `text` | `text` |
 | `format` | `u8`, as in Call |
 | `credit` | `u64` |
-| `params` | `list` of (`text` name, type descriptor (§7.2), value encoded as §4) |
 | options | `list option`, with keys 1 `txn`, 2 `request`, 3 `deadline`, 4 `trace`, 5 `assert`, 6 `durability`, 7 `after`, 8 `limit`, 9 `priority` and 11 `compress` as in Call, and refused with `txn` as in Call |
+| `params` | `list` of (`text` name, type descriptor (§7.2), value encoded as §4) |
+
+The role is judged before a parameter is read. A CallText holds at most
+65,536 parameters, and is refused from their count before any is read; the
+type descriptor of each takes at most 65,536 bytes. A CallText past either is
+answered with Error `Malformed` naming the limit. Parameters that would take
+more memory than a call may wait with (§8) are refused as that call is.
 
 A free name in the text is a parameter: `params` must supply it, with
 its type descriptor, and a free name with no supplied parameter is
@@ -1455,13 +1463,13 @@ answers them.
 
 A malformed message on a stream other than 0 whose header was valid is
 answered with Error `Malformed` on that stream, once: the rest of its
-frames are dropped. Where the message itself reads, a value of an
-argument, a parameter or an option that its call does not take is told
-only to a role that may make the call: any other is answered with
-`Denied` ([security.md](security.md)). A message that does not read is
-`Malformed` to every role, as one with an option this protocol lacks, a
-parameter cut short or of no type, another `format` or too little
-`credit` is, and a call in a transaction that is not open is
+frames are dropped. An argument or a parameter that does not read, and a
+value of one or of an option that its call does not take, is told only to a
+role that may make the call: any other is answered with `Denied`
+([security.md](security.md)). A message of which anything else does not read
+is `Malformed` to every role, as one with an option this protocol lacks,
+another `format` or too little `credit` is, and a call in a transaction that
+is not open is
 `UnknownTransaction`. A malformed frame header, a malformed message on
 stream 0, or any malformed message before Ready is answered with Error
 `Malformed` on stream 0, after which the server closes the connection. A client that receives a
@@ -1498,7 +1506,7 @@ Rulings: net/compression/frame
 ### 13.1 Negotiation
 
 A protocol version is a major and a minor number. This edition defines
-protocol 2.0. The client offers the range `proto_min` to `proto_max` in
+protocol 3.0. The client offers the range `proto_min` to `proto_max` in
 Hello. The server chooses the highest version in that range it
 supports and names it in Ready, or, if there is none, answers Error
 `UnsupportedProtocol` with both ranges and the older side, the one to upgrade,
@@ -1511,13 +1519,14 @@ meaning of what an earlier minor version defined. The major version rises
 when any of these change: the bytes or the meaning of a message, an option, a
 type or a value that an earlier version defined, those of the prelude sums an
 edition fixes aside. Protocol 2.0 differs from 1.0 in the commit position,
-which holds a history after its epoch and LSN.
+which holds a history after its epoch and LSN. Protocol 3.0 differs from 2.0
+in CallText, whose options come before its parameters.
 
 ### 13.2 Features
 
 A feature is a named capability offered in Hello and granted in
 Ready. A peer must not use a feature that was not granted. Protocol
-2.0 defines the feature `arrow` (Arrow format results, §5.4, and the
+3.0 defines the feature `arrow` (Arrow format results, §5.4, and the
 Append stream, §7.3, whose data is Arrow IPC) and `feeds` (Subscribe,
 §9); a server that grants neither still conforms.
 

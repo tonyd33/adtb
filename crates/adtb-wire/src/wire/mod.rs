@@ -9,7 +9,7 @@ mod value;
 pub use frame::{Chunks, Decoder, Direction, FAIR_CHUNK, Frame, Header, Kind, StreamId};
 pub use message::{
     Begin, Bind, Call, CallOptions, CallText, ClientMessage, Commit, Durability, End, Format,
-    HANDSHAKE_FRAME, Hello, LEAST_CREDIT, PREFACE, Param, Proto, Ready, Refusal, Refused,
+    HANDSHAKE_FRAME, Hello, LEAST_CREDIT, PREFACE, Param, Proto, Ready, Refusal, Refused, TextCall,
     auth_body, read_auth, read_nonce, read_opened, read_txn, rows_body,
 };
 pub use primitives::{Limits, Position, Reader, Version, Writer};
@@ -35,6 +35,10 @@ pub enum Error {
         resource: &'static str,
         actual: u64,
         max: u64,
+    },
+    /// What was read takes more memory than its reader may.
+    Memory {
+        most: usize,
     },
     InvalidFlags(u8),
     Reserved(u16),

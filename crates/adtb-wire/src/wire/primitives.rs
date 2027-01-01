@@ -27,11 +27,35 @@ type Options<'a> = Vec<(u64, &'a [u8])>;
 pub struct Reader<'a> {
     input: &'a [u8],
     limits: Limits,
+    /// The bytes of memory what it read takes.
+    decoded: usize,
+    /// The most of them it may take.
+    most: usize,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(input: &'a [u8], limits: Limits) -> Self {
-        Self { input, limits }
+        Self {
+            input,
+            limits,
+            decoded: 0,
+            most: usize::MAX,
+        }
+    }
+
+    /// Returns the reader failing with `Memory` before what it reads takes more than `most` bytes:
+    /// the elements of its lists and values and the bytes of its texts.
+    pub fn taking(self, most: usize) -> Self {
+        Self { most, ..self }
+    }
+
+    /// Count `bytes` of memory about to be taken.
+    pub(super) fn charge(&mut self, bytes: usize) -> Result<()> {
+        self.decoded = self.decoded.saturating_add(bytes);
+        if self.decoded > self.most {
+            return Err(Error::Memory { most: self.most });
+        }
+        Ok(())
     }
 
     /// Returns the unconsumed bytes.
@@ -51,7 +75,7 @@ impl<'a> Reader<'a> {
     pub fn atom<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         let mut next = self.clone();
         let value = read(&mut next)?;
-        self.input = next.input;
+        *self = next;
         Ok(value)
     }
 
@@ -115,6 +139,7 @@ impl<'a> Reader<'a> {
         self.atom(|reader| {
             let length = usize::try_from(reader.uvarint()?).map_err(|_| Error::Overflow)?;
             limit("bytes", length, reader.limits.bytes)?;
+            reader.charge(length)?;
             reader.take(length)
         })
     }
@@ -143,6 +168,7 @@ impl<'a> Reader<'a> {
             limit("items", count, reader.limits.items)?;
             let mut values = Vec::new();
             for _ in 0..count {
+                reader.charge(size_of::<T>())?;
                 values.push(read(reader)?);
             }
             Ok(values)

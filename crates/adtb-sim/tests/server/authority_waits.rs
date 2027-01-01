@@ -1,7 +1,7 @@
 //! Contract: a right taken away while a text waits before its first effect stops the text with one
 //! row of the audit and no effect; a text that keeps its rights runs, and so does one that waits
-//! after its first effect was asked for. A bundle gone while a call the program makes of it waits
-//! for memory stops the call.
+//! after its first effect was asked for. A bundle gone while a call of it waits for memory stops the
+//! call.
 //!
 //! The waits held: a busy worker, a full memory budget, the writer of the deployed bundles, a safe
 //! snapshot, the turn in a transaction, a vacuum the text asked for, and a row another transaction
@@ -15,7 +15,7 @@ use adtb::runtime::{ThreadId, Threads};
 use adtb::testing::Step;
 use adtb::{
     CallOptions, Database, Error, Log, OpenOptions, QueryMemory, RejectReason, Task, TaskOptions,
-    TxnCallOptions, TxnOptions,
+    TxnCallOptions, TxnId, TxnOptions,
 };
 use adtb_sim::SimRuntime;
 use adtb_simkit::api::query;
@@ -253,6 +253,16 @@ impl World {
     }
 }
 
+/// Returns the id of the transaction `begin` begins.
+fn begun(rt: &SimRuntime, begin: &Task<SimRuntime>) -> TxnId {
+    loop {
+        if let Some(id) = answered_begin(begin) {
+            return id;
+        }
+        rt.yield_now();
+    }
+}
+
 /// What a text left: its refusal, its rows, and the rows of refusals in the audit.
 type Left = (Option<Error>, usize, usize);
 
@@ -263,15 +273,8 @@ fn waited(rt: &SimRuntime, text: &str, behind: Behind, right: Option<Right>) -> 
     let authority = w.db.role_authority();
     let web = authority.session("web").expect("a session");
     let options = TaskOptions::default;
-    let txn = (behind == Behind::Turn).then(|| {
-        let begun = web.begin(&TxnOptions::default()).expect("it begins");
-        loop {
-            if let Some(id) = answered_begin(&begun) {
-                return id;
-            }
-            rt.yield_now();
-        }
-    });
+    let txn = (behind == Behind::Turn)
+        .then(|| begun(rt, &web.begin(&TxnOptions::default()).expect("it begins")));
     let wrote = |text: &str| {
         let ran = w.db.query_text(text, &[], &CallOptions::default());
         drop(ran.expect("it writes"));
@@ -379,31 +382,51 @@ fn a_right_taken_away_while_a_text_waits_stops_it_before_its_first_effect_alone(
     assert_reached("texts that had begun", ran_on, 3);
 }
 
-/// Contract: a bundle retired while a call the program makes of it waits for memory stops the
-/// call.
+/// Contract: a bundle retired or superseded, or its call grant taken, while its calls wait for memory
+/// stops them: one the program makes, which no grant concerns, a role's, and a role's in a
+/// transaction.
 #[test]
-fn a_bundle_gone_while_the_programs_own_call_waits_for_memory_stops_it() {
+fn a_bundle_or_a_grant_gone_while_its_calls_wait_for_memory_stops_them() {
     let bundle = || "web-1.0".to_owned();
-    for (seed, change, reason) in [
+    let denied = RejectReason::Denied {
+        detail: "role `web` may not make this call".to_owned(),
+    };
+    for (seed, change, reason, program) in [
         (
             5700,
             "retire bundle web-1.0",
             RejectReason::Retired { bundle: bundle() },
+            true,
         ),
         (
             5701,
             "supersede bundle web-1.0 by web-1.1",
             RejectReason::BundleSuperseded { bundle: bundle() },
+            true,
         ),
+        (5702, "revoke call web-1.0 from web", denied, false),
     ] {
         once(seed, |rt| {
             let w = World::new(&rt, true, 1);
             let authority = w.db.role_authority();
+            let bind = |role: &str| {
+                let session = authority.session(role).expect("a session");
+                let bound = authority.bind(&session, "web-1.0", &adtb::Pins::default());
+                bound.expect("it binds")
+            };
+            let options = TaskOptions::default;
             let owner = authority.session("owner").expect("a session");
-            let bound = authority.bind(&owner, "web-1.0", &adtb::Pins::default());
-            let held = (bound.expect("it binds")).submit(2, Vec::new(), TaskOptions::default());
+            let granted = authority.grant(&owner, "grant call web-1.0 to web");
+            granted.expect("it grants");
+            let web = bind("web");
+            let txn = begun(&rt, &web.begin(&TxnOptions::default()).expect("it begins"));
+            let held = bind("owner").submit(2, Vec::new(), options());
             let hold = held.expect("the holding call is admitted");
             w.reached("the grant held", |(granted, _)| granted > 0);
+            let served = [
+                web.submit(1, Vec::new(), options()),
+                web.submit_in(txn, 1, Vec::new(), options()),
+            ];
             let called = w.db.registered("web-1.0").expect("it is served");
             let got = Arc::new(Mutex::new(None));
             let answer = got.clone();
@@ -411,12 +434,20 @@ fn a_bundle_gone_while_the_programs_own_call_waits_for_memory_stops_it() {
                 let called = called.call(1, &[], &CallOptions::default());
                 *answer.lock().expect("no panic held it") = called.err();
             });
-            w.reached("the wait for memory", |(_, waiting)| waiting > 0);
-            query(&w.db, change);
+            w.reached("the waits for memory", |(_, waiting)| waiting == 3);
+            match program {
+                true => drop(query(&w.db, change)),
+                false => authority.revoke(&owner, change).expect("it revokes"),
+            }
             finish(&rt, &hold).expect("the holding call ends");
-            rt.join(caller);
             let want = Some(Error::Rejected { reason });
-            assert_eq!(want, got.lock().expect("no panic held it").take());
+            for task in served {
+                let task = task.expect("the waiting call is admitted");
+                assert_eq!(want, finish(&rt, &task).err(), "{change}");
+            }
+            rt.join(caller);
+            let program = want.filter(|_| program);
+            assert_eq!(program, got.lock().expect("no panic held it").take());
         });
     }
 }
