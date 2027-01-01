@@ -8,12 +8,13 @@ use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::catalog::{
-    AUDIT, CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, COMMIT_CHANGES, COMMIT_HEAD,
-    COMMIT_ORIGIN, COMMIT_POSITION, Codec, Ctor, DENIED_HEAD, DENIED_ORIGIN, Decode, EXPORT_DIGEST,
-    EXPORT_HEAD, Field, Fields, GRANT_HEAD, GRANT_STATEMENT, GrantKind, Head, LOGIN_HEAD,
-    LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE, REGISTER_BUNDLE, REGISTER_HEAD, REGISTER_VERSION,
-    RETIRE_BUNDLE, RETIRE_HEAD, Relation, RoleGrant, RoleRow, Rot, TRUNCATE_DIGEST, TRUNCATE_HEAD,
-    TRUNCATE_REACHED, TRUNCATE_THROUGH, ctor_fields, engine_relation, field, relation,
+    AUDIT, CALL_ARGS, CALL_HEAD, CALL_ORIGIN, CALL_OUTCOME, CALL_REASON, COMMIT_CHANGES,
+    COMMIT_HEAD, COMMIT_ORIGIN, COMMIT_POSITION, Codec, Ctor, DENIED_HEAD, DENIED_ORIGIN, Decode,
+    EXPORT_DIGEST, EXPORT_HEAD, Field, Fields, GRANT_HEAD, GRANT_STATEMENT, GrantKind, Head,
+    LOGIN_HEAD, LOGIN_LISTENER, LOGIN_OUTCOME, LOGIN_SOURCE, REGISTER_BUNDLE, REGISTER_HEAD,
+    REGISTER_VERSION, RETIRE_BUNDLE, RETIRE_HEAD, Relation, RoleGrant, RoleRow, Rot,
+    TRUNCATE_DIGEST, TRUNCATE_HEAD, TRUNCATE_REACHED, TRUNCATE_THROUGH, ctor_fields,
+    engine_relation, field, relation,
 };
 use crate::exec::{self, Val};
 use crate::key::Value;
@@ -722,6 +723,7 @@ impl<'s> Tables<'s> {
             (CALL_ORIGIN, e.sums.origin(&call.origin)),
             (CALL_ARGS, Val::Bytes(Arc::from(args.as_slice()))),
             (CALL_OUTCOME, e.sums.outcome(failed)),
+            (CALL_REASON, e.sums.reason(self.schema, failed)),
         ];
         let principal = self.printed(&call.caller, self.schema.principal)?;
         Ok(self.event_row(

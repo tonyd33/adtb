@@ -263,7 +263,7 @@ needs read on that constructor relation's rows and fields
 | `sys::conflicts` | `keys` |
 | `sys::verify_findings` | `witness` of `Violation` |
 | `catalog::plans`, explain results | probe bounds and literal parameter values in `text` and `document` |
-| `catalog::audit` | `changes` of `Commit`, which needs read on every row it covers ([security.md](security.md#8-audit)) |
+| `catalog::audit` | `args` and `outcome` of `Call`, `changes` of `Commit`, `digest` of `Truncate` and of `Export`, each of which needs read on every row of every relation outside the modules of the engine ([security.md](security.md#82-the-audit-relation)) |
 
 Rows are never silently omitted. A query that reads such a column
 without the read it needs is refused with `Rejected { reason: Denied

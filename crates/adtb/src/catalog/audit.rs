@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use adtb_lang::ids::{CatRelId, engine_ctor as k};
+use adtb_lang::ids::{CatCtorId, CatFieldId, CatRelId, engine_ctor as k, held_id};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 use adtb_store::storage::Stamp;
@@ -34,78 +34,44 @@ pub(crate) struct AuditRow {
     seq: i64,
 }
 
-const LOGIN: Fields = ctor_fields(
-    k::AUDIT_LOGIN,
-    &[
-        "seq",
-        "at",
-        "role",
-        "principal",
-        "source",
-        "listener",
-        "outcome",
-    ],
-);
-const GRANT: Fields = ctor_fields(
-    k::AUDIT_GRANT,
-    &["seq", "at", "role", "principal", "statement"],
-);
-const REGISTER: Fields = ctor_fields(
-    k::AUDIT_REGISTER,
-    &["seq", "at", "role", "principal", "bundle", "version"],
-);
-const RETIRE: Fields = ctor_fields(
-    k::AUDIT_RETIRE,
-    &["seq", "at", "role", "principal", "bundle"],
-);
-const SCHEMA_OP: Fields = ctor_fields(
-    k::AUDIT_SCHEMA_OP,
-    &["seq", "at", "role", "principal", "version"],
-);
-const CALL: Fields = ctor_fields(
-    k::AUDIT_CALL,
-    &[
-        "seq",
-        "at",
-        "role",
-        "principal",
-        "origin",
-        "args",
-        "outcome",
-    ],
-);
-const DENIED: Fields = ctor_fields(
-    k::AUDIT_DENIED,
-    &["seq", "at", "role", "principal", "origin"],
-);
-const COMMIT: Fields = ctor_fields(
-    k::AUDIT_COMMIT,
-    &[
-        "seq",
-        "at",
-        "role",
-        "principal",
-        "position",
-        "origin",
-        "changes",
-    ],
-);
-const TRUNCATE: Fields = ctor_fields(
-    k::AUDIT_TRUNCATE,
-    &[
-        "seq",
-        "at",
-        "role",
-        "principal",
-        "through",
-        "digest",
-        "reached",
-    ],
-);
-const EXPORT: Fields = ctor_fields(
-    k::AUDIT_EXPORT,
-    &["seq", "at", "role", "principal", "digest"],
-);
+/// Declare the list of each event's fields: the header's, then those that hold no value of a row
+/// of a user relation, then those that hold one, or a hash of them.
+macro_rules! events {
+    ($($name:ident $ctor:ident [$($plain:literal)*] [$($held:literal)*])*) => {
+        $(const $name: Fields = ctor_fields(
+            k::$ctor,
+            &["seq", "at", "role", "principal", $($plain,)* $($held),*],
+        );)*
+
+        const HELD: &[(CatCtorId, &str)] = &[$($((k::$ctor, $held),)*)*];
+    };
+}
+
+events! {
+    LOGIN AUDIT_LOGIN ["source" "listener" "outcome"] []
+    GRANT AUDIT_GRANT ["statement"] []
+    REGISTER AUDIT_REGISTER ["bundle" "version"] []
+    RETIRE AUDIT_RETIRE ["bundle"] []
+    SCHEMA_OP AUDIT_SCHEMA_OP ["version"] []
+    CALL AUDIT_CALL ["origin" "reason"] ["args" "outcome"]
+    DENIED AUDIT_DENIED ["origin"] []
+    COMMIT AUDIT_COMMIT ["position" "origin"] ["changes"]
+    TRUNCATE AUDIT_TRUNCATE ["through" "reached"] ["digest"]
+    EXPORT AUDIT_EXPORT [] ["digest"]
+}
+
+/// The ids every schema gives the columns of `catalog::audit` that hold values of rows, or a hash
+/// of them.
+pub(crate) static HOLDING_ROWS: LazyLock<BTreeSet<CatFieldId>> = LazyLock::new(|| {
+    let schema = super::engine_declarations();
+    let id = |&(ctor, name)| {
+        let c = schema.ids().ctor_of(ctor)?;
+        schema
+            .ids()
+            .field_id(schema.ty(c.def()).field(Some(c), name)?)
+    };
+    HELD.iter().map(|of| held_id(id(of))).collect()
+});
 
 /// The `seq`, `at`, `role` and `principal` fields of one audit constructor's list of fields.
 #[derive(Clone, Copy)]
@@ -146,6 +112,7 @@ pub(crate) const RETIRE_BUNDLE: Field = field(RETIRE, "bundle");
 pub(crate) const CALL_ORIGIN: Field = field(CALL, "origin");
 pub(crate) const CALL_ARGS: Field = field(CALL, "args");
 pub(crate) const CALL_OUTCOME: Field = field(CALL, "outcome");
+pub(crate) const CALL_REASON: Field = field(CALL, "reason");
 pub(crate) const DENIED_ORIGIN: Field = field(DENIED, "origin");
 pub(crate) const COMMIT_HEAD: Head = head(COMMIT);
 pub(crate) const COMMIT_POSITION: Field = field(COMMIT, "position");

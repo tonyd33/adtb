@@ -232,6 +232,19 @@ impl Sums {
         self.whole(part, self.prelude.outcome())
     }
 
+    /// Returns the name of the reason of `failed` in `schema`, `None` of a call that succeeded, an
+    /// `Option Text`.
+    pub(super) fn reason(&self, schema: &Schema, failed: Option<&Error>) -> Val {
+        let Some(Part::Ctor(_, of)) = failed.map(Error::part) else {
+            return Val::none();
+        };
+        let [(_, Part::Ctor(id, _))] = &of[..] else {
+            unreachable!("an error's value holds its reason alone");
+        };
+        let c = &self.ctors[id];
+        Val::some(Val::text(&schema.ty(c.def).ctors()[c.index as usize].name))
+    }
+
     fn whole(&self, part: Part<'_>, def: TypeId) -> Val {
         self.part(part, &data(def))
     }

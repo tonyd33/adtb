@@ -241,7 +241,7 @@ type AuditEvent { seq: Key catalog::audit, at: Instant, role: Text, principal: T
   | Register { bundle: Text, version: I64 }
   | Retire   { bundle: Text }
   | SchemaOp { version: I64 }
-  | Call     { origin: Origin, args: Bytes, outcome: Outcome }
+  | Call     { origin: Origin, args: Bytes, outcome: Outcome, reason: Option Text }
   | Denied   { origin: Origin }
   | Commit   { position: Position, origin: Origin, changes: Bytes }
   | Truncate { through: I64, digest: Bytes, reached: Position }

@@ -1,0 +1,46 @@
+# The reason of a failed call is read by a role that reads only the audit, and its value and its
+# arguments by none that lacks a read of some row of a user relation.
+seed 823
+migrate
+  module app
+  add module app
+  add type Item = { id: I64, name: Text }
+  add relation items : Item key id
+role auditor
+role reader
+role writer
+grant
+  grant adhoc to auditor
+  grant adhoc to reader
+  grant adhoc to writer
+  grant read catalog::audit to auditor
+  grant read catalog::audit to reader
+migrate
+  module app
+  grant read items to reader
+  grant insert items to writer
+  grant read items to writer
+run
+  insert items { id: 1, name: "n" }
+
+as writer failed KeyViolation { relation: "app::items", key: "items.key(1)" }
+  insert items { id: 1, name: "n" }
+as writer run
+  insert items { id: 2, name: "n" }
+
+as auditor query
+  from c in catalog::audit.Call where c.role == "writer" select c.reason
+----
+None
+Some { value: "KeyViolation" }
+as auditor error Denied { detail: "role `auditor` may not run this text" }
+  from c in catalog::audit.Call select c.outcome
+as auditor error Denied { detail: "role `auditor` may not run this text" }
+  from c in catalog::audit.Call select c.args
+as auditor error Denied { detail: "role `auditor` may not run this text" }
+  from c in catalog::audit.Call select c
+as reader query
+  from c in catalog::audit.Call where c.role == "writer" select c.outcome
+----
+Failed { error: Rejected { reason: KeyViolation { relation: "app::items", key: "items.key(1)" } } }
+Succeeded

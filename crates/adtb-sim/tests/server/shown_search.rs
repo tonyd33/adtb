@@ -2,14 +2,20 @@
 //! same answers.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use adtb::key::Value as Stored;
 use adtb::testing::Plant;
-use adtb::{CallOptions, Capability, Database, Error, Pins, RejectReason, TaskOptions, Value};
+use adtb::{
+    CallOptions, Capability, Database, Error, Login, Pins, RejectReason, TaskOptions, Value,
+};
 use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_simkit::api::query;
 use adtb_simkit::open::options;
+use adtb_testkit::common::sleep;
 use adtb_testkit::process::run;
+use adtb_testkit::scratch::Scratch;
 
 use super::server_adhoc::{adhoc_at, send, session};
 use super::server_binding::bundle;
@@ -180,4 +186,72 @@ fn a_violation_of_any_kind_answers_alike_over_rows_its_role_may_not_read() {
             .collect();
         assert_eq!(1 << shows.count_ones(), whole.len(), "{kind}: {whole:?}");
     }
+}
+
+/// Each event of `catalog::audit`, and each of its columns but the header's.
+const EVENTS: [(&str, &str); 10] = [
+    ("Login", "source listener outcome"),
+    ("Grant", "statement"),
+    ("Register", "bundle version"),
+    ("Retire", "bundle"),
+    ("SchemaOp", "version"),
+    ("Call", "origin args outcome reason"),
+    ("Denied", "origin"),
+    ("Commit", "position origin changes"),
+    ("Truncate", "through digest reached"),
+    ("Export", "digest"),
+];
+
+/// Write a row of each event to the audit of `db`.
+fn audited(rt: &SimRuntime, db: &Database<SimRuntime>) -> Result<(), Error> {
+    drop((send(rt, db, "r0", "links"), called(rt, db, 7)));
+    let authority = db.role_authority();
+    authority.login(&Login {
+        role: "r0",
+        source: "scram",
+        listener: "tls",
+        failed: None,
+    })?;
+    query(db, "retire bundle b7-1.0");
+    sleep(rt, Duration::from_millis(1100));
+    query(db, "ledger digest");
+    let dir = Scratch::new("shown", "audit");
+    (1..100).find_map(|n| {
+        let text = format!("archive audit through {n} to {:?}", dir.join("old"));
+        db.query_text(&text, &[], &CallOptions::default()).ok()
+    });
+    authority.grant(&session(db, "owner"), "grant read catalog::audit to r0")
+}
+
+/// Contract: a role that reads the audit and not every row reads nothing in any event's row
+/// that depends on the rows of user relations, and is refused each column that does.
+#[test]
+fn every_kind_of_audit_row_answers_alike_over_rows_its_reader_may_not_read() {
+    let [one, other] = [0, 7].map(|secrets| {
+        with(secrets, |rt, db| {
+            audited(rt, db).expect("each event");
+            let mut read = BTreeMap::new();
+            for (event, columns) in EVENTS {
+                let rows = query(db, &format!("catalog::audit.{event}"));
+                assert!(!rows.is_empty(), "no row of {event}");
+                for column in "seq at role principal".split(' ').chain(columns.split(' ')) {
+                    let text = format!("from a in catalog::audit.{event} select a.{column}");
+                    let got = match send(rt, db, "r0", &text) {
+                        Err(Error::Rejected {
+                            reason: RejectReason::Denied { .. },
+                        }) => None,
+                        got => Some(got.expect("it reads")),
+                    };
+                    read.insert(format!("{event}.{column}"), got);
+                }
+            }
+            read
+        })
+    });
+    assert_eq!(one, other);
+    let withheld: Vec<_> = (one.iter().filter(|(_, got)| got.is_none()))
+        .map(|(at, _)| at.as_str())
+        .collect();
+    let held = "Call.args Call.outcome Commit.changes Export.digest Truncate.digest";
+    assert_eq!(held, withheld.join(" "));
 }

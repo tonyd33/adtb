@@ -697,6 +697,7 @@ pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] = &[
         fixed_ctor("catalog", "Operator", "EnableRule"),
         "constraint",
     ),
+    (fixed_ctor("catalog", "AuditEvent", "Call"), "reason"),
 ];
 
 /// Returns the fixed id of type `module::ty` in [`TYPES`]. Fails to compile when [`TYPES`] has no
@@ -1007,7 +1008,6 @@ pub mod engine_field {
             PLANS_TEXT "text" 201,
             PLANS_DOCUMENT "document" 202,
         }
-        "catalog" "AuditEvent" { AUDIT_CHANGES "changes" 249 }
     }
 }
 

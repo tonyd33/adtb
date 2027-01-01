@@ -799,6 +799,7 @@ principal's query needs `monitor` or a `read` grant on the relation;
 constructor relation also needs `read` on that constructor relation's
 rows and fields: `value` of `sys::field_values`, `keys` of
 `sys::conflicts`, `witness` of a `Violation` in `sys::verify_findings`,
+the columns of `catalog::audit` that hold values of rows (§8.2)
 and the probe bounds and literal parameter values in `text` and
 `document` of `catalog::plans` and of explain results. A query that
 reads such a column without that `read` is refused with `Rejected {
@@ -891,7 +892,7 @@ type AuditEvent { seq: Key catalog::audit, at: Instant, role: Text, principal: T
   | Register { bundle: Text, version: I64 }
   | Retire   { bundle: Text }
   | SchemaOp { version: I64 }
-  | Call     { origin: Origin, args: Bytes, outcome: Outcome }
+  | Call     { origin: Origin, args: Bytes, outcome: Outcome, reason: Option Text }
   | Denied   { origin: Origin }
   | Commit   { position: Position, origin: Origin, changes: Bytes }
   | Truncate { through: I64, digest: Bytes, reached: Position }
@@ -912,7 +913,9 @@ reference, so deleting a user or changing `Principal` leaves audit
 rows as written. A failed login records `Anonymous`. `origin` says what
 ran: `query` is the ordinal of the registered query or transaction in
 its bundle, or 0 for a refused binding, `name` a schema function called
-directly, and `text` the BLAKE3-256 hash of ad hoc text. The `origin`
+directly, and `text` the BLAKE3-256 hash of ad hoc text. That hash
+takes in the literals of the text, so a reader who guesses a text can
+confirm it. The `origin`
 of a `Commit` row is `Registered` only for the commit of one call of a
 registered query or transaction, `AdHoc` only for the commit of one ad
 hoc text, `Interactive` for the commit of a transaction its client
@@ -941,11 +944,11 @@ relation variable id and then constructor tag, with its rows inserted
 and its rows deleted, each list in ascending order of the rows'
 encodings. The change set of a migration holds the rows it deletes
 encoded at the version it migrates from, and the rows it inserts at the
-version it produces. A query may read `changes` only under the column rule for
-catalog relations: with `read` on every constructor set and field the
-change set covers ([catalog.md](catalog.md#14-visibility)). `outcome` is
+version it produces. `outcome` is
 `Succeeded`, or `Failed` with the error value returned
-([wire.md](wire.md#11-errors)). `position` is the commit position, and
+([wire.md](wire.md#11-errors)), and `reason` is the name of the
+constructor of that value's reason, such as `KeyViolation`, or `None`
+for a call that succeeded; it holds no value. `position` is the commit position, and
 `version` the schema version produced or pinned. `Truncate` records an
 archive and truncation through the sequence number `through` of the
 commits at or before the position `reached`, with the digest that covers
@@ -957,6 +960,24 @@ transaction that commits, its `Commit` row included, are written
 inside that transaction's commit. The rows of a denied or failed call
 are written by the engine in its own system transaction, which commits
 although the call does not, so a denied or aborted call is recorded.
+
+These columns hold values of rows, or a hash that takes them in:
+
+| Event | Holds values of rows | Holds none |
+| --- | --- | --- |
+| `Call` | `args`, `outcome` | `origin`, `reason` |
+| `Commit` | `changes` | `position`, `origin` |
+| `Truncate` | `digest` | `through`, `reached` |
+| `Export` | `digest` | |
+| Every other | | Every column |
+
+The header's columns hold none. A query may read a column that holds
+values of rows only under the column rule for catalog relations: with
+`read` on every constructor and field of every relation outside the
+modules of the engine ([catalog.md](catalog.md#14-visibility)). A role
+that reads `catalog::audit` and no more so learns which calls failed and
+for what reason by name.
+
 No role may insert,
 update or delete rows of `catalog::audit`; it is read through grants like
 any relation, and matched exhaustively like any sum.

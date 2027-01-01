@@ -10,7 +10,7 @@ use adtb_lang::reads;
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{DenialIdx, FnId, RelId};
 
-use crate::catalog::{GrantKind, engine_relation};
+use crate::catalog::{GrantKind, HOLDING_ROWS, engine_relation};
 use crate::runtime::Runtime;
 use crate::write::{self, Reads};
 
@@ -41,14 +41,13 @@ const SCHEMA_RELATIONS: [EngineRel; 15] = [
     engine_rel::GRANTS,
 ];
 
-/// The columns whose values reveal rows of constructor relations.
-const REVEALING: [CatFieldId; 6] = [
+/// The columns but those of `catalog::audit` whose values reveal rows of constructor relations.
+const REVEALING: [CatFieldId; 5] = [
     engine_field::FIELD_VALUES_VALUE,
     engine_field::CONFLICTS_KEYS,
     engine_field::VERIFY_FINDINGS_WITNESS,
     engine_field::PLANS_TEXT,
     engine_field::PLANS_DOCUMENT,
-    engine_field::AUDIT_CHANGES,
 ];
 
 /// What a role held when its text was last checked.
@@ -139,10 +138,11 @@ impl Holds {
             .filter(|r| !(self.monitor && monitored(schema, r)))
             .collect();
         if !self.data {
+            let reveals = |f| REVEALING.contains(f) || HOLDING_ROWS.contains(f);
             out.extend(
                 needs
                     .iter()
-                    .filter(|r| matches!(r, Requirement::ReadField(_, f) | Requirement::ReadRejected(_, f) if REVEALING.contains(f)))
+                    .filter(|r| matches!(r, Requirement::ReadField(_, f) | Requirement::ReadRejected(_, f) if reveals(f)))
                     .cloned(),
             );
         }
