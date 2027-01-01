@@ -231,32 +231,18 @@ pub(super) fn rels(
         for d in &desc.indexes {
             let keys = IndexKeys::new(schema, Some(normal), *rel, &d.ctors, &d.elements)?;
             let id: CatIndexId = Stored::new(d.id.get()).id();
-            let (clause, old_key) = match (specs.get(&id), d.fields()) {
-                (Some(spec), _) => (spec.clause.clone(), false),
-                (None, Some(fields)) if d.unique => {
-                    let fields = fields.into_iter().map(str::to_string).collect();
-                    (IndexSpec::key(schema, *rel, id, fields).clause, true)
-                }
-                (None, _) => panic!(
-                    "index {} of relation {} is neither declared nor an old key",
-                    d.id.get(),
-                    r.name
-                ),
+            let undeclared = || Broken::IndexUndeclared {
+                index: d.id.get(),
+                relation: r.name.clone(),
             };
+            let clause = specs.get(&id).ok_or_else(undeclared)?.clause.clone();
             let unique = if d.id == desc.key_index {
                 Some(format!("{}.key", relation_name(schema, *rel)))
-            } else if let Some(u) = uniques.iter().find(|u| u.index == d.id) {
-                Some(u.name.clone())
-            } else if !d.unique {
-                None
-            } else if old_key {
-                Some(format!("{}.{clause}", relation_name(schema, *rel)))
+            } else if d.unique {
+                let named = uniques.iter().find(|u| u.index == d.id);
+                Some(named.ok_or_else(undeclared)?.name.clone())
             } else {
-                return Err(Broken::UniqueUnnamed {
-                    index: d.id.get(),
-                    relation: r.name.clone(),
-                }
-                .into());
+                None
             };
             let indexed = Indexed {
                 desc: d.clone(),

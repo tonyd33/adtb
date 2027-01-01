@@ -127,7 +127,7 @@ impl Broken {
             | Broken::CommitRow(_)
             | Broken::CommitChanges(_)
             | Broken::UniqueUnindexed { .. }
-            | Broken::UniqueUnnamed { .. }
+            | Broken::IndexUndeclared { .. }
             | Broken::ReadOnly
             | Broken::Untracked
             | Broken::ScanPathNotText

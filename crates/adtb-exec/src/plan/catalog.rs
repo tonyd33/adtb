@@ -59,17 +59,6 @@ impl Entering {
 }
 
 impl IndexDesc {
-    /// Returns the fields of an index whose every element is a field.
-    pub fn fields(&self) -> Option<Vec<&str>> {
-        self.elements
-            .iter()
-            .map(|e| match e {
-                Element::Field(f) => Some(f.as_str()),
-                Element::Derived { .. } | Element::Through { .. } => None,
-            })
-            .collect()
-    }
-
     /// Returns the index for a read of rows of `ctors` to probe, or `None` when a row the read
     /// wants may have no entry in it. `holds` returns whether each row wanted holds every
     /// constructor on the path that is element `element` of declared index `index`.

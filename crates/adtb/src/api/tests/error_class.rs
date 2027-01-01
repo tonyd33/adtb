@@ -521,12 +521,12 @@ fn store_broken_rows() -> Vec<Row> {
             "unique 1 of relation r has an index",
         ),
         broken_row(
-            B::UniqueUnnamed {
+            B::IndexUndeclared {
                 index: 7,
                 relation: "r".into(),
             },
             c,
-            "unique index 7 of relation r holds a named unique",
+            "index 7 of relation r is declared as the catalog holds it",
         ),
     ]
 }
@@ -851,7 +851,7 @@ fn slot(e: &write::Error) -> usize {
             B::NoDenial(_) => 66,
             B::ChecksSpent => 65,
             B::Unadmitted { .. } => 67,
-            B::UniqueUnnamed { .. } => 68,
+            B::IndexUndeclared { .. } => 68,
             B::UnsortedBuild(_) => 69,
             B::CommitRow(_) => 92,
             B::CommitChanges(_) => 73,

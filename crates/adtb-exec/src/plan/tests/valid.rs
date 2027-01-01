@@ -87,7 +87,7 @@ const PAST_LOOKUP: &str = "at commit p { from n in [users.key(1)] select n.name 
 fn gid_index(f: &Fixture) -> IndexId {
     let ix = &f.catalog.relation(f.rel("identities")).indexes;
     ix.iter()
-        .find(|i| i.fields() == Some(vec!["gid"]))
+        .find(|i| i.elements == [Element::Field("gid".into())])
         .expect("the gid index")
         .id
 }

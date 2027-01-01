@@ -41,8 +41,9 @@ pub enum Broken {
         position: usize,
         relation: String,
     },
-    /// A unique index of the catalog holds neither the key, a declared unique nor an old key.
-    UniqueUnnamed {
+    /// An index of the catalog holds no key, unique, index or reference the schema declares, or a
+    /// unique one holds none the schema names.
+    IndexUndeclared {
         index: u64,
         relation: String,
     },
@@ -274,9 +275,9 @@ impl fmt::Display for Broken {
             Broken::UniqueUnindexed { position, relation } => {
                 write!(f, "unique {position} of relation {relation} has an index")
             }
-            Broken::UniqueUnnamed { index, relation } => write!(
+            Broken::IndexUndeclared { index, relation } => write!(
                 f,
-                "unique index {index} of relation {relation} holds a named unique"
+                "index {index} of relation {relation} is declared as the catalog holds it"
             ),
             Broken::ReadOnly => f.write_str("a read-only transaction runs no write"),
             Broken::CommitRow(holds) => f.write_str(holds),
