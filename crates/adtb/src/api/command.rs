@@ -233,6 +233,14 @@ pub(super) fn changes_data(c: &Command) -> bool {
     )
 }
 
+/// Returns whether `c` only reads, so that a call that ran it has had no effect.
+pub(super) fn only_reads(c: &Command) -> bool {
+    matches!(
+        c,
+        Command::Explain { .. } | Command::Verify(_) | Command::PrintSchema | Command::LedgerDigest
+    )
+}
+
 /// Returns whether `e` computes from literals and `params` alone, reading no relation. A field
 /// selection counts as reading.
 fn value(e: &ast::Expr, params: &[String]) -> bool {
@@ -283,6 +291,8 @@ pub(super) struct Running<'a> {
     pub(super) grant: &'a Arc<exec::Grant>,
     /// The vacuum a `vacuum` that suspends waits for.
     pub(super) asking: &'a Asking,
+    /// The leave of the call.
+    pub(super) leave: &'a write::Leave,
 }
 
 /// Where a command would run inside a transaction.
@@ -687,7 +697,11 @@ impl<R: Runtime> Engine<R> {
     fn vacuumed(
         &self,
         Running {
-            p, grant, asking, ..
+            p,
+            grant,
+            asking,
+            leave,
+            ..
         }: Running<'_>,
         rel: RelId,
         bounds: &Bounds,
@@ -695,7 +709,7 @@ impl<R: Runtime> Engine<R> {
         let rows = |done: &Vacuumed| self.vacuumed_rows(p.schema(), done);
         let waiting = HoldWait::of(bounds);
         match waiting.stop(self.rt.now()).wait {
-            OnWait::Suspend(rerun) => self.vacuum_asked(rel, asking, rerun, rows),
+            OnWait::Suspend(rerun) => self.vacuum_asked(rel, asking, leave, rerun, rows),
             OnWait::Park(_) => {
                 let done = self.vacuum(rel, waiting, Charge::Call(grant))?;
                 Ok(rows(&done))

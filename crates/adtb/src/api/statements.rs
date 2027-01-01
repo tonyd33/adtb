@@ -9,7 +9,7 @@ use crate::runtime::Runtime;
 use crate::write::{self, Bounds, Halt, Kept, Local, OnWait, Outcome, Place, Stopped, Text, Txn};
 
 use super::admitted::Allowed;
-use super::command::Running;
+use super::command::{Running, only_reads};
 use super::text::DynRows;
 use super::vacuuming::Asking;
 use super::{Entered, Error, TxnId};
@@ -157,6 +157,7 @@ impl<R: Runtime> Entered<'_, R> {
             safe,
             grant,
             asking,
+            leave: allowed.leave,
         };
         p.refill();
         let query = p.tally().and_then(|t| t.key().0);
@@ -188,7 +189,10 @@ impl<R: Runtime> Entered<'_, R> {
                     .or_else(|| self.file_command(id, run, &c.command, local, &bounds))
                     .or_else(|| self.compact_command(&c.command, p, bounds.confined));
                 match done {
-                    Some(Ok(rows)) => ran.push((at, rows)),
+                    Some(Ok(rows)) => {
+                        allowed.leave.spend();
+                        ran.push((at, rows));
+                    }
                     Some(Err(e)) => return Err(Halt::Refused(e)),
                     None => {
                         if !matches!(c.command, adtb_lang::check::Command::Verify(_)) {
@@ -200,6 +204,9 @@ impl<R: Runtime> Entered<'_, R> {
                             continue;
                         }
                         ran.push((at, self.command(run, &c.command, local, own)?));
+                        if !only_reads(&c.command) {
+                            allowed.leave.spend();
+                        }
                     }
                 }
             }

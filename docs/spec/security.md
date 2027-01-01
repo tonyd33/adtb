@@ -619,9 +619,12 @@ with no call grant. A family's owner has that right only on the
 bundles it owns. The rights of a call, its grant or those of ad
 hoc text, and the state of its bundle are checked when it is submitted
 and again after its last wait before it runs, whether for a worker, for
-memory, for an earlier request of its transaction or for a safe
-snapshot. A call that has started finishes, retries included, whatever
-is revoked meanwhile.
+memory, for an earlier request of its transaction, for a safe snapshot
+or for another change of roles or bundles. A revoke stops no call that
+runs, only one that waits so. A call that has begun to change something
+finishes, whatever is revoked meanwhile: one that waits for a row it
+writes, or for the vacuum it asked for, runs on. A
+retry after a serialization failure is a new run, checked as the first.
 
 ### 4.2 What registering requires
 

@@ -50,7 +50,7 @@ pub(crate) mod tests;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -371,7 +371,11 @@ pub(crate) struct Text<'a> {
 /// Leave to run statements: that of a call judged under its grant, or the engine's own, for no
 /// caller.
 #[derive(Debug)]
-pub(crate) struct Leave(RowsIn);
+pub(crate) struct Leave {
+    rows: RowsIn,
+    /// Whether an effect was asked for with it.
+    used: AtomicBool,
+}
 
 /// Where a call's statements hold the rows they touch.
 #[derive(Clone, Copy, Debug)]
@@ -387,28 +391,48 @@ enum RowsIn {
 }
 
 impl Leave {
+    const fn new(rows: RowsIn) -> Leave {
+        Leave {
+            rows,
+            used: AtomicBool::new(false),
+        }
+    }
+
+    /// Mark an effect of the call as asked for: from here on the call runs to its end, whatever
+    /// right is taken away.
+    pub(crate) fn spend(&self) {
+        self.used.store(true, Ordering::Relaxed);
+    }
+
+    /// Returns whether an effect was asked for with it. A call whose leave is not spent is judged
+    /// again after a wait.
+    pub(crate) fn spent(&self) -> bool {
+        self.used.load(Ordering::Relaxed)
+    }
+
     /// Returns the leave of the call holding `_grant`, and what `judge`, asked now, says of its
     /// right to run. The rows of one that `loads` are held outside its grant.
     ///
-    /// Precondition: the call runs its first statement under this grant without a wait.
+    /// Precondition: a call that suspends before it spends the leave gives it up.
     pub(crate) fn admitted<T, E>(
         _grant: &Arc<exec::Grant>,
         loads: bool,
         judge: impl FnOnce() -> Result<T, E>,
     ) -> Result<(Leave, T), E> {
         let rows = if loads { RowsIn::Load } else { RowsIn::Grant };
-        judge().map(|said| (Leave(rows), said))
+        judge().map(|said| (Leave::new(rows), said))
     }
 
     /// Returns whether this is the leave of a bulk load.
     fn loads(&self) -> bool {
-        matches!(self.0, RowsIn::Load)
+        matches!(self.rows, RowsIn::Load)
     }
 
     /// Returns the leave of statements the engine runs itself, for no caller, their rows held
     /// outside their grant.
     pub(crate) fn system() -> &'static Leave {
-        &Leave(RowsIn::Unbounded)
+        static ENGINE: Leave = Leave::new(RowsIn::Unbounded);
+        &ENGINE
     }
 
     /// Returns the leave of a statement that writes what statements of another database committed,
@@ -417,17 +441,18 @@ impl Leave {
     /// Precondition: the rows after it are those of one committed state, or the whole database is
     /// judged before a reader opens it.
     pub(crate) fn copying() -> &'static Leave {
-        &Leave(RowsIn::Copied)
+        static COPY: Leave = Leave::new(RowsIn::Copied);
+        &COPY
     }
 
     /// Returns whether the schema's constraints and checks judge the statements.
     fn judged(&self) -> bool {
-        !matches!(self.0, RowsIn::Copied)
+        !matches!(self.rows, RowsIn::Copied)
     }
 
     /// Returns the grant the rows of a call under `grant` are held in.
     fn rows(&self, grant: &Arc<exec::Grant>) -> Arc<exec::Grant> {
-        match self.0 {
+        match self.rows {
             RowsIn::Grant => grant.clone(),
             RowsIn::Load | RowsIn::Unbounded | RowsIn::Copied => grant::unbounded(),
         }
@@ -1053,7 +1078,7 @@ impl<R: Runtime> Database<R> {
             let done = between(item, local).and_then(|()| match text.items.get(item) {
                 Some(t) => {
                     let mut s = self.stmt(tx, text, *t, item, &bounds, Some(&rows), started)?;
-                    s.judged = leave.judged();
+                    s.leave = Some(leave);
                     let o = s
                         .run(text.params, local)
                         .and_then(|o| shaped(text.terms.ty(*t), o));

@@ -526,7 +526,7 @@ returns its commit position; `RoleAuthority::manage` returns that
 position when an item was one. `RoleSession::submit_text` runs such
 text, outside an interactive transaction, as a call of the session's
 role: it needs `adhoc` and `schema`, judged at submit and after
-the call's last wait before it runs, each refusal a `Denied` row; the statement's
+it holds the writer of the deployed bundles, each refusal a `Denied` row; the statement's
 rows, its `Grant` row naming the role and the call's `Call` row commit
 together, and the call completes committed with no result.
 
@@ -883,13 +883,18 @@ cover is refused with `Denied` ``role `NAME` may not run this text``,
 and a command whose requirement the role lacks with `Denied` naming
 the requirement. The embedded owner's role runs any text. The engine decides a command from the parsed text at
 submit, before checking it against the schema, and decides the same
-again once the task holds the memory grant it runs its first statement
-under, and so after every wait before it; `Leave::admitted` takes that
-judgement and returns the one value a call's statements run with. Text of an
+again each time the task takes a memory grant until the call has asked
+for its first effect, and so after every wait before it. `Leave::admitted`
+takes that judgement and returns the one value a call's statements run with,
+which the first effect spends: a write, past the wait for a rebuild; a vacuum
+asked for; a command that does not only read, as it ends; a result handed
+out. A rerun after a serialization failure is judged again, since nothing of
+the attempt before it stands. A statement of roles or peer mappings is judged
+once it holds the writer of the deployed bundles. Text of an
 interactive transaction it judges in its turn (below) and then. A revoke or role
 drop while the task waits stops it with `Denied`, and a retirement or
-supersession of its bundle with that refusal. A revoke or drop while
-the statement runs does not stop it. A refusal for a lack of privilege, also
+supersession of its bundle with that refusal. A revoke or drop after
+the first effect does not stop it. A refusal for a lack of privilege, also
 of `verify` rows holding a `Violation` witness, writes a `Denied` row of
 `catalog::audit` in a system transaction. On a database quarantined
 whole nothing writes an audit row, and a refusal that would write one

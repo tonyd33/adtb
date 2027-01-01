@@ -14,7 +14,7 @@ use adtb_sys::worker::OwnThread;
 
 use crate::mvcc::Watch;
 use crate::runtime::Runtime;
-use crate::write::{self, Awaited, Bounds, Charge, HoldWait, Rerun, Vacuumed};
+use crate::write::{self, Awaited, Bounds, Charge, HoldWait, Leave, Rerun, Vacuumed};
 
 use super::Engine;
 
@@ -109,6 +109,7 @@ impl<R: Runtime> Engine<R> {
         &self,
         rel: RelId,
         asking: &Asking,
+        leave: &Leave,
         rerun: Rerun,
         take: impl FnOnce(&Vacuumed) -> T,
     ) -> Result<T, write::Error> {
@@ -119,7 +120,7 @@ impl<R: Runtime> Engine<R> {
             return done.as_ref().map(take).map_err(Clone::clone);
         }
         if asking.is_none() {
-            *asking = Some(self.ask_vacuum(rel));
+            *asking = Some(self.ask_vacuum(rel, leave));
         }
         Err(write::Error::Blocked {
             on: Awaited::Vacuum,
@@ -128,8 +129,9 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Returns the vacuum of `rel` asked for and not begun, else a new one, which the thread runs
-    /// after those asked for before it.
-    fn ask_vacuum(&self, rel: RelId) -> Arc<Asked> {
+    /// after those asked for before it, spending `leave`.
+    fn ask_vacuum(&self, rel: RelId, leave: &Leave) -> Arc<Asked> {
+        leave.spend();
         let (asked, idle) = {
             let mut v = self.reindexing.vacuums.0.lock(&self.rt);
             let waiting = v.0.iter().filter_map(Weak::upgrade).find(|a| a.rel == rel);

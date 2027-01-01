@@ -137,7 +137,12 @@ impl<R: Runtime> Stmt<'_, R> {
         let touched: BTreeSet<RelId> = (set.plus().iter().chain(set.minus()))
             .map(|((r, _), _)| *r)
             .collect();
-        for d in self.db.denials.iter().filter(|_| self.judged) {
+        for d in self
+            .db
+            .denials
+            .iter()
+            .filter(|_| self.leave.is_none_or(super::Leave::judged))
+        {
             if d.reads.is_disjoint(&touched) {
                 continue;
             }

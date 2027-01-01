@@ -283,6 +283,7 @@ impl<R: Runtime> Stmt<'_, R> {
             olds.insert((*r, self.key_of(*r, v)?), (*c, v))?;
         }
         self.wait_for_rebuilds(plus.iter().chain(minus).map(|((r, _), _)| *r))?;
+        self.leave.inspect(|l| l.spend());
         let xid = self.tx.writer()?;
         let mut written: Held<Vec<Written>> = self.rows_in().held();
         for ((rel, d), n) in plus {

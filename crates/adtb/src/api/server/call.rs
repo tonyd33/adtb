@@ -93,20 +93,6 @@ impl<R: Runtime> Phase<R> {
         )
     }
 
-    /// Returns whether the call has begun what it runs. One that ran a read whole to a wait, and
-    /// kept nothing of it, has not.
-    fn begun(&self) -> bool {
-        match self {
-            Phase::Start | Phase::Deferring(_) => false,
-            Phase::Commanding(c) => c.tx.is_some(),
-            Phase::Writing(_)
-            | Phase::InTxn(_)
-            | Phase::Output(_)
-            | Phase::Drain(_)
-            | Phase::Over => true,
-        }
-    }
-
     /// Returns the id of the phase's open transaction, if it writes.
     fn xid(&self) -> Option<Xid> {
         match self {
@@ -296,15 +282,24 @@ impl<R: Runtime> Call<R> {
         }
     }
 
-    /// Hold `grant`, and judge a call that has not begun, its one way to the leave its statements
-    /// run with: refuse it when its role may no longer make it. It runs on without a wait.
+    /// Hold `grant`, and judge a call that has asked for no effect yet.
     fn take_grant(&mut self, e: &Entered<'_, R>, grant: Arc<Grant>) -> Result<(), Error> {
-        self.owed.take_grant(grant.clone());
+        self.owed.take_grant(grant);
         self.turn = Turn::Again;
-        if self.phase.begun() {
-            return Ok(());
+        match &self.leave {
+            Some(leave) if leave.spent() => Ok(()),
+            _ => self.judge(e),
         }
+    }
+
+    /// Judge the call, which holds its grant, its one way to the leave its statements run with:
+    /// refuse it when its role may no longer make it.
+    ///
+    /// Precondition: no effect of the call stands.
+    fn judge(&mut self, e: &Entered<'_, R>) -> Result<(), Error> {
         self.leave = None;
+        let grant = (self.owed.grant.as_ref()).expect("a call is judged under its grant");
+        let grant = grant.clone();
         let (admitted, readmission) = (&self.admitted, &self.readmission);
         let owed = &mut self.owed;
         let judged = admitted.judged(&grant, || {
@@ -784,6 +779,9 @@ impl<R: Runtime> Call<R> {
                 Some(t) => t,
                 None => {
                     self.opts.call.stops().check(&e.rt)?;
+                    if managing || w.attempts > 1 {
+                        self.judge(e)?;
+                    }
                     w.rerun = None;
                     w.progress = Progress::default();
                     let id = e.txn_id();
@@ -1195,6 +1193,7 @@ impl<R: Runtime> Call<R> {
                     return (Room::Abandoned, [None, None]);
                 }
                 if announce {
+                    self.leave.iter().for_each(Leave::spend);
                     s.out.push_back(Out::Layout(layout.clone()));
                 }
                 let observer = if announce { s.observer.take() } else { None };

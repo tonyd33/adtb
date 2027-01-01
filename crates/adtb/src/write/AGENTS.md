@@ -20,7 +20,8 @@ What a call holds of its grant is the memory section of
   holds its grant, in that grant but those of a bulk load, those and the rows of
   `Leave::system` and `Leave::copying` in a grant of no limit, as is a statement
   that scans a file. The constraints and checks of the schema judge every statement but one under
-  `Leave::copying`. Uses of `Leave::admitted`, `Leave::system` and `Leave::copying` are ratchet rows
+  `Leave::copying`. The first effect of a call spends its leave, and a call whose leave is not spent
+  is judged again after a wait. Uses of `Leave::admitted`, `Leave::system` and `Leave::copying` are ratchet rows
   of `lint/capabilities.tql`.
 - The ratchet row `write_collections` of `lint/rules.toml` counts each plain collection built in
   the write path's files; its counts only fall.

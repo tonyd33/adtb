@@ -457,7 +457,7 @@ fn a_revoke_after_start_lets_the_call_finish_and_the_next_is_refused() {
 }
 
 #[test]
-fn a_retried_transaction_is_not_checked_again() {
+fn a_retried_transaction_is_checked_again() {
     once(311, |rt| {
         let f = at(&rt, LOG);
         f.register("owner", &bundle("web-1.0", LOG, APP));
@@ -474,15 +474,9 @@ fn a_retried_transaction_is_not_checked_again() {
         sleep(&rt, Duration::from_millis(10));
         f.revoke("owner", "revoke call web-1.0 from web");
         txn.commit(None).expect("commits");
-        let (_, done) = finish(&rt, &task).expect("the retry commits");
-        let Completion::Committed { attempts, .. } = done else {
-            panic!("a commit: {done:?}");
-        };
-        assert_eq!(2, attempts);
-        assert!(f.denials("web").is_empty());
-        let calls = f.calls("web");
-        assert_eq!(1, calls.len(), "{calls:?}");
-        assert!(calls[0].contains("Succeeded"), "{calls:?}");
+        denied(finish(&rt, &task));
+        assert_eq!(1, f.denials("web").len());
+        assert!(f.calls("web").is_empty());
     });
 }
 

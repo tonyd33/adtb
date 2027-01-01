@@ -600,21 +600,21 @@ impl<R: Runtime> Entered<'_, R> {
     ///
     /// A call whose token is cancelled, or whose deadline passes, before it commits fails with
     /// `Cancelled` or `DeadlineExceeded` and has no effect.
-    /// Invoke `judge` once the call holds its grant, and run nothing when it refuses the call.
+    /// Invoke `judge` once the call holds its grant and before each rerun, and run nothing more when
+    /// it refuses the call.
     pub(super) fn call(
         &self,
         admitted: &Admitted,
         opts: &CallOptions,
         stops: &Stops<'_>,
-        judge: impl FnOnce() -> Result<(), Error>,
+        judge: impl Fn() -> Result<(), Error>,
     ) -> Result<Committed<Vec<DynRows>>, Error> {
         let p = admitted.prepared();
         stops.check(&self.rt)?;
         self.reads_after(opts.after)?;
         let own = OwnThread::current();
         let bounds = stops.bounds(self, opts.fix_rounds, OnWait::Park(own));
-        let (bounds, leave) = self.granted(admitted, None, bounds, judge)?;
-        let allowed = admitted.under(&leave);
+        let (bounds, mut leave) = self.granted(admitted, None, bounds, &judge)?;
         if let Some(rows) = self.verify_without_transaction(p, write::HoldWait::of(&bounds)) {
             let rows = rows.map_err(|e| self.write_error(TxnId::NONE, e));
             return rows.map(|rows| Committed {
@@ -632,7 +632,7 @@ impl<R: Runtime> Entered<'_, R> {
                 self.begin_read(id)?
             };
             return self
-                .run(id, tx, allowed, bounds, own)
+                .run(id, tx, admitted.under(&leave), bounds, own)
                 .map(|(value, position)| Committed {
                     value,
                     position,
@@ -646,9 +646,10 @@ impl<R: Runtime> Entered<'_, R> {
             stops.check(&self.rt)?;
             let id = self.txn_id();
             let tx = self.begin(id)?;
-            match self.run(id, tx, allowed, bounds.clone(), own) {
+            match self.run(id, tx, admitted.under(&leave), bounds.clone(), own) {
                 Err(f) if super::reruns_after(p, reruns, attempts, &f.error, f.commanded) => {
                     attempts += 1;
+                    (_, leave) = self.granted(admitted, None, bounds.clone(), &judge)?;
                 }
                 done => {
                     return done
