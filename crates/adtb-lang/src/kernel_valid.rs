@@ -200,62 +200,19 @@ pub fn validate_normal(
         if !seen.insert(t) {
             continue;
         }
-        let refused = match terms.kind(t) {
-            Kind::Replace(_, _, f) => {
-                replacing.insert(*f);
-                (!matches!(terms.kind(*f), Kind::Lam(..)))
-                    .then_some("the new value of a `Replace` is not a `Lam`")
-            }
-            Kind::Lam(..) => (!replacing.contains(&t)).then_some("a `Lam` remains"),
-            Kind::App(..) => Some("an `App` remains"),
-            Kind::Call { func, .. } => matches!(schema.function(*func).body, FnBody::Expr(_))
-                .then_some("a call of a schema function remains"),
-            Kind::Only(_) => Some("an `Only` remains"),
-            Kind::Var(_)
-            | Kind::Const(_)
-            | Kind::Prim(..)
-            | Kind::Record(_)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::Case { .. }
-            | Kind::If(..)
-            | Kind::Let(..)
-            | Kind::Caller
-            | Kind::Key(_)
-            | Kind::KeyOf(..)
-            | Kind::Deref { .. }
-            | Kind::Tag(_)
-            | Kind::Try(_)
-            | Kind::Rel(..)
-            | Kind::Transition(..)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(_)
-            | Kind::Exists(_)
-            | Kind::Agg { .. }
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
-            | Kind::At { .. }
-            | Kind::AtApart { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(_)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Insert(..)
-            | Kind::Delete(..)
-            | Kind::Upsert { .. }
-            | Kind::Rejects { .. }
-            | Kind::Par(_)
-            | Kind::Fail(_)
-            | Kind::LetBang(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => None,
+        let kind = terms.kind(t);
+        let refused = if let Some((_, _, f)) = kind.as_replace() {
+            replacing.insert(f);
+            (!terms.kind(f).is_lam()).then_some("the new value of a `Replace` is not a `Lam`")
+        } else if kind.is_lam() {
+            (!replacing.contains(&t)).then_some("a `Lam` remains")
+        } else if let Some((f, _)) = kind.as_call() {
+            matches!(schema.function(f).body, FnBody::Expr(_))
+                .then_some("a call of a schema function remains")
+        } else if kind.is_app() {
+            Some("an `App` remains")
+        } else {
+            (kind.as_only()).map(|_| "an `Only` remains")
         };
         let refused = refused.or((terms.ty(t).mentions_fn() && !replacing.contains(&t))
             .then_some("a term of function type remains"));

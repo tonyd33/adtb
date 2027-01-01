@@ -94,67 +94,18 @@ impl<'s> Totality<'s> {
             return r;
         }
         let kind = terms.kind(t);
-        let r = match kind {
-            Kind::Try(x) => match self.abort(terms, *x) {
+        let r = if let Some(x) = kind.as_try() {
+            match self.abort(terms, x) {
                 Abort::Never | Abort::Faults => Abort::Never,
                 Abort::Escapes => Abort::Escapes,
-            },
-            Kind::Lam(..) => Abort::Never,
-            Kind::Case { .. } | Kind::If(..) => {
-                let reached = kind
-                    .children()
-                    .into_iter()
-                    .filter(|c| !terms.kind(*c).is_unreachable());
-                self.within(terms, reached)
             }
-            Kind::Var(_)
-            | Kind::Const(_)
-            | Kind::Prim(..)
-            | Kind::Record(_)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::Let(..)
-            | Kind::App(..)
-            | Kind::Call { .. }
-            | Kind::Caller
-            | Kind::Key(_)
-            | Kind::KeyOf(..)
-            | Kind::Deref { .. }
-            | Kind::Tag(_)
-            | Kind::Rel(..)
-            | Kind::Transition(..)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(_)
-            | Kind::Exists(_)
-            | Kind::Agg { .. }
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
-            | Kind::Only(_)
-            | Kind::At { .. }
-            | Kind::AtApart { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(_)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Insert(..)
-            | Kind::Delete(..)
-            | Kind::Replace(..)
-            | Kind::Upsert { .. }
-            | Kind::Rejects { .. }
-            | Kind::Par(_)
-            | Kind::Fail(_)
-            | Kind::LetBang(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => self
-                .here(terms, t, kind)
-                .max(self.within(terms, kind.children())),
+        } else if kind.is_lam() {
+            Abort::Never
+        } else if kind.is_branch() {
+            let reached = kind.children().into_iter();
+            self.within(terms, reached.filter(|c| !terms.kind(*c).is_unreachable()))
+        } else {
+            (self.here(terms, t, kind)).max(self.within(terms, kind.children()))
         };
         self.memo.insert(t, r);
         r
@@ -188,64 +139,17 @@ impl<'s> Totality<'s> {
         if let Some(&d) = self.draws.get(&t) {
             return d;
         }
-        let here = match terms.kind(t) {
-            Kind::Fresh(..) => true,
-            Kind::Call { func, .. } => matches!(
-                self.schema.function(*func).body,
+        let kind = terms.kind(t);
+        let volatile = |f: FnId| {
+            matches!(
+                self.schema.function(f).body,
                 FnBody::Host {
                     deterministic: false,
                     ..
                 }
-            ),
-            Kind::Var(_)
-            | Kind::Const(_)
-            | Kind::Prim(..)
-            | Kind::Record(_)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::Case { .. }
-            | Kind::If(..)
-            | Kind::Let(..)
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Caller
-            | Kind::Key(_)
-            | Kind::KeyOf(..)
-            | Kind::Deref { .. }
-            | Kind::Tag(_)
-            | Kind::Try(_)
-            | Kind::Rel(..)
-            | Kind::Transition(..)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(_)
-            | Kind::Exists(_)
-            | Kind::Agg { .. }
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Placeholder { .. }
-            | Kind::Only(_)
-            | Kind::At { .. }
-            | Kind::AtApart { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(_)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Insert(..)
-            | Kind::Delete(..)
-            | Kind::Replace(..)
-            | Kind::Upsert { .. }
-            | Kind::Rejects { .. }
-            | Kind::Par(_)
-            | Kind::Fail(_)
-            | Kind::LetBang(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => false,
+            )
         };
+        let here = kind.as_fresh().is_some() || kind.as_call().is_some_and(|(f, _)| volatile(f));
         let d = here || terms.children(t).into_iter().any(|c| self.draws(terms, c));
         self.draws.insert(t, d);
         d

@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::{AggregateTerms, AsSchema, Compiled, Source};
-use crate::kernel::{Agg, CaseArm, Kind, Prim, Search, Terms, Tm, Var};
+use crate::kernel::{Agg, CaseArm, Form, Kind, Prim, Search, Terms, Tm, Var};
 use crate::limit::{self, Pass, Spent};
 use crate::schema::{FieldRef, Schema, ctor};
 use crate::types::{CtorSet, FnId, RelId, RelRef, Ty, TypeId};
@@ -618,132 +618,89 @@ impl ReadSet {
     /// Preconditions: a variable's binder is visited before its occurrences.
     fn reads_of(&mut self, bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) {
         let (schema, terms, t, used) = (bodies.schema, arena.terms, o.t, o.used);
-        match terms.kind(t) {
-            Kind::Rel(r, set) | Kind::Transition(_, r, set) => {
-                self.reached.insert(*r);
-                let cs = schema.selected(schema.relation(*r).elem_def, set);
-                if used != Use::Unused {
-                    let key = &schema.relation(*r).key;
-                    let def = schema.relation(*r).elem_def;
-                    for (f, d) in schema.ty(def).field_refs() {
-                        for &c in &cs {
-                            if key.contains(&d.name) && f.ctor().is_none_or(|k| k == c) {
-                                self.charge(f, Seat::Row(*r, c), Use::Value);
-                            }
+        let kind = terms.kind(t);
+        let held = |it: &mut Self, r: RelId| {
+            it.whole.insert(r);
+            it.range(r, ctors(schema, r));
+        };
+        if let Kind::Rel(r, set) | Kind::Transition(_, r, set) = kind {
+            self.reached.insert(*r);
+            let cs = schema.selected(schema.relation(*r).elem_def, set);
+            if used != Use::Unused {
+                let key = &schema.relation(*r).key;
+                let def = schema.relation(*r).elem_def;
+                for (f, d) in schema.ty(def).field_refs() {
+                    for &c in &cs {
+                        if key.contains(&d.name) && f.ctor().is_none_or(|k| k == c) {
+                            self.charge(f, Seat::Row(*r, c), Use::Value);
                         }
                     }
                 }
-                if set.is_none() {
-                    self.whole.insert(*r);
-                }
-                self.range(*r, cs);
             }
-            Kind::Deref { key, admits, .. } => {
-                if let Ty::Key { rel, .. } = terms.ty(*key) {
-                    match declared(schema, *rel) {
-                        Some(rel) => {
-                            self.reached.insert(rel);
-                            let mut from = arena.flows.flow(bodies, *key).keys().clone();
-                            if from.is_empty() {
-                                from.insert(KeySource::Unknown);
-                            }
-                            (self.references.entry((rel, admits.clone())).or_default())
-                                .extend(from);
-                        }
-                        None if used != Use::Unused => rows_in(terms.ty(t), &mut self.rows),
-                        None => {}
+            if set.is_none() {
+                self.whole.insert(*r);
+            }
+            self.range(*r, cs);
+        }
+        if let Kind::Deref { key, admits, .. } = kind
+            && let Ty::Key { rel, .. } = terms.ty(*key)
+        {
+            match declared(schema, *rel) {
+                Some(rel) => {
+                    self.reached.insert(rel);
+                    let mut from = arena.flows.flow(bodies, *key).keys().clone();
+                    if from.is_empty() {
+                        from.insert(KeySource::Unknown);
                     }
+                    (self.references.entry((rel, admits.clone())).or_default()).extend(from);
+                }
+                None if used != Use::Unused => rows_in(terms.ty(t), &mut self.rows),
+                None => {}
+            }
+        }
+        if let Kind::Field(x, name) = kind
+            && used != Use::Unused
+            && (!terms.is_transport(t) || o.whole == Whole::Yes)
+        {
+            for (f, seat) in read_at(bodies, arena, *x, name) {
+                self.charge(f, seat, used);
+            }
+        }
+        if let Some(v) = kind.as_var()
+            && used != Use::Unused
+        {
+            for &(f, seat) in arena.aliases.get(&v).into_iter().flatten() {
+                self.charge(f, seat, used);
+            }
+        }
+        if let Some((r, old, otherwise)) = kind.as_upsert() {
+            self.reached.insert(r);
+            if names_row(terms, otherwise, old) {
+                held(self, r);
+            }
+        }
+        match kind.form() {
+            Form::Case(e, _) | Form::Let(_, e, _) => {
+                let fields = held_fields(bodies, arena, e);
+                if !fields.is_empty() {
+                    let bound = kind.bound().into_iter().flatten();
+                    arena.aliases.extend(bound.map(|v| (v, fields.clone())));
                 }
             }
-            Kind::Field(x, name)
-                if used != Use::Unused && (!terms.is_transport(t) || o.whole == Whole::Yes) =>
-            {
-                for (f, seat) in read_at(bodies, arena, *x, name) {
-                    self.charge(f, seat, used);
-                }
-            }
-            Kind::Var(v) if used != Use::Unused => {
-                for &(f, seat) in arena.aliases.get(v).into_iter().flatten() {
-                    self.charge(f, seat, used);
-                }
-            }
-            Kind::Case { scrutinee, arms } => {
-                let held = held_fields(bodies, arena, *scrutinee);
-                if !held.is_empty() {
-                    for &CaseArm { var: v, .. } in arms {
-                        arena.aliases.insert(v, held.clone());
-                    }
-                }
-            }
-            Kind::Let(v, e, _) => {
-                let held = held_fields(bodies, arena, *e);
-                if !held.is_empty() {
-                    arena.aliases.insert(*v, held);
-                }
-            }
-            Kind::Upsert {
-                rel: r,
-                old,
-                otherwise,
-                ..
-            } => {
-                self.reached.insert(*r);
-                if names_row(terms, *otherwise, *old) {
-                    self.whole.insert(*r);
-                    self.range(*r, ctors(schema, *r));
-                }
-            }
-            Kind::LetBang(v, write, body) => {
-                if let Some(r) = keeping_upsert(terms, *write)
-                    && names_row(terms, *body, *v)
+            Form::LetBang(v, write, body) => {
+                if let Some(r) = keeping_upsert(terms, write)
+                    && names_row(terms, body, v)
                 {
-                    self.whole.insert(r);
-                    self.range(r, ctors(schema, r));
+                    held(self, r);
                 }
             }
-            Kind::Const(..)
-            | Kind::Var(..)
-            | Kind::Call { .. }
-            | Kind::Prim(..)
-            | Kind::Record(..)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::If(..)
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Caller
-            | Kind::Key(..)
-            | Kind::KeyOf(..)
-            | Kind::Tag(..)
-            | Kind::Try(..)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(..)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(..)
-            | Kind::Exists(..)
-            | Kind::Agg { .. }
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
-            | Kind::Only(..)
-            | Kind::At { .. }
-            | Kind::AtApart { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(..)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Insert(..)
-            | Kind::Delete(..)
-            | Kind::Replace(..)
-            | Kind::Rejects { .. }
-            | Kind::Par(..)
-            | Kind::Fail(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => {}
+            Form::Empty
+            | Form::One(_)
+            | Form::Union(..)
+            | Form::For(..)
+            | Form::If(..)
+            | Form::Block(..)
+            | Form::Whole => {}
         }
     }
 }
@@ -757,58 +714,16 @@ fn ctors(schema: &Schema, r: RelId) -> impl Iterator<Item = u32> {
 /// Returns whether a term of `kind` builds its value from operands whose own uses say how it is
 /// used whole, so it uses nothing whole itself.
 fn forwards(kind: &Kind) -> bool {
-    match kind {
-        Kind::Lam(..)
-        | Kind::Singleton(..)
-        | Kind::Restrict(..)
-        | Kind::Only(..)
-        | Kind::Try(..)
-        | Kind::Transact(..)
-        | Kind::If(..)
-        | Kind::Case { .. }
-        | Kind::Let(..)
-        | Kind::LetBang(..)
-        | Kind::Block(..)
-        | Kind::At { .. }
-        | Kind::AtApart { .. }
-        | Kind::Fix(..)
-        | Kind::For(..)
-        | Kind::Union(..)
-        | Kind::EmptySet
-        | Kind::Record(..) => true,
-        Kind::Var(..)
-        | Kind::Const(..)
-        | Kind::Prim(..)
-        | Kind::Field(..)
-        | Kind::Ctor { .. }
-        | Kind::App(..)
-        | Kind::Call { .. }
-        | Kind::Caller
-        | Kind::Key(..)
-        | Kind::KeyOf(..)
-        | Kind::Deref { .. }
-        | Kind::Tag(..)
-        | Kind::Rel(..)
-        | Kind::Transition(..)
-        | Kind::IsEmpty(..)
-        | Kind::Exists(..)
-        | Kind::Agg { .. }
-        | Kind::Group { .. }
-        | Kind::Top { .. }
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Present { .. }
-        | Kind::Reject(..)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Insert(..)
-        | Kind::Delete(..)
-        | Kind::Replace(..)
-        | Kind::Upsert { .. }
-        | Kind::Rejects { .. }
-        | Kind::Par(..)
-        | Kind::Fail(..) => false,
-    }
+    !matches!(kind.form(), Form::Whole)
+        || kind
+            .as_part()
+            .is_some_and(|_| kind.as_top().is_none() && !kind.is_present())
+        || kind.as_record().is_some()
+        || kind.as_only().is_some()
+        || kind.as_try().is_some()
+        || kind.as_transact().is_some()
+        || kind.is_lam()
+        || kind.is_at_apart()
 }
 
 /// Returns each field the access of field `name` of `base` reads, with where it reads it: in each
@@ -919,63 +834,11 @@ fn copies(terms: &Terms, t: Tm) -> bool {
 /// Returns the relation of the upsert `t` when its conflict branch can leave the stored row in its
 /// result.
 fn keeping_upsert(terms: &Terms, t: Tm) -> Option<RelId> {
-    match terms.kind(t) {
-        Kind::Rejects { insert, .. } => keeping_upsert(terms, *insert),
-        Kind::Upsert {
-            rel,
-            old,
-            otherwise,
-            ..
-        } => (!terms.replaces(*otherwise, *old)).then_some(*rel),
-        Kind::Var(..)
-        | Kind::Const(..)
-        | Kind::Prim(..)
-        | Kind::Record(..)
-        | Kind::Field(..)
-        | Kind::Ctor { .. }
-        | Kind::Case { .. }
-        | Kind::If(..)
-        | Kind::Let(..)
-        | Kind::Lam(..)
-        | Kind::App(..)
-        | Kind::Call { .. }
-        | Kind::Caller
-        | Kind::Key(..)
-        | Kind::KeyOf(..)
-        | Kind::Deref { .. }
-        | Kind::Tag(..)
-        | Kind::Try(..)
-        | Kind::Rel(..)
-        | Kind::Transition(..)
-        | Kind::Restrict(..)
-        | Kind::EmptySet
-        | Kind::Singleton(..)
-        | Kind::Union(..)
-        | Kind::For(..)
-        | Kind::IsEmpty(..)
-        | Kind::Exists(..)
-        | Kind::Agg { .. }
-        | Kind::Group { .. }
-        | Kind::Top { .. }
-        | Kind::Fix(..)
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Only(..)
-        | Kind::At { .. }
-        | Kind::AtApart { .. }
-        | Kind::Present { .. }
-        | Kind::Reject(..)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Insert(..)
-        | Kind::Delete(..)
-        | Kind::Replace(..)
-        | Kind::Par(..)
-        | Kind::Fail(..)
-        | Kind::LetBang(..)
-        | Kind::Block(..)
-        | Kind::Transact(..) => None,
+    if let Kind::Rejects { insert, .. } = terms.kind(t) {
+        return keeping_upsert(terms, *insert);
     }
+    let (rel, old, otherwise) = terms.kind(t).as_upsert()?;
+    (!terms.replaces(otherwise, old)).then_some(rel)
 }
 
 /// Returns whether `t` names `row` anywhere.
@@ -1211,7 +1074,7 @@ fn chain(bodies: &mut Bodies, arena: &mut Arena, t: Tm, whole: Whole) -> Vec<(Tm
         out.push((*e, Whole::No));
         body = *b;
     }
-    let yields = if yields_only(terms, body, &vars) {
+    let yields = if yields(terms, body, &vars) {
         whole
     } else {
         merging(bodies, arena, body, whole)
@@ -1273,62 +1136,6 @@ fn parameters(terms: &Terms, mut t: Tm) -> Vec<Var> {
     out
 }
 
-/// Returns whether every element the set `t` yields is the value of one of `xs`.
-fn yields_only(terms: &Terms, t: Tm, xs: &[Var]) -> bool {
-    match terms.kind(t) {
-        Kind::Singleton(e) => terms.kind(*e).as_var().is_some_and(|v| xs.contains(&v)),
-        Kind::EmptySet => true,
-        Kind::Union(a, b) | Kind::If(_, a, b) => {
-            yields_only(terms, *a, xs) && yields_only(terms, *b, xs)
-        }
-        Kind::Case { arms, .. } => arms.iter().all(|a| yields_only(terms, a.body, xs)),
-        Kind::Let(_, _, b) | Kind::Restrict(b, _) => yields_only(terms, *b, xs),
-        Kind::Var(..)
-        | Kind::Const(..)
-        | Kind::Prim(..)
-        | Kind::Record(..)
-        | Kind::Field(..)
-        | Kind::Ctor { .. }
-        | Kind::Lam(..)
-        | Kind::App(..)
-        | Kind::Call { .. }
-        | Kind::Caller
-        | Kind::Key(..)
-        | Kind::KeyOf(..)
-        | Kind::Deref { .. }
-        | Kind::Tag(..)
-        | Kind::Try(..)
-        | Kind::Rel(..)
-        | Kind::Transition(..)
-        | Kind::For(..)
-        | Kind::IsEmpty(..)
-        | Kind::Exists(..)
-        | Kind::Agg { .. }
-        | Kind::Group { .. }
-        | Kind::Top { .. }
-        | Kind::Fix(..)
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Only(..)
-        | Kind::At { .. }
-        | Kind::AtApart { .. }
-        | Kind::Present { .. }
-        | Kind::Reject(..)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Insert(..)
-        | Kind::Delete(..)
-        | Kind::Replace(..)
-        | Kind::Upsert { .. }
-        | Kind::Rejects { .. }
-        | Kind::Par(..)
-        | Kind::Fail(..)
-        | Kind::LetBang(..)
-        | Kind::Block(..)
-        | Kind::Transact(..) => false,
-    }
-}
-
 /// Returns whether every arm of a `match` on `scrutinee` binds a row of the scrutinee's type, so
 /// the arms' uses of their variables are what reads it.
 fn arms_bind_rows(terms: &Terms, scrutinee: Tm, arms: &[CaseArm<Tm>]) -> bool {
@@ -1345,4 +1152,22 @@ fn rows_in(ty: &Ty, out: &mut BTreeSet<TypeId>) {
         out.insert(*def);
     }
     ty.children().into_iter().for_each(|t| rows_in(t, out));
+}
+
+/// Returns whether every element of `set` is the value of one of `xs`.
+pub(crate) fn yields(terms: &Terms, set: Tm, xs: &[Var]) -> bool {
+    !terms.search(set, |t| match terms.kind(t).form() {
+        Form::Empty => Search::Into(Vec::new()),
+        Form::One(x) if terms.kind(x).as_var().is_some_and(|v| xs.contains(&v)) => {
+            Search::Into(Vec::new())
+        }
+        Form::Union(a, b) | Form::If(_, a, b) => Search::Into(vec![a, b]),
+        Form::Let(_, _, body) | Form::For(_, _, body) => Search::Into(vec![body]),
+        Form::Case(_, arms) => Search::Into(arms.iter().map(|a| a.body).collect()),
+        Form::Whole => match terms.kind(t).as_restrict() {
+            Some((x, _)) => Search::Into(vec![x]),
+            None => Search::Found,
+        },
+        Form::One(_) | Form::LetBang(..) | Form::Block(..) => Search::Found,
+    })
 }

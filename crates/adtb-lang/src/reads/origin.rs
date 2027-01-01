@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Bodies, CaseArm, dead, declared, parameters, stored_field};
-use crate::kernel::{Agg, Kind, Terms, Tm, Transition, Var};
+use crate::kernel::{Agg, Form, Kind, Terms, Tm, Transition, Var};
 use crate::limit::{self, Pass};
 use crate::schema::{FieldRef, Schema, has_param};
 use crate::types::{FnId, RelId, Ty, TypeId};
@@ -277,91 +277,47 @@ impl<'t> Flows<'t> {
             if at {
                 self.under_at.insert(t);
             }
-            let mut bound = |v: Var, b: Binder| {
-                self.binders.insert(v, b);
+            let kind = terms.kind(t);
+            let mut bound: Vec<(Var, Binder)> = match kind.form() {
+                Form::Let(v, e, _) => vec![(v, Binder::Value(e))],
+                Form::LetBang(v, ..) => vec![(v, Binder::Unknown)],
+                Form::Case(s, arms) => arms
+                    .iter()
+                    .map(|a| (a.var, Binder::Arm(s, a.ctor)))
+                    .collect(),
+                Form::Empty
+                | Form::One(_)
+                | Form::Union(..)
+                | Form::For(..)
+                | Form::If(..)
+                | Form::Block(..)
+                | Form::Whole => Vec::new(),
             };
-            match terms.kind(t) {
-                Kind::For(x, e, _) => bound(*x, Binder::Elements(*e)),
-                Kind::Let(v, e, _) => bound(*v, Binder::Value(*e)),
-                Kind::Case { scrutinee, arms } => {
-                    for &CaseArm {
-                        ctor: c, var: v, ..
-                    } in arms
-                    {
-                        bound(v, Binder::Arm(*scrutinee, c));
-                    }
-                }
-                Kind::Agg { var, source, .. }
-                | Kind::Group { var, source, .. }
-                | Kind::Top { var, source, .. }
-                | Kind::Present { var, source, .. } => bound(*var, Binder::Elements(*source)),
-                Kind::Fix(binds, _) => {
-                    for &(v, _) in binds {
-                        bound(v, Binder::Fix(t));
-                    }
-                }
-                Kind::Replace(_, rows, f) => {
-                    if let Kind::Lam(v, _) = terms.kind(*f) {
-                        bound(*v, Binder::Elements(*rows));
-                    }
-                }
-                Kind::Upsert {
-                    rel,
-                    rows,
-                    old,
-                    new,
-                    ..
-                } => {
-                    let ctors = if let Ty::Data { ctors, .. } = &terms.var_info(*old).ty {
-                        ctors.clone()
-                    } else {
-                        None
-                    };
-                    bound(*old, Binder::Stored(t, *rel, ctors));
-                    bound(*new, Binder::Elements(*rows));
-                }
-                Kind::LetBang(v, ..) => bound(*v, Binder::Unknown),
-                Kind::Var(..)
-                | Kind::Const(..)
-                | Kind::Prim(..)
-                | Kind::Record(..)
-                | Kind::Field(..)
-                | Kind::Ctor { .. }
-                | Kind::If(..)
-                | Kind::App(..)
-                | Kind::Call { .. }
-                | Kind::Caller
-                | Kind::Key(..)
-                | Kind::KeyOf(..)
-                | Kind::Deref { .. }
-                | Kind::Tag(..)
-                | Kind::Try(..)
-                | Kind::Rel(..)
-                | Kind::Transition(..)
-                | Kind::Restrict(..)
-                | Kind::EmptySet
-                | Kind::Singleton(..)
-                | Kind::Union(..)
-                | Kind::IsEmpty(..)
-                | Kind::Exists(..)
-                | Kind::Fresh(..)
-                | Kind::Placeholder { .. }
-                | Kind::Only(..)
-                | Kind::At { .. }
-                | Kind::AtApart { .. }
-                | Kind::Reject(..)
-                | Kind::Unreachable
-                | Kind::Skip
-                | Kind::Insert(..)
-                | Kind::Delete(..)
-                | Kind::Lam(..)
-                | Kind::Rejects { .. }
-                | Kind::Par(..)
-                | Kind::Fail(..)
-                | Kind::Block(..)
-                | Kind::Transact(..) => {}
+            bound.extend(kind.as_range().map(|(v, s)| (v, Binder::Elements(s))));
+            if let Some((binds, _)) = kind.as_fix() {
+                bound.extend(binds.iter().map(|&(v, _)| (v, Binder::Fix(t))));
             }
-            let inside = at || terms.kind(t).is_at();
+            if let Some((_, rows, f)) = kind.as_replace() {
+                bound.extend(terms.lambda(f).map(|(v, _)| (v, Binder::Elements(rows))));
+            }
+            if let Kind::Upsert {
+                rel,
+                rows,
+                old,
+                new,
+                ..
+            } = kind
+            {
+                let ctors = if let Ty::Data { ctors, .. } = &terms.var_info(*old).ty {
+                    ctors.clone()
+                } else {
+                    None
+                };
+                bound.push((*old, Binder::Stored(t, *rel, ctors)));
+                bound.push((*new, Binder::Elements(*rows)));
+            }
+            self.binders.extend(bound);
+            let inside = at || kind.is_at();
             stack.extend(terms.children(t).into_iter().map(|c| (c, inside)));
         }
     }

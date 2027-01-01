@@ -1,0 +1,30 @@
+# A count of the rows a comprehension yields by a union of its bound row tells them apart by their
+# key, so it compares none without a field added since the pin, whose fill may fault.
+seed 107
+log
+  module shop
+  add module shop
+  add type Price = { sku: Text, cents: I64 }
+  add type Order = { id: Key orders, quoted: Price }
+  add relation orders : Order key id generate sequence
+bundle united-1.0 pins 1 edition "2026-10"
+  import shop
+  query n () -> I64 = count(o for o in (from o in orders, p in ([o] union (if o.quoted.cents == 0 then [o] else [])) select p))
+reopen
+
+bundle united-1.0 pins 1 edition "2026-10"
+  import shop
+  query n () -> I64 = count(o for o in (from o in orders, p in ([o] union (if o.quoted.cents == 0 then [o] else [])) select p))
+migrate
+  module shop
+  add field Price.share: I64 fill match | Price p -> 100 / p.cents
+
+run
+  insert orders from [
+    { id: orders.key(1), quoted: { sku: "a", cents: 0, share: 1 } },
+    { id: orders.key(2), quoted: { sku: "a", cents: 0, share: 2 } },
+    { id: orders.key(3), quoted: { sku: "b", cents: 4, share: 1 } }]
+
+call united-1.0 1
+----
+3

@@ -1,7 +1,6 @@
-use super::CaseArm;
 use std::collections::{HashMap, HashSet};
 
-use crate::kernel::{Kind, Prim, Terms, Tm, TmMap, TmSet, Var};
+use crate::kernel::{Form, Kind, Prim, Terms, Tm, TmMap, TmSet, Var};
 use crate::schema::ctor;
 
 /// Where a subterm of a `fix` body sits, for stratification.
@@ -168,62 +167,30 @@ fn ctor_of(terms: &Terms, t: Tm) -> Option<u32> {
 }
 
 /// Returns what makes the operands of `k` not positive, for the forms that are never positive.
-#[deny(
-    clippy::wildcard_enum_match_arm,
-    clippy::match_wildcard_for_single_variants
-)]
 fn reason(terms: &Terms, k: &Kind) -> Option<&'static str> {
-    match k {
-        Kind::IsEmpty(_) => Some("the argument of `empty`"),
-        Kind::If(_, a, b) => (ctor_of(terms, *a) == Some(ctor::FALSE)
-            && ctor_of(terms, *b) == Some(ctor::TRUE))
-        .then_some("the operand of `not`"),
-        Kind::Agg { .. } => Some("the range or body of an aggregate"),
-        Kind::Group { .. } => Some("the source or key of `group`"),
-        Kind::Top { .. } => Some("the source or key of `top`"),
-        Kind::Record(_) | Kind::Ctor { .. } => Some("a field of a record or constructor value"),
-        Kind::Prim(..) => Some("an argument of a primitive"),
-        Kind::Call { .. } | Kind::App(..) | Kind::Lam(..) => Some("a function body or argument"),
-        Kind::Var(_)
-        | Kind::Const(_)
-        | Kind::Field(..)
-        | Kind::Case { .. }
-        | Kind::Let(..)
-        | Kind::Caller
-        | Kind::Key(_)
-        | Kind::KeyOf(..)
-        | Kind::Deref { .. }
-        | Kind::Tag(_)
-        | Kind::Try(_)
-        | Kind::Rel(..)
-        | Kind::Transition(..)
-        | Kind::Restrict(..)
-        | Kind::EmptySet
-        | Kind::Singleton(_)
-        | Kind::Union(..)
-        | Kind::For(..)
-        | Kind::Exists(_)
-        | Kind::Fix(..)
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Only(_)
-        | Kind::At { .. }
-        | Kind::AtApart { .. }
-        | Kind::Present { .. }
-        | Kind::Reject(_)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Insert(..)
-        | Kind::Delete(..)
-        | Kind::Replace(..)
-        | Kind::Upsert { .. }
-        | Kind::Rejects { .. }
-        | Kind::Par(_)
-        | Kind::Fail(_)
-        | Kind::LetBang(..)
-        | Kind::Block(..)
-        | Kind::Transact(..) => None,
-    }
+    let not =
+        |a, b| ctor_of(terms, a) == Some(ctor::FALSE) && ctor_of(terms, b) == Some(ctor::TRUE);
+    [
+        (k.is_empty_test(), "the argument of `empty`"),
+        (
+            k.as_if().is_some_and(|(_, a, b)| not(a, b)),
+            "the operand of `not`",
+        ),
+        (k.is_agg(), "the range or body of an aggregate"),
+        (k.is_group(), "the source or key of `group`"),
+        (k.as_top().is_some(), "the source or key of `top`"),
+        (
+            k.built_fields().is_some(),
+            "a field of a record or constructor value",
+        ),
+        (k.as_prim().is_some(), "an argument of a primitive"),
+        (
+            k.as_call().is_some() || k.is_lam() || k.is_app(),
+            "a function body or argument",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(is, why)| is.then_some(why))
 }
 
 /// How a value of a `fix` body depends on the relations of the `fix`'s own stratum.
@@ -278,119 +245,37 @@ impl Bounds<'_> {
         r
     }
 
-    #[deny(
-        clippy::wildcard_enum_match_arm,
-        clippy::match_wildcard_for_single_variants
-    )]
     fn compute(&mut self, t: Tm) -> Taint {
-        let terms = self.terms;
-        match terms.kind(t) {
-            Kind::Var(v) => self.vars.get(v).copied().unwrap_or(Taint::None),
-            Kind::Singleton(x) | Kind::Restrict(x, _) | Kind::Only(x) => self.taint(*x),
-            Kind::At { point, body, .. } => {
-                self.taint(*point);
-                self.taint(*body)
-            }
-            Kind::Union(a, b) => self.taint(*a).max(self.taint(*b)),
-            Kind::For(y, s, b) | Kind::Let(y, s, b) => {
-                let ts = self.taint(*s);
-                self.vars.insert(*y, ts);
-                self.taint(*b)
-            }
-            Kind::If(c, a, b) => {
-                self.taint(*c);
-                self.taint(*a).max(self.taint(*b))
-            }
-            Kind::Case { scrutinee, arms } => {
-                let ts = self.taint(*scrutinee);
-                let mut r = Taint::None;
-                for CaseArm {
-                    var: v, body: e, ..
-                } in arms
-                {
-                    self.vars.insert(*v, ts);
-                    r = r.max(self.taint(*e));
-                }
-                r
-            }
-            Kind::Top {
-                count,
-                keys,
-                var,
-                source,
-            } => {
-                self.taint(*count);
-                let ts = self.taint(*source);
-                self.vars.insert(*var, ts);
-                for (k, _) in keys {
-                    self.taint(*k);
-                }
-                ts
-            }
-            Kind::Fix(binds, body) => {
-                for (x, _) in binds {
-                    self.vars.insert(*x, Taint::Elem);
-                }
-                for (_, e) in binds {
-                    self.taint(*e);
-                }
-                self.taint(*body)
-            }
-            Kind::Agg {
-                var, source, body, ..
-            } => {
-                let ts = self.taint(*source);
-                self.vars.insert(*var, ts);
-                derived(ts.max(self.taint(*body)))
-            }
-            Kind::Group { var, source, by } => {
-                let ts = self.taint(*source);
-                self.vars.insert(*var, ts);
-                derived(ts.max(self.taint(*by)))
-            }
-            Kind::Const(_)
-            | Kind::Prim(..)
-            | Kind::Record(_)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Call { .. }
-            | Kind::AtApart { .. }
-            | Kind::Caller
-            | Kind::Key(_)
-            | Kind::KeyOf(..)
-            | Kind::Deref { .. }
-            | Kind::Tag(_)
-            | Kind::Try(_)
-            | Kind::Rel(..)
-            | Kind::Transition(..)
-            | Kind::EmptySet
-            | Kind::IsEmpty(_)
-            | Kind::Exists(_)
-            | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(_)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Insert(..)
-            | Kind::Delete(..)
-            | Kind::Replace(..)
-            | Kind::Upsert { .. }
-            | Kind::Rejects { .. }
-            | Kind::Par(_)
-            | Kind::Fail(_)
-            | Kind::LetBang(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => {
-                let mut r = Taint::None;
-                for c in terms.children(t) {
-                    r = r.max(self.taint(c));
-                }
-                derived(r)
-            }
+        let kind = self.terms.kind(t);
+        if let Some(v) = kind.as_var() {
+            return self.vars.get(&v).copied().unwrap_or(Taint::None);
         }
+        if let Some((binds, _)) = kind.as_fix() {
+            self.vars
+                .extend(binds.iter().map(|&(x, _)| (x, Taint::Elem)));
+        }
+        let bound = kind.as_range().or(kind.as_let().map(|(x, e, _)| (x, e)));
+        if let Some((x, s)) = bound {
+            let ts = self.taint(s);
+            self.vars.insert(x, ts);
+        }
+        let passed = match kind.form() {
+            Form::One(x) | Form::For(_, _, x) | Form::Let(_, _, x) => Some(vec![x]),
+            Form::Union(a, b) | Form::If(_, a, b) => Some(vec![a, b]),
+            Form::Case(s, arms) => {
+                let ts = self.taint(s);
+                self.vars.extend(arms.iter().map(|a| (a.var, ts)));
+                Some(arms.iter().map(|a| a.body).collect())
+            }
+            Form::Whole => kind.as_part().or(kind.as_only()).map(|x| vec![x]),
+            Form::Empty | Form::LetBang(..) | Form::Block(..) => None,
+        };
+        let every = self.most(kind.children());
+        passed.map_or(derived(every), |ts| self.most(ts))
+    }
+
+    fn most(&mut self, ts: Vec<Tm>) -> Taint {
+        (ts.into_iter().map(|t| self.taint(t)).max()).unwrap_or(Taint::None)
     }
 
     /// Visit `t`, whose value or elements can become elements of a relation of the stratum, recording any construction over a tainted value.

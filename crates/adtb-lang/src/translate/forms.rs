@@ -7,171 +7,33 @@
 
 use std::collections::HashSet;
 
-use crate::kernel::{Kind, Search, Terms, Tm, Var};
+use crate::kernel::{Form, Terms, Tm, Var};
+use crate::reads::yields;
 use crate::types::RelId;
 
 /// Returns whether `t` reads a row a conflict probe returned, `probed` the variables bound to one.
 pub(super) fn reads_probed(terms: &Terms, probed: &HashSet<Var>, t: Tm) -> bool {
-    match terms.kind(t) {
-        Kind::Var(v) => probed.contains(v),
-        Kind::Field(x, _) => reads_probed(terms, probed, *x),
-        Kind::Const(..)
-        | Kind::Prim(..)
-        | Kind::Record(..)
-        | Kind::Ctor { .. }
-        | Kind::Case { .. }
-        | Kind::If(..)
-        | Kind::Let(..)
-        | Kind::Lam(..)
-        | Kind::App(..)
-        | Kind::Call { .. }
-        | Kind::Caller
-        | Kind::Key(..)
-        | Kind::KeyOf(..)
-        | Kind::Deref { .. }
-        | Kind::Tag(..)
-        | Kind::Try(..)
-        | Kind::Rel(..)
-        | Kind::Transition(..)
-        | Kind::Restrict(..)
-        | Kind::EmptySet
-        | Kind::Singleton(..)
-        | Kind::Union(..)
-        | Kind::For(..)
-        | Kind::IsEmpty(..)
-        | Kind::Exists(..)
-        | Kind::Agg { .. }
-        | Kind::Group { .. }
-        | Kind::Top { .. }
-        | Kind::Fix(..)
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Only(..)
-        | Kind::At { .. }
-        | Kind::AtApart { .. }
-        | Kind::Present { .. }
-        | Kind::Reject(..)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Insert(..)
-        | Kind::Delete(..)
-        | Kind::Replace(..)
-        | Kind::Upsert { .. }
-        | Kind::Rejects { .. }
-        | Kind::Par(..)
-        | Kind::Fail(..)
-        | Kind::LetBang(..)
-        | Kind::Block(..)
-        | Kind::Transact(..) => false,
-    }
+    let kind = terms.kind(t);
+    kind.as_var().is_some_and(|v| probed.contains(&v))
+        || kind
+            .as_field()
+            .is_some_and(|(x, _)| reads_probed(terms, probed, x))
 }
 
 /// Returns the probed row a set of rows `t` updates or deletes holds at most, as `update old`
 /// makes it.
 pub(super) fn probed_rows(terms: &Terms, probed: &HashSet<Var>, t: Tm) -> Option<Var> {
-    match terms.kind(t) {
-        Kind::Singleton(x) => match terms.kind(*x) {
-            Kind::Var(v) if probed.contains(v) => Some(*v),
-            Kind::Var(..)
-            | Kind::Const(..)
-            | Kind::Prim(..)
-            | Kind::Record(..)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::Case { .. }
-            | Kind::If(..)
-            | Kind::Let(..)
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Call { .. }
-            | Kind::Caller
-            | Kind::Key(..)
-            | Kind::KeyOf(..)
-            | Kind::Deref { .. }
-            | Kind::Tag(..)
-            | Kind::Try(..)
-            | Kind::Rel(..)
-            | Kind::Transition(..)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(..)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(..)
-            | Kind::Exists(..)
-            | Kind::Agg { .. }
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
-            | Kind::Only(..)
-            | Kind::At { .. }
-            | Kind::AtApart { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(..)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Insert(..)
-            | Kind::Delete(..)
-            | Kind::Replace(..)
-            | Kind::Upsert { .. }
-            | Kind::Rejects { .. }
-            | Kind::Par(..)
-            | Kind::Fail(..)
-            | Kind::LetBang(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => None,
-        },
-        Kind::If(_, rows, _) => probed_rows(terms, probed, *rows),
-        Kind::Var(..)
-        | Kind::Const(..)
-        | Kind::Prim(..)
-        | Kind::Record(..)
-        | Kind::Field(..)
-        | Kind::Ctor { .. }
-        | Kind::Case { .. }
-        | Kind::Let(..)
-        | Kind::Lam(..)
-        | Kind::App(..)
-        | Kind::Call { .. }
-        | Kind::Caller
-        | Kind::Key(..)
-        | Kind::KeyOf(..)
-        | Kind::Deref { .. }
-        | Kind::Tag(..)
-        | Kind::Try(..)
-        | Kind::Rel(..)
-        | Kind::Transition(..)
-        | Kind::Restrict(..)
-        | Kind::EmptySet
-        | Kind::Union(..)
-        | Kind::For(..)
-        | Kind::IsEmpty(..)
-        | Kind::Exists(..)
-        | Kind::Agg { .. }
-        | Kind::Group { .. }
-        | Kind::Top { .. }
-        | Kind::Fix(..)
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Only(..)
-        | Kind::At { .. }
-        | Kind::AtApart { .. }
-        | Kind::Present { .. }
-        | Kind::Reject(..)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Insert(..)
-        | Kind::Delete(..)
-        | Kind::Replace(..)
-        | Kind::Upsert { .. }
-        | Kind::Rejects { .. }
-        | Kind::Par(..)
-        | Kind::Fail(..)
-        | Kind::LetBang(..)
-        | Kind::Block(..)
-        | Kind::Transact(..) => None,
+    match terms.kind(t).form() {
+        Form::One(x) => terms.kind(x).as_var().filter(|v| probed.contains(v)),
+        Form::If(_, rows, _) => probed_rows(terms, probed, rows),
+        Form::Empty
+        | Form::Union(..)
+        | Form::For(..)
+        | Form::Case(..)
+        | Form::Let(..)
+        | Form::LetBang(..)
+        | Form::Block(..)
+        | Form::Whole => None,
     }
 }
 
@@ -179,111 +41,21 @@ pub(super) fn probed_rows(terms: &Terms, probed: &HashSet<Var>, t: Tm) -> Option
 /// it, a comprehension over one that yields its bound row, a `top` of one, or a union of two of
 /// one relation.
 pub(super) fn rows_of(terms: &Terms, set: Tm) -> Option<RelId> {
-    match terms.kind(set) {
-        Kind::Rel(r, _) | Kind::Transition(_, r, _) => Some(*r),
-        Kind::Restrict(x, _) => rows_of(terms, *x),
-        Kind::For(v, source, body) => rows_of(terms, *source).filter(|_| yields(terms, *body, *v)),
-        Kind::Top { source, .. } => rows_of(terms, *source),
-        Kind::Union(a, b) => rows_of(terms, *a).filter(|&r| rows_of(terms, *b) == Some(r)),
-        Kind::Var(..)
-        | Kind::Const(..)
-        | Kind::Prim(..)
-        | Kind::Record(..)
-        | Kind::Field(..)
-        | Kind::Ctor { .. }
-        | Kind::Case { .. }
-        | Kind::If(..)
-        | Kind::Let(..)
-        | Kind::Lam(..)
-        | Kind::App(..)
-        | Kind::Call { .. }
-        | Kind::Caller
-        | Kind::Key(..)
-        | Kind::KeyOf(..)
-        | Kind::Deref { .. }
-        | Kind::Tag(..)
-        | Kind::Try(..)
-        | Kind::EmptySet
-        | Kind::Singleton(..)
-        | Kind::IsEmpty(..)
-        | Kind::Exists(..)
-        | Kind::Agg { .. }
-        | Kind::Group { .. }
-        | Kind::Fix(..)
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Only(..)
-        | Kind::At { .. }
-        | Kind::AtApart { .. }
-        | Kind::Present { .. }
-        | Kind::Reject(..)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Insert(..)
-        | Kind::Delete(..)
-        | Kind::Replace(..)
-        | Kind::Upsert { .. }
-        | Kind::Rejects { .. }
-        | Kind::Par(..)
-        | Kind::Fail(..)
-        | Kind::LetBang(..)
-        | Kind::Block(..)
-        | Kind::Transact(..) => None,
+    let kind = terms.kind(set);
+    let within = |x: Tm| rows_of(terms, x);
+    match kind.form() {
+        Form::For(v, source, body) => within(source).filter(|_| yields(terms, body, &[v])),
+        Form::Union(a, b) => within(a).filter(|&r| within(b) == Some(r)),
+        Form::Whole => (kind.as_rel().map(|(r, _)| r))
+            .or(kind.as_transition().map(|(_, r, _)| r))
+            .or_else(|| within(kind.as_restrict()?.0))
+            .or_else(|| within(kind.as_top()?)),
+        Form::Empty
+        | Form::One(_)
+        | Form::If(..)
+        | Form::Case(..)
+        | Form::Let(..)
+        | Form::LetBang(..)
+        | Form::Block(..) => None,
     }
-}
-
-/// Returns whether every element of `set` is the value of `v`.
-pub(super) fn yields(terms: &Terms, set: Tm, v: Var) -> bool {
-    !terms.search(set, |t| match terms.kind(t) {
-        Kind::EmptySet => Search::Into(Vec::new()),
-        Kind::Singleton(x) if terms.kind(*x).as_var() == Some(v) => Search::Into(Vec::new()),
-        Kind::If(_, a, b) => Search::Into(vec![*a, *b]),
-        Kind::Let(_, _, body) | Kind::For(_, _, body) => Search::Into(vec![*body]),
-        Kind::Case { arms, .. } => Search::Into(arms.iter().map(|a| a.body).collect()),
-        Kind::Var(..)
-        | Kind::Const(..)
-        | Kind::Prim(..)
-        | Kind::Record(..)
-        | Kind::Field(..)
-        | Kind::Ctor { .. }
-        | Kind::Lam(..)
-        | Kind::App(..)
-        | Kind::Call { .. }
-        | Kind::Caller
-        | Kind::Key(..)
-        | Kind::KeyOf(..)
-        | Kind::Deref { .. }
-        | Kind::Tag(..)
-        | Kind::Try(..)
-        | Kind::Rel(..)
-        | Kind::Transition(..)
-        | Kind::Restrict(..)
-        | Kind::Singleton(..)
-        | Kind::Union(..)
-        | Kind::IsEmpty(..)
-        | Kind::Exists(..)
-        | Kind::Agg { .. }
-        | Kind::Group { .. }
-        | Kind::Top { .. }
-        | Kind::Fix(..)
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Only(..)
-        | Kind::At { .. }
-        | Kind::AtApart { .. }
-        | Kind::Present { .. }
-        | Kind::Reject(..)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Insert(..)
-        | Kind::Delete(..)
-        | Kind::Replace(..)
-        | Kind::Upsert { .. }
-        | Kind::Rejects { .. }
-        | Kind::Par(..)
-        | Kind::Fail(..)
-        | Kind::LetBang(..)
-        | Kind::Block(..)
-        | Kind::Transact(..) => Search::Found,
-    })
 }

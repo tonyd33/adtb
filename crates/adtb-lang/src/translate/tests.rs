@@ -706,13 +706,11 @@ fn a_removed_constructor_is_blamed_on_its_removal_not_a_set_listing_it() {
 #[test]
 fn a_comprehension_yielding_its_row_under_shared_branches_is_walked_once() {
     let mut terms = Terms::default();
-    let c = terms.var("c", Ty::Unit);
-    let test = terms.add_ill_typed(Kind::Var(c), Ty::Unit);
     let row = terms.var("x", Ty::Unit);
     let element = terms.add_ill_typed(Kind::Var(row), Ty::Unit);
     let yielded = terms.add_ill_typed(Kind::Singleton(element), Ty::Unit);
-    let set = terms.doubled(test, yielded, 64);
-    assert!(forms::yields(&terms, set, row));
+    let set = terms.doubled(element, yielded, 64);
+    assert!(crate::reads::yields(&terms, set, &[row]));
 }
 
 #[test]

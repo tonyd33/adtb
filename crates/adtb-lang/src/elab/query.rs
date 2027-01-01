@@ -509,66 +509,16 @@ impl Checker<'_> {
             }
         }
         let node = self.terms.node(t).clone();
-        let kind = match node.kind {
-            Kind::Field(inner, f) => Kind::Field(self.over_selected(inner, select, x), f),
-            Kind::Key(inner) => Kind::Key(self.over_selected(inner, select, x)),
-            Kind::Prim(p, args) => Kind::Prim(
-                p,
-                args.into_iter()
-                    .map(|a| self.over_selected(a, select, x))
-                    .collect(),
-            ),
-            Kind::Deref { key, reference, .. } => {
-                let key = self.over_selected(key, select, x);
-                return self.b().deref(key, reference);
-            }
-            Kind::Tag(inner) => Kind::Tag(self.over_selected(inner, select, x)),
-            Kind::Var(_)
-            | Kind::Const(_)
-            | Kind::Record(_)
-            | Kind::Ctor { .. }
-            | Kind::Case { .. }
-            | Kind::If(..)
-            | Kind::Let(..)
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Call { .. }
-            | Kind::Caller
-            | Kind::KeyOf(..)
-            | Kind::Try(_)
-            | Kind::Rel(..)
-            | Kind::Transition(..)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(_)
-            | Kind::Exists(_)
-            | Kind::Agg { .. }
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
-            | Kind::Only(_)
-            | Kind::At { .. }
-            | Kind::AtApart { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(_)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Insert(..)
-            | Kind::Delete(..)
-            | Kind::Replace(..)
-            | Kind::Upsert { .. }
-            | Kind::Rejects { .. }
-            | Kind::Par(_)
-            | Kind::Fail(_)
-            | Kind::LetBang(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => return t,
-        };
+        if !node.kind.is_step() {
+            return t;
+        }
+        let children: Vec<Tm> = (node.kind.children().into_iter())
+            .map(|c| self.over_selected(c, select, x))
+            .collect();
+        if let Kind::Deref { reference, .. } = node.kind {
+            return self.b().deref(children[0], reference);
+        }
+        let kind = node.kind.with_children(&children);
         self.b().rebuilt(kind, &node.ty)
     }
 
@@ -580,66 +530,19 @@ impl Checker<'_> {
         if !na.ty.alike_in(self.schema, &nb.ty) {
             return false;
         }
-        let b = &nb.kind;
-        let same = |y: Option<Tm>, x: Tm| y.is_some_and(|y| self.same_term(x, y));
-        match &na.kind {
-            Kind::Var(x) => b.as_var() == Some(*x),
-            Kind::Field(x, f) => b
-                .as_field()
-                .is_some_and(|(y, g)| g == f && self.same_term(*x, y)),
-            Kind::Key(x) => same(b.as_key(), *x),
-            Kind::Tag(x) => same(b.as_tag(), *x),
-            Kind::Deref { key, .. } => same(b.deref_key(), *key),
-            Kind::Const(x) => b.as_const() == Some(x),
-            Kind::Prim(p, xs) => b.as_prim().is_some_and(|(q, ys)| {
-                p == q
-                    && xs.len() == ys.len()
-                    && xs.iter().zip(ys).all(|(x, y)| self.same_term(*x, *y))
-            }),
-            Kind::Record(_)
-            | Kind::Ctor { .. }
-            | Kind::Case { .. }
-            | Kind::If(..)
-            | Kind::Let(..)
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Call { .. }
-            | Kind::Caller
-            | Kind::KeyOf(..)
-            | Kind::Try(_)
-            | Kind::Rel(..)
-            | Kind::Transition(..)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(_)
-            | Kind::Exists(_)
-            | Kind::Agg { .. }
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
-            | Kind::Only(_)
-            | Kind::At { .. }
-            | Kind::AtApart { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(_)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Insert(..)
-            | Kind::Delete(..)
-            | Kind::Replace(..)
-            | Kind::Upsert { .. }
-            | Kind::Rejects { .. }
-            | Kind::Par(_)
-            | Kind::Fail(_)
-            | Kind::LetBang(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => false,
+        let (a, b) = (&na.kind, &nb.kind);
+        if a.as_var().is_some() || a.as_const().is_some() {
+            return a == b;
         }
+        if std::mem::discriminant(a) != std::mem::discriminant(b)
+            || !a.is_step()
+            || a.as_field().map(|(_, f)| f) != b.as_field().map(|(_, f)| f)
+            || a.as_prim().map(|(p, _)| p) != b.as_prim().map(|(p, _)| p)
+        {
+            return false;
+        }
+        let (xs, ys) = (a.children(), b.children());
+        xs.len() == ys.len() && xs.iter().zip(&ys).all(|(x, y)| self.same_term(*x, *y))
     }
 
     /// Returns whether `t` reads any of `vars` other than `except`.

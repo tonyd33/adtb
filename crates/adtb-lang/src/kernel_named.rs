@@ -121,114 +121,27 @@ pub trait Named {
     /// Returns `k` with each function, aggregate, relation and type it names taken to its image;
     /// `None` when one has none.
     fn objects(&self, k: &Kind) -> Option<Kind> {
-        let rel = |r: &RelId| self.relation(*r);
-        Some(match k {
-            Kind::Call {
-                func,
-                type_args,
-                args,
-                site,
-            } => Kind::Call {
-                func: self.function(*func)?,
-                type_args: type_args
-                    .iter()
-                    .map(|t| self.ty(t))
-                    .collect::<Option<_>>()?,
-                args: args.clone(),
-                site: *site,
-            },
-            Kind::Agg {
-                op: Agg::User(i),
-                nonempty,
-                var,
-                source,
-                body,
-            } => Kind::Agg {
-                op: Agg::User(self.aggregate(*i)?),
-                nonempty: *nonempty,
-                var: *var,
-                source: *source,
-                body: *body,
-            },
-            Kind::KeyOf(r, t) => Kind::KeyOf(rel(r)?, *t),
-            Kind::Rel(r, s) => Kind::Rel(rel(r)?, self.rows(*r, s)),
-            Kind::Transition(x, r, s) => Kind::Transition(*x, rel(r)?, self.rows(*r, s)),
-            Kind::Fresh(g, r) => Kind::Fresh(*g, rel(r)?),
-            Kind::Placeholder {
-                occurrence,
-                generator,
-                rel: r,
-                scope,
-            } => Kind::Placeholder {
-                occurrence: *occurrence,
-                generator: *generator,
-                rel: rel(r)?,
-                scope: scope.clone(),
-            },
-            Kind::Insert(r, t) => Kind::Insert(rel(r)?, *t),
-            Kind::Delete(r, t) => Kind::Delete(rel(r)?, *t),
-            Kind::Replace(r, t, u) => Kind::Replace(rel(r)?, *t, *u),
-            Kind::Upsert {
-                rel: r,
-                rows,
-                on,
-                old,
-                new,
-                otherwise,
-                single,
-            } => Kind::Upsert {
-                rel: rel(r)?,
-                rows: *rows,
-                on: *on,
-                old: *old,
-                new: *new,
-                otherwise: *otherwise,
-                single: *single,
-            },
-            Kind::Rejects { into, insert } => Kind::Rejects {
-                into: rel(into)?,
-                insert: *insert,
-            },
-            Kind::Agg { .. }
-            | Kind::Var(_)
-            | Kind::Const(_)
-            | Kind::Prim(..)
-            | Kind::Record(_)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::Case { .. }
-            | Kind::If(..)
-            | Kind::Let(..)
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Caller
-            | Kind::Key(_)
-            | Kind::Deref { .. }
-            | Kind::Tag(_)
-            | Kind::Try(_)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(_)
-            | Kind::Exists(_)
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Only(_)
-            | Kind::At { .. }
-            | Kind::AtApart { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(_)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Par(_)
-            | Kind::Fail(_)
-            | Kind::LetBang(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => k.clone(),
-        })
+        let mut k = k.clone();
+        if let Kind::Rel(r, s) | Kind::Transition(_, r, s) = &mut k {
+            *s = self.rows(*r, s);
+        }
+        let mut k = k.with_relation(|r| self.relation(r).ok_or(())).ok()?;
+        if let Kind::Call {
+            func, type_args, ..
+        } = &mut k
+        {
+            *func = self.function(*func)?;
+            for t in type_args {
+                *t = self.ty(t)?;
+            }
+        }
+        if let Kind::Agg {
+            op: Agg::User(i), ..
+        } = &mut k
+        {
+            *i = self.aggregate(*i)?;
+        }
+        Some(k)
     }
 
     /// Returns `t` with each type and relation it names taken to its image; `None` when one has

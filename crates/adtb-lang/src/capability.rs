@@ -5,7 +5,7 @@ use std::fmt;
 
 use crate::ast::FnBody;
 use crate::kernel::Bounds;
-use crate::kernel::{Agg, Kind, Prim, Terms, Tm, TmSet, Var};
+use crate::kernel::{Agg, Prim, Terms, Tm, TmSet, Var};
 use crate::limit::{Pass, charge};
 use crate::schema::Schema;
 use crate::types::*;
@@ -350,81 +350,30 @@ fn scanned(
         if !seen.insert(t) {
             continue;
         }
-        let reach = match terms.kind(t) {
-            Kind::Rel(r, _) => {
-                if schema.relation(*r).volatile {
-                    reaches.insert(Reach::Volatile);
-                }
-                Some(Reach::Relation)
-            }
-            Kind::Transition(_, r, _) => {
-                if schema.relation(*r).volatile {
-                    reaches.insert(Reach::Volatile);
-                }
-                reaches.insert(Reach::Relation);
-                Some(Reach::Transition)
-            }
-            Kind::Caller => Some(Reach::Caller),
-            Kind::Deref { .. } => Some(Reach::Deref),
-            Kind::Fresh(..) => Some(Reach::Generate),
-            Kind::Prim(Prim::ReadFile { .. }, _) => Some(Reach::File),
-            Kind::Call { func, .. } => {
-                calls.insert(Root::Function(*func));
-                None
-            }
-            Kind::Agg {
-                op: Agg::User(i), ..
-            } => {
-                calls.insert(Root::Aggregate(*i as usize));
-                Some(Reach::UserAggregate)
-            }
-            Kind::Insert(..)
-            | Kind::Delete(..)
-            | Kind::Replace(..)
-            | Kind::Upsert { .. }
-            | Kind::Rejects { .. }
-            | Kind::Fail(_) => Some(Reach::Write),
-            Kind::Var(_)
-            | Kind::Const(_)
-            | Kind::Prim(..)
-            | Kind::Record(_)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::Case { .. }
-            | Kind::If(..)
-            | Kind::Let(..)
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Key(_)
-            | Kind::KeyOf(..)
-            | Kind::Tag(_)
-            | Kind::Try(_)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(_)
-            | Kind::Exists(_)
-            | Kind::Agg { .. }
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Placeholder { .. }
-            | Kind::Only(_)
-            | Kind::At { .. }
-            | Kind::AtApart { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(_)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Par(_)
-            | Kind::LetBang(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => None,
-        };
-        reaches.extend(reach);
-        todo.extend(terms.children(t));
+        let kind = terms.kind(t);
+        let rel = (kind.as_rel().map(|(r, _)| (r, Reach::Relation)))
+            .or_else(|| kind.as_transition().map(|(_, r, _)| (r, Reach::Transition)));
+        if let Some((r, reach)) = rel {
+            reaches.extend([Reach::Relation, reach]);
+            reaches.extend((schema.relation(r).volatile).then_some(Reach::Volatile));
+        }
+        calls.extend(kind.as_call().map(|(f, _)| Root::Function(f)));
+        if let Some((Agg::User(i), ..)) = kind.as_agg() {
+            calls.insert(Root::Aggregate(i as usize));
+            reaches.insert(Reach::UserAggregate);
+        }
+        reaches.extend(if kind.is_caller() {
+            Some(Reach::Caller)
+        } else if kind.deref_key().is_some() {
+            Some(Reach::Deref)
+        } else if kind.is_fresh() {
+            Some(Reach::Generate)
+        } else if let Some((p, _)) = kind.as_prim() {
+            matches!(p, Prim::ReadFile { .. }).then_some(Reach::File)
+        } else {
+            (kind.write().is_some() || kind.is_fail()).then_some(Reach::Write)
+        });
+        kind.each_child(&mut |c, _| todo.push(c));
     }
     (reaches, calls, seen.len())
 }
