@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use adtb::runtime::{FatalIo, Instant, Runtime};
+use adtb::runtime::{FatalIo, Instant, Length, Runtime};
 use adtb::{
     CallOptions, Database, Error, FatalReason, Format, Login, Pins, RejectReason, RequestId,
     RetryReason, RoleBinding, RoleSession, Task, TaskOptions, TxnId, TxnOptions,
@@ -882,7 +882,7 @@ fn options(
     }
     let call = CallOptions {
         deadline: o.deadline.map(instant),
-        limit: o.limit.map(micros),
+        limit: o.limit.map(limit).transpose()?,
         priority: o.priority,
         durability: o.durability.map(durability).unwrap_or_default(),
         after: o.after.map(position),
@@ -905,7 +905,7 @@ fn begin_options(b: &wire::Begin) -> Result<TxnOptions, Error> {
         read_only: b.read_only,
         deferrable: b.deferrable,
         deadline: b.deadline.map(instant),
-        limit: b.limit.map(micros),
+        limit: b.limit.map(limit).transpose()?,
         priority: b.priority,
         durability: b.durability.map(durability).unwrap_or_default(),
         after: b.after.map(position),
@@ -924,15 +924,23 @@ fn unserved(option: &str) -> Error {
     })
 }
 
-fn micros(n: i64) -> Duration {
-    Duration::from_micros(n.unsigned_abs())
+/// Returns the statement limit `n` microseconds state, one past the longest as the longest, which
+/// no statement reaches, or the error to answer one below 0 with.
+fn limit(n: i64) -> Result<Duration, Error> {
+    let limit = Length::of(n.min(Length::MOST.micros())).ok_or_else(|| {
+        rejected(RejectReason::Invalid {
+            detail: format!("the option `limit` is {n} microseconds, below 0"),
+        })
+    })?;
+    Ok(limit.into())
 }
 
 fn instant(at: i64) -> SystemTime {
+    let from_epoch = Duration::from_micros(at.unsigned_abs());
     if at >= 0 {
-        SystemTime::UNIX_EPOCH + micros(at)
+        SystemTime::UNIX_EPOCH + from_epoch
     } else {
-        SystemTime::UNIX_EPOCH - micros(at)
+        SystemTime::UNIX_EPOCH - from_epoch
     }
 }
 

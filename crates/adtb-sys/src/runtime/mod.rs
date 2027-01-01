@@ -50,13 +50,49 @@ impl Instant {
 impl Add<Duration> for Instant {
     type Output = Instant;
 
+    /// Returns the instant `d` later, or the farthest instant, which no clock reaches, when that
+    /// lies past it.
     fn add(self, d: Duration) -> Instant {
-        let nanos = u64::try_from(d.as_nanos()).expect("instant overflows u64 nanoseconds");
-        Instant(
-            self.0
-                .checked_add(nanos)
-                .expect("instant overflows u64 nanoseconds"),
-        )
+        let nanos = u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
+        Instant(self.0.saturating_add(nanos))
+    }
+}
+
+/// A length of time given from outside the engine, in whole microseconds: from 0 to
+/// [`Length::MOST`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Length(i64);
+
+impl Length {
+    pub const ZERO: Length = Length(0);
+    /// 100 years of 365.25 days.
+    pub const MOST: Length = Length(36_525 * 24 * 3600 * 1_000_000);
+
+    /// Returns `micros` microseconds, `None` when they are below 0 or past [`Length::MOST`].
+    pub fn of(micros: i64) -> Option<Length> {
+        (0..=Length::MOST.0)
+            .contains(&micros)
+            .then_some(Length(micros))
+    }
+
+    /// Returns `n` milliseconds.
+    pub fn millis(n: u32) -> Length {
+        Length(i64::from(n) * 1000)
+    }
+
+    pub const fn micros(self) -> i64 {
+        self.0
+    }
+
+    /// Returns the time it ends when it starts at `at`, both in microseconds from one origin.
+    pub fn after(self, at: i64) -> i64 {
+        at.saturating_add(self.0)
+    }
+}
+
+impl From<Length> for Duration {
+    fn from(l: Length) -> Duration {
+        Duration::from_micros(l.0.unsigned_abs())
     }
 }
 

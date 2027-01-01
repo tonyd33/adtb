@@ -180,7 +180,7 @@ query sessions_of (u: Key users) -> Set Session.Active =
 | `pins V (H)` | the schema version, position and hash, every declaration is checked at |
 | `catalog V (H)` | the catalog version, required to read catalog relations ([evolution.md §10](evolution.md#10-engine-releases)) |
 | `edition "E"` | the spec edition the bundle is written in, required |
-| `lease D` | the lease duration, a `Duration` (§4.2) |
+| `lease D` | the lease duration, a `Duration` above 0 and at most 100 years, `36525d` (§4.2) |
 | `hide new constructors` | the bundle never blocks `enable r.C`, though it still blocks `enable T.C` for a field it reads; rows of constructors its version lacks are invisible to it, and following a reference to one faults `NoSuchRow`; rows of known constructors are never hidden ([evolution.md §8.1](evolution.md#81-enabling-a-constructor)) |
 
 The priority and resource clauses are in

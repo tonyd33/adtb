@@ -555,7 +555,7 @@ txn sign_up (n: Text, g: Text) -> Key identities = ... -- ordinal 3
 | 5 | `assert` | Principal value (§4.3) | End-user principal for this call ([security.md](security.md#13-where-the-principal-comes-from)) |
 | 6 | `durability` | `u8` 0 local, 1 quorum | Commit level ([transactions.md](transactions.md#7-durability-levels)) |
 | 7 | `after` | `position` | Do not read a snapshot older than this commit ([transactions.md](transactions.md#8-commit-positions)) |
-| 8 | `limit` | `i64` Duration | Statement limit for this call, at most the declared one ([catalog.md](catalog.md#83-limits-and-deadlines)) |
+| 8 | `limit` | `i64` Duration | Statement limit for this call, from 0, at most the declared one ([catalog.md](catalog.md#83-limits-and-deadlines)) |
 | 9 | `priority` | `u8` | Priority within the bundle's priority class; higher runs first (§8) |
 | 10 | `retry` | `uvarint` | For a registered transaction, the most reruns on serialization failure: `n` allows at most `n + 1` attempts; by default the transaction's declared limit, else the file setting (§6.4) |
 | 11 | `compress` | empty | Compress this stream's result frames (§12) |
@@ -783,7 +783,7 @@ Begin body is an option list:
 | 4 | `durability` | `u8` 0 local, 1 quorum | Commit level |
 | 5 | `after` | `position` | Do not read a snapshot older than this commit |
 | 6 | `deferrable` | empty | With `read_only`: wait for a safe snapshot, then never fail with `Serialization` |
-| 7 | `limit` | `i64` Duration | Statement limit for each call in the transaction |
+| 7 | `limit` | `i64` Duration | Statement limit for each call in the transaction, from 0 |
 | 8 | `priority` | `u8` | Priority within the bundle's class, as in Call |
 
 A transaction is used from one connection at a time. While a call,

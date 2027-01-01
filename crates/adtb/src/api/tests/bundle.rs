@@ -9,6 +9,7 @@ mod codecs {
 
     use super::super::{CallRow, Callable, Header, Registered, Row, State};
     use crate::exec;
+    use crate::runtime::Length;
 
     const SECOND: i64 = 1_000_000;
 
@@ -106,7 +107,7 @@ mod codecs {
                     .catalog
                     .map(|c| u64::try_from(c).expect("a sample catalog")),
                 edition: "2026-10".into(),
-                lease: case.lease,
+                lease: (case.lease).map(|l| Length::of(l).expect("a sample lease")),
                 hides_new: case.hides_new,
                 priority,
                 share: crate::write::Share::default(),

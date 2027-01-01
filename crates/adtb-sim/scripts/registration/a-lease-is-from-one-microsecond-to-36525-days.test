@@ -1,0 +1,11 @@
+seed 31
+use auth
+reopen
+
+register web-1.0 pins 1 edition "2026-10" lease 36525d use names
+
+register web-2.0 pins 1 edition "2026-10" lease 36526d use names error Invalid { detail: "`36526d` is no lease" }
+
+register web-2.0 pins 1 edition "2026-10" lease 0s use names error Invalid { detail: "`0s` is no lease" }
+
+call web-1.0

@@ -1313,3 +1313,6 @@ mod waits;
 
 #[path = "wire_requests.rs"]
 mod requests;
+
+#[path = "wire_ends.rs"]
+mod ends;

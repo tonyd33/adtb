@@ -11,6 +11,7 @@ use adtb_lang::types::{RelId, Ty};
 use crate::exec::{self, Val};
 use crate::heap::FieldType;
 use crate::key::{F64, Scalar, Value};
+use crate::runtime::Length;
 
 use super::ids::{CatCtorId, EngineRel};
 use super::oplog::Hash;
@@ -626,16 +627,16 @@ impl Row<'_> {
         NonNegative::new(self.int(f)?).ok_or_else(|| self.out_of_range(f))
     }
 
-    /// Returns the duration in field `f`, refusing one below 0 as out of range.
-    pub(crate) fn length(&self, f: Field) -> Result<NonNegative, Rot> {
-        NonNegative::new(self.duration(f)?).ok_or_else(|| self.out_of_range(f))
+    /// Returns the duration in field `f`, refusing one no [`Length`] holds as out of range.
+    pub(crate) fn length(&self, f: Field) -> Result<Length, Rot> {
+        Length::of(self.duration(f)?).ok_or_else(|| self.out_of_range(f))
     }
 
-    /// Returns the duration an `Option Duration` field `f` holds, refusing one below 0 as out of
-    /// range.
-    fn optional_length(&self, f: Field) -> Result<Option<NonNegative>, Rot> {
+    /// Returns the duration an `Option Duration` field `f` holds, refusing one no [`Length`] holds
+    /// as out of range.
+    pub(crate) fn optional_length(&self, f: Field) -> Result<Option<Length>, Rot> {
         self.optional_duration(f)?
-            .map(|d| NonNegative::new(d).ok_or_else(|| self.out_of_range(f)))
+            .map(|d| Length::of(d).ok_or_else(|| self.out_of_range(f)))
             .transpose()
     }
 
@@ -657,7 +658,7 @@ impl Row<'_> {
     }
 
     /// Returns the duration an `Option Duration` field holds, in microseconds.
-    pub(crate) fn optional_duration(&self, f: Field) -> Result<Option<i64>, Rot> {
+    fn optional_duration(&self, f: Field) -> Result<Option<i64>, Rot> {
         self.optional(f, |v| match v {
             Value::Duration(d) => Some(*d),
             _ => None,
@@ -1076,7 +1077,7 @@ impl Decode for MigrationRow {
     })];
 }
 
-/// A count or duration of a setting, in microseconds for a duration: an `i64` from 0.
+/// A count of a setting: an `i64` from 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NonNegative(i64);
 
@@ -1084,10 +1085,6 @@ impl NonNegative {
     /// Returns `n`, `None` when it is below 0.
     pub(crate) fn new(n: i64) -> Option<NonNegative> {
         (n >= 0).then_some(NonNegative(n))
-    }
-
-    pub(crate) fn get(self) -> i64 {
-        self.0
     }
 
     pub(crate) fn unsigned(self) -> u64 {
@@ -1098,32 +1095,26 @@ impl NonNegative {
 /// A row of `catalog::settings`. Each fraction of `VacuumBudget` is from 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingRow {
-    StatementLimit(Option<NonNegative>),
-    TransactionLimit(Option<NonNegative>),
-    IdleLimit(Option<NonNegative>),
-    StreamIdleLimit(NonNegative),
-    RequestWindow(NonNegative),
-    SafePointDelay(NonNegative),
-    ReplicaWait(NonNegative),
-    DefaultLease(NonNegative),
-    FeedRetention(NonNegative),
-    StatsWindow(NonNegative),
-    StatsRetention(NonNegative),
-    WaitSampling {
-        every: NonNegative,
-        keep: NonNegative,
-    },
+    StatementLimit(Option<Length>),
+    TransactionLimit(Option<Length>),
+    IdleLimit(Option<Length>),
+    StreamIdleLimit(Length),
+    RequestWindow(Length),
+    SafePointDelay(Length),
+    ReplicaWait(Length),
+    DefaultLease(Length),
+    FeedRetention(Length),
+    StatsWindow(Length),
+    StatsRetention(Length),
+    WaitSampling { every: Length, keep: Length },
     ConflictLog(NonNegative),
-    VacuumBudget {
-        io: F64,
-        cpu: F64,
-    },
-    ScrubInterval(Option<NonNegative>),
-    LeaseGrace(NonNegative),
-    BlockingNoticePeriod(NonNegative),
-    ReplicaVacuumWait(NonNegative),
+    VacuumBudget { io: F64, cpu: F64 },
+    ScrubInterval(Option<Length>),
+    LeaseGrace(Length),
+    BlockingNoticePeriod(Length),
+    ReplicaVacuumWait(Length),
     RetryLimit(NonNegative),
-    RetentionWindow(NonNegative),
+    RetentionWindow(Length),
     QueryStatsLimit(NonNegative),
 }
 
@@ -1193,42 +1184,44 @@ fn keyed(r: &Row<'_>, id: Field, setting: SettingRow) -> Result<SettingRow, Rot>
     }
 }
 
-const SECOND: i64 = 1_000_000;
-const HOUR: i64 = 3600 * SECOND;
-const DAY: i64 = 24 * HOUR;
+/// Each in milliseconds.
+const SECOND: u32 = 1000;
+const HOUR: u32 = 3600 * SECOND;
+const DAY: u32 = 24 * HOUR;
 
 impl SettingRow {
     /// Returns the row of each setting a new file holds, its default, in declared order.
     pub(crate) fn defaults() -> [SettingRow; 21] {
         use SettingRow as S;
         let n = NonNegative;
+        let l = Length::millis;
         [
             S::StatementLimit(None),
-            S::TransactionLimit(Some(n(5 * SECOND))),
+            S::TransactionLimit(Some(l(5 * SECOND))),
             S::IdleLimit(None),
-            S::StreamIdleLimit(n(30 * SECOND)),
-            S::RequestWindow(n(DAY)),
-            S::SafePointDelay(n(SECOND / 10)),
-            S::ReplicaWait(n(5 * SECOND)),
-            S::DefaultLease(n(30 * DAY)),
-            S::FeedRetention(n(7 * DAY)),
-            S::StatsWindow(n(60 * SECOND)),
-            S::StatsRetention(n(30 * DAY)),
+            S::StreamIdleLimit(l(30 * SECOND)),
+            S::RequestWindow(l(DAY)),
+            S::SafePointDelay(l(SECOND / 10)),
+            S::ReplicaWait(l(5 * SECOND)),
+            S::DefaultLease(l(30 * DAY)),
+            S::FeedRetention(l(7 * DAY)),
+            S::StatsWindow(l(60 * SECOND)),
+            S::StatsRetention(l(30 * DAY)),
             S::WaitSampling {
-                every: n(SECOND),
-                keep: n(30 * DAY),
+                every: l(SECOND),
+                keep: l(30 * DAY),
             },
             S::ConflictLog(n(10_000)),
             S::VacuumBudget {
                 io: F64::new(0.1),
                 cpu: F64::new(1.0),
             },
-            S::ScrubInterval(Some(n(7 * DAY))),
-            S::LeaseGrace(n(HOUR)),
-            S::BlockingNoticePeriod(n(DAY)),
-            S::ReplicaVacuumWait(n(30 * SECOND)),
+            S::ScrubInterval(Some(l(7 * DAY))),
+            S::LeaseGrace(l(HOUR)),
+            S::BlockingNoticePeriod(l(DAY)),
+            S::ReplicaVacuumWait(l(30 * SECOND)),
             S::RetryLimit(n(5)),
-            S::RetentionWindow(n(0)),
+            S::RetentionWindow(l(0)),
             S::QueryStatsLimit(n(5000)),
         ]
     }
@@ -1236,11 +1229,11 @@ impl SettingRow {
     /// Returns the stored value of each field of the row but its header `id`.
     pub(crate) fn stored(self) -> Vec<(Field, Value)> {
         use SettingRow as S;
-        let d = |n: NonNegative| Value::Duration(n.0);
-        let o = |n: Option<NonNegative>| match n {
+        let d = |n: Length| Value::Duration(n.micros());
+        let o = |n: Option<Length>| match n {
             Some(n) => Value::Sum {
                 ctor: ctor::SOME,
-                fields: vec![Value::Duration(n.0)],
+                fields: vec![d(n)],
             },
             None => Value::Sum {
                 ctor: ctor::NONE,

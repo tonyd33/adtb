@@ -1970,6 +1970,10 @@ query report (m: Date) limit 30s -> Set ({ region: Text, total: Decimal 2 }) =
   select { region: g.key, total: sum(x.total for x in g) }
 ```
 
+A call's own statement limit below 0 is refused with `Rejected { reason:
+Invalid {..} }`. A statement limit or a deadline farther than the server's
+clock reaches stops nothing.
+
 The declared limit is part of the registered signature and changes only
 with the bundle. A deadline applies in addition to every limit; the
 call stops at whichever comes first. Deadlines travel with each call
@@ -2176,8 +2180,9 @@ set setting StatementLimit = { limit: Some { value: 5s } }
 set setting VacuumBudget = { io: 0.2, cpu: 0.5 }
 ```
 
-A limit of `None` is no limit. A duration or count is at least 0, and each
-fraction of `VacuumBudget` is from 0 to 1; `set setting` with a value
+A limit of `None` is no limit. A count is at least 0, a duration is from 0
+to 100 years (`36525d`), and each fraction of `VacuumBudget` is from 0 to
+1; `set setting` with a value
 outside its range is refused with `Invalid`, naming the setting and the
 value. A new value applies to calls that start
 after the `set setting` command completes. Listener peer mappings are

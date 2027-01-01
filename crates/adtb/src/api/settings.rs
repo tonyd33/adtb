@@ -8,12 +8,10 @@ use adtb_lang::ids::{engine_ctor as k, engine_field as f, engine_rel};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
-use crate::catalog::{
-    Catalog, Codec, NonNegative, Reading, SettingRow, engine_relation, saturated,
-};
+use crate::catalog::{Catalog, Codec, Reading, SettingRow, engine_relation, saturated};
 use crate::exec::{F64, Val};
 use crate::mvcc::Transactions;
-use crate::runtime::Runtime;
+use crate::runtime::{Length, Runtime};
 use crate::write::{self, EngineRow};
 use adtb_store::storage::Pager;
 
@@ -64,13 +62,13 @@ pub(super) struct StatsWindows {
     pub(super) keep: Duration,
 }
 
-/// The file settings the engine acts on, each in microseconds or a count.
+/// The file settings the engine acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Settings {
     /// The lease of a bundle whose header states none.
-    pub(super) lease: i64,
+    pub(super) lease: Length,
     /// How long past its lease the primary still serves a bundle.
-    pub(super) grace: i64,
+    pub(super) grace: Length,
     /// The reruns of a serialization failure when a call or block states no `retry n`.
     pub(super) retries: u64,
     /// The length of the retention window.
@@ -106,10 +104,6 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings::of(&SettingRow::defaults())
     }
-}
-
-fn micros(d: NonNegative) -> Duration {
-    Duration::from_micros(d.unsigned())
 }
 
 impl Settings {
@@ -154,8 +148,8 @@ impl Settings {
     /// Precondition: `rows` holds a row of every setting.
     pub(super) fn of(rows: &[SettingRow]) -> Settings {
         let mut out = Settings {
-            lease: 0,
-            grace: 0,
+            lease: Length::ZERO,
+            grace: Length::ZERO,
             retries: 0,
             window: Duration::ZERO,
             requests: Duration::ZERO,
@@ -208,27 +202,27 @@ impl Settings {
     pub(super) fn set(&mut self, row: &SettingRow) -> Effect {
         use SettingRow as S;
         match *row {
-            S::DefaultLease(d) => self.lease = d.get(),
-            S::LeaseGrace(d) => self.grace = d.get(),
+            S::DefaultLease(d) => self.lease = d,
+            S::LeaseGrace(d) => self.grace = d,
             S::RetryLimit(n) => self.retries = n.unsigned(),
-            S::RetentionWindow(d) => self.window = micros(d),
-            S::ScrubInterval(every) => self.scrub = every.map(micros),
+            S::RetentionWindow(d) => self.window = d.into(),
+            S::ScrubInterval(every) => self.scrub = every.map(Duration::from),
             S::VacuumBudget { io, cpu } => self.budget = F64::new(io.get().min(cpu.get())),
-            S::StatementLimit(l) => self.statement = l.map(micros),
-            S::TransactionLimit(l) => self.transaction = l.map(micros),
-            S::IdleLimit(l) => self.idle = l.map(micros),
+            S::StatementLimit(l) => self.statement = l.map(Duration::from),
+            S::TransactionLimit(l) => self.transaction = l.map(Duration::from),
+            S::IdleLimit(l) => self.idle = l.map(Duration::from),
             S::ConflictLog(n) => self.conflicts = n.unsigned(),
             S::QueryStatsLimit(n) => self.shapes = n.unsigned(),
             S::WaitSampling { every, keep } => {
                 self.sampling = Sampling {
-                    every: micros(every),
-                    keep: micros(keep),
+                    every: every.into(),
+                    keep: keep.into(),
                 }
             }
-            S::StatsWindow(l) => self.stats.length = micros(l),
-            S::StatsRetention(k) => self.stats.keep = micros(k),
-            S::StreamIdleLimit(l) => self.stream_idle = micros(l),
-            S::RequestWindow(k) => self.requests = micros(k),
+            S::StatsWindow(l) => self.stats.length = l.into(),
+            S::StatsRetention(k) => self.stats.keep = k.into(),
+            S::StreamIdleLimit(l) => self.stream_idle = l.into(),
+            S::RequestWindow(k) => self.requests = k.into(),
             S::SafePointDelay(_)
             | S::ReplicaWait(_)
             | S::FeedRetention(_)

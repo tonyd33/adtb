@@ -1,5 +1,5 @@
-# A count or duration setting is refused below 0, and a fraction of VacuumBudget outside 0 to 1,
-# naming the setting and the value; the setting keeps its value. The bounds are in range.
+# A count setting is refused below 0, a duration setting below 0 or past 100 years, and a fraction
+# of VacuumBudget outside 0 to 1, naming the setting and the value; the setting keeps its value. The bounds are in range.
 
 reopen
 
@@ -8,6 +8,20 @@ run
   set setting RetentionWindow = { length: 0s }
   set setting ScrubInterval = { every: Some { value: 0s } }
   set setting VacuumBudget = { io: 0.0, cpu: 1.0 }
+  set setting StatementLimit = { limit: Some { value: 36525d } }
+  set setting TransactionLimit = { limit: Some { value: 36525d } }
+  set setting StatsRetention = { keep: 36525d }
+  set setting DefaultLease = { lease: 36525d }
+  set setting LeaseGrace = { grace: 36525d }
+
+adhoc error Invalid { detail: "the `limit` of setting StatementLimit is Some { value: 3155760000000001us }, outside its range" }
+  set setting StatementLimit = { limit: Some { value: 36525d + 1us } }
+
+adhoc error Invalid { detail: "the `lease` of setting DefaultLease is 3155760000000001us, outside its range" }
+  set setting DefaultLease = { lease: 36525d + 1us }
+
+adhoc error Invalid { detail: "the `every` of setting WaitSampling is 9223372036854775807us, outside its range" }
+  set setting WaitSampling = { every: 9223372036854775807us, keep: 1h }
 
 adhoc error Invalid { detail: "the `retries` of setting RetryLimit is -1, outside its range" }
   set setting RetryLimit = { retries: -1 }

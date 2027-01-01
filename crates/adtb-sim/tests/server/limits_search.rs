@@ -3,11 +3,12 @@
 //! role call may wait on the row it writes, and the limits change between episodes and within
 //! them, while the transaction is open and the role call runs. A call past a limit is refused
 //! with the limit's refusal and nothing its transaction wrote survives; a call within every limit
-//! succeeds. A limit is the one in force when its call or transaction began.
+//! succeeds. A limit is the one in force when its call or transaction began. Some limits and
+//! deadlines lie as far as their values reach, and stop nothing.
 
 use std::collections::BTreeMap;
 use std::task::Waker;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use adtb::runtime::{Clock, Instant};
 use adtb::{
@@ -33,6 +34,9 @@ add relation marks : Mark key id generate sequence
 /// The seeds of the search.
 const SEEDS: std::ops::Range<u64> = 700..704;
 
+/// How far past the epoch the farthest deadline a client states lies.
+const FAR_DEADLINE: Duration = Duration::from_micros(i64::MAX.unsigned_abs());
+
 /// The episodes of a case.
 const EPISODES: usize = 24;
 
@@ -45,6 +49,9 @@ const MARGIN: Duration = Duration::from_millis(100);
 
 /// The pauses before a call of a transaction.
 const PAUSES: [u64; 5] = [200, 600, 1100, 1700, 2600];
+
+/// The longest limit a setting takes, in seconds.
+const FARTHEST: u64 = 36_525 * 24 * 3600;
 
 /// A limit the search sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,10 +78,10 @@ impl Kind {
     /// no limit.
     fn values(self) -> &'static [Option<u64>] {
         match self {
-            Kind::Statement => &[None, Some(1), Some(2), Some(4)],
+            Kind::Statement => &[None, Some(1), Some(2), Some(4), Some(FARTHEST)],
             Kind::Retry => &[Some(0), Some(1)],
-            Kind::Transaction => &[None, Some(2), Some(4), Some(7)],
-            Kind::Idle => &[None, Some(1), Some(2), Some(3)],
+            Kind::Transaction => &[None, Some(2), Some(4), Some(7), Some(FARTHEST)],
+            Kind::Idle => &[None, Some(1), Some(2), Some(3), Some(FARTHEST)],
         }
     }
 }
@@ -159,6 +166,8 @@ struct Case<'d> {
     reached: BTreeMap<(Kind, Outcome), usize>,
     seed: u64,
     episode: usize,
+    /// The calls and transactions whose own limit or deadline was as far as its value reaches.
+    far: usize,
 }
 
 impl Case<'_> {
@@ -237,7 +246,14 @@ impl Case<'_> {
         let row = 1 + rng.below(ROWS as u64) as i64;
         let (txn_limit, idle_limit) = (self.limit(Kind::Transaction), self.limit(Kind::Idle));
         let began = self.rt.now();
-        let mut tx = (self.db.begin(&TxnOptions::default()))
+        let far = rng.below(4) == 0;
+        self.far += usize::from(far);
+        let opts = TxnOptions {
+            limit: far.then_some(Duration::MAX),
+            deadline: far.then(|| SystemTime::UNIX_EPOCH + FAR_DEADLINE),
+            ..TxnOptions::default()
+        };
+        let mut tx = (self.db.begin(&opts))
             .unwrap_or_else(|e| panic!("{what}: the transaction begins: {e:?}"));
         let bump =
             format!("update r in rows where key r == rows.key({row}) set {{ r with v: r.v + 1 }}");
@@ -357,7 +373,13 @@ impl Case<'_> {
     fn wait_on(&mut self, row: i64, rng: &mut Rng) -> Waiter {
         let own = rng.below(3) == 0;
         let limit = if own {
-            Some(Duration::from_secs(1 + rng.below(3)))
+            Some(match rng.below(4) {
+                0 => {
+                    self.far += 1;
+                    Duration::MAX
+                }
+                n => Duration::from_secs(n),
+            })
         } else {
             self.limit(Kind::Statement)
         };
@@ -517,8 +539,9 @@ fn call(tx: &mut AdHocTransaction<'_, SimRuntime>, text: &str) -> Result<(), Err
         .map(drop)
 }
 
-/// Run the case of `seed`. Returns how often it reached each limit and outcome.
-fn case(seed: u64) -> BTreeMap<(Kind, Outcome), usize> {
+/// Run the case of `seed`. Returns how often it reached each limit and outcome, and how many
+/// limits and deadlines of a call lay at the far end.
+fn case(seed: u64) -> (BTreeMap<(Kind, Outcome), usize>, usize) {
     let mut sim = Sim::new(seed, Config::default());
     run(&mut sim, |rt| {
         let db = opened(&rt, FILE, &Log::new([APP]), &options(4));
@@ -536,6 +559,7 @@ fn case(seed: u64) -> BTreeMap<(Kind, Outcome), usize> {
             reached: BTreeMap::new(),
             seed,
             episode: 0,
+            far: 0,
         };
         let mut rng = Rng::new(seed);
         for kind in KINDS {
@@ -551,7 +575,7 @@ fn case(seed: u64) -> BTreeMap<(Kind, Outcome), usize> {
             c.episode(&mut rng);
             c.retry_probe(&mut rng);
         }
-        let reached = std::mem::take(&mut c.reached);
+        let reached = (std::mem::take(&mut c.reached), c.far);
         drop(c);
         db.close().expect("the database closes");
         reached
@@ -571,11 +595,15 @@ fn each_call_past_a_limit_is_refused_and_leaves_nothing_and_each_within_succeeds
     let mut all: BTreeMap<(Kind, Outcome), usize> = BTreeMap::new();
     let seeds = sweep(SEEDS);
     let cases = (seeds.end - seeds.start) as usize;
+    let mut far = 0;
     for seed in seeds {
-        for (k, n) in case(seed) {
+        let (reached, ends) = case(seed);
+        far += ends;
+        for (k, n) in reached {
             *all.entry(k).or_default() += n;
         }
     }
+    assert_reached("a limit or deadline at the far end", far, cases);
     for kind in KINDS {
         for outcome in [Outcome::Refused, Outcome::Within, Outcome::Reversed] {
             let n = all.get(&(kind, outcome)).copied().unwrap_or(0);

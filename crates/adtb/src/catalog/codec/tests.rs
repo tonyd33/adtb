@@ -4,6 +4,7 @@ use adtb_lang::schema::{self, ENGINE_SRC, ctor};
 
 use crate::exec::Val;
 use crate::key::{F64, Value};
+use crate::runtime::Length;
 
 use super::super::engine_schema;
 use super::testing::{Sample, Sampled, position, reversed, row, tag};
@@ -390,6 +391,7 @@ impl Sampled for SettingRow {
         let d = |n: i64| Value::Duration(n * SECOND);
         let f = |x: f64| Value::F64(F64::new(x));
         let nn = |n: i64| NonNegative::new(n).expect("a count of the table is from 0");
+        let l = |n: i64| Length::of(n).expect("a length of the table is within its range");
         let one = |id: CatCtorId, field: &'static str, v: Value, want: S| {
             let n = i64::try_from(id.raw()).expect("an id fits 63 bits");
             (id, vec![("id", Value::I64(n)), (field, v)], want)
@@ -406,7 +408,7 @@ impl Sampled for SettingRow {
                 k::SETTING_STATEMENT_LIMIT,
                 "limit",
                 some(d(1)),
-                S::StatementLimit(Some(nn(SECOND))),
+                S::StatementLimit(Some(l(SECOND))),
             ),
             one(
                 k::SETTING_TRANSACTION_LIMIT,
@@ -418,63 +420,63 @@ impl Sampled for SettingRow {
                 k::SETTING_IDLE_LIMIT,
                 "limit",
                 some(d(3)),
-                S::IdleLimit(Some(nn(3 * SECOND))),
+                S::IdleLimit(Some(l(3 * SECOND))),
             ),
             one(
                 k::SETTING_STREAM_IDLE_LIMIT,
                 "limit",
                 d(4),
-                S::StreamIdleLimit(nn(4 * SECOND)),
+                S::StreamIdleLimit(l(4 * SECOND)),
             ),
             one(
                 k::SETTING_REQUEST_WINDOW,
                 "keep",
                 d(5),
-                S::RequestWindow(nn(5 * SECOND)),
+                S::RequestWindow(l(5 * SECOND)),
             ),
             one(
                 k::SETTING_SAFE_POINT_DELAY,
                 "delay",
                 d(6),
-                S::SafePointDelay(nn(6 * SECOND)),
+                S::SafePointDelay(l(6 * SECOND)),
             ),
             one(
                 k::SETTING_REPLICA_WAIT,
                 "wait",
                 d(7),
-                S::ReplicaWait(nn(7 * SECOND)),
+                S::ReplicaWait(l(7 * SECOND)),
             ),
             one(
                 k::SETTING_DEFAULT_LEASE,
                 "lease",
                 d(8),
-                S::DefaultLease(nn(8 * SECOND)),
+                S::DefaultLease(l(8 * SECOND)),
             ),
             one(
                 k::SETTING_FEED_RETENTION,
                 "keep",
                 d(9),
-                S::FeedRetention(nn(9 * SECOND)),
+                S::FeedRetention(l(9 * SECOND)),
             ),
             one(
                 k::SETTING_STATS_WINDOW,
                 "length",
                 d(10),
-                S::StatsWindow(nn(10 * SECOND)),
+                S::StatsWindow(l(10 * SECOND)),
             ),
             one(
                 k::SETTING_STATS_RETENTION,
                 "keep",
                 d(11),
-                S::StatsRetention(nn(11 * SECOND)),
+                S::StatsRetention(l(11 * SECOND)),
             ),
             two(
                 k::SETTING_WAIT_SAMPLING,
                 ("every", d(12)),
                 ("keep", d(13)),
                 S::WaitSampling {
-                    every: nn(12 * SECOND),
-                    keep: nn(13 * SECOND),
+                    every: l(12 * SECOND),
+                    keep: l(13 * SECOND),
                 },
             ),
             one(
@@ -496,25 +498,25 @@ impl Sampled for SettingRow {
                 k::SETTING_SCRUB_INTERVAL,
                 "every",
                 some(d(15)),
-                S::ScrubInterval(Some(nn(15 * SECOND))),
+                S::ScrubInterval(Some(l(15 * SECOND))),
             ),
             one(
                 k::SETTING_LEASE_GRACE,
                 "grace",
                 d(16),
-                S::LeaseGrace(nn(16 * SECOND)),
+                S::LeaseGrace(l(16 * SECOND)),
             ),
             one(
                 k::SETTING_BLOCKING_NOTICE_PERIOD,
                 "period",
                 d(17),
-                S::BlockingNoticePeriod(nn(17 * SECOND)),
+                S::BlockingNoticePeriod(l(17 * SECOND)),
             ),
             one(
                 k::SETTING_REPLICA_VACUUM_WAIT,
                 "wait",
                 d(18),
-                S::ReplicaVacuumWait(nn(18 * SECOND)),
+                S::ReplicaVacuumWait(l(18 * SECOND)),
             ),
             one(
                 k::SETTING_RETRY_LIMIT,
@@ -526,7 +528,7 @@ impl Sampled for SettingRow {
                 k::SETTING_RETENTION_WINDOW,
                 "length",
                 d(20),
-                S::RetentionWindow(nn(20 * SECOND)),
+                S::RetentionWindow(l(20 * SECOND)),
             ),
             one(
                 k::SETTING_QUERY_STATS_LIMIT,

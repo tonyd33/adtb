@@ -21,7 +21,7 @@ use crate::catalog::{
 use crate::exec::{self, F64, Val};
 use crate::key::{Scalar, Value};
 use crate::mvcc::Transactions;
-use crate::runtime::Runtime;
+use crate::runtime::{Length, Runtime};
 use crate::write::{self, Bounds, Halt, HoldWait, OnWait, Share};
 use adtb_store::storage::Pager;
 
@@ -51,7 +51,7 @@ pub(super) struct Header {
     pub(super) catalog: Option<u64>,
     pub(super) edition: String,
     /// The lease the header states, in microseconds.
-    pub(super) lease: Option<i64>,
+    pub(super) lease: Option<Length>,
     pub(super) hides_new: bool,
     pub(super) priority: exec::Priority,
     /// What the budget clause states of the bundle's running calls.
@@ -109,20 +109,21 @@ impl Header {
         self.share
     }
 
-    /// Returns the lease duration, in microseconds, under the file settings `s`.
-    fn lease(&self, s: &Settings) -> i64 {
+    /// Returns the lease duration under the file settings `s`.
+    fn lease(&self, s: &Settings) -> Length {
         self.lease.unwrap_or(s.lease)
     }
 }
 
-/// Returns the microseconds of the duration literal `e`.
-fn lease(e: &ast::Expr) -> Result<i64, Error> {
+/// Returns the lease the duration literal `e` states.
+fn lease(e: &ast::Expr) -> Result<Length, Error> {
     let ExprKind::Lit(Lit::Duration { amount, unit }) = &e.kind else {
         return Err(Error::invalid("a lease is a duration literal"));
     };
     ast::duration_unit(unit)
         .and_then(|per| i64::try_from(*amount).ok()?.checked_mul(per))
         .filter(|&d| d > 0)
+        .and_then(Length::of)
         .ok_or_else(|| Error::invalid(format!("`{amount}{unit}` is no lease")))
 }
 
@@ -199,7 +200,7 @@ impl Row {
     /// Returns whether the lease is latched as expired or has run out at `now` under the file
     /// settings `s`, with the primary's grace.
     fn expired(&self, now: i64, s: &Settings) -> bool {
-        self.latched || now >= self.renewed + self.header.lease(s) + s.grace
+        self.latched || now >= s.grace.after(self.lease_until(s))
     }
 
     /// Returns whether the bundle is live at `now` under the file settings `s`: neither retired,
@@ -211,14 +212,14 @@ impl Row {
     /// Returns whether a bind or call at `now` writes a renewal: an eighth of the lease has
     /// passed since the last, and the lease has not run out.
     fn renewal_due(&self, now: i64, s: &Settings) -> bool {
-        let lease = self.header.lease(s);
-        now - self.renewed >= lease / 8 && now < self.renewed + lease
+        let lease = self.header.lease(s).micros();
+        now.saturating_sub(self.renewed) >= lease / 8 && now < self.lease_until(s)
     }
 
     /// Returns when the lease runs out under the file settings `s`, in microseconds since the
     /// epoch, before the primary's grace.
     pub(super) fn lease_until(&self, s: &Settings) -> i64 {
-        self.renewed + self.header.lease(s)
+        self.header.lease(s).after(self.renewed)
     }
 
     /// Returns why a bind or call of the bundle is refused at `now`, the call's query named
@@ -493,7 +494,7 @@ fn bundle_row(r: &catalog::Row<'_>) -> Result<Row, Rot> {
             hash: r.bytes(HASH)?.iter().map(|x| format!("{x:02x}")).collect(),
             catalog,
             edition: r.text(EDITION_F)?.to_owned(),
-            lease: r.optional_duration(LEASE)?,
+            lease: r.optional_length(LEASE)?,
             hides_new: r.flag(HIDES_NEW)?,
             priority,
             share: Share::new(r.optional_f64(MEMORY_SHARE)?, workers),
@@ -645,7 +646,7 @@ impl<'s> Tables<'s> {
                 (
                     LEASE,
                     h.lease
-                        .map_or_else(Val::none, |l| Val::some(Val::Duration(l))),
+                        .map_or_else(Val::none, |l| Val::some(Val::Duration(l.micros()))),
                 ),
                 (RENEWED, Val::Instant(row.renewed)),
                 (PRIORITY.field(), Val::ctor(priority, Vec::new())),
