@@ -107,25 +107,27 @@ impl Terms {
                 {
                     return Some(c);
                 }
-                let at = |n| [&path[..], &[n]].concat();
-                todo.extend(fields.iter().map(|(n, x)| (*x, at(n.as_str()))));
+                for (n, x) in fields {
+                    todo.push((*x, [&path[..], &[n.as_str()]].concat()));
+                }
             } else if let Kind::Var(v) = kind
                 && let Some(&x) = named.get(v)
             {
                 todo.push((x, path));
             } else if kind.carries().contains(&true) {
-                let children = kind.children().into_iter().zip(kind.carries());
-                let kept = children.filter(|&(_, keeps)| keeps);
-                todo.extend(kept.map(|(c, _)| (c, path.clone())));
+                for (c, keeps) in kind.children().into_iter().zip(kind.carries()) {
+                    if keeps {
+                        todo.push((c, path.clone()));
+                    }
+                }
             } else if !matches!(ty, Ty::Key { .. } | Ty::Tag(_))
                 && !matches!(kind, Kind::EmptySet | Kind::Reject(..) | Kind::Unreachable)
             {
                 let mut defs = BTreeSet::new();
                 schema.reached(ty, &mut defs, &mut BTreeSet::new());
                 let mut ctors = defs.into_iter().flat_map(|d| schema.ty(d).ctor_refs());
-                let found = ctors.find(|&c| shut(c, false));
-                if found.is_some() {
-                    return found;
+                if let Some(c) = ctors.find(|&c| shut(c, false)) {
+                    return Some(c);
                 }
             }
         }

@@ -662,6 +662,9 @@ version lacks counts as given its default or fill. A part a fill reads of a
 value the transaction builds counts as any value of its type. Both
 operators are refused as well while a delete action in the schema, or a
 default it takes, builds a value of `C`.
+A migration that adds a field, or a default, is refused while a live bundle
+has a transaction that would so store a value of a constructor that is not
+enabled, whatever its state at the version the bundle pins.
 
 ### 4.4 Remove a constructor
 

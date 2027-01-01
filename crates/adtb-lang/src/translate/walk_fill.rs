@@ -115,8 +115,10 @@ impl Walk<'_, '_> {
             let arms = arms.map(|((ctor, var), body)| CaseArm { ctor, var, body });
             value = b.case(held, arms.collect(), ty.clone());
         }
-        let bound = given.bound.into_iter().rev();
-        Ok(bound.fold(value, |body, (x, e)| b.let_(x, e, body, ty.clone())))
+        for (x, e) in given.bound.into_iter().rev() {
+            value = b.let_(x, e, value, ty.clone());
+        }
+        Ok(value)
     }
 
     /// Returns the read, faulting where there is none, of the row of constructor `k` the snapshot
@@ -201,15 +203,23 @@ impl Walk<'_, '_> {
         given: &mut Fields,
     ) -> R<Tm> {
         let fallback = self.fallback(out, site.map(|s| s.rel), lacked, given)?;
-        let Some(old) = site.and_then(|s| s.old) else {
+        let (def, k, name, fty) = (lacked.def, lacked.k, lacked.name, lacked.ty);
+        let old = site.and_then(|s| s.old);
+        let old_ty = old.map_or(Ty::Unit, |x| out.var_info(x).ty.clone());
+        let mut set = Map::ctor_set(self.map.to, &old_ty).unwrap_or_default();
+        set.retain(|_| matches!(old_ty, Ty::Data { def: d, .. } if d == def));
+        if set != [k]
+            && let Some(s) = site
+        {
+            let mut value = fallback;
+            for &(x, e) in given.bound.iter().rev() {
+                value = self.b(out).let_(x, e, value, fty.clone());
+            }
+            self.stores(out, s, value, true)?;
+        }
+        let Some(old) = old.filter(|_| set.contains(&k)) else {
             return Ok(fallback);
         };
-        let (def, k, name, fty) = (lacked.def, lacked.k, lacked.name, lacked.ty);
-        let old_ty = out.var_info(old).ty.clone();
-        let set = Map::ctor_set(self.map.to, &old_ty).unwrap_or_default();
-        if !matches!(old_ty, Ty::Data { def: d, .. } if d == def) || !set.contains(&k) {
-            return Ok(fallback);
-        }
         let row = self.b(out).var(old);
         if set == [k] {
             return Ok(self.b(out).field(row, name));
@@ -330,7 +340,7 @@ impl Walk<'_, '_> {
         let decides = || {
             let fields = Map::fields(self.map.to, def, &[], k);
             let mut after = fields.iter().skip_while(|(n, _)| n != name).skip(1);
-            after.any(|(n, _)| given.gives(n))
+            after.any(|(n, _)| given.fields.contains_key(n))
         };
         if self.ordering && self.frees.of(out, x).iter().next().is_some() && decides() {
             return Err(refused(
@@ -355,10 +365,6 @@ pub(super) struct Fields {
 impl Fields {
     pub(super) fn give(&mut self, name: String, value: Tm) {
         self.fields.insert(name, value);
-    }
-
-    pub(super) fn gives(&self, name: &str) -> bool {
-        self.fields.contains_key(name)
     }
 
     /// Bind each field `named` names and not yet bound to a variable and give the field that variable.

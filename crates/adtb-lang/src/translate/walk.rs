@@ -157,31 +157,34 @@ impl<'p, 'a> Walk<'p, 'a> {
             only: None,
         };
         let rows = self.tm(out, rows, Some(site))?;
-        self.stores(out, to, rows, None)?;
+        self.stores(out, site, rows, false)?;
         Ok((to, rows))
     }
 
-    /// Refuse a write into `rel` of `row`, a row or a set of rows of the later version, replacing
-    /// the row of `x`, that can store below the row a value of a constructor not enabled there. Let
-    /// one not enabled at the pin either pass, the write failing there too.
-    fn stores(&self, out: &Terms, rel: RelId, row: Tm, x: Option<Var>) -> R<()> {
+    /// Refuse a write at `site` of `row`, a row or a set of rows of the later version, that can
+    /// store below the row a value of a constructor not enabled there. Let one not enabled at the
+    /// pin either pass, the write failing there too, and refuse only such a one where `row` is
+    /// `spliced`, the value of a field the pin lacks.
+    pub(super) fn stores(&self, out: &Terms, site: Site, row: Tm, spliced: bool) -> R<()> {
         let (from, to) = (self.map.from, self.map.to);
         if to.all_enabled() {
             return Ok(());
         }
-        let own = to.relation(rel).elem_def;
+        let own = to.relation(site.rel).elem_def;
         let stage = |s: &Schema, c: CtorRef| s.value_stage(c.def(), c.index());
         let shut = |c: CtorRef, built| {
-            let id = to.ids().ctor_id(c);
-            let was = id.and_then(|id| from.ids().ctor_of(id));
+            let was = (to.ids().ctor_id(c)).and_then(|id| from.ids().ctor_of(id));
             let open = was.map_or(built, |c| stage(from, c) == Stage::Enabled);
-            c.def() != own && open && stage(to, c) != Stage::Enabled
+            let now = stage(to, c);
+            // No row holds a value of a constructor that is declared.
+            let held = built || open || now == Stage::Deprecated;
+            held && open != spliced && now != Stage::Enabled && c.def() != own
         };
+        let x = site.old.filter(|_| !spliced);
         let old = |t| self.held.contains(&t) || out.kind(t).as_var().is_some_and(|v| Some(v) == x);
-        match out.stores(to, row, &old, &shut) {
-            Some(c) => Err(self.p.stopped(to, c.def(), c.index(), stage(to, c))),
-            None => Ok(()),
-        }
+        out.stores(to, row, &old, &shut).map_or(Ok(()), |c| {
+            Err(self.p.stopped(to, c.def(), c.index(), stage(to, c)))
+        })
     }
 
     /// Note each `let`- or `fix`-bound variable whose value an insert or upsert of the arena
@@ -1504,16 +1507,13 @@ impl<'p, 'a> Walk<'p, 'a> {
                     self.vars.insert(x, x2);
                 }
                 let x2 = self.var(out, x)?;
-                let body2 = self.tm(
-                    out,
-                    body,
-                    Some(Site {
-                        rel: to,
-                        old: Some(x2),
-                        only: None,
-                    }),
-                )?;
-                self.stores(out, to, body2, Some(x2))?;
+                let site = Site {
+                    rel: to,
+                    old: Some(x2),
+                    only: None,
+                };
+                let body2 = self.tm(out, body, Some(site))?;
+                self.stores(out, site, body2, false)?;
                 let fty = Ty::Fn(
                     Box::new(out.var_info(x2).ty.clone()),
                     Box::new(out.ty(body2).clone()),

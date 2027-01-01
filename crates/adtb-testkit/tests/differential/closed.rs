@@ -140,7 +140,7 @@ impl Draw {
             old |= on.contains(f) && value.contains(['^', '~']);
         }
         let filled = on.contains(ctor) && !(alone && to == of);
-        let mark = if filled && old { "^" } else { "" };
+        let mark = if filled && old { "!" } else { "" };
         format!("{mark}{ctor} {{ {lead}{} }}", &given[2..])
     }
 
@@ -198,15 +198,25 @@ fn called(log: [String; 2], hash: &str, writes: &[String]) {
 #[test]
 fn a_closing_is_refused_exactly_where_a_write_of_a_bundle_can_store_the_value() {
     let mut reached = BTreeSet::new();
-    let source = replay([FIRST]).expect("the pin replays");
-    let pin = source.check().expect("the pin checks");
-    let hash = migrations::hex(&adtb::version_hash(&source).expect("the log resolves"));
-    let why = Refused::Untranslatable(Untranslatable {
-        operator: Some("deprecate S.Old".to_owned()),
-        reason: "it writes `S.Old`, which is deprecated now".to_owned(),
-    });
-    let (deep, seeds) = (profile::every_case(), profile::count(2));
-    for seed in 0..seeds {
+    let close = "module app\ndeprecate S.Old\n";
+    let pins = [vec![FIRST], vec![FIRST, close]].map(|log| replay(log).expect("the pin replays"));
+    let hash = migrations::hex(&adtb::version_hash(&pins[0]).expect("the log resolves"));
+    let deep = profile::every_case();
+    let seeds: Vec<u64> = match deep {
+        true => (0..16).chain(17..24).collect(),
+        false => vec![0, 1, 26, 22],
+    };
+    for seed in seeds {
+        // The pin of a seed past 16 has the constructor closed, so a write fails there by what it
+        // gives and here by what the version adds.
+        let before = seed > 16;
+        let source = &pins[usize::from(before)];
+        let close = if before { "" } else { "deprecate S.Old" };
+        let why = Refused::Untranslatable(Untranslatable {
+            operator: (!before).then(|| close.to_owned()),
+            reason: "it writes `S.Old`, which is deprecated now".to_owned(),
+        });
+        let pin = source.check().expect("the pin checks");
         let rng = Rng::new(seed);
         let added = ADDED[seed as usize % ADDED.len()];
         let mut draw = Draw {
@@ -215,39 +225,37 @@ fn a_closing_is_refused_exactly_where_a_write_of_a_bundle_can_store_the_value() 
             quiet: true,
         };
         let operators = added.split_once(':').unwrap().1;
-        let later = format!("module app\n{operators}\ndeprecate S.Old\n");
-        let now = replay_one(&source, 2, &later).expect("the later version replays");
+        let later = format!("module app\n{operators}\n{close}\n");
+        let now = replay_one(source, 2, &later).expect("the later version replays");
         let checked = now.check().expect("the later version checks");
-        let translation = Translation::new(pin.schema(), &source, &checked, &now, false);
+        let translation = Translation::new(pin.schema(), source, &checked, &now, false);
         let translation = translation.expect("a map");
         let mut passing = Vec::new();
         for (i, form) in FORMS
-            .repeat(if deep { 8 } else { 2 - seed as usize })
+            .repeat(if deep { 8 } else { 1 + usize::from(seed == 0) })
             .iter()
             .enumerate()
         {
             draw.quiet = i < FORMS.len();
             let marked = draw.write(form);
-            let stores = marked.contains('^') || marked.contains("~q");
-            let text = marked.replace(['^', '~'], "");
+            let given = marked.contains('^') || marked.contains("~q");
+            let stores = marked.contains('!') || given && !before;
+            let text = marked.replace(['^', '~', '!'], "");
             let head = format!("txn w{} (id: I64, c: Bool, s: S) -> I64", passing.len());
             let item = format!("{head} = transact\n  {text}\n  return 0\n");
             let (txn, reads) = pinned::normal(&pin, &item).expect("the text checks");
             let got = translation.query(&txn, &reads).err();
             assert_eq!(stores.then_some(&why), got.as_ref(), "{added} {item}");
-            reached.extend([(*form, stores), (added, stores)]);
+            reached.insert((added, stores, before));
+            reached.insert((*form, stores, false));
             passing.extend((!stores).then_some(item));
         }
-        if deep || seed == 0 {
+        if !before && (deep || seed == 0) {
             called([FIRST.to_owned(), later], &hash, &passing);
         }
     }
     // Each form and addition drawn both ways, but a delete, which stores nothing.
-    assert_eq!(
-        2 * (8 + seeds.min(8)) - 1,
-        reached.len() as u64,
-        "{reached:?}"
-    );
+    assert_eq!(if deep { 45 } else { 23 }, reached.len(), "{reached:?}");
 }
 
 #[test]
