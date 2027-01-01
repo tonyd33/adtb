@@ -98,28 +98,37 @@ fn stopped_calls(schema: &Schema, stopped: Vec<i64>) -> DynRows {
     rows(schema, ty, rows_of)
 }
 
+/// What the result of an analyzed write says of its change set.
+enum Change {
+    /// The set of its sizes.
+    Sizes(Val),
+    Withheld,
+}
+
 /// Returns the one row of an explain's result, of `document` and `text`, and for an analyzed
-/// write `change`, the set of its change set's sizes, and `constraints`, the outcome of checking
-/// them on it.
-fn explained(schema: &Schema, document: &str, text: &str, change: Option<Val>) -> DynRows {
+/// write `change` and `constraints`, the outcome of checking them on its change set.
+fn explained(schema: &Schema, document: &str, text: &str, change: Option<Change>) -> DynRows {
     let text_ty = || Ty::Base(Base::Text);
     let (mut fields, mut values) = (Vec::new(), Vec::new());
     // Members go in name order, the order of a record's values.
     if let Some(change) = change {
-        let size = Fields::new([
-            ("deleted".into(), Ty::Base(Base::I64)),
-            ("inserted".into(), Ty::Base(Base::I64)),
-            ("relation".into(), text_ty()),
-        ]);
-        let checked = Ctors::new([("Checked".to_owned(), Fields::new([]))]);
-        fields.push(("change".to_owned(), Ty::Set(Box::new(Ty::Record(size)))));
-        fields.push((
-            "constraints".to_owned(),
-            Ty::Sum {
-                ctors: checked,
-                sel: None,
-            },
-        ));
+        let only = |ctor: &str| Ty::Sum {
+            ctors: Ctors::new([(ctor.to_owned(), Fields::new([]))]),
+            sel: None,
+        };
+        let (ty, change) = match change {
+            Change::Withheld => (only("Withheld"), Val::tag(0)),
+            Change::Sizes(sizes) => {
+                let size = Fields::new([
+                    ("deleted".into(), Ty::Base(Base::I64)),
+                    ("inserted".into(), Ty::Base(Base::I64)),
+                    ("relation".into(), text_ty()),
+                ]);
+                (Ty::Set(Box::new(Ty::Record(size))), sizes)
+            }
+        };
+        fields.push(("change".to_owned(), ty));
+        fields.push(("constraints".to_owned(), only("Checked")));
         values.extend([change, Val::tag(0)]);
     }
     fields.extend([
@@ -973,9 +982,15 @@ impl<R: Runtime> Entered<'_, R> {
                         return Err(write::Error::Exec(what));
                     }
                 };
-                if let Some(holds) = p.issuer.as_ref().and_then(|i| i.holds.as_ref()) {
-                    node.hide(holds.monitor, holds.schema);
-                }
+                let (counts, constructors) = match &p.issuer {
+                    None => (true, true),
+                    Some(i) => (i.holds.as_ref()).map_or((false, false), |h| (h.monitor, h.schema)),
+                };
+                node.hide(counts, constructors);
+                let change = change.map(|sizes| match counts {
+                    true => Change::Sizes(sizes),
+                    false => Change::Withheld,
+                });
                 let (document, text) = (node.document(&[]), node.text());
                 Ok(explained(schema, &document, &text, change))
             }

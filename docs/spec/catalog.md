@@ -1754,8 +1754,12 @@ constructor of its sum: a write that breaks a constraint is refused
 with `Violated` instead.
 
 `explain analyze` requires the privileges the statement itself
-requires. The estimates and actual counts of a node are shown only
-under §1.4.
+requires. The estimates and actual counts of a node and the counts of
+`change` are shown only to a role holding `monitor` (§1.4). Any other
+role gets no estimate and no count in a node, and `change` is
+`Withheld`, the one constructor of its sum, whatever the change set
+holds: how many rows a write changes reveals values and rows the role
+may not read.
 
 ### 7.3 Stored plans
 

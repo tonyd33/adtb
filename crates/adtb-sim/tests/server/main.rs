@@ -12,6 +12,7 @@ mod command_rerun;
 mod commands;
 mod embedding;
 mod entry_paths;
+mod explain_hidden;
 mod export_swap;
 mod file_search;
 mod files;
