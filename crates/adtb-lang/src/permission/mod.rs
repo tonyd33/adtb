@@ -85,45 +85,6 @@ impl Requirements {
         self.required.extend(other.required);
         self.keys.extend(other.keys);
     }
-
-    /// Add reading the rows of constructor `c` of `rel`, with their key; a temp relation requires
-    /// nothing.
-    ///
-    /// Preconditions: `schema` is committed, or gives `rel`, `c` and the key's fields catalog ids.
-    fn range(&mut self, schema: &Schema, rel: RelId, c: u32) {
-        let Some(target) = target_of(schema, rel, c) else {
-            return;
-        };
-        self.required.insert(Requirement::ReadConstructor(target));
-        let td = schema.ty(schema.relation(rel).elem_def);
-        for key in &schema.relation(rel).key {
-            let f = td
-                .field(td.ctor_at(c), key)
-                .unwrap_or_else(|| panic!("every constructor of a relation has its key `{key}`"));
-            let id = held_id(schema.ids().field_id(f));
-            self.keys.insert((target, id));
-            self.required.insert(Requirement::ReadField(target, id));
-        }
-    }
-
-    /// Add reading field `f` of the rows of constructor `c` of `rel`, as `how` states it, and
-    /// ranging them; a temp relation requires nothing.
-    ///
-    /// Preconditions: as [`Requirements::range`], and `f` has a catalog id.
-    fn read_field(
-        &mut self,
-        schema: &Schema,
-        rel: RelId,
-        c: u32,
-        f: FieldRef,
-        how: impl FnOnce(Target, CatFieldId) -> Requirement,
-    ) {
-        self.range(schema, rel, c);
-        if let Some(target) = target_of(schema, rel, c) {
-            let id = held_id(schema.ids().field_id(f));
-            self.required.insert(how(target, id));
-        }
-    }
 }
 
 /// The requirements of reading what some read sets read. Only [`reads`] and the translation of a
@@ -150,15 +111,38 @@ impl ReadNeeds {
     ///
     /// Preconditions: `schema` is committed, or gives `rel`, `c` and the key's fields catalog ids.
     pub(crate) fn range(&mut self, schema: &Schema, rel: RelId, c: u32) {
-        self.0.range(schema, rel, c);
+        let Some(target) = target_of(schema, rel, c) else {
+            return;
+        };
+        self.0.required.insert(Requirement::ReadConstructor(target));
+        let td = schema.ty(schema.relation(rel).elem_def);
+        for key in &schema.relation(rel).key {
+            let f = td
+                .field(td.ctor_at(c), key)
+                .unwrap_or_else(|| panic!("every constructor of a relation has its key `{key}`"));
+            let id = held_id(schema.ids().field_id(f));
+            self.0.keys.insert((target, id));
+            self.0.required.insert(Requirement::ReadField(target, id));
+        }
     }
 
-    /// Add reading field `f` of the rows of constructor `c` of `rel`, and ranging them; a temp
-    /// relation requires nothing.
+    /// Add reading field `f` of the rows of constructor `c` of `rel`, as `how` states it, and
+    /// ranging them; a temp relation requires nothing.
     ///
     /// Preconditions: as [`ReadNeeds::range`], and `f` has a catalog id.
-    pub(crate) fn read_field(&mut self, schema: &Schema, rel: RelId, c: u32, f: FieldRef) {
-        self.0.read_field(schema, rel, c, f, Requirement::ReadField);
+    pub(crate) fn read_field(
+        &mut self,
+        schema: &Schema,
+        rel: RelId,
+        c: u32,
+        f: FieldRef,
+        how: fn(Target, CatFieldId) -> Requirement,
+    ) {
+        self.range(schema, rel, c);
+        if let Some(target) = target_of(schema, rel, c) {
+            let id = held_id(schema.ids().field_id(f));
+            self.0.required.insert(how(target, id));
+        }
     }
 }
 
@@ -208,7 +192,7 @@ pub fn reads(schema: &Schema, reads: &ReadSet) -> ReadNeeds {
         } else {
             Requirement::ReadField
         };
-        out.0.read_field(schema, r, c, f, how);
+        out.read_field(schema, r, c, f, how);
     }
     out
 }

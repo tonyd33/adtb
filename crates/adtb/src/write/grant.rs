@@ -15,8 +15,9 @@ use super::{Bounds, Database, Error, OnWait, Stop, Txn, Underway};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ask {
     bundle: Option<(Arc<str>, Share)>,
-    /// It asks nothing and waits for nothing.
-    outside: bool,
+    /// It asks nothing and waits for nothing: the ask of a call that stops others, which may hold
+    /// the whole budget.
+    pub(crate) outside: bool,
 }
 
 /// The largest fraction of the query memory budget a bundle's running calls may hold together,
@@ -51,15 +52,7 @@ impl Ask {
         let bounded = share.memory.is_some() || share.workers.is_some();
         Ask {
             bundle: bounded.then(|| (Arc::from(name), share)),
-            outside: false,
-        }
-    }
-
-    /// Returns the ask of a call that stops others, which may hold the whole budget.
-    pub(crate) fn outside() -> Ask {
-        Ask {
-            bundle: None,
-            outside: true,
+            ..Ask::default()
         }
     }
 }

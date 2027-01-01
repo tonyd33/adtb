@@ -9,6 +9,11 @@ use super::*;
 /// How long a call that waits for nothing takes at most, on the simulated clock.
 const PROMPT: Duration = Duration::from_millis(100);
 
+/// Returns the body of a call that reads no row.
+fn none() -> Vec<u8> {
+    call(2, &text_arg("none"), CREDIT, CallOptions::default())
+}
+
 /// Streams of two clients that grant all the credit there is and take no byte hold the whole
 /// query memory for no longer than the idle limit, and `terminate session` and `cancel call`
 /// run and free it before.
@@ -37,7 +42,6 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
         };
         served_db(seed, 200, Ending::Shutdown, prepare, move |rt, addr, db| {
             let (mut other, _) = ready(rt, addr, bound());
-            let none = call(2, &text_arg("none"), CREDIT, CallOptions::default());
             let every = text("from c in shop::customers select c.name", vec![], 1 << 40);
             let mut silent: Vec<(Client, Ready)> = Vec::new();
             let mut ids = String::new();
@@ -52,7 +56,7 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
                 }
                 silent.push((c, r));
             }
-            other.message(1, Kind::Call, &none);
+            other.message(1, Kind::Call, &none());
             if let Some(stop) = stop {
                 assert!(
                     other.next_within(PROMPT).is_none(),
@@ -83,7 +87,7 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
                 for (at, (c, _)) in (3..).zip(&mut silent) {
                     c.message(MAX_STREAMS + 1, Kind::CallText, &every);
                     nap(rt, limit / 4);
-                    other.message(at, Kind::Call, &none);
+                    other.message(at, Kind::Call, &none());
                     end_of(&other.next_within(PROMPT).expect("a new stream holds none"));
                 }
                 let (c, _) = &mut silent[0];
@@ -100,4 +104,137 @@ fn a_client_that_takes_no_bytes_holds_up_another_for_the_idle_limit_or_until_it_
             silent.into_iter().for_each(|(c, _)| c.close());
         });
     }
+}
+
+/// A bad request and Pings whose answers the client does not take are read no further than the
+/// bound on what the server holds of them, while another client is answered; once it reads, each is
+/// answered in order.
+#[test]
+fn a_client_that_floods_and_does_not_read_is_read_within_a_bound_and_answered_once_it_does() {
+    served(43, 0, |rt, addr| {
+        let (mut other, _) = ready(rt, addr, bound());
+        let (mut flood, _) = ready(rt, addr, bound());
+        let ping = |n: u64| framed(0, Kind::Ping, &n.to_le_bytes());
+        let pings: Vec<u8> = (0..45_000).flat_map(ping).collect();
+        flood.message(1, Kind::Call, &[9; 3]);
+        let mut taken = 0;
+        while taken < pings.len() {
+            let op = Op::Send {
+                socket: flood.socket,
+                buf: AlignedBuf::from_slice(&pings[taken..]),
+                bytes: 0..pings.len() - taken,
+            };
+            match flood.until(op, rt.now() + PROMPT).result {
+                Ok(Done::Sent(n)) => taken += n,
+                _ => break,
+            }
+        }
+        assert!(
+            (64 << 10..800_000).contains(&taken),
+            "it took {taken} bytes"
+        );
+        other.message(1, Kind::Call, &none());
+        end_of(&other.next_within(PROMPT).expect("the other is answered"));
+        let (m, each) = (flood.next(), ping(0).len());
+        assert!(is_malformed(&m));
+        let aside = (m.body.len() + 12) % each;
+        assert_ne!(0, aside, "the Pongs leave room none fits in");
+        for n in 0..(taken / each) as u64 {
+            let m = flood.next();
+            assert_eq!((Kind::Pong, &n.to_le_bytes()[..]), (m.kind, &m.body[..]));
+        }
+        other.close();
+        flood.close();
+        Vec::new()
+    });
+}
+
+/// A listener serves no more connections than its bound, answering a later one Overloaded until
+/// one ends, and closes the oldest of those that prove no role to let in another.
+#[test]
+fn a_listener_serves_its_bound_and_closes_the_oldest_silent_connection() {
+    const MOST: usize = 8;
+    let listen = |server: &Server<SimRuntime>| {
+        let settings = Settings {
+            handshake: Duration::from_secs(3600),
+            max_connections: Some(MOST),
+            ..Settings::default()
+        };
+        let at = Endpoint::Unix(PathBuf::from("/run/adtb/few.sock"));
+        server.listen(at, settings).expect("it listens")
+    };
+    let body = |rt: &SimRuntime, addr: &Addr| {
+        let mut served: Vec<Client> = (0..MOST).map(|_| ready(rt, addr, bound()).0).collect();
+        let mut late = Client::connect(rt, addr);
+        late.greet(&hello(bound(), "peer", "web"));
+        let refused = Refused::read(&late.next().body).expect("a refusal before Ready");
+        assert_eq!(Refusal::Overloaded, refused.reason);
+        late.close();
+        served.remove(0).close();
+        let mut silent: Vec<Client> = Vec::new();
+        for _ in 0..2 * MOST {
+            silent.push(Client::connect(rt, addr));
+            nap(rt, PROMPT);
+            if silent.len() > MOST / 4 {
+                assert!(silent[0].closed_within(PROMPT), "the oldest is closed");
+                silent.remove(0).close();
+            }
+            assert!(!silent[0].closed_within(PROMPT), "the others are kept");
+        }
+        served.push(ready(rt, addr, bound()).0);
+        (served.into_iter().chain(silent)).for_each(Client::close);
+        Vec::new()
+    };
+    served_with(44, 0, Ending::Shutdown, |_, db| db, listen, body);
+}
+
+/// A role that may make neither call is answered Denied, with a row of the audit for each, where
+/// the arguments or the options it sent do not read.
+#[test]
+fn a_role_without_the_right_is_denied_before_what_it_sent_is_read() {
+    const DENIED: u64 = 72;
+    served_db(
+        45,
+        0,
+        Ending::Shutdown,
+        |_| (),
+        |rt, addr, db| {
+            let (mut c, _) = ready(rt, addr, bound());
+            let authority = db.role_authority();
+            let owner = authority.session("owner").expect("the owner");
+            for right in ["adhoc".into(), format!("call {BUNDLE}")] {
+                let text = format!("revoke {right} from web");
+                authority.revoke(&owner, &text).expect("it revokes");
+            }
+            let below = CallOptions {
+                limit: Some(-1),
+                ..CallOptions::default()
+            };
+            let bad = call(2, &[0xff], CREDIT, CallOptions::default());
+            c.message(1, Kind::Call, &bad);
+            c.message(2, Kind::CallText, &text_with("1", vec![], CREDIT, below));
+            for _ in 0..2 {
+                let m = c.next();
+                assert!(has_detail(&m, REJECTED, DENIED), "{m:?}");
+            }
+            let rows = query(&db, "from a in catalog::audit.Denied select a.seq");
+            assert_eq!(2, rows.len());
+            c.close();
+        },
+    );
+}
+
+/// A message past the bound on one is answered once, whatever of it still comes.
+#[test]
+fn a_message_too_long_is_answered_once() {
+    served(46, 0, |rt, addr| {
+        let (mut c, _) = ready(rt, addr, bound());
+        c.message(1, Kind::CallText, &vec![0; (1 << 20) + (1 << 16)]);
+        c.message(2, Kind::Call, &none());
+        let m = c.next();
+        assert!(m.stream == StreamId(1) && is_malformed(&m), "{m:?}");
+        end_of(&c.next());
+        c.close();
+        Vec::new()
+    });
 }

@@ -2,8 +2,8 @@
 //! its deadlines and its end.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::task::{Wake, Waker};
 use std::time::Duration;
 
@@ -15,6 +15,7 @@ use adtb::runtime::{
 use adtb::{Connection, Cx, Linked, Scheduler, Submitted};
 use adtb_sys::lock::Lock;
 
+use crate::seats::{Seat, Seats};
 use crate::tls::{Secured, Session, Tls};
 
 /// What a connection's bytes mean.
@@ -52,6 +53,8 @@ pub struct Turn<'a> {
     /// Wakes the connection for another turn.
     pub waker: &'a Waker,
     pub origin: &'a Origin,
+    /// Its place among the connections its listener serves, which it takes once it is let in.
+    pub seat: &'a Seat,
     /// The bytes of `out` sent so far, counted from the connection's first.
     pub sent: u64,
     /// Set once the server shuts down.
@@ -67,9 +70,7 @@ pub struct Served {
     pub done: bool,
     /// When the service next needs a turn that nothing else wakes it for.
     pub wake_at: Option<Instant>,
-    /// The bytes of the replies it holds beside `out`.
-    pub replies: usize,
-    /// The bytes of all it holds beside `inbound` and `out`, the replies among them.
+    /// The bytes of all it holds beside `inbound` and `out`.
     pub held: usize,
 }
 
@@ -78,8 +79,9 @@ pub struct Served {
 pub struct Bounds {
     /// The received bytes not yet consumed, past which it submits no `Recv`.
     pub read: usize,
-    /// The replies not yet sent, in `out`, which the service fills only within, and apart from it
-    /// in the service: past it no `Recv` is submitted.
+    /// The replies not yet sent, in `out`, which the service fills only within and past which it
+    /// submits no `Recv`, and apart from it in the service, which past it takes nothing of
+    /// `inbound`.
     pub out: usize,
 }
 
@@ -95,6 +97,10 @@ pub struct Settings {
     /// sends, waiting for the peer to end, before it closes.
     pub linger: Duration,
     pub bounds: Bounds,
+    /// The most connections it serves at once; by default, `None`, the lower of 10,000 and half
+    /// the descriptors the process may open. Of those not yet let in it keeps a quarter as many,
+    /// closing the oldest for a later one.
+    pub max_connections: Option<usize>,
 }
 
 impl Default for Settings {
@@ -107,6 +113,7 @@ impl Default for Settings {
                 read: 256 << 10,
                 out: 256 << 10,
             },
+            max_connections: None,
         }
     }
 }
@@ -121,7 +128,9 @@ pub(crate) const DRAIN: Duration = Duration::from_secs(5);
 pub(crate) struct Watch {
     pub(crate) handshake_by: Instant,
     pub(crate) settled: AtomicBool,
-    /// Set once the server shuts down: the connection ends, sending its replies until then.
+    seat: Seat,
+    /// Set once the server shuts down, or to let in another connection where this one took no
+    /// seat: the connection ends, sending its replies until then.
     pub(crate) drain_by: Due,
     /// When its service next needs a turn.
     pub(crate) wake_at: Due,
@@ -209,6 +218,23 @@ struct Registry<R: Runtime> {
     waiter: Option<ThreadId>,
 }
 
+impl<R: Runtime> Registry<R> {
+    /// Drain by `now` the oldest connection of `seats` that took none, when a quarter as many as
+    /// are served at most have none. Returns its wake.
+    fn evict(&self, seats: &Arc<Seats>, now: Instant) -> Option<Linked<R>> {
+        let waits = |e: &&Entry<R>| {
+            let seat = &e.watch.seat;
+            Arc::ptr_eq(&seat.of, seats) && seat.taken.get().is_none()
+        };
+        let mut waiting = self.open.values().filter(waits);
+        if waiting.clone().count() < seats.most() / 4 {
+            return None;
+        }
+        let oldest = waiting.find(|e| e.watch.drain_by.set_first(now))?;
+        oldest.linked.clone()
+    }
+}
+
 /// The connections of a server and what they run on.
 pub(crate) struct Hub<R: Runtime> {
     rt: R,
@@ -257,12 +283,17 @@ impl<R: Runtime> Hub<R> {
         origin: Origin,
         accepted: Instant,
         settings: &Settings,
+        seats: &Arc<Seats>,
         tls: Option<&Tls>,
     ) -> bool {
         let handshake_by = accepted + settings.handshake;
         let watch = Arc::new(Watch {
             handshake_by,
             settled: AtomicBool::new(false),
+            seat: Seat {
+                of: seats.clone(),
+                taken: OnceLock::new(),
+            },
             drain_by: Due::unset(),
             wake_at: Due::unset(),
         });
@@ -270,18 +301,22 @@ impl<R: Runtime> Hub<R> {
             rt: self.rt.clone(),
             linked: Lock::new((None, false)),
         });
-        let id = {
+        let (id, oldest) = {
             let mut r = self.registry.lock(&self.rt);
             let id = r.next;
             r.next += 1;
+            let oldest = r.evict(seats, accepted);
             let entry = Entry {
                 watch: watch.clone(),
                 linked: None,
                 woken_for: None,
             };
             r.open.insert(id, entry);
-            id
+            (id, oldest)
         };
+        if let Some(linked) = oldest {
+            linked.wake();
+        }
         let session = match tls.map(Session::new).transpose() {
             Ok(session) => session.map(Box::new),
             Err(_) => {
@@ -310,7 +345,6 @@ impl<R: Runtime> Hub<R> {
             failed: None,
             linger: settings.linger,
             linger_by: None,
-            served: Served::default(),
             phase: Phase::Open,
         };
         let mut conn: Box<dyn Connection<R>> = Box::new(link);
@@ -484,8 +518,6 @@ struct Link<R: Runtime> {
     linger: Duration,
     /// When it stops lingering, set as it starts.
     linger_by: Option<Instant>,
-    /// What the last turn left.
-    served: Served,
     phase: Phase,
 }
 
@@ -573,11 +605,13 @@ impl<R: Runtime> Link<R> {
             now,
             waker: &self.waker,
             origin: &self.origin,
+            seat: &self.watch.seat,
             sent: self.sent,
             draining,
         };
         let served = self.service.serve(&mut turn);
-        self.served = served;
+        let held = self.inbound.len() + self.out.len() + served.held;
+        self.hub.held.fetch_max(held, Ordering::AcqRel);
         let was = self.watch.wake_at.set(served.wake_at);
         let earlier = served.wake_at.is_some_and(|w| was.is_none_or(|a| w < a));
         if earlier {
@@ -630,8 +664,7 @@ impl<R: Runtime> Link<R> {
         let lingering = self.phase == Phase::Lingering && self.failed.is_none();
         let reading = self.phase == Phase::Open
             && self.inbound.len() < self.bounds.read
-            && self.out.len() < self.bounds.out
-            && self.served.replies < self.bounds.out;
+            && self.out.len() < self.bounds.out;
         if (reading || lingering) && self.recv.is_none() && !self.peer_ended {
             let len = if lingering {
                 CHUNK
@@ -653,9 +686,9 @@ impl<R: Runtime> Link<R> {
             socket: self.socket,
             how,
         };
+        let passed = self.watch.drain_by.get().is_some_and(|d| now >= d);
         match self.phase {
             Phase::Draining => {
-                let passed = self.watch.drain_by.get().is_some_and(|d| now >= d);
                 if self.failed.is_some() || passed {
                     self.ctl = Some(cx.submit(shut(Shut::Both)));
                     self.phase = Phase::ShutBoth;
@@ -666,7 +699,7 @@ impl<R: Runtime> Link<R> {
             }
             Phase::Lingering => {
                 let by = *self.linger_by.get_or_insert(now + self.linger);
-                if self.peer_ended || self.failed.is_some() || now >= by {
+                if self.peer_ended || self.failed.is_some() || now >= by || passed {
                     self.ctl = Some(cx.submit(shut(Shut::Both)));
                     self.phase = Phase::ShutBoth;
                 } else {
@@ -703,8 +736,6 @@ impl<R: Runtime> Connection<R> for Link<R> {
             self.serve(cx.now());
         }
         self.submit(cx);
-        let held = self.inbound.len() + self.out.len() + self.served.held;
-        self.hub.held.fetch_max(held, Ordering::AcqRel);
         if self.phase == Phase::Closed {
             self.hub.closed(self.id);
             return true;

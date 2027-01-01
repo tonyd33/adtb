@@ -84,17 +84,15 @@ fn writer(rt: &SimRuntime, addr: &Addr) -> (Client, u64) {
 }
 
 fn sent(c: &mut Client, text: &str, limit: Option<Duration>) {
-    let body = CallText {
-        text: text.into(),
-        format: wire::Format::Rows,
-        credit: CREDIT,
-        params: Vec::new(),
-        options: CallOptions {
-            limit: limit.map(|l| l.as_micros() as i64),
-            ..CallOptions::default()
-        },
+    let options = CallOptions {
+        limit: limit.map(|l| l.as_micros() as i64),
+        ..CallOptions::default()
     };
-    c.message(1, Kind::CallText, &body.write().expect("the text encodes"));
+    c.message(
+        1,
+        Kind::CallText,
+        &text_with(text, Vec::new(), CREDIT, options),
+    );
 }
 
 /// Returns how many rows the one query `text` answers.

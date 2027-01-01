@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use adtb::Error;
 use adtb_wire::wire::Kind;
 
+use super::frame;
 use super::stream::{Msg, error};
 
 #[derive(Default)]
@@ -25,12 +26,23 @@ impl Replies {
         self.push(stream, kind, body);
     }
 
-    pub(super) fn front(&mut self) -> Option<&mut (u32, Msg)> {
-        self.queue.front_mut()
-    }
-
-    pub(super) fn pop(&mut self) {
-        self.held -= self.queue.pop_front().map_or(0, |(_, m)| m.held());
+    /// Append the frames of its messages to `out` as [`frame`] does, dropping each framed whole.
+    /// Returns `None` once one has no room.
+    pub(super) fn write(
+        &mut self,
+        out: &mut Vec<u8>,
+        bound: usize,
+        to: &mut u64,
+        max: u32,
+    ) -> Option<()> {
+        while let Some((id, msg)) = self.queue.front_mut() {
+            frame(out, bound, to, *id, msg, max)?;
+            if msg.at == msg.body.len() {
+                self.held -= msg.held();
+                self.queue.pop_front();
+            }
+        }
+        Some(())
     }
 
     /// Returns the bytes its messages hold, 0 with none.

@@ -1132,9 +1132,21 @@ Rulings: net/adhoc/principal, surface/adhoc/scoped, interop/load/append-api, spe
 
 ## 8. Admission and overload
 
-Each listener bounds its open connections. A connection beyond the
-bound is answered, after Hello, with Error `Overloaded` on stream 0 and
-closed. Each connection bounds its open streams (`max_streams`, §2.3).
+Each listener bounds its open connections, by an open-time setting of
+the server process ([catalog.md](catalog.md#10-configuration)), by
+default the lower of 10,000 and half the descriptors the process may
+open. A connection beyond the bound is answered, once its role is
+authenticated, with Error `Overloaded` on stream 0 and closed.
+Connections that have not got so far are bounded apart, by a quarter of
+that bound and at least one: to let in another the server closes the
+oldest of them without a reply.
+
+Each connection bounds its open streams (`max_streams`, §2.3) and the
+bytes of its requests that have not reached the queue below: a request
+past either is answered with Error `Overloaded`. While a client does not
+read, the server stops reading what it sends once the replies waiting
+for it pass a bound, and it closes, without a reply, a connection that
+makes it hold more than its bound by other means.
 
 A call that cannot start at once waits in the engine's admission queue,
 ordered by priority class and then by transaction start
@@ -1422,7 +1434,10 @@ answers them.
 ### 11.3 Malformed messages
 
 A malformed message on a stream other than 0 whose header was valid is
-answered with Error `Malformed` on that stream. A malformed frame
+answered with Error `Malformed` on that stream, once: the rest of its
+frames are dropped. The parameters and options of a call are read for a
+role that may make it: any other is answered with `Denied`
+([security.md](security.md)). A malformed frame
 header, a malformed message on stream 0, or any malformed message
 before Ready is answered with Error `Malformed` on stream 0, after
 which the server closes the connection. A client that receives a

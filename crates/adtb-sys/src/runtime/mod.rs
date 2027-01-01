@@ -60,7 +60,7 @@ impl Add<Duration> for Instant {
 
 /// A length of time given from outside the engine, in whole microseconds: from 0 to
 /// [`Length::MOST`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Length(i64);
 
 impl Length {

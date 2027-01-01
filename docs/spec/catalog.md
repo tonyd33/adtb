@@ -2193,8 +2193,9 @@ value. A new value applies to calls that start
 after the `set setting` command completes. Listener peer mappings are
 not settings: they are rows of `catalog::peer_mappings` (§2.6),
 changed by `map peer` and `unmap peer`
-([security.md](security.md#22-sources)); listener addresses are open
-settings.
+([security.md](security.md#22-sources)); listener addresses and the most
+connections of a listener ([wire.md](wire.md#8-admission-and-overload))
+are open settings.
 
 | Setting | Governs | Default |
 | --- | --- | --- |

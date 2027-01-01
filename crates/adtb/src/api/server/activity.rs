@@ -155,10 +155,10 @@ impl Facts {
         }
     }
 
-    /// Admit the call, which only stops others, past the admission bounds unless an earlier one of
-    /// its session so admitted has not ended.
-    pub(super) fn stops(&mut self) {
-        self.past = !self.session.stopping.swap(true, Ordering::AcqRel);
+    /// Admit the call past the admission bounds when it `only` stops others, unless an earlier one
+    /// of its session so admitted has not ended.
+    pub(super) fn stops(&mut self, only: bool) {
+        self.past = only && !self.session.stopping.swap(true, Ordering::AcqRel);
     }
 
     /// Record the fingerprint of the call, once it is checked.

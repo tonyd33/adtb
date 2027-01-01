@@ -356,6 +356,15 @@ impl<R: Runtime> RoleBinding<R> {
         Ok(args)
     }
 
+    /// Returns what to answer a call of `ordinal` with, whose request did not read for `err`: a
+    /// refusal of the role, recorded as one of a call that reads is, before `err`.
+    pub fn unread(&self, ordinal: u32, err: Error) -> Error {
+        (self.origin(ordinal))
+            .and_then(|o| (self.session).judged(o, |row| self.admit_call(ordinal, None, row)))
+            .err()
+            .map_or(err, served)
+    }
+
     pub(super) fn session(&self) -> &RoleSession<R> {
         &self.session
     }

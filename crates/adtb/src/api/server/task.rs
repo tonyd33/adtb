@@ -423,9 +423,7 @@ fn submit<R: Runtime>(
     let deadline = opts.call.deadline.map(super::super::micros);
     let mut facts = Facts::new(session, query, clock, entry.priority, deadline);
     facts.checked(fingerprint);
-    if admitted.prepared().only_stops() {
-        facts.stops();
-    }
+    facts.stops(admitted.prepared().only_stops());
     let facts = Arc::new(facts);
     launch(handle, entry, None, facts.clone(), opts, |shared, opts| {
         let owed = Owed::new(handle, shared, Some(row), runs, txn);

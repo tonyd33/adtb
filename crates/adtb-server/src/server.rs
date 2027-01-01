@@ -11,6 +11,7 @@ use adtb::runtime::{Addr, Done, Io, IoError, Op, Runtime, SocketId, Ticket};
 use adtb_sys::lock::Lock;
 
 use crate::link::{DRAIN, Hub, Origin, Service, Settings};
+use crate::seats::Seats;
 use crate::tls::Tls;
 
 /// Where a listener listens.
@@ -137,6 +138,10 @@ fn listen<R: Runtime>(
     s: &Settings,
     tls: Option<&Tls>,
 ) {
+    let seats = Arc::new(Seats {
+        most: s.max_connections,
+        served: Arc::default(),
+    });
     let mut accept = None;
     let mut nap = None;
     loop {
@@ -151,7 +156,7 @@ fn listen<R: Runtime>(
                             user: None,
                             tls: None,
                         };
-                        if !hub.attach(socket, origin, run.now(), s, tls) {
+                        if !hub.attach(socket, origin, run.now(), s, &seats, tls) {
                             close(run, socket);
                         }
                     }

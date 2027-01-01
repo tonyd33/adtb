@@ -15,7 +15,7 @@ use super::super::admitted::{CALL_BYTES, Queued};
 use super::super::{Entered, Error, micros};
 use super::activity::Facts;
 use super::call::{Call, Submission};
-use super::ending::{CallRow, Doing, Owed, Serving, unjudged};
+use super::ending::{Doing, Owed, Serving, unjudged};
 use super::gate::{AdmittedAs, Coming, unchecked_args};
 use super::session::{RoleSession, text_hash};
 use super::tables::CallOrigin;
@@ -56,9 +56,9 @@ pub(super) fn submit<R: Runtime>(
     params: &[(&str, Ty, Val)],
     opts: TaskOptions,
 ) -> Result<Task<R>, Error> {
-    let mut row = CallRow::new(session, CallOrigin::AdHoc(text_hash(text)))?;
-    let admitted = (session.authority()).admit_caller(session, &mut row, opts.call.assert.as_ref());
-    admitted.map_err(|err| row.refuse(handle, err.into()))?;
+    let row = session.judged(CallOrigin::AdHoc(text_hash(text)), |row| {
+        (session.authority()).admit_caller(session, row, opts.call.assert.as_ref())
+    })?;
     let held: usize = params.iter().map(|(n, _, v)| n.len() + v.size()).sum();
     let queued = Queued::new(
         session.live.caller(),

@@ -416,7 +416,7 @@ impl Judge<'_> {
                 }
                 Err(e) => return self.malformed(&format!("a frame of {e:?}")),
             };
-            let Header {
+            let wire::Header {
                 stream, kind, more, ..
             } = frame.header;
             match messages.push(frame) {

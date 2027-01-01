@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::frame::{Frame, Kind, StreamId};
+use super::frame::{Frame, HEADER_LEN, Kind, StreamId};
 use super::message::End;
 use super::{Error, Result, limit};
 
@@ -85,14 +85,9 @@ impl Reassembler {
             None => false,
         };
         let joined = prior.filter(|p| p.message.kind == header.kind);
-        let length = joined
-            .map_or(0, |p| p.message.body.len())
-            .checked_add(frame.body.len())
-            .ok_or(Error::Overflow)?;
+        let length = joined.map_or(0, |p| p.message.body.len()) + frame.body.len();
         limit("message", length, self.limits.message_bytes)?;
-        let total = (self.buffered - begun)
-            .checked_add(length)
-            .ok_or(Error::Overflow)?;
+        let total = self.buffered - begun + length;
         limit("buffered messages", total, self.limits.buffered_bytes)?;
         if header.more && prior.is_none() {
             limit(
@@ -131,20 +126,17 @@ impl Reassembler {
     /// Drop the message of `stream` that a refused frame of `kind` came in or broke into, what has
     /// come of it and what still comes: after that frame when it states `more`.
     pub fn discard(&mut self, stream: StreamId, kind: Kind, more: bool) {
-        let mut rest = more.then_some(kind);
-        if let Some(p) = self.partial.remove(&stream) {
+        let broken = self.partial.remove(&stream).map(|p| {
             self.buffered -= p.message.body.len();
-            if p.message.kind != kind {
-                rest = Some(p.message.kind);
-            }
-        }
-        if let Some(kind) = rest {
-            self.skipped.insert(stream, kind);
-        }
+            p.message.kind
+        });
+        let rest = broken.filter(|k| *k != kind).or(more.then_some(kind));
+        self.skipped.extend(rest.map(|kind| (stream, kind)));
     }
 
+    /// Returns the bytes of the partial messages, each stream dropped counted as a header.
     pub fn buffered_bytes(&self) -> usize {
-        self.buffered
+        self.buffered + self.skipped.len() * HEADER_LEN
     }
     pub fn partial_streams(&self) -> usize {
         self.partial.len() + self.skipped.len()

@@ -22,18 +22,12 @@ const DEADLINE_EXCEEDED: u64 = 80;
 const TICK: Duration = Duration::from_millis(100);
 
 fn text(text: &str, txn: Option<u64>, deadline: Option<i64>) -> Vec<u8> {
-    let body = CallText {
-        text: text.into(),
-        format: wire::Format::Rows,
-        credit: CREDIT,
-        params: Vec::new(),
-        options: CallOptions {
-            txn,
-            deadline,
-            ..CallOptions::default()
-        },
+    let options = CallOptions {
+        txn,
+        deadline,
+        ..CallOptions::default()
     };
-    body.write().expect("the text encodes")
+    text_with(text, Vec::new(), CREDIT, options)
 }
 
 /// Take the final messages that arrive on `c` within `d`, by stream.

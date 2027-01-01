@@ -69,10 +69,11 @@ a queue entry limit alone does not bound their storage.
 The server owns frame splitting, wire credit and its encoding buffers.
 It supplies a stream's task at most 64 KiB of capacity at a time, no
 more than the stream's credit, and only while the stream holds no result
-data it has not framed. A batch stays charged to the call's grant until
-the server releases it, which it does once it has encoded the batch; the
-encoded rows are charged to nothing and bounded by that one supply and
-the batch that passes it. The engine forms batches while capacity
+data it has not framed. A batch stays charged to the call's grant until the
+server releases it, which it does once the encoded rows it has taken of
+the call are framed, so what it holds of a result is bounded by the
+grant of its call, the batches taken by that one supply and the batch
+that passes it. The engine forms batches while capacity
 remains and stops at the first that uses it up, so a batch may pass the
 capacity left by its own size. It evaluates one set-valued query a unit
 at a time as capacity comes where it can, and forms every other result
@@ -200,9 +201,7 @@ AppendData and AppendEnd,
 answered `Fatal { Malformed }` as the feature `arrow` not granted,
 Subscribe and FeedAck, answered `Fatal { Malformed }` as the feature
 `feeds` not granted,
-assertions, compression, the admission
-byte bound on a request's bytes and the listener's bound on its
-connections
+assertions, compression and the admission byte bound on a request's bytes
 ([runtime.md §7.8](runtime.md#78-sockets-slices-and-open-questions)).
 The stream idle limit is the file's `StreamIdleLimit` as Ready is
 built, and as each stream opens for that stream.
@@ -222,8 +221,17 @@ Postconditions of a connection:
   admission byte bound is refused as
   [../spec/wire.md §8](../spec/wire.md#8-admission-and-overload)
   states, and its later frames are discarded unbuffered. Reading
-  pauses only while its queued replies to control frames pass their
-  bound, which a client that does not read reaches.
+  pauses only while the messages it holds of no stream's result, such as
+  a Pong or the error of a refused request, pass the bound of its
+  outbound buffer, which a client that does not read reaches.
+- What it makes the server hold is one count: the partial messages, the
+  requests the engine has not let in, those queued messages and, apart
+  from them, the result data not yet framed, which the grants of their
+  calls bound. A request is refused `Overloaded` when the
+  requests waiting and it pass the bound on one message, and a connection
+  whose count outside the grants passes four times that bound is closed
+  without a reply. Bytes that wait for credit pause no reading, since the
+  Credit is read.
 - It encodes frames into a bounded outbound buffer, one frame per ready
   stream in turn. It encodes a stream's result data only within the
   stream's wire credit, splitting a message larger than it and taking
@@ -274,7 +282,10 @@ credentials, to the server, which makes it a connection. On `Full` it
 sleeps before it accepts again. Its stop wakes it; it cancels its
 `Accept`, waits for both completions and closes the listening socket.
 A listener bounds its open connections as
-[../spec/wire.md §8](../spec/wire.md#8-admission-and-overload) states.
+[../spec/wire.md §8](../spec/wire.md#8-admission-and-overload) states:
+a connection takes one of its places once its role is authenticated and
+gives it back once closed. As it accepts one past the bound on those
+without a place, it has the oldest of them shut its socket.
 
 One reaper daemon wakes at the earliest deadline of the server's
 connections: a stream its client has kept waiting past the stream idle

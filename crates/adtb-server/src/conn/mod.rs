@@ -21,7 +21,7 @@ use adtb_wire::wire::{
     StreamId,
 };
 
-use crate::link::{Origin, Served, Service, Turn};
+use crate::link::{Served, Service, Turn};
 use auth::{Challenge, Mechanism, failed};
 use replies::Replies;
 use stream::{Msg, Stop, Stream, shutdown};
@@ -43,16 +43,9 @@ pub struct Config<R: Runtime> {
     /// The largest frame body it accepts after Ready.
     pub max_frame: u32,
     pub max_streams: u32,
-    /// The most bytes of one request message, and of the partial messages buffered at once.
+    /// The most bytes of one request message, and of the partial messages buffered at once. A
+    /// connection that makes the server hold four times as many under no call's grant is closed.
     pub max_message: usize,
-}
-
-impl<R: Runtime> Config<R> {
-    /// Returns the bytes a connection may make the server hold under no call's grant: the partial
-    /// messages, the requests waiting and, of as much as the two, the replies.
-    fn most_held(&self) -> usize {
-        self.max_message.saturating_mul(4)
-    }
 }
 
 /// A message that opens a stream.
@@ -126,13 +119,6 @@ struct Session<R: Runtime> {
     failed: Option<Error>,
 }
 
-impl<R: Runtime> Session<R> {
-    /// Returns the bytes of the requests waiting.
-    fn waiting(&self) -> usize {
-        self.waiting.iter().map(|w| w.bytes).sum()
-    }
-}
-
 enum Phase<R: Runtime> {
     Preface,
     Hello,
@@ -162,9 +148,8 @@ pub struct Wire<R: Runtime> {
     appended: u64,
     /// The bytes of it the client had taken by the last turn.
     taken: u64,
-    /// When the client last took a byte, or the first it has not taken was appended; `None` with
-    /// none left to take.
-    untaken: Option<Instant>,
+    /// The last turn by which the client had taken more bytes, or all of them.
+    took: Option<Instant>,
     /// Set once Ready or the refusal of the handshake is queued.
     settled: bool,
     /// The bytes at the front of the input whose frames were taken, past which reading resumes.
@@ -190,7 +175,7 @@ impl<R: Runtime> Wire<R> {
             ctl: Replies::default(),
             appended: 0,
             taken: 0,
-            untaken: None,
+            took: None,
             settled: false,
             consumed: 0,
             opening: None,
@@ -207,24 +192,17 @@ impl<R: Runtime> Wire<R> {
             decoder: _,
             appended: _,
             taken: _,
-            untaken: _,
+            took: _,
             settled: _,
             consumed: _,
             opening: _,
         } = self;
         let own = messages.buffered_bytes() + ctl.held();
-        match phase {
-            Phase::Serving(s) => {
-                let results = s.streams.values().map(Stream::held).sum();
-                (own + s.waiting(), results)
-            }
-            Phase::Preface
-            | Phase::Hello
-            | Phase::Authenticating(_)
-            | Phase::Challenged(_)
-            | Phase::Proven(_)
-            | Phase::Ended => (own, 0),
-        }
+        let Phase::Serving(s) = phase else {
+            return (own, 0);
+        };
+        let waiting: usize = s.waiting.iter().map(|w| w.bytes).sum();
+        (own + waiting, s.streams.values().map(Stream::held).sum())
     }
 
     /// Queue `reason` before Ready and end the connection.
@@ -284,9 +262,6 @@ impl<R: Runtime> Wire<R> {
                         Err(e) => {
                             (self.messages).discard(header.stream, header.kind, header.more);
                             self.malformed(header.stream, e.to_string());
-                            if self.messages.partial_streams() > self.config.max_streams as usize {
-                                self.malformed(StreamId(0), "too many unfinished messages".into());
-                            }
                         }
                     }
                 }
@@ -401,8 +376,8 @@ impl<R: Runtime> Wire<R> {
         self.request(stream, request, bytes, turn);
     }
 
-    /// Open `stream` with the request `r` of `bytes` once the engine lets it in, or answer it with its final
-    /// message.
+    /// Open `stream` with the request `r` of `bytes` once the engine lets it in, or answer it with
+    /// its final message.
     fn request(&mut self, stream: StreamId, r: Request, bytes: usize, turn: &Turn<'_>) {
         let Phase::Serving(s) = &mut self.phase else {
             return;
@@ -417,12 +392,10 @@ impl<R: Runtime> Wire<R> {
         s.highest = id;
         let answered = s.failed.is_some() || turn.draining;
         let open = s.streams.len() + s.waiting.len();
-        let full = s.waiting() > 0 && s.waiting() + bytes > self.config.max_message;
+        let waiting = s.waiting.iter().map(|w| w.bytes);
+        let full = waiting.sum::<usize>() + bytes > self.config.max_message;
         if !answered && (full || open >= self.config.max_streams as usize) {
-            let reason = RetryReason::Overloaded {
-                retry_after: Duration::ZERO,
-            };
-            return self.ctl.error(id, &Error::Retry { reason });
+            return self.ctl.error(id, &overloaded());
         }
         s.waiting.push_back(Waiting {
             stream,
@@ -444,42 +417,32 @@ impl<R: Runtime> Wire<R> {
         // How soon to try the requests of open transactions, which go in in order.
         let mut within = None;
         let mut at = 0;
-        while let Some(Waiting {
-            stream,
-            request: r,
-            bytes,
-            credit,
-        }) = s.waiting.remove(at)
-        {
-            let id = stream.0;
+        while let Some(w) = s.waiting.remove(at) {
+            let id = w.stream.0;
             let opened = if let Some(e) = &s.failed {
                 Err(e.clone())
             } else if turn.draining {
                 Err(shutdown())
             } else {
                 let authority = self.config.db.role_authority();
-                let open =
-                    || (authority.stream_idle_limit()).and_then(|limit| open_stream(s, &r, limit));
+                let open = || {
+                    (authority.stream_idle_limit())
+                        .and_then(|limit| open_stream(s, &w.request, limit))
+                };
                 self.opening = Some(id);
-                let opened = match (r.is_within(), within) {
+                let opened = match (w.request.is_within(), within) {
                     (true, Some(after)) => Ok(Err(after)),
                     (true, None) => Ok(authority.step(open)),
-                    (false, _) => s.role.step(r.deadline(), open),
+                    (false, _) => s.role.step(w.request.deadline(), open),
                 };
                 self.opening = None;
                 match opened {
                     Ok(Ok(opened)) => opened,
                     Err(ended) => Err(ended),
                     Ok(Err(after)) => {
-                        let waiting = Waiting {
-                            stream,
-                            request: r,
-                            bytes,
-                            credit,
-                        };
-                        within = within.or(waiting.request.is_within().then_some(after));
+                        within = within.or(w.request.is_within().then_some(after));
                         again = Some(after);
-                        s.waiting.insert(at, waiting);
+                        s.waiting.insert(at, w);
                         at += 1;
                         continue;
                     }
@@ -487,7 +450,7 @@ impl<R: Runtime> Wire<R> {
             };
             match opened {
                 Ok(mut st) => {
-                    st.credit(credit);
+                    st.credit(w.credit);
                     s.streams.insert(id, st);
                 }
                 Err(e) => self.ctl.error(id, &e),
@@ -517,7 +480,7 @@ impl<R: Runtime> Wire<R> {
     fn authenticate(&mut self, turn: &Turn<'_>) {
         if let Phase::Proven(p) = &self.phase {
             let (hello, proven) = (**p).clone();
-            return self.settle(&hello, turn.origin, proven);
+            return self.settle(&hello, turn, proven);
         }
         let Phase::Authenticating(hello) = &self.phase else {
             return;
@@ -552,7 +515,7 @@ impl<R: Runtime> Wire<R> {
                 }
             }
         };
-        self.settle(&hello, origin, proven.map(|role| (role, Vec::new())));
+        self.settle(&hello, turn, proven.map(|role| (role, Vec::new())));
     }
 
     /// Returns the role the rule of `listener` matching `credential` maps it to.
@@ -566,17 +529,18 @@ impl<R: Runtime> Wire<R> {
             .ok_or_else(failed)
     }
 
-    /// End the authentication of `hello` from `origin`: `proven` is the role its mechanism proved
-    /// with the SCRAM server-final message, or why it proved none. Record the attempt's one
+    /// End the authentication of `hello`: `proven` is the role its mechanism proved with the SCRAM
+    /// server-final message, or why it proved none. Record the attempt's one
     /// `Login` row, then answer Ready once the role proven is the Hello's and has a session and
     /// its binding holds, else the refusal.
-    fn settle(&mut self, hello: &Hello, origin: &Origin, proven: Proven) {
+    fn settle(&mut self, hello: &Hello, turn: &Turn<'_>, proven: Proven) {
         let authority = self.config.db.role_authority();
         let session = proven.and_then(|(role, last)| {
             if role != hello.role {
                 return Err(failed());
             }
             match authority.session(&role) {
+                Ok(_) if !turn.seat.take() => Err(overloaded()),
                 Ok(session) => Ok((session, last)),
                 Err(Error::Rejected {
                     reason: RejectReason::Denied { .. },
@@ -587,7 +551,7 @@ impl<R: Runtime> Wire<R> {
         let login = Login {
             role: &hello.role,
             source: &hello.mechanism,
-            listener: &origin.listener,
+            listener: &turn.origin.listener,
             failed: session.as_ref().err(),
         };
         if let Err(e) = authority.login(&login) {
@@ -714,7 +678,10 @@ impl<R: Runtime> Wire<R> {
     /// Take each stream's results, stop the streams idle past the limit or stopped by shutdown,
     /// and queue the final message of each stream that has settled.
     fn pump(&mut self, turn: &Turn<'_>) {
-        let untaken = self.untaken(turn);
+        if self.taken < turn.sent || self.appended == turn.sent {
+            self.took = Some(turn.now);
+        }
+        self.taken = turn.sent;
         let Phase::Serving(s) = &mut self.phase else {
             return;
         };
@@ -724,7 +691,7 @@ impl<R: Runtime> Wire<R> {
                 st.stop(Stop::Shutdown);
             }
             st.pump(turn.waker, turn.sent);
-            let idle = st.idle_at(turn.now, turn.sent, untaken);
+            let idle = st.idle_at(turn.now, turn.sent, self.took);
             if idle.is_some_and(|at| at <= turn.now) {
                 st.stop(Stop::Idle);
                 st.pump(turn.waker, turn.sent);
@@ -739,26 +706,13 @@ impl<R: Runtime> Wire<R> {
         }
     }
 
-    /// Returns since when the client has taken none of the bytes appended for it, `None` when it
-    /// has taken them all.
-    fn untaken(&mut self, turn: &Turn<'_>) -> Option<Instant> {
-        if self.appended == turn.sent {
-            self.untaken = None;
-        } else if self.untaken.is_none() || self.taken < turn.sent {
-            self.untaken = Some(turn.now);
-        }
-        self.taken = turn.sent;
-        self.untaken
-    }
-
     /// Returns when it next needs a turn for a stream's idle limit.
     fn idle_at(&mut self, turn: &Turn<'_>) -> Option<Instant> {
-        let untaken = self.untaken(turn);
         let Phase::Serving(s) = &mut self.phase else {
             return None;
         };
         (s.streams.values_mut())
-            .filter_map(|st| st.idle_at(turn.now, turn.sent, untaken))
+            .filter_map(|st| st.idle_at(turn.now, turn.sent, self.took))
             .min()
     }
 
@@ -769,13 +723,8 @@ impl<R: Runtime> Wire<R> {
             Phase::Serving(s) => s.max_frame.min(FAIR_CHUNK),
             _ => HANDSHAKE_FRAME,
         };
-        while let Some((id, msg)) = self.ctl.front() {
-            if frame(out, bound, &mut self.appended, *id, msg, max).is_none() {
-                return;
-            }
-            if msg.at == msg.body.len() {
-                self.ctl.pop();
-            }
+        if (self.ctl.write(out, bound, &mut self.appended, max)).is_none() {
+            return;
         }
         let Phase::Serving(s) = &mut self.phase else {
             return;
@@ -815,16 +764,16 @@ impl<R: Runtime> Service for Wire<R> {
         self.write(turn.out, turn.bound);
         let wake_at = self.idle_at(turn).into_iter().chain(again).min();
         let (own, results) = self.held();
-        if own > self.config.most_held() {
+        if own / 4 > self.config.max_message {
             turn.out.clear();
             self.ctl = Replies::default();
             self.phase = Phase::Ended;
         }
         let (open, failed) = match &self.phase {
-            Phase::Serving(s) => {
-                let open = !s.streams.is_empty() || !s.waiting.is_empty();
-                (open, s.failed.is_some())
-            }
+            Phase::Serving(s) => (
+                !s.streams.is_empty() || !s.waiting.is_empty(),
+                s.failed.is_some(),
+            ),
             _ => (after.is_some(), false),
         };
         let done = self.ctl.held() == 0
@@ -833,7 +782,6 @@ impl<R: Runtime> Service for Wire<R> {
             settled: self.settled,
             done,
             wake_at,
-            replies: self.ctl.held(),
             held: own + results,
         }
     }
@@ -893,24 +841,26 @@ fn open_stream<R: Runtime>(
     r: &Request,
     limit: Duration,
 ) -> Result<Stream<R>, Error> {
-    match r {
+    let (task, credit) = match r {
         Request::Call(call) => {
             let Some(binding) = &s.binding else {
                 return Err(rejected(RejectReason::UnknownQuery));
             };
-            let opts = options(&call.options, call.format, s.client)?;
             let ordinal =
                 u32::try_from(call.ordinal).map_err(|_| rejected(RejectReason::UnknownQuery))?;
-            let args = binding.arguments(ordinal, &call.args)?;
+            let (opts, args) = options(&call.options, call.format, s.client)
+                .and_then(|opts| Ok((opts, binding.arguments(ordinal, &call.args)?)))
+                .map_err(|e| binding.unread(ordinal, e))?;
             let task: Task<R> = match call.options.txn {
                 Some(t) => binding.submit_in(txn(t)?, ordinal, args, opts)?,
                 None => binding.submit(ordinal, args, opts)?,
             };
-            Ok(Stream::new(task, false, call.credit, limit))
+            (task, call.credit)
         }
         Request::CallText(text) => {
-            let opts = options(&text.options, text.format, s.client)?;
-            let params = s.role.text_params(&text.params)?;
+            let (opts, params) = options(&text.options, text.format, s.client)
+                .and_then(|opts| Ok((opts, s.role.text_params(&text.params)?)))
+                .map_err(|e| s.role.unread(&text.text, e))?;
             let named: Vec<_> = (params.iter())
                 .map(|(n, t, v)| (n.as_str(), t.clone(), v.clone()))
                 .collect();
@@ -920,7 +870,7 @@ fn open_stream<R: Runtime>(
                 (Some(n), Some(b)) => b.submit_text_in(txn(n)?, t, &named, opts)?,
                 (Some(n), None) => s.role.submit_text_in(txn(n)?, t, &named, opts)?,
             };
-            Ok(Stream::new(task, true, text.credit, limit))
+            (task, text.credit)
         }
         Request::Begin(begin) => {
             let opts = begin_options(begin)?;
@@ -928,7 +878,7 @@ fn open_stream<R: Runtime>(
                 Some(b) => b.begin(&opts)?,
                 None => s.role.begin(&opts)?,
             };
-            Ok(Stream::new(task, false, CONTROL_CREDIT, limit))
+            (task, CONTROL_CREDIT)
         }
         Request::Commit(commit) => {
             let request = (commit.request)
@@ -939,16 +889,22 @@ fn open_stream<R: Runtime>(
                 Some(b) => b.commit(id, level, request)?,
                 None => s.role.commit(id, level, request)?,
             };
-            Ok(Stream::new(task, false, CONTROL_CREDIT, limit))
+            (task, CONTROL_CREDIT)
         }
         Request::Rollback(id) => {
             let task = match &s.binding {
                 Some(b) => b.rollback(txn(*id)?)?,
                 None => s.role.rollback(txn(*id)?)?,
             };
-            Ok(Stream::new(task, false, CONTROL_CREDIT, limit))
+            (task, CONTROL_CREDIT)
         }
-    }
+    };
+    Ok(Stream::new(
+        task,
+        matches!(r, Request::CallText(_)),
+        credit,
+        limit,
+    ))
 }
 
 /// Returns the task options of a call's `o`, its request number one of client `client`, or the
@@ -967,7 +923,7 @@ fn options(
     }
     let call = CallOptions {
         deadline: o.deadline.map(instant),
-        limit: o.limit.map(limit).transpose()?,
+        limit: limit(o.limit)?,
         priority: o.priority,
         durability: o.durability.map(durability).unwrap_or_default(),
         after: o.after.map(position),
@@ -990,7 +946,7 @@ fn begin_options(b: &wire::Begin) -> Result<TxnOptions, Error> {
         read_only: b.read_only,
         deferrable: b.deferrable,
         deadline: b.deadline.map(instant),
-        limit: b.limit.map(limit).transpose()?,
+        limit: limit(b.limit)?,
         priority: b.priority,
         durability: b.durability.map(durability).unwrap_or_default(),
         after: b.after.map(position),
@@ -1003,21 +959,29 @@ fn txn(n: u64) -> Result<TxnId, Error> {
     TxnId::from_wire(n).ok_or_else(|| rejected(RejectReason::UnknownTransaction))
 }
 
+fn overloaded() -> Error {
+    let reason = RetryReason::Overloaded {
+        retry_after: Duration::ZERO,
+    };
+    Error::Retry { reason }
+}
+
 fn unserved(option: &str) -> Error {
     rejected(RejectReason::Invalid {
         detail: format!("this server does not take the option `{option}` yet"),
     })
 }
 
-/// Returns the statement limit `n` microseconds state, one past the longest as the longest, which
+/// Returns the statement limit `stated` in microseconds, one past the longest as the longest, which
 /// no statement reaches, or the error to answer one below 0 with.
-fn limit(n: i64) -> Result<Duration, Error> {
+fn limit(stated: Option<i64>) -> Result<Option<Duration>, Error> {
+    let Some(n) = stated else { return Ok(None) };
     let limit = Length::of(n.min(Length::MOST.micros())).ok_or_else(|| {
         rejected(RejectReason::Invalid {
             detail: format!("the option `limit` is {n} microseconds, below 0"),
         })
     })?;
-    Ok(limit.into())
+    Ok(Some(limit.into()))
 }
 
 fn instant(at: i64) -> SystemTime {

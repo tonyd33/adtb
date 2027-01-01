@@ -374,23 +374,31 @@ impl Client {
         self.got.pop_front()
     }
 
+    /// Returns how `op` completed, cancelled at `by`.
+    fn until(&mut self, op: Op, by: Instant) -> Completion {
+        let op = self.io.submit(op);
+        let timer = self.io.submit(Op::Timer { at: by });
+        let c = self.wait(&[op, timer]);
+        if c.ticket == op {
+            self.stale.push(timer);
+            return c;
+        }
+        let cancel = self.io.submit(Op::Cancel { target: op });
+        let first = self.wait(&[op, cancel]);
+        let second = self.wait(&[op, cancel]);
+        if first.ticket == op { first } else { second }
+    }
+
     /// Returns the bytes one receive got by `by`, or `None` when it got none, setting `ended`
     /// once the server has closed.
     fn recv(&mut self, by: Instant) -> Option<Vec<u8>> {
-        let recv = self.io.submit(Op::Recv {
-            socket: self.socket,
-            buf: AlignedBuf::zeroed(4 << 10),
-        });
-        let timer = self.io.submit(Op::Timer { at: by });
-        let mut c = self.wait(&[recv, timer]);
-        if c.ticket == timer {
-            let cancel = self.io.submit(Op::Cancel { target: recv });
-            let first = self.wait(&[recv, cancel]);
-            let second = self.wait(&[recv, cancel]);
-            c = if first.ticket == recv { first } else { second };
-        } else {
-            self.stale.push(timer);
-        }
+        let c = self.until(
+            Op::Recv {
+                socket: self.socket,
+                buf: AlignedBuf::zeroed(4 << 10),
+            },
+            by,
+        );
         match c.result {
             Err(IoError::Canceled) => None,
             Ok(Done::Received(0)) | Err(_) => {
@@ -541,12 +549,16 @@ fn call(ordinal: u64, args: &[u8], credit: u64, options: CallOptions) -> Vec<u8>
 }
 
 fn text(t: &str, params: Vec<Param>, credit: u64) -> Vec<u8> {
+    text_with(t, params, credit, CallOptions::default())
+}
+
+fn text_with(t: &str, params: Vec<Param>, credit: u64, options: CallOptions) -> Vec<u8> {
     let c = CallText {
         text: t.into(),
         format: wire::Format::Rows,
         credit,
         params,
-        options: CallOptions::default(),
+        options,
     };
     c.write().expect("the CallText encodes")
 }

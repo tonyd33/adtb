@@ -736,13 +736,13 @@ impl Prepared {
         &self.commands
     }
 
-    /// Returns whether it only stops calls and sessions it names by value.
+    /// Returns whether it does nothing but stop calls and sessions it names by value.
     pub(super) fn only_stops(&self) -> bool {
         let stops = |c: &AdhocCommand| {
             matches!(c.command, Command::CancelCall(k) | Command::TerminateSession(k)
                 if !self.terms.any(k, |k| !k.is_given()))
         };
-        self.items().is_empty() && !self.commands.is_empty() && self.commands.iter().all(stops)
+        self.items().is_empty() && self.commands.iter().all(stops)
     }
 
     pub(super) fn params(&self) -> &[(Var, Val)] {

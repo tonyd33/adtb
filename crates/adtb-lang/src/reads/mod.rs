@@ -1065,15 +1065,11 @@ fn operands(bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) -> Vec<Occurr
 }
 
 /// Returns the write `insert` of a `rejects into`, used as `used`, with the source whose records
-/// it prints whole where it rejects them, but a file's.
+/// it prints whole where it rejects them.
 fn rejecting(terms: &Terms, insert: Tm, used: Use) -> Vec<(Tm, Whole, Use)> {
     let mut out = vec![(insert, Whole::No, used)];
     if let Some(Write::Insert { rows, .. }) = terms.write(insert)
         && let Some((_, source, _)) = terms.kind(rows).as_for()
-        && !matches!(
-            terms.kind(source).as_prim(),
-            Some((Prim::ReadFile { .. }, _))
-        )
     {
         out.push((source, Whole::Yes, Use::Rejected));
     }

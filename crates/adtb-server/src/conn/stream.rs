@@ -144,9 +144,14 @@ impl<R: Runtime> Stream<R> {
     /// Returns the bytes its result data not yet framed holds, within the grant of its call but for
     /// the descriptions of its results.
     pub(super) fn held(&self) -> usize {
-        let pending = (self.pending.iter())
-            .map(|(Unit::ResultType(b) | Unit::Row(b))| size_of::<Unit>() + b.capacity());
+        let pending =
+            (self.pending.iter()).map(|(Unit::ResultType(b) | Unit::Row(b))| b.capacity());
         pending.chain(self.msgs.iter().map(Msg::held)).sum()
+    }
+
+    /// Returns whether all it took of its task is framed or dropped.
+    fn framed(&self) -> bool {
+        self.pending.is_empty() && self.msgs.is_empty()
     }
 
     fn drop_unsent(&mut self) {
@@ -163,7 +168,7 @@ impl<R: Runtime> Stream<R> {
                 self.drop_unsent();
                 return;
             }
-            let sent_all = self.pending.is_empty() && self.msgs.is_empty() && sent >= self.data_end;
+            let sent_all = self.framed() && sent >= self.data_end;
             let ready = !self.drained && (sent_all || self.stop.is_some());
             if self.produced && ready {
                 self.task.drained();
@@ -185,11 +190,13 @@ impl<R: Runtime> Stream<R> {
                         let layout = (self.layout.as_ref())
                             .expect("a task observes a result's layout before its first batch");
                         match layout.rows(&b) {
-                            Ok(rows) => self.pending.extend(rows.into_iter().map(Unit::Row)),
+                            Ok(rows) => {
+                                self.pending.extend(rows.into_iter().map(Unit::Row));
+                                self.batches.push(b);
+                            }
                             Err(e) => self.stop(Stop::Failed(Box::new(e))),
                         }
                     }
-                    self.batches.push(b);
                 }
                 Observation::End => {
                     self.produced = true;
@@ -208,8 +215,8 @@ impl<R: Runtime> Stream<R> {
         } else {
             self.credit.min(SUPPLY)
         };
-        let idle = self.pending.is_empty() && self.msgs.is_empty();
-        if idle || self.stop.is_some() {
+        let idle = self.framed();
+        if idle {
             self.batches.clear();
         }
         if idle && !self.produced && !self.supplied && room > 0 {
@@ -282,24 +289,24 @@ impl<R: Runtime> Stream<R> {
     }
 
     /// Returns when its client has kept it waiting for its limit: blocked on credit, from `now`
-    /// when it becomes so, or, past the `sent` bytes, with data `untaken` since then.
+    /// when it becomes so, or with data past the `sent` bytes and none taken since it `took` some.
     pub(super) fn idle_at(
         &mut self,
         now: Instant,
         sent: u64,
-        untaken: Option<Instant>,
+        took: Option<Instant>,
     ) -> Option<Instant> {
         if self.done.is_some() || self.stop.is_some() {
             return None;
         }
-        let held = !self.msgs.is_empty() || !self.pending.is_empty();
+        let held = !self.framed();
         if self.credit > 0 || !held && self.produced {
             self.blocked_since = None;
         } else {
             self.blocked_since.get_or_insert(now);
         }
-        let untaken = untaken.filter(|_| held || sent < self.data_end);
-        let since = self.blocked_since.into_iter().chain(untaken).min()?;
+        let took = took.filter(|_| held || sent < self.data_end);
+        let since = self.blocked_since.into_iter().chain(took).min()?;
         Some(since + self.limit)
     }
 

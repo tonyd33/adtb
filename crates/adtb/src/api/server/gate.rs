@@ -327,7 +327,7 @@ impl<R: Runtime> RoleBinding<R> {
     /// Note in `row` the principal of a call of `ordinal`, from one observation of the role and its
     /// grants. Refuse with one `Denied` detail a stale session, an assertion without `assert`, and a
     /// role holding no grant of the call.
-    fn admit_call(
+    pub(super) fn admit_call(
         &self,
         ordinal: u32,
         assertion: Option<&Val>,

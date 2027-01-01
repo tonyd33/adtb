@@ -125,6 +125,7 @@
 ]
 "adtb-server" = [
   "tls",
+  "seats",
   "link",
   "conn",
   "server",

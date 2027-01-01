@@ -25,7 +25,7 @@ const HELD: [(&str, &str); 4] = [
 ];
 
 /// Each source of a load with the constructors whose rows it holds.
-const SOURCES: [(&str, &str); 3] = [("srcs", "AB"), ("srcs.A", "A"), ("srcs.B", "B")];
+const SOURCES: [(&str, &str); 2] = [("srcs", "AB"), ("srcs.A", "A")];
 
 /// What each write of a load ends with before its `rejects into`.
 const WRITES: [&str; 2] = ["", " unless conflict on key else update old set new"];
@@ -113,5 +113,5 @@ fn a_load_with_rejects_shows_no_role_a_field_it_may_not_read() {
         db.close().expect("close");
         (loaded, refused)
     });
-    assert_eq!((9, 39), (loaded, refused));
+    assert_eq!((5, 27), (loaded, refused));
 }

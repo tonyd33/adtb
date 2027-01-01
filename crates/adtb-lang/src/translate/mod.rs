@@ -16,7 +16,7 @@ use crate::evolve::{
 use crate::ids::{CatCtorId, CatFieldId, CatFunctionId, CatRelId, CatTypeId, Space};
 use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, NormalProgram, NormalQuery};
-use crate::permission::ReadNeeds;
+use crate::permission::{ReadNeeds, Requirement};
 use crate::reads::{Charge, ReadSet};
 use crate::schema::{AheadRelation, Committed, FieldRef, Schema, Stage};
 use crate::span::{Diag, FileDiag, Span};
@@ -430,7 +430,7 @@ impl<'a> Pinned<'a> {
                     ),
                 ));
             };
-            out.read_field(to, at, k, image);
+            out.read_field(to, at, k, image, Requirement::ReadField);
         }
         for &(at, n) in fresh {
             out.range(to, at, n);
@@ -438,7 +438,7 @@ impl<'a> Pinned<'a> {
             for &ProjectedField { field: f, .. } in
                 projected.iter().filter(|p| (p.def, p.ctor) == (def, n))
             {
-                out.read_field(to, at, n, f);
+                out.read_field(to, at, n, f, Requirement::ReadField);
             }
         }
         Ok(out)

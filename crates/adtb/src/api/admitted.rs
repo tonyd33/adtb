@@ -160,11 +160,8 @@ impl<R: Runtime> Entered<'_, R> {
         self.db
             .may_wait(queued.bytes)
             .map_err(|e| self.write_error(TxnId::NONE, e))?;
-        let ask = if prepared.only_stops() {
-            Ask::outside()
-        } else {
-            queued.ask.clone()
-        };
+        let mut ask = queued.ask.clone();
+        ask.outside = prepared.only_stops();
         let (query, fingerprint) = prepared.fingerprint();
         let plan = prepared.plan();
         let prepared = prepared.counting(self.db.query_tally(query, fingerprint, plan));

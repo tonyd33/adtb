@@ -21,33 +21,12 @@ const VALUES: [i64; 8] = [
     i64::MAX,
 ];
 
-#[derive(Clone, Copy, Debug)]
-enum Takes {
-    Limit,
-    Deadline,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum By {
-    Text,
-    Call,
-    Begin,
-}
-
-/// Returns the options of a call, or of a Begin, whose time `takes` names is `at`.
-fn timed(takes: Takes, at: i64) -> (Option<i64>, Option<i64>) {
-    match takes {
-        Takes::Limit => (Some(at), None),
-        Takes::Deadline => (None, Some(at)),
-    }
-}
-
-/// Send the request `by` on `stream` with `(limit, deadline)`. Returns its final message, for a
-/// Begin it opens that of its Commit.
+/// Send a request of `kind` on `stream` with `limit` and `deadline`. Returns its final message, for
+/// a Begin it opens that of its Commit.
 fn answer(
     c: &mut Client,
     stream: u32,
-    by: By,
+    kind: Kind,
     (limit, deadline): (Option<i64>, Option<i64>),
 ) -> Message {
     let options = CallOptions {
@@ -55,39 +34,33 @@ fn answer(
         deadline,
         ..CallOptions::default()
     };
-    match by {
-        By::Text => {
-            let t = CallText {
-                text: "from x in [1] select x".into(),
-                format: wire::Format::Rows,
-                credit: CREDIT,
-                params: Vec::new(),
-                options,
-            };
-            c.message(stream, Kind::CallText, &t.write().expect("it encodes"));
-        }
-        By::Call => c.message(stream, Kind::Call, &call(1, &[], CREDIT, options)),
-        By::Begin => {
+    let body = match kind {
+        Kind::CallText => text_with("from x in [1] select x", vec![], CREDIT, options),
+        Kind::Call => call(1, &[], CREDIT, options),
+        _ => {
             let b = Begin {
                 limit,
                 deadline,
                 ..Begin::default()
             };
-            c.message(stream, Kind::Begin, &b.write());
-            let m = c.next();
-            if m.kind != Kind::TxnOpened {
-                return m;
-            }
-            let commit = Commit {
-                txn: read_txn(&m.body).expect("an id"),
-                request: None,
-                durability: None,
-            };
-            c.message(stream + 1, Kind::Commit, &commit.write());
-            return until_final(c, stream + 1).1;
+            b.write()
         }
+    };
+    c.message(stream, kind, &body);
+    if kind != Kind::Begin {
+        return until_final(c, stream).1;
     }
-    until_final(c, stream).1
+    let m = c.next();
+    if m.kind != Kind::TxnOpened {
+        return m;
+    }
+    let commit = Commit {
+        txn: read_txn(&m.body).expect("an id"),
+        request: None,
+        durability: None,
+    };
+    c.message(stream + 1, Kind::Commit, &commit.write());
+    until_final(c, stream + 1).1
 }
 
 /// Contract: a limit below 0 is refused with `Invalid`, a deadline passed with
@@ -98,32 +71,23 @@ fn a_time_at_the_ends_of_its_values_is_refused_or_stops_nothing() {
     served(51, 1, |rt, addr| {
         let (mut c, _) = ready(rt, addr, bound());
         let mut stream = 1;
-        let (mut refused, mut ran) = (0, 0);
-        for takes in [Takes::Limit, Takes::Deadline] {
-            for by in [By::Text, By::Call, By::Begin] {
-                for at in VALUES {
-                    let m = answer(&mut c, stream, by, timed(takes, at));
+        for kind in [Kind::CallText, Kind::Call, Kind::Begin] {
+            for at in VALUES {
+                for time in [(Some(at), None), (None, Some(at))] {
+                    let m = answer(&mut c, stream, kind, time);
                     stream += 2;
-                    let case = format!("{by:?} with {takes:?} {at}: {m:?}");
-                    match (takes, at < 0) {
-                        (_, false) => {
-                            assert_eq!(Kind::End, m.kind, "{case}");
-                            ran += 1;
-                        }
-                        (Takes::Limit, true) => {
-                            assert!(has_detail(&m, REJECTED, INVALID), "{case}");
-                            refused += 1;
-                        }
-                        (Takes::Deadline, true) => {
-                            let want = reason(REJECTED, DEADLINE_EXCEEDED, &[]);
-                            assert_eq!(want, error_of(&m), "{case}");
-                            refused += 1;
-                        }
+                    let case = format!("{kind:?} with {time:?}: {m:?}");
+                    if at >= 0 {
+                        assert_eq!(Kind::End, m.kind, "{case}");
+                    } else if time.0.is_some() {
+                        assert!(has_detail(&m, REJECTED, INVALID), "{case}");
+                    } else {
+                        let want = reason(REJECTED, DEADLINE_EXCEEDED, &[]);
+                        assert_eq!(want, error_of(&m), "{case}");
                     }
                 }
             }
         }
-        assert_eq!((18, 30), (refused, ran), "every value was drawn");
         c.close();
         Vec::new()
     });

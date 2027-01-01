@@ -42,6 +42,14 @@ use crate::runtime::{
     Threads, Ticket,
 };
 
+/// Returns how many descriptors the process may have open, the most there are when the host
+/// states no limit.
+pub fn descriptors() -> usize {
+    // SAFETY: the call takes no pointer.
+    let most = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
+    usize::try_from(most).unwrap_or(usize::MAX)
+}
+
 /// How an [`OsRuntime`] performs I/O.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
