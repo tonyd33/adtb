@@ -7,16 +7,23 @@ use adtb_testkit::process::once;
 use adtb_testkit::scratch::Scratch;
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use adtb::runtime::{IoError, OpKind};
+use adtb::testing::Step;
 use adtb::{
     CallOptions, Database, Error, Limit, Log, OpenOptions, QueryMemory, RejectReason, RetryReason,
-    TxnCallOptions, TxnOptions,
+    TaskOptions, TxnCallOptions, TxnOptions,
 };
 use adtb_sim::{Action, Match, Plan, SimRuntime};
 
 use adtb_simkit::open::options;
-use api::{failure, in_txn, in_txn_results, result, results, sorted};
+use adtb_testkit::common::sleep;
+use api::{failure, in_txn, in_txn_results, query, result, results, sorted};
+
+use crate::server_files::finish;
 
 const SCHEMA: &str = r"module test
 add module test
@@ -64,6 +71,8 @@ fn with_db<T>(root: &Path, body: impl FnOnce(&SimRuntime, &Database<SimRuntime>)
         rt.take_in(root, &|_| true);
         let opts = OpenOptions {
             file_root: Some(root.to_path_buf()),
+            file_roots: vec![root.to_path_buf()],
+            export_roots: vec![root.to_path_buf()],
             query_memory: QueryMemory::default().with_per_query(Some(MEMORY as u64)),
             ..options(2)
         };
@@ -238,6 +247,77 @@ fn a_file_a_failed_statement_read_stays_pinned_for_its_transaction() {
             assert_file_changed(&fails(scan), "s.csv");
         });
     }
+}
+
+/// Contract: a text that waits and goes on sees each file as a command of it first read it, or
+/// fails with `FileChanged`.
+#[test]
+fn a_file_a_command_read_stays_pinned_while_its_text_waits() {
+    let scan = r#"from r in read_csv("s.csv", Small) select r.name"#;
+    let whole = r#"(from r in read_csv("s.csv", Small) select r)"#;
+    let update =
+        r#"update x in users where x.id == users.key(1) set { x with name: x.name ++ "e" }"#;
+    let explain = format!("explain analyze {scan}");
+    let export = format!(r#"export {whole} to "out.csv""#);
+    let safe = ("verify users", "SafeSnapshot");
+    let row = (update, "a concurrent writer of test::users.User");
+    let vacuum = ("vacuum users", "the vacuum it asked for");
+    let root = dir("pinned-over-a-wait", &[]);
+    with_db(&root, |rt, db| {
+        let go = Arc::new(AtomicBool::new(false));
+        let (held, at) = (go.clone(), rt.clone());
+        db.testing().on_step(move |s| {
+            while matches!(s, Step::Vacuum(_)) && !held.load(Ordering::SeqCst) {
+                sleep(&at, Duration::from_millis(1));
+            }
+        });
+        let put = |name: &str| {
+            std::fs::write(root.join("s.csv"), format!("id,name\n1,{name}\n"))
+                .expect("the file is written");
+            rt.take_in(&root, &|_| true);
+        };
+        let owner = (db.role_authority().session("owner")).expect("a session");
+        for (read, (wait, shown), now) in [
+            (&explain, safe),
+            (&explain, row),
+            (&explain, vacuum),
+            // An export runs in no text that writes.
+            (&export, safe),
+            (&export, vacuum),
+        ]
+        .into_iter()
+        .flat_map(|(read, wait)| ["ann", "bo"].map(|now| (read, wait, now)))
+        {
+            let what = format!("{read}, {wait}, then {now}");
+            put("ann");
+            go.store(false, Ordering::SeqCst);
+            let mut writer = db.begin(&TxnOptions::default()).expect("it begins");
+            in_txn_results(&mut writer, update);
+            let text =
+                format!("{read}\n{wait}\n{scan}").replace("out.csv", &format!("{wait} {now}.csv"));
+            let task = (owner.submit_text(&text, &[], TaskOptions::default()))
+                .expect("the text is admitted");
+            let waits = |_| {
+                let states = query(db, "from c in sys::calls select c.state");
+                sleep(rt, Duration::from_millis(1));
+                states.iter().any(|s| s.contains(shown))
+            };
+            assert!((0..1000).any(waits), "{what}: it never waits");
+            put(now);
+            writer.rollback().expect("the writer rolls back");
+            go.store(true, Ordering::SeqCst);
+            match finish(rt, &task) {
+                Ok(rows) => {
+                    assert_eq!("ann", now, "{what}");
+                    assert_eq!(Some(r#"Text("ann")"#), rows.last().map(String::as_str));
+                }
+                Err(e) => {
+                    assert_eq!("bo", now, "{what}: {e}");
+                    assert_file_changed(&e, "s.csv");
+                }
+            }
+        }
+    });
 }
 
 #[test]

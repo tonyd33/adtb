@@ -14,8 +14,7 @@ use crate::mvcc::{Watch, Xid};
 use crate::runtime::{Instant, Runtime};
 
 use crate::write::{
-    self, Awaited, HoldWait, Leave, Local, OnWait, Outcome, Produced, Production, Rerun, Txn,
-    either,
+    self, Awaited, HoldWait, Leave, OnWait, Outcome, Produced, Production, Rerun, Txn, either,
 };
 
 use super::super::admitted::{Admitted, Allowed};
@@ -23,7 +22,7 @@ use super::super::arrow::BATCH_ROWS;
 use super::super::carried::{Carrying, RunsAt};
 use super::super::command::changes_data;
 use super::super::registered::Bound;
-use super::super::statements::{CallTxn, Progress};
+use super::super::statements::{CallTxn, OwnTxn, Progress};
 use super::super::text::{DynRows, Prepared};
 use super::super::vacuuming::Asking;
 use super::super::wire::result_type;
@@ -96,7 +95,7 @@ impl<R: Runtime> Phase<R> {
     /// Returns the id of the phase's open transaction, if it writes.
     fn xid(&self) -> Option<Xid> {
         match self {
-            Phase::Writing(w) => w.tx.as_ref().and_then(|(_, tx)| tx.xid()),
+            Phase::Writing(w) => w.tx.as_ref().and_then(|t| t.tx.xid()),
             Phase::InTxn(i) => i.lent.as_ref().and_then(|l| l.txn().xid()),
             _ => None,
         }
@@ -107,7 +106,7 @@ impl<R: Runtime> Phase<R> {
         match self {
             Phase::Deferring(d) => Some(d.tx.began()),
             Phase::Writing(Writing { tx, .. }) | Phase::Commanding(Commanding { tx, .. }) => {
-                tx.as_ref().map(|(_, tx)| tx.began())
+                tx.as_ref().map(|t| t.tx.began())
             }
             Phase::InTxn(i) => Some(i.began),
             _ => None,
@@ -118,7 +117,7 @@ impl<R: Runtime> Phase<R> {
 /// A write's attempt in progress.
 #[derive(Default)]
 struct Writing {
-    tx: Option<(TxnId, Txn)>,
+    tx: Option<OwnTxn>,
     attempts: u32,
     rerun: Option<Rerun>,
     progress: Progress,
@@ -141,7 +140,7 @@ struct Interactive<R: Runtime> {
 struct Commanding {
     /// Its transaction, kept over a wait when it is deferrable or a command has run, so that every
     /// item reads at one snapshot, the safe one of a deferrable read.
-    tx: Option<(TxnId, Txn)>,
+    tx: Option<OwnTxn>,
     rerun: Option<Rerun>,
     progress: Progress,
     /// The transaction the waker is registered on.
@@ -328,17 +327,6 @@ impl<R: Runtime> Call<R> {
             issuer.holds = Some(holds);
         }
         Ok(())
-    }
-
-    /// Returns `tx`, the transaction `id`, as the call runs its items in it, reading at no safe
-    /// snapshot.
-    fn in_txn<'c>(&'c self, id: TxnId, tx: &'c Txn) -> CallTxn<'c> {
-        CallTxn {
-            id,
-            tx,
-            safe: None,
-            asking: &self.asking,
-        }
     }
 
     /// Run the call's phases until one waits. A phase that runs statements holds the call's
@@ -669,7 +657,7 @@ impl<R: Runtime> Call<R> {
             }
             Ok(None) => {
                 return Ok(Phase::Commanding(Commanding {
-                    tx: Some((id, tx)),
+                    tx: Some(OwnTxn::begun(id, tx)),
                     ..Commanding::default()
                 }));
             }
@@ -772,8 +760,8 @@ impl<R: Runtime> Call<R> {
                 self.phase = Phase::Writing(w);
                 return Ok(Then::Step(waiting(e, Awaited::BundleWriter, None)));
             }
-            let (id, tx) = match w.tx.take() {
-                Some(t) => t,
+            let mut own = match w.tx.take() {
+                Some(own) => own,
                 None => {
                     self.opts.call.stops().check(&e.rt)?;
                     if managing || w.attempts > 1 {
@@ -784,7 +772,7 @@ impl<R: Runtime> Call<R> {
                     let id = e.txn_id();
                     let tx = e.begin(id)?;
                     self.tag(e, id, &tx);
-                    (id, tx)
+                    OwnTxn::begun(id, tx)
                 }
             };
             w.watched = None;
@@ -793,31 +781,31 @@ impl<R: Runtime> Call<R> {
                 ..self.bounds(e)
             };
             let limit = bounds.limit;
-            let local = &mut Local::default();
-            match e.resumable(
-                self.in_txn(id, &tx),
+            let ran = e.resumable(
+                own.lend(&self.asking),
                 self.allowed(),
                 &mut w.progress,
-                local,
                 bounds,
                 &mut Ok,
-            ) {
+            );
+            let id = own.id;
+            match ran {
                 Ok(rows) => {
                     let Work::Manage(issued) = &self.work else {
-                        return self.commit(e, w, id, tx, rows);
+                        return self.commit(e, w, id, own.tx, rows);
                     };
                     let m = &issued.statement;
                     let mut changes = Changes::default();
-                    let applied = m
-                        .apply(e, &tx, id, &mut changes, &issued.by)
-                        .and_then(|()| {
-                            (changes.apply(e, &tx, self.owed.grant.as_ref(), e.waited()))
-                                .map_err(|err| changes.refused(e, id, err))
-                        });
+                    let applied =
+                        m.apply(e, &own.tx, id, &mut changes, &issued.by)
+                            .and_then(|()| {
+                                (changes.apply(e, &own.tx, self.owed.grant.as_ref(), e.waited()))
+                                    .map_err(|err| changes.refused(e, id, err))
+                            });
                     match applied {
-                        Ok(()) => return self.commit(e, w, id, tx, rows),
+                        Ok(()) => return self.commit(e, w, id, own.tx, rows),
                         Err(err) => {
-                            let err = self.abandon(e, id, tx, || err)?;
+                            let err = self.abandon(e, id, own.tx, || err)?;
                             self.retry(&mut w, err, false)?;
                         }
                     }
@@ -832,26 +820,28 @@ impl<R: Runtime> Call<R> {
                             write::Error::from(exec::Error::StatementLimit(Exceeded::Time {
                                 after,
                             }));
-                        return Err(either(self.abandon(e, id, tx, || e.write_error(id, limit))));
+                        return Err(either(
+                            self.abandon(e, id, own.tx, || e.write_error(id, limit)),
+                        ));
                     }
-                    match self.watch(e, id, tx.xid(), on, waker) {
-                        Ok((Watch::Ended, _)) => w.tx = Some((id, tx)),
+                    match self.watch(e, id, own.tx.xid(), on, waker) {
+                        Ok((Watch::Ended, _)) => w.tx = Some(own),
                         Ok((Watch::Pending, watched)) => {
                             self.owed.shared.waits(awaited(e, on));
                             w.watched = watched;
-                            w.tx = Some((id, tx));
+                            w.tx = Some(own);
                             self.phase = Phase::Writing(w);
                             return Ok(Then::Step(waiting(e, on, until.map(|(_, at)| at))));
                         }
                         Err(f) => {
-                            let err = self.abandon(e, id, tx, || f)?;
+                            let err = self.abandon(e, id, own.tx, || f)?;
                             let commanded = w.progress.commanded();
                             self.retry(&mut w, err, commanded)?;
                         }
                     }
                 }
                 Err(Halted::Failed(f)) => {
-                    let err = self.abandon(e, id, tx, || f.error)?;
+                    let err = self.abandon(e, id, own.tx, || f.error)?;
                     self.retry(&mut w, err, f.commanded)?;
                 }
             }
@@ -868,7 +858,7 @@ impl<R: Runtime> Call<R> {
         waker: &Waker,
     ) -> Result<Then, Error> {
         match (self.run_commands(e, &mut c, waker), c.tx.take()) {
-            (Err(err), Some((id, tx))) => Err(either(self.abandon(e, id, tx, || err))),
+            (Err(err), Some(own)) => Err(either(self.abandon(e, own.id, own.tx, || err))),
             (Ok(Then::Step(step)), tx) => {
                 self.phase = Phase::Commanding(Commanding { tx, ..c });
                 Ok(Then::Step(step))
@@ -893,23 +883,23 @@ impl<R: Runtime> Call<R> {
                 ..self.bounds(e)
             };
             let limit = bounds.limit;
-            let (id, tx) = match c.tx.take() {
-                Some(t) => t,
+            let mut own = match c.tx.take() {
+                Some(own) => own,
                 None => {
                     let id = e.txn_id();
                     let tx = e.begin_read(id)?;
                     self.tag(e, id, &tx);
-                    (id, tx)
+                    OwnTxn::begun(id, tx)
                 }
             };
+            let id = own.id;
             let (on, rerun) = match e.resumable(
                 CallTxn {
                     safe: self.safe(),
-                    ..self.in_txn(id, &tx)
+                    ..own.lend(&self.asking)
                 },
                 self.allowed(),
                 &mut c.progress,
-                &mut Local::default(),
                 bounds,
                 &mut Ok,
             ) {
@@ -919,25 +909,25 @@ impl<R: Runtime> Call<R> {
                             self.phase = Phase::Output(Output {
                                 results,
                                 announced: false,
-                                end: End::Read(id, Box::new(tx)),
+                                end: End::Read(id, Box::new(own.tx)),
                             });
                             Ok(Then::Next)
                         }
-                        Err(err) => Err(either(self.abandon(e, id, tx, || err))),
+                        Err(err) => Err(either(self.abandon(e, id, own.tx, || err))),
                     };
                 }
                 Err(Halted::Failed(f)) => {
-                    return Err(either(self.abandon(e, id, tx, || f.error)));
+                    return Err(either(self.abandon(e, id, own.tx, || f.error)));
                 }
                 Err(Halted::Blocked { on, rerun }) => {
                     if c.progress.commanded() || self.admitted.prepared().deferrable {
-                        c.tx = Some((id, tx));
+                        c.tx = Some(own);
                     } else {
                         #[expect(
                             clippy::disallowed_methods,
                             reason = "permanent: a read blocked on a wait ends with no failure and reruns"
                         )]
-                        e.abort(id, tx)?;
+                        e.abort(id, own.tx)?;
                     }
                     (on, rerun)
                 }
@@ -1018,10 +1008,15 @@ impl<R: Runtime> Call<R> {
             Ok(results)
         };
         let ran = e.resumable(
-            self.in_txn(id, lent.txn()),
+            CallTxn {
+                id,
+                tx: lent.txn(),
+                local: &mut carrying.local,
+                safe: None,
+                asking: &self.asking,
+            },
             self.allowed(),
             &mut i.progress,
-            &mut carrying.local,
             bounds,
             &mut finish,
         );
@@ -1386,16 +1381,16 @@ impl<R: Runtime> Doing for Call<R> {
         let tx = match phase {
             Phase::Deferring(d) => Some(d.withdrawn(&e)),
             Phase::Writing(w) => {
-                if let (Some((_, tx)), Some((on, waker))) = (&w.tx, &w.watched) {
-                    e.db.withdraw(tx.xid(), *on, waker);
+                if let (Some(own), Some((on, waker))) = (&w.tx, &w.watched) {
+                    e.db.withdraw(own.tx.xid(), *on, waker);
                 }
-                w.tx
+                w.tx.map(|own| (own.id, own.tx))
             }
             Phase::Commanding(c) => {
                 if let Some((on, waker)) = &c.watched {
                     e.db.withdraw(None, *on, waker);
                 }
-                c.tx
+                c.tx.map(|own| (own.id, own.tx))
             }
             Phase::InTxn(i) => {
                 if let (Some(lent), Some((on, waker))) = (&i.lent, &i.watched) {

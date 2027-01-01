@@ -78,11 +78,42 @@ impl Refusal {
     }
 }
 
+/// A transaction a call begins for itself, with what it holds outside the file, kept together
+/// until it ends.
+pub(super) struct OwnTxn {
+    pub(super) id: TxnId,
+    pub(super) tx: Txn,
+    local: Local,
+}
+
+impl OwnTxn {
+    /// Returns `tx`, the transaction `id`, as it begins.
+    pub(super) fn begun(id: TxnId, tx: Txn) -> OwnTxn {
+        OwnTxn {
+            id,
+            tx,
+            local: Local::default(),
+        }
+    }
+
+    /// Returns the transaction as a call runs its items in it, reading at no safe snapshot.
+    pub(super) fn lend<'a>(&'a mut self, asking: &'a Asking) -> CallTxn<'a> {
+        CallTxn {
+            id: self.id,
+            tx: &self.tx,
+            local: &mut self.local,
+            safe: None,
+            asking,
+        }
+    }
+}
+
 /// The transaction a call runs its items in, and what its commands that suspend go by.
-#[derive(Clone, Copy)]
 pub(super) struct CallTxn<'a> {
     pub(super) id: TxnId,
     pub(super) tx: &'a Txn,
+    /// What the transaction holds outside the file.
+    pub(super) local: &'a mut Local,
     /// The transaction whose snapshot a `verify` that suspends reads at.
     pub(super) safe: Option<&'a Txn>,
     /// Holds the vacuum a `vacuum` waits for.
@@ -121,13 +152,13 @@ impl<R: Runtime> Entered<'_, R> {
         txn: CallTxn<'_>,
         allowed: Allowed<'_>,
         progress: &mut Progress,
-        local: &mut Local,
         bounds: Bounds,
         finish: &mut dyn FnMut(Vec<DynRows>) -> Result<T, Error>,
     ) -> Result<T, Halted> {
         let CallTxn {
             id,
             tx,
+            local,
             safe,
             asking,
         } = txn;
@@ -287,11 +318,12 @@ impl<R: Runtime> Entered<'_, R> {
             let txn = CallTxn {
                 id,
                 tx,
+                local: &mut *local,
                 safe: None,
                 asking: &Asking::default(),
             };
             let finish = &mut Ok;
-            match self.resumable(txn, allowed, progress, local, bounds.clone(), finish) {
+            match self.resumable(txn, allowed, progress, bounds.clone(), finish) {
                 Err(Halted::Blocked { rerun, .. }) => {
                     bounds.rerun = Some(rerun);
                     let stop = write::Stop::of(&bounds, None, OnWait::Park(own));
