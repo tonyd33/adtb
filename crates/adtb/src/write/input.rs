@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use adtb_file::{Disk, Files, Record, Refused};
+use adtb_file::{Disk, Files, Flat, Record, Refused};
 use adtb_lang::evolve::Source;
 use adtb_lang::ids::TempRelId;
 use adtb_lang::kernel::{Build, FileFormat, Prim, StatedVersion, Terms, Tm, Var};
@@ -269,6 +269,8 @@ impl Local {
                 detail,
             })
         };
+        let flat = Flat::of(schema, format, row)
+            .map_err(|detail| Error::Rejected(Rejection::Invalid { detail }))?;
         let found = if confined {
             files.read_confined(path).map_err(|refused| match refused {
                 Refused::Outside(file) => {
@@ -292,8 +294,9 @@ impl Local {
                 self.pins.insert(path.to_string(), sums);
             }
         }
-        adtb_file::records_in(schema, format, found, row).map_err(|e| match e {
+        adtb_file::records_in(&flat, format, found).map_err(|e| match e {
             adtb_file::Error::Unreadable { source, detail } => unreadable(source, detail),
+            adtb_file::Error::Formless(detail) => Error::Rejected(Rejection::Invalid { detail }),
             adtb_file::Error::NotYet(what) => {
                 Error::Exec(exec::Error::Unsupported(what.to_string()))
             }

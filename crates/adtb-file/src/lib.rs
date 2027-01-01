@@ -5,21 +5,25 @@
 #[cfg(test)]
 extern crate adtb_heap_cap as _;
 
-mod formats;
+mod csv;
+mod flat;
 mod host;
+mod json;
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 use adtb_lang::kernel::{FileFormat, is_pattern};
-use adtb_lang::schema::{self, Committed, TypeDefKind};
+use adtb_lang::schema::Committed;
 use adtb_lang::textual::Textual;
-use adtb_lang::types::{Base, CtorSet, RelId, Ty};
+use adtb_lang::types::Ty;
 pub use adtb_sys::confined::Unresolved;
 pub use adtb_sys::confined::{After, Undone};
 use adtb_sys::confined::{Root, RootError, Roots};
-use unicode_normalization::UnicodeNormalization;
+pub use csv::Writer;
+use csv::{Cells, Header, Row};
+pub use flat::Flat;
 
 /// The files a file scan reads.
 pub trait Files: std::fmt::Debug + Send + Sync {
@@ -372,9 +376,6 @@ fn matches(pattern: &[u8], name: &[u8]) -> bool {
     pattern[p..].iter().all(|&c| c == b'*')
 }
 
-/// A record as the file holds it, and its row or why it does not convert.
-type Found<V> = (String, Result<V, String>);
-
 /// One record of a file: the file, its number from 1 among that file's records, its text as the
 /// file holds it, and its row or why it does not convert.
 #[derive(Clone, Debug)]
@@ -385,11 +386,16 @@ pub struct Record<V> {
     pub row: Result<V, String>,
 }
 
+/// A record as the file holds it, and its row or why it does not convert.
+type Found<V> = (String, Result<V, String>);
+
 /// Why a file scan read no records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// The file `source` does not read as UTF-8 text in its format.
     Unreadable { source: String, detail: String },
+    /// A row of the type has no form in a file, as this says.
+    Formless(String),
     /// The format has no reader yet.
     NotYet(&'static str),
 }
@@ -402,38 +408,39 @@ pub fn records<V: Textual>(
     path: &str,
     row: &Ty,
 ) -> Result<Vec<Record<V>>, Error> {
+    let flat = Flat::of(schema, format, row).map_err(Error::Formless)?;
     let found = files.read(path).map_err(|detail| Error::Unreadable {
         source: path.to_string(),
         detail,
     })?;
-    records_in(schema, format, found, row)
+    records_in(&flat, format, found)
 }
 
-/// Returns the records of `found`, each file by its name with its contents, in `format`, read at
-/// `row`, each file's records numbered from 1.
+/// Returns the records of `found`, each file by its name with its contents, in `format`, read by
+/// `flat`, each file's records numbered from 1.
 pub fn records_in<V: Textual>(
-    schema: &Committed,
+    flat: &Flat,
     format: FileFormat,
     found: Vec<(String, Vec<u8>)>,
-    row: &Ty,
 ) -> Result<Vec<Record<V>>, Error> {
-    let unreadable = |source: &str, detail: String| Error::Unreadable {
-        source: source.to_string(),
-        detail,
-    };
-    let read = match format {
-        FileFormat::Csv => formats::csv_records::<V>,
-        FileFormat::Ndjson => formats::ndjson_records::<V>,
-        FileFormat::Parquet => return Err(Error::NotYet("a Parquet file scan")),
-        FileFormat::Arrow => return Err(Error::NotYet("an Arrow IPC file scan")),
-    };
     let mut out = Vec::new();
     for (source, bytes) in found {
+        let unreadable = |detail: String| Error::Unreadable {
+            source: source.clone(),
+            detail,
+        };
         let text = String::from_utf8(bytes)
-            .map_err(|e| unreadable(&source, format!("the file is not UTF-8: {e}")))?;
-        for (line, (raw, row)) in
-            (1..).zip(read(schema, &text, row).map_err(|e| unreadable(&source, e))?)
-        {
+            .map_err(|e| unreadable(format!("the file is not UTF-8: {e}")))?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let found = match format {
+            FileFormat::Csv => csv_records(text, flat).map_err(unreadable)?,
+            FileFormat::Ndjson => (text.lines().filter(|l| !l.trim().is_empty()))
+                .map(|l| (l.to_owned(), json::row(l, &flat.root)))
+                .collect(),
+            FileFormat::Parquet => return Err(Error::NotYet("a Parquet file scan")),
+            FileFormat::Arrow => return Err(Error::NotYet("an Arrow IPC file scan")),
+        };
+        for (line, (raw, row)) in (1..).zip(found) {
             out.push(Record {
                 source: source.clone(),
                 line,
@@ -445,178 +452,49 @@ pub fn records_in<V: Textual>(
     Ok(out)
 }
 
-/// How a value of a type is read from a flat format.
-enum Shape {
-    /// A scalar, read from its textual syntax.
-    Scalar,
-    Bool,
-    Text,
-    Option(Ty),
-    /// A sum whose constructors have no fields, read from a constructor name; the constructors
-    /// the type allows when it restricts them.
-    Names(Vec<String>, Option<CtorSet>),
-    Key(RelId),
-    Newtype(Ty),
-    /// A record's fields, and whether it is a declared record rather than an anonymous one.
-    Record(Vec<(String, Ty)>, bool),
-    Sum(Sum),
-    /// A type with no flat form.
-    Other,
-}
-
-struct Sum {
-    header: Vec<(String, Ty)>,
-    ctors: Vec<(String, Vec<(String, Ty)>)>,
-    allowed: Option<CtorSet>,
-}
-
-impl Sum {
-    /// Returns the index of the constructor `name`, which the type must allow.
-    fn ctor(&self, name: &str) -> Result<u32, String> {
-        let i = named(self.ctors.iter().map(|(n, _)| n), name)
-            .ok_or_else(|| format!("`{name}` is not a constructor of the type"))?;
-        allowed(i, name, self.allowed.as_ref())
-    }
-}
-
-/// Returns the position of the constructor of `names` named `name`, never one named `""`.
-fn named<'n>(names: impl IntoIterator<Item = &'n String>, name: &str) -> Option<u32> {
-    (0u32..)
-        .zip(names)
-        .find(|(_, n)| !n.is_empty() && *n == name)
-        .map(|(i, _)| i)
-}
-
-fn allowed(i: u32, name: &str, set: Option<&CtorSet>) -> Result<u32, String> {
-    match set {
-        Some(s) if !s.contains(&i) => {
-            Err(format!("constructor `{name}` is not one the type allows"))
+/// Returns each record of `text` after its header, as the file holds it, with its row or why it
+/// does not convert. Fail when the text is not CSV.
+fn csv_records<V: Textual>(text: &str, flat: &Flat) -> Result<Vec<Found<V>>, String> {
+    let (mut out, mut header, mut at) = (Vec::new(), None, 0);
+    while at < text.len() {
+        let mut cells = Cells::default();
+        let rest = &text[at..];
+        let end = match cells.end(rest.as_bytes()) {
+            Some(end) => end,
+            None => {
+                cells.close();
+                rest.len()
+            }
+        };
+        if let Some(from) = cells.unclosed() {
+            return Err(format!("byte {}: a quoted cell is not closed", at + from));
         }
-        _ => Ok(i),
-    }
-}
-
-fn shape(schema: &Committed, ty: &Ty) -> Shape {
-    match ty {
-        Ty::Base(Base::Text) => Shape::Text,
-        Ty::Base(_) | Ty::Unit => Shape::Scalar,
-        Ty::Key { rel, .. } => Shape::Key(schema.declared(*rel)),
-        Ty::Record(fs) => Shape::Record(fs.to_vec(), false),
-        Ty::Tag(inner) => {
-            let names = match inner.as_ref() {
-                Ty::Data { def, .. } => schema
-                    .ty(*def)
-                    .ctors()
-                    .iter()
-                    .map(|c| c.name.clone())
-                    .collect(),
-                Ty::Sum { ctors, .. } => ctors.iter().map(|(n, _)| n.clone()).collect(),
-                _ => return Shape::Other,
+        if let Some((from, why)) = cells.fault {
+            return Err(format!("byte {}: {why}", at + from));
+        }
+        let record = &rest[..end];
+        at += end
+            + if rest[end..].starts_with("\r\n") {
+                2
+            } else {
+                1
             };
-            Shape::Names(names, None)
-        }
-        Ty::Sum { ctors, sel } => sum_shape(
-            Vec::new(),
-            ctors
-                .iter()
-                .map(|(c, fs)| (c.clone(), fs.to_vec()))
-                .collect(),
-            sel.clone(),
-        ),
-        Ty::Data { def, args, ctors } => {
-            let d = schema.ty(*def);
-            let p = schema.prelude();
-            match &d.kind {
-                TypeDefKind::Newtype { .. } if *def == p.uuid() => Shape::Scalar,
-                TypeDefKind::Newtype { base, .. } => Shape::Newtype(base.subst(args)),
-                TypeDefKind::Sum { .. } if *def == p.span() => Shape::Scalar,
-                TypeDefKind::Sum { .. } if *def == p.bool() => Shape::Bool,
-                TypeDefKind::Sum { .. } if *def == p.option() => Shape::Option(args[0].clone()),
-                TypeDefKind::Sum {
+        match &header {
+            None if record.is_empty() => {}
+            None => header = Some(Header::of(flat, record, &cells.cells)?),
+            Some(h) if record.is_empty() && !h.empty_is_none(flat) => {}
+            Some(header) => {
+                let row = Row {
+                    flat,
                     header,
-                    ctors: all,
                     record,
-                } => {
-                    let fields = |fs: &[schema::FieldDef]| -> Vec<(String, Ty)> {
-                        fs.iter()
-                            .map(|f| (f.name.clone(), f.ty.subst(args)))
-                            .collect()
-                    };
-                    if *record {
-                        let mut fs = fields(header);
-                        fs.extend(fields(&all[0].fields));
-                        return Shape::Record(fs, true);
-                    }
-                    sum_shape(
-                        fields(header),
-                        all.iter()
-                            .map(|c| (c.name.clone(), fields(&c.fields)))
-                            .collect(),
-                        ctors.clone(),
-                    )
-                }
+                    cells: &cells.cells,
+                };
+                out.push((record.to_owned(), row.value()));
             }
         }
-        _ => Shape::Other,
     }
-}
-
-fn sum_shape(
-    header: Vec<(String, Ty)>,
-    ctors: Vec<(String, Vec<(String, Ty)>)>,
-    allowed: Option<CtorSet>,
-) -> Shape {
-    if header.is_empty() && ctors.iter().all(|(_, fs)| fs.is_empty()) {
-        return Shape::Names(ctors.into_iter().map(|(n, _)| n).collect(), allowed);
-    }
-    Shape::Sum(Sum {
-        header,
-        ctors,
-        allowed,
-    })
-}
-
-/// Returns the key of several fields from their values, in the order the key declares them.
-fn key<V: Textual>(fields: Vec<(String, V)>) -> V {
-    let (names, values): (Vec<String>, Vec<V>) = fields.into_iter().unzip();
-    V::of_key_fields(names.iter().map(String::as_str).zip(values).collect())
-}
-
-/// Returns the value of a record or constructor from its fields in declaration order.
-fn record<V: Textual>(fields: Vec<(String, V)>, declared: bool) -> V {
-    let (names, values): (Vec<String>, Vec<V>) = fields.into_iter().unzip();
-    let fields = names.iter().map(String::as_str).zip(values).collect();
-    if declared {
-        V::of_ctor(0, fields)
-    } else {
-        V::of_record(fields)
-    }
-}
-
-/// Returns the value of constructor `c` from its fields, header fields first, in declaration
-/// order.
-fn ctor<V: Textual>(c: u32, fields: Vec<(String, V)>) -> V {
-    let (names, values): (Vec<String>, Vec<V>) = fields.into_iter().unzip();
-    V::of_ctor(c, names.iter().map(String::as_str).zip(values).collect())
-}
-
-fn text<V: Textual>(t: &str) -> V {
-    let t: String = t.nfc().collect();
-    V::of_scalar(adtb_lang::textual::Scalar::Text(&t), Base::Text)
-}
-
-fn none<V: Textual>() -> V {
-    V::of_ctor(schema::ctor::NONE, Vec::new())
-}
-
-fn some<V: Textual>(v: V) -> V {
-    V::of_ctor(schema::ctor::SOME, vec![("value", v)])
-}
-
-/// Returns `text` read in the textual syntax at `ty`.
-fn parse<V: Textual>(schema: &Committed, text: &str, ty: &Ty) -> Result<V, String> {
-    adtb_lang::textual::parse(text, &adtb_lang::textual::Form::of(schema, ty))
-        .map_err(|e| e.to_string())
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -1,0 +1,53 @@
+# Each field of a row type stands in the columns its type's form gives, and a row type that has no such form is refused before a file is read.
+schema
+  module test
+  type One = { v: Option I64 }
+  type Two = { v: Option (Option I64) }
+  type Small = { id: I64, name: Text }
+  type Via { h: I64 } = Email { addr: Text } | Nobody
+  type Contact = { via: Via }
+  type Clash = { via: Tagged }
+  type Tagged { tag: Text } = A { x: I64 } | B
+# In a file of one column of an Option an empty line is None, and the line end that closes the last record begins no other.
+query rowsort
+  from r in read_csv("data/scan/one-option.csv", One) select r.v
+----
+None
+Some { value: 1 }
+Some { value: 2 }
+query
+  count(r for r in read_csv("data/scan/one-option-open.csv", One) where r.v == None)
+----
+1
+# An Option of an Option is written by tag columns or as a text cell.
+query rowsort
+  from r in read_csv("data/scan/nested-option.csv", Two) select r.v
+----
+None
+Some { value: None }
+Some { value: Some { value: 1 } }
+query rowsort
+  from r in read_csv("data/scan/nested-option-text.csv", Two) select r.v
+----
+None
+Some { value: None }
+Some { value: Some { value: 1 } }
+# A header field of a sum has a column beside its tag's.
+query rowsort
+  from r in read_csv("data/scan/headed.csv", Contact) select r.via
+----
+Email { h: 7, addr: "a@b.example" }
+Nobody { h: 8 }
+# A header that names a column twice fails the file, unless no field is read from that column.
+error BadInput { source: "data/scan/twice-named.csv" }
+  read_csv("data/scan/twice-named.csv", Small)
+query
+  from r in read_csv("data/scan/twice-unnamed.csv", Small) select r.name
+----
+"ann"
+# A member no field names is JSON too.
+error BadInput { source: "data/scan/other-member.ndjson", line: 1 }
+  read_ndjson("data/scan/other-member.ndjson", Small)
+# Two fields of one column have no form in a CSV file.
+error Invalid
+  read_csv("data/scan/missing.csv", Clash)

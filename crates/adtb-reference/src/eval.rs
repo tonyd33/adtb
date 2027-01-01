@@ -5,7 +5,6 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use adtb_file::{Disk, Files, Record};
 use adtb_lang::check::Program;
 use adtb_lang::kernel::{Agg, CaseArm, Const, FileFormat, Form, Kind, Terms, Tm, Transition, Var};
 use adtb_lang::schema::{Committed, TypeDefKind, ctor};
@@ -13,6 +12,7 @@ use adtb_lang::textual::PrintError;
 use adtb_lang::types::{Base, CtorSet, FnId, RelId, RelRef, Ty};
 
 use crate::big::Big;
+use crate::files::{Files, Record, Records};
 use crate::num::{digits38, in_range};
 use crate::observe::{Observe, Whole};
 use crate::prim;
@@ -250,33 +250,18 @@ impl<'a> Interpreter<'a> {
         self
     }
 
-    /// Set the files a file scan reads; without them it reads the file system, a relative path
-    /// against the working directory.
+    /// Set the files a file scan reads; without them it finds none.
     pub fn with_files(mut self, files: &'a dyn Files) -> Self {
         self.files = Some(files);
         self
     }
 
     /// Returns the records of the files `path` names, in `format`, read at `row`.
-    /// A file that cannot be read fails the scan with `BadInput` naming it at line 0.
-    pub(crate) fn file_records(
-        &self,
-        format: FileFormat,
-        path: &str,
-        row: &Ty,
-    ) -> R<Vec<Record<Value>>> {
-        let read = match self.files {
-            Some(files) => adtb_file::records(self.schema, files, format, path, row),
-            None => adtb_file::records(self.schema, &Disk::default(), format, path, row),
-        };
-        read.map_err(|e| match e {
-            adtb_file::Error::Unreadable { source, detail } => Abort::Reject(Rejection::BadInput {
-                source,
-                line: 0,
-                detail,
-            }),
-            adtb_file::Error::NotYet(what) => Abort::NotYet(what.to_string()),
-        })
+    pub(crate) fn file_records(&self, format: FileFormat, path: &str, row: &Ty) -> R<Vec<Record>> {
+        match self.files {
+            Some(files) => files.records(self.schema, format, path, row),
+            None => Records::new().records(self.schema, format, path, row),
+        }
     }
 
     /// Set how many steps a `fix` may take before the statement is rejected for its limit.

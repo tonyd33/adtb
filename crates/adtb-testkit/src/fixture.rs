@@ -9,7 +9,7 @@ use adtb_lang::resolve::Visible;
 use adtb_lang::schema::{Committed, States, ValueDef, build, build_with};
 use adtb_lang::span::FileId;
 use adtb_lang::types::{RelId, Ty, TypeId};
-use adtb_reference::{Abort, Database, InMemory, Interpreter, Outcome, Rejection, Supply, Value};
+use adtb_reference::{Abort, Database, Interpreter, Outcome, Records, Rejection, Supply, Value};
 
 #[derive(Debug)]
 pub struct Fixture {
@@ -17,8 +17,8 @@ pub struct Fixture {
     compiled: Compiled,
     pub db: Database,
     pub supply: Supply,
-    /// The files a file scan reads.
-    pub files: InMemory,
+    /// The records a file scan reads, by the path it names.
+    pub files: Records,
     fix_limit: Option<usize>,
 }
 
@@ -37,7 +37,7 @@ impl Fixture {
                 .unwrap_or_else(|ds| panic!("the schema does not check: {ds:?}")),
             db: Database::new(),
             supply: Supply::default(),
-            files: InMemory::default(),
+            files: Records::new(),
             fix_limit: None,
         }
     }
@@ -57,7 +57,7 @@ impl Fixture {
             compiled,
             db: Database::new(),
             supply: Supply::default(),
-            files: InMemory::default(),
+            files: Records::new(),
             fix_limit: None,
         }
     }

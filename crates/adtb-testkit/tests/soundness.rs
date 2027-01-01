@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use adtb_conformance as conformance;
+use adtb_conformance::files::Folder;
 use adtb_conformance::runner::{self, Corpus, Format};
 use adtb_lang::ast::{AdhocItem, QueryDecl, TxnDecl};
 use adtb_lang::check::{
@@ -22,7 +23,7 @@ use adtb_lang::schema::{Committed, Schema, build};
 use adtb_lang::span::FileId;
 use adtb_lang::textual::Form;
 use adtb_lang::types::{ModuleId, Ty};
-use adtb_reference::{Abort, Database, Disk, Files, InMemory, Interpreter, Outcome, Supply, Value};
+use adtb_reference::{Abort, Database, Files, Interpreter, Outcome, Records, Supply, Value};
 use adtb_testkit::calls;
 use adtb_testkit::cases::case;
 use adtb_testkit::draw::draw;
@@ -249,7 +250,7 @@ fn text(fx: &mut Fixture, text: &str, keep: bool, out: &mut Report) -> bool {
             text,
             &items,
             &Given::default(),
-            &InMemory::default(),
+            &Records::new(),
             keep,
             out,
         ),
@@ -393,7 +394,7 @@ fn spec_corpus_results_inhabit_their_types() {
                 &b.text,
                 &adhoc,
                 &given,
-                &InMemory::default(),
+                &Records::new(),
                 true,
                 &mut out,
             );
@@ -557,7 +558,11 @@ fn conformance_results_inhabit_their_types() {
         let Ok(script) = conformance::parse(&text) else {
             continue;
         };
-        let files = Disk::new(path.parent().expect("a script is in a directory"));
+        let files = Folder(
+            path.parent()
+                .expect("a script is in a directory")
+                .to_owned(),
+        );
         let mut fx = None;
         for d in script.directives() {
             let before = out.failures.len();

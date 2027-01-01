@@ -1,0 +1,4 @@
+v
+None
+"Some { value: None }"
+"Some { value: Some { value: 1 } }"

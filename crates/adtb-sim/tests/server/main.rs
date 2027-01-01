@@ -12,6 +12,7 @@ mod commands;
 mod embedding;
 mod entry_paths;
 mod export_swap;
+mod file_search;
 mod files;
 mod host_fns;
 mod limits_search;

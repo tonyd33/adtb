@@ -1,0 +1,18 @@
+# A row type with a field that has no form in a CSV file is refused naming the field and its type, by an export and a scan alike.
+schema
+  module test
+  type Tagged { tag: Text } = A { x: I64 } | B
+  type Clash = { id: I64, via: Tagged }
+  relation clashes : Clash key id
+
+adhoc error Invalid { detail: "field `all` has type `Set I64`, which has no form in a file" }
+  export (from n in [1] select { n: n, all: [n] }) to "out.csv"
+
+adhoc error Invalid { detail: "a row of type `I64` has no columns in a file" }
+  export [1] to "out.csv"
+
+error Invalid { detail: "field `via.tag` and another field have one column" }
+  read_csv("in.csv", Clash)
+
+adhoc error Invalid { detail: "field `via.tag` and another field have one column" }
+  export (from c in clashes select c) to "out.csv"

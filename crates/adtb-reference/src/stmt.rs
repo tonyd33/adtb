@@ -3,7 +3,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
-use adtb_file::Record;
 use adtb_lang::kernel::{
     Conflict, Form, IndexFieldAt, Kind, PathStep, Prim, Terms, Tm, Var, Write,
 };
@@ -12,6 +11,7 @@ use adtb_lang::types::{RelId, Ty};
 
 use crate::eval::{Abort, Arena, Change, Database, Env, Here, Interpreter, R, Run, case_arm};
 use crate::eval::{bool_of, internal};
+use crate::files::Record;
 use crate::textual::print;
 use crate::value::Value;
 
@@ -42,6 +42,10 @@ pub enum Rejection {
     BadInput {
         source: String,
         line: i64,
+        detail: String,
+    },
+    /// A row of the type a file scan names has no form in a file.
+    Invalid {
         detail: String,
     },
     KeyTooLarge {
@@ -679,7 +683,7 @@ impl Run<'_, '_> {
         h: &Here,
         x: Var,
         body: Tm,
-        records: Vec<Record<Value>>,
+        records: Vec<Record>,
         env: &Env,
         mut rejected: Option<&mut Vec<Rejected>>,
     ) -> R<BTreeSet<Value>> {

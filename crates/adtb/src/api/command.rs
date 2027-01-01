@@ -5,10 +5,11 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use adtb_file::Flat;
 use adtb_lang::ast::{self, BundleName, ExprKind, KeyArgs, RecordExpr};
 use adtb_lang::check::{Command, Compiled, Explained};
 use adtb_lang::ids::engine_rel;
-use adtb_lang::kernel::{Build, IndexFieldAt, Terms, Tm, alpha_equal};
+use adtb_lang::kernel::{Build, FileFormat, IndexFieldAt, Terms, Tm, alpha_equal};
 use adtb_lang::resolve::Visible;
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::textual::{Form, print};
@@ -236,81 +237,6 @@ fn value(e: &ast::Expr, params: &[String]) -> bool {
         ExprKind::Record(r) => record(r),
         ExprKind::Ctor { record: r, .. } => r.as_ref().is_none_or(record),
         _ => false,
-    }
-}
-
-/// Returns the CSV of `rows` of type `elem`, a header of column names then a line per row.
-fn export_csv<'v>(
-    schema: &Schema,
-    elem: &Ty,
-    rows: impl Iterator<Item = &'v Val>,
-    sums_text: bool,
-) -> Result<Vec<u8>, write::Error> {
-    let columns = columns(schema, elem).ok_or_else(|| {
-        write::Error::Exec(exec::Error::Unsupported(
-            "`export` of rows that are not flat records".into(),
-        ))
-    })?;
-    for (name, ty) in &columns {
-        let plain = match ty {
-            Ty::Base(_) | Ty::Key { .. } => true,
-            Ty::Data { .. } => sums_text,
-            _ => false,
-        };
-        if !plain {
-            return Err(write::Error::Exec(exec::Error::Unsupported(format!(
-                "`export` of column `{name}` to CSV"
-            ))));
-        }
-    }
-    let line = |cells: Vec<String>| {
-        let quoted: Vec<String> = cells.iter().map(|c| csv_cell(c)).collect();
-        format!("{}\n", quoted.join(","))
-    };
-    let mut out = line(columns.iter().map(|(n, _)| n.clone()).collect());
-    for row in rows {
-        let fields = match row {
-            Val::Ctor(_, fields) => fields.as_ref(),
-            other => other.fields()?,
-        };
-        let mut cells = Vec::with_capacity(columns.len());
-        for ((_, ty), value) in columns.iter().zip(fields) {
-            cells.push(match value {
-                Val::Text(t) => t.to_string(),
-                other => print(other, &Form::of(schema, ty)).map_err(write::Broken::Unprintable)?,
-            });
-        }
-        out.push_str(&line(cells));
-    }
-    Ok(out.into_bytes())
-}
-
-/// Returns the columns of a row of type `ty`: a record's fields, or those of a sum of one
-/// constructor.
-fn columns(schema: &Schema, ty: &Ty) -> Option<Vec<(String, Ty)>> {
-    match ty {
-        Ty::Record(fields) => Some(fields.to_vec()),
-        Ty::Data { def, args, .. } => match schema.ty(*def).ctors() {
-            [only] => Some(
-                schema
-                    .ty(*def)
-                    .header()
-                    .iter()
-                    .chain(&only.fields)
-                    .map(|f| (f.name.clone(), f.ty.subst(args)))
-                    .collect(),
-            ),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn csv_cell(cell: &str) -> String {
-    if cell.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", cell.replace('"', "\"\""))
-    } else {
-        cell.to_owned()
     }
 }
 
@@ -607,11 +533,20 @@ impl<R: Runtime> Engine<R> {
         let Val::Set(found) = self.value_of(run, source, local, bounds)? else {
             return Err(write::Broken::ExportNotSet.into());
         };
-        let bytes = export_csv(schema, elem, found.iter(), sums_text)?;
+        let invalid = |detail| write::Error::Rejected(Rejection::Invalid { detail });
+        let flat = Flat::of(schema, FileFormat::Csv, elem).map_err(invalid)?;
+        let writer = adtb_file::Writer {
+            flat: &flat,
+            sums_text,
+        };
+        let mut text = String::new();
+        for row in std::iter::once(None).chain(found.iter().map(Some)) {
+            text += &writer.line(row).map_err(write::Broken::Unprintable)?;
+        }
         let outside = format!("path `{path}` is outside export_roots");
         self.db
             .files()
-            .write(path, &bytes, confined)
+            .write(path, text.as_bytes(), confined)
             .map_err(|refused| match refused {
                 adtb_file::Refused::Outside(_) => write::Error::Denied(outside.clone()),
                 adtb_file::Refused::Unreadable(detail) => {

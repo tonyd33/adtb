@@ -16,6 +16,7 @@
 extern crate adtb_heap_cap as _;
 
 pub mod engine;
+pub mod files;
 pub mod parity;
 pub mod probe;
 pub mod runner;
@@ -29,6 +30,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
+use crate::files::Folder;
 use adtb_lang::ast::SchemaFile;
 use adtb_lang::check::{Compiled, check_adhoc, check_schema};
 use adtb_lang::limit::{self, Spend};
@@ -36,7 +38,7 @@ use adtb_lang::parse::{Options, parse_adhoc, parse_schema};
 use adtb_lang::schema::build;
 use adtb_lang::span::FileId;
 use adtb_lang::types::Ty;
-use adtb_reference::{Abort, Database, Disk, Interpreter, Rejection, Supply, Value, textual};
+use adtb_reference::{Abort, Database, Interpreter, Rejection, Supply, Value, textual};
 use adtb_testkit::script::{ReasonField, Unread};
 
 pub use adtb_testkit::script::{Directive, Kind, Script, directive_words};
@@ -167,7 +169,7 @@ struct Run {
     compiled: Compiled,
     db: Database,
     supply: Supply,
-    files: Disk,
+    files: Folder,
 }
 
 /// Run `script` against a fresh database of the reference interpreter. Returns every
@@ -230,7 +232,7 @@ fn schema(body: &str, dir: &Path) -> Result<Run, String> {
         compiled,
         db: Database::new(),
         supply: Supply::default(),
-        files: Disk::new(dir),
+        files: Folder(dir.to_owned()),
     })
 }
 
@@ -508,6 +510,7 @@ fn refusal(a: Abort) -> AbortReason {
                 "NotOpen",
                 format!("ctor: {}, stage: {}", t(&ctor), t(&format!("{stage:?}"))),
             ),
+            Rejection::Invalid { detail } => ("Invalid", format!("detail: {}", t(&detail))),
             Rejection::UserError { message } => ("UserError", format!("message: {}", t(&message))),
             Rejection::BadInput {
                 source,

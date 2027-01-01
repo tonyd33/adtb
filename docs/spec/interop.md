@@ -182,7 +182,7 @@ scans and loads (§3, §4) and a writer for export (§5.1).
 | `I8` .. `I64` | `int8` .. `int64` | `INT32`/`INT64` with the matching integer annotation | textual syntax |
 | `F32`, `F64` | `float32`, `float64` | `FLOAT`, `DOUBLE` | textual syntax |
 | `Decimal s` | `decimal128` with precision 38 and scale `s` | `DECIMAL` with scale `s` | textual syntax |
-| `Text` | `utf8` | `BYTE_ARRAY` annotated `STRING` | the text |
+| `Text` | `utf8` | `BYTE_ARRAY` annotated `STRING` | the text, quoted when it is empty |
 | `Bytes` | `binary` | `BYTE_ARRAY` | textual syntax |
 | `SortKey` | `binary` | `BYTE_ARRAY` | textual syntax |
 | `Instant` | `timestamp[us, UTC]` | `TIMESTAMP(MICROS, UTC)` | textual syntax |
@@ -191,10 +191,10 @@ scans and loads (§3, §4) and a writer for export (§5.1).
 | `DateTime` | `timestamp[us]` with no zone | `TIMESTAMP(MICROS)` not UTC-adjusted | textual syntax |
 | `Duration` | `duration[us]` | `INT64` microseconds | textual syntax |
 | `Period`, `ZonedDateTime` | `utf8` in the textual syntax | `STRING` in the textual syntax | textual syntax |
-| `Key r` | the mapping of the key's value; a reader builds the key with `r.key(v)` | likewise | likewise |
-| newtype over `B` | the mapping of `B` | likewise | likewise |
+| `Key r` | the mapping of the key's value; a reader builds the key with `r.key(v)` | likewise | likewise; a composite key is one column per key field, as a record |
+| newtype over `B` | the mapping of `B` | likewise | likewise, but `Uuid` in the textual syntax |
 | record | `struct` | group | one column per field, named `f.g` by path |
-| `Option T` | `T`, nullable | `T`, optional | an empty unquoted cell is `None`; a quoted empty cell is `Some { value: "" }` |
+| `Option T` | `T`, nullable | `T`, optional | the columns of `T`, each an empty unquoted cell for `None`; a quoted empty cell is `Some { value: "" }` |
 | enum (every constructor nullary) | `dictionary<int32, utf8>` of constructor names | `STRING` | the constructor name |
 | other value-level sum | dense union (§2.3) | tag columns (§2.3) | tag columns or a text cell (§2.3) |
 | nested set in a result | `list<struct>` | `LIST` | refused |
@@ -214,6 +214,24 @@ In Arrow:
 - Every field is non-nullable except the present column of an
   `Option`.
 
+In CSV:
+
+- An `Option` whose value may itself leave every one of its columns
+  empty, such as `Option (Option T)` or an `Option` of a record of
+  `Option` fields, is written as any other sum, by tag columns or a
+  text cell (§2.3), so that `None` and `Some` differ.
+- In a file of one column, an `Option`'s, every line after the header
+  is a record and an empty one is `None`; the line end that closes the
+  last record begins no other. In any other file an empty line is no
+  record.
+- A header that names a column twice fails the read of the file where
+  the type reads that column.
+- A row type with a field that has no form in the table, and for CSV
+  one with two fields that would share a column, such as a sum whose
+  header has a field `tag`, is refused before a file is opened or
+  written, with `Rejected { reason: Invalid {..} }` naming the field,
+  alike for a scan and an export.
+
 A writer writes exactly these types. A reader converts a column to the
 declared type of its field when the column's type is the one listed,
 or when the column is text holding the field's textual syntax. A null
@@ -224,9 +242,10 @@ in a column whose field is not an `Option` is a conversion failure.
 A field `f` of a value-level sum type with payloads has two flat
 encodings.
 
-Tag columns: a column `f.tag` holding the constructor name, and for
-each constructor `C` and each of its fields `g` a column `f.C.g`,
-empty (null) unless the tag is `C`. In Parquet these are one group `f`
+Tag columns: a column `f.g` for each header field `g`, a column
+`f.tag` holding the constructor name, and for each constructor `C` and
+each of its own fields `g` a column `f.C.g`, empty (null) unless the
+tag is `C`. In Parquet these are one group `f`
 with a member `tag` and one optional group per constructor. A reader
 must check that exactly the tagged constructor's members are present
 and every other constructor's are null; any other combination is a
@@ -285,6 +304,7 @@ back at the sum's type (§3.1).
 | nullary constructor | a string, the constructor name |
 | constructor with payload | an object with one member, named by the constructor, holding the payload object |
 | `Bool` | `true`, `false` |
+| `Text` | a string holding the text |
 | `I8` .. `I32`, `F32`, `F64` | a number; NaN and the infinities as strings in the textual syntax |
 | every other scalar | a string holding its textual syntax |
 | nested set | an array |
@@ -673,8 +693,10 @@ export (from c in contacts select c) to "contacts.csv" sums text
 
 The format is given by the file's extension (`.csv`, `.ndjson`,
 `.parquet`, `.arrow` for the IPC file format, `.arrows` for the stream
-format). `sums text` writes value-level sums as text cells (§2.3); it
-is accepted only for CSV. The file appears complete or not at all. A
+format). `sums text` writes value-level sums with payloads as text
+cells (§2.3), and an `Option` or an enum as §2.2 does; it is accepted
+only for CSV. A file an export writes reads back (§3.1) at the type of
+its rows as the rows it was written from. The file appears complete or not at all. A
 result with a nested set field cannot be exported to CSV and is
 refused with `Rejected { reason: Invalid {..} }`.
 

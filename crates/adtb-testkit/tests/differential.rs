@@ -19,7 +19,7 @@ use adtb_lang::schema::Uniqueness;
 use adtb_lang::textual;
 use adtb_lang::translate::Refused;
 use adtb_reference::Limit as ReferenceLimit;
-use adtb_reference::{Abort, Rejection, Value};
+use adtb_reference::{Abort, Record, Rejection, Value};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_testkit::cases::{Case, Forms, Operator, Query, Walk, case, walk, walk_of};
 use adtb_testkit::corpus::{Corpus, Script};
@@ -150,7 +150,7 @@ impl Reason {
             Rejection::NotOpen { ctor, .. } => Reason::NotOpen { ctor },
             Rejection::UserError { message } => Reason::UserError { message },
             Rejection::BadInput { source, line, .. } => Reason::BadInput { source, line },
-            Rejection::KeyTooLarge { .. } => return None,
+            Rejection::Invalid { .. } | Rejection::KeyTooLarge { .. } => return None,
         })
     }
 }

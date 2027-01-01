@@ -32,6 +32,12 @@
   "plan",
   "exec",
 ]
+"adtb-file" = [
+  "host",
+  "flat",
+  "csv",
+  "json",
+]
 "adtb-heap" = [
   "btree",
   "consumed",

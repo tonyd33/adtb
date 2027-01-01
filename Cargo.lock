@@ -61,6 +61,7 @@ dependencies = [
  "adtb",
  "adtb-client",
  "adtb-conformance",
+ "adtb-file",
  "adtb-heap-cap",
  "adtb-lang",
  "adtb-reference",
@@ -137,7 +138,6 @@ dependencies = [
 name = "adtb-reference"
 version = "0.1.0"
 dependencies = [
- "adtb-file",
  "adtb-heap-cap",
  "adtb-lang",
  "adtb-testkit",

@@ -504,7 +504,17 @@ fn an_insert_draws_a_key_for_each_record_given() {
                 let csv = format!("a,b\n{}", lines.collect::<String>());
                 if !i.file.is_empty() {
                     std::fs::write(path, &csv).expect("the file is written");
-                    fx.files.put(path, csv);
+                    let of = |(line, (a, b)): (i64, &Pair)| Record {
+                        source: path.to_owned(),
+                        line,
+                        raw: format!("{a},{b}"),
+                        row: Ok(Value::Ctor(
+                            0,
+                            vec![("a".into(), Value::Int(*a)), ("b".into(), Value::Int(*b))],
+                        )),
+                    };
+                    fx.files
+                        .insert(path.to_owned(), (1..).zip(&i.file).map(of).collect());
                 }
                 let text = &i.text.replace("FILE", &format!("{path:?}"));
                 let mut expected = i.gives.clone();

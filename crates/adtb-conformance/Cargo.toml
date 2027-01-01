@@ -15,6 +15,7 @@ scripts = ["adtb/testing", "adtb-testkit/testing", "dep:adtb-simkit"]
 [dependencies]
 clap.workspace = true
 adtb.workspace = true
+adtb-file.workspace = true
 adtb-heap-cap = { workspace = true, optional = true }
 adtb-lang.workspace = true
 adtb-reference.workspace = true
