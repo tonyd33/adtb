@@ -1,6 +1,5 @@
 //! Evaluate kernel terms over a database of constructor relations.
 
-use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -200,13 +199,6 @@ pub struct Closure {
     env: Env,
 }
 
-/// An observer, with the elements the generators of a `for` bound before the one under way.
-#[derive(Clone, Copy)]
-pub(crate) struct Observer<'a> {
-    observe: &'a dyn Observe,
-    generators: &'a RefCell<Vec<Value>>,
-}
-
 /// Tells an observer that a parameter is bound.
 type Bind = fn(&dyn Observe, &Terms, Var);
 
@@ -305,15 +297,11 @@ impl<'a> Interpreter<'a> {
         args: Vec<Value>,
         observer: &dyn Observe,
     ) -> R<Value> {
-        let generators = RefCell::default();
         let run = Run {
             it: self,
             query: terms,
             stmt: None,
-            observer: Some(Observer {
-                observe: observer,
-                generators: &generators,
-            }),
+            observer: Some(observer),
         };
         let f = run.eval(&run.here(Arena::Query), t, &Env::default())?;
         run.apply_all(f, args)
@@ -397,7 +385,7 @@ pub(crate) struct Run<'r, 'a> {
     pub(crate) it: &'r Interpreter<'a>,
     pub(crate) query: &'r Terms,
     pub(crate) stmt: Option<&'r Stmt>,
-    observer: Option<Observer<'r>>,
+    observer: Option<&'r dyn Observe>,
 }
 
 impl<'r, 'a> Run<'r, 'a> {
@@ -575,41 +563,10 @@ impl Run<'_, '_> {
         })
     }
 
-    /// Returns the set `for` term `t` yields under `env`, telling `observer` each step. Unless its
-    /// body is a `for`, tell it that it merged rows when two iterations yield and one yields an
-    /// element other than each its generators bound: its own and those of the `for`s it is the
-    /// body of, each the body of the one before.
-    fn for_observed(&self, h: &Here, t: Tm, env: &Env, observer: Observer) -> R<Value> {
-        let Kind::For(x, src, body) = self.terms(h.arena).kind(t) else {
-            return internal("an observed `for` is a `for`");
-        };
-        let outer = observer.generators.take();
-        let source = self.set(h, *src, env)?;
-        self.note(|o| o.bound(self.terms(h.arena), *x));
-        let nested = self.terms(h.arena).kind(*body).is_for();
-        let (mut out, mut other, mut yielding) = (BTreeSet::new(), false, 0);
-        for v in source {
-            if nested {
-                let mut bound = outer.clone();
-                bound.push(v.clone());
-                *observer.generators.borrow_mut() = bound;
-            }
-            let ys = self.set(h, *body, &env.bind(*x, v.clone()))?;
-            other |= !nested && ys.iter().any(|y| *y != v && !outer.contains(y));
-            yielding += usize::from(!ys.is_empty());
-            out.extend(ys);
-        }
-        if other && yielding > 1 {
-            let merged: Vec<Value> = out.iter().cloned().collect();
-            self.note(|o| o.whole(&self.ty(h, t), Whole::Select, &merged));
-        }
-        Ok(Value::Set(out))
-    }
-
     /// Tell the observer, when there is one, what `note` tells it.
     fn note(&self, note: impl FnOnce(&dyn Observe)) {
         if let Some(o) = self.observer {
-            note(o.observe);
+            note(o);
         }
     }
 
@@ -772,10 +729,7 @@ impl Run<'_, '_> {
             Kind::EmptySet => Ok(Value::Set(BTreeSet::new())),
             Kind::Singleton(x) => Ok(Value::set([self.eval(h, *x, env)?])),
             Kind::Union(a, b) => self.union(h, *a, *b, &self.ty(h, t), env),
-            Kind::For(x, src, body) => match self.observer {
-                Some(o) => self.for_observed(h, t, env, o),
-                None => self.flat_map(h, *x, *src, *body, env),
-            },
+            Kind::For(x, src, body) => self.flat_map(h, *x, *src, *body, env),
             Kind::IsEmpty(x) => Ok(Value::bool(self.set(h, *x, env)?.is_empty())),
             Kind::Exists(x) => Ok(Value::bool(!self.set(h, *x, env)?.is_empty())),
             Kind::Agg { .. } => self.aggregate(h, t, env),
@@ -872,7 +826,9 @@ impl Run<'_, '_> {
     /// Returns the union of the sets `body` is at each `x` of `src`.
     fn flat_map(&self, h: &Here, x: Var, src: Tm, body: Tm, env: &Env) -> R<Value> {
         let mut out = BTreeSet::new();
-        for v in self.set(h, src, env)? {
+        let source = self.set(h, src, env)?;
+        self.note(|o| o.bound(self.terms(h.arena), x));
+        for v in source {
             out.extend(self.set(h, body, &env.bind(x, v))?);
         }
         Ok(Value::Set(out))

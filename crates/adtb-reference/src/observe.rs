@@ -12,9 +12,6 @@ pub enum Whole {
     Operand,
     /// A union merged its operands' elements.
     Union,
-    /// A `for` merged the elements its iterations yield, one other than each element its
-    /// generators bound.
-    Select,
     /// A group, an ordering, a fixpoint round or a minimum or maximum compared them.
     Compared,
 }

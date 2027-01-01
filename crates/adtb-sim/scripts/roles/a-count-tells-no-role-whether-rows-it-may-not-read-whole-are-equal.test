@@ -1,0 +1,42 @@
+# A merge of rows of two relations compares them whole, so a role that may not read a field of them
+# is refused it where a generator ranges over a source an earlier one chooses. It is admitted where
+# the rows are of one relation, or each field of a record is.
+seed 830
+migrate
+  module app
+  add module app
+  add type B = { id: I64, v: I64, w: Text }
+  add relation bs : B key id
+  add relation twins : B key id
+role r
+grant
+  grant adhoc to r
+migrate
+  module app
+  grant read bs (id, v) to r
+  grant read twins (id, v) to r
+run
+  insert bs from [{ id: 1, v: 1, w: "secret" }, { id: 2, v: 1, w: "secret" }]
+  insert twins from [{ id: 1, v: 1, w: "secret" }, { id: 2, v: 1, w: "secret" }]
+as r error Denied { detail: "role `r` may not run this text" }
+  count(z for z in (from x in bs, y in (if x.id == 1 then bs else twins) select { y: y }))
+as r error Denied { detail: "role `r` may not run this text" }
+  count(z for z in (from x in bs, y in (if x.id == 1 then bs else twins) select y))
+as r error Denied { detail: "role `r` may not run this text" }
+  count(z for z in (from x in bs where x.v == 1 from y in (if x.id == 1 then bs else twins) select { y: y }))
+as r error Denied { detail: "role `r` may not run this text" }
+  count(z for z in (from x in bs, y in twins, z in [if x.v == 1 then x else y] select z))
+as r error Denied { detail: "role `r` may not run this text" }
+  from x in bs, y in (if x.id == 1 then bs else twins) group { y: y } by 1 into g select count(z for z in (from y in g select y))
+as r query
+  count(z for z in (from x in bs, y in (if x.id == 1 then bs else twins) select { x: x, y: y }))
+----
+4
+as r query
+  count(z for z in (from x in bs, y in twins select { x: x, y: y }))
+----
+4
+as r query
+  count(z for z in (from x in twins, y in (if x.id == 1 then bs else (from b in bs where b.v == 2 select b)) select y))
+----
+2

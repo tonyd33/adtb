@@ -21,6 +21,10 @@ count(0 for b in (from c in items, d in items select d))
 from t in tags where t.item.n > 1 select t.item.name
 from t in tags.Small select t.size
 from t in items group t by t.status into g select { key: g.key, n: count(0 for m in g) }
+from t in items group t.n by t.status into g select { key: g.key, n: count(m for m in g) }
+from t in items group t by t.status into g select { key: g.key, n: sum(m.n for m in g) }
+from t in items group t by t.n into g select { key: g.key, of: from m in g select m }
+from t in items where t.n > 0 from s in staff group s by t.n into g select { key: g.key, n: count(m.n for m in g) }
 # A row compared whole inside a field argument of a product the query builds decides nothing.
 from v1 in items select { a: if v1 == v1 then 1 else 0 }
 # A value a function ignores, or a `match` with one wildcard arm binds, is evaluated and reads what

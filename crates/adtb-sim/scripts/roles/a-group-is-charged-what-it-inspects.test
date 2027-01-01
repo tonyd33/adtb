@@ -1,0 +1,78 @@
+# A group reads its key and what it aggregates and selects, and the rows it groups whole only where
+# it keeps them: role web reads v of items and h of one constructor of kinds.
+seed 825
+migrate
+  module app
+  add module app
+  add type Item = { id: I64, v: I64, w: Text }
+  add relation items : Item key id
+  add type Kind { id: I64, h: I64 } = Near { a: Text } | Far
+  add relation kinds : Kind key id
+role web
+grant
+  grant adhoc to web
+migrate
+  module app
+  grant read items (v) to web
+  grant read kinds.Near (h) to web
+run
+  insert items { id: 1, v: 7, w: "a" }
+  insert items { id: 2, v: 7, w: "b" }
+  insert items { id: 3, v: 8, w: "c" }
+  insert kinds.Near { id: 1, h: 5, a: "x" }
+as web query
+  from i in items group i by i.v into g select g.key
+----
+7
+8
+as web query
+  from i in items group 1 by 1 into g select g.key
+----
+1
+as web query
+  from i in items group i.v by i.v into g select { k: g.key, n: count(v for v in g) }
+----
+{ k: 7, n: 2 }
+{ k: 8, n: 1 }
+as web query
+  from i in items group i by i.v into g select { k: g.key, s: sum(z.v for z in g) }
+----
+{ k: 7, s: 14 }
+{ k: 8, s: 8 }
+as web query
+  from i in items group i by i.v into g select { k: g.key, of: from z in g select z.v }
+----
+{ k: 7, of: [7] }
+{ k: 8, of: [8] }
+as web query
+  from i in items, k in kinds.Near where i.v > k.h group k by i.v + k.h into g select { k: g.key, h: max(z.h for z in g) }
+----
+{ k: 12, h: 5 }
+{ k: 13, h: 5 }
+as web query
+  from i in items where i.v > 7 from k in kinds.Near group i by i.v into g select g.key
+----
+8
+as web query
+  from i in items select { v: i.v, n: count(j.v for j in items, k in kinds.Near where j.v == i.v + 0 * k.h) }
+----
+{ v: 7, n: 2 }
+{ v: 8, n: 1 }
+as web query
+  from i in items select { id: i.id, v: i.v } order by i.v
+----
+{ id: 1, v: 7 }
+{ id: 2, v: 7 }
+{ id: 3, v: 8 }
+as web error Denied { detail: "role `web` may not run this text" }
+  from i in items group i by i.w into g select g.key
+as web error Denied { detail: "role `web` may not run this text" }
+  from i in items group i by i.v into g select g
+as web error Denied { detail: "role `web` may not run this text" }
+  from i in items group i by i.v into g select { k: g.key, m: max(z.w for z in g) }
+as web error Denied { detail: "role `web` may not run this text" }
+  from i in items group i.w by i.v into g select { k: g.key, m: max(w for w in g) }
+as web error Denied { detail: "role `web` may not run this text" }
+  from i in items group i by i into g select g.key.id
+as web error Denied { detail: "role `web` may not run this text" }
+  from i in items, k in kinds.Near group { i: i, k: k } by i.v into g select { k: g.key, of: from z in g select z.i }

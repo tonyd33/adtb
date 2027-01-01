@@ -52,6 +52,8 @@ pub(super) struct Flow {
     origins: BTreeSet<Origin>,
     unknown: bool,
     loose: bool,
+    /// Whether a group holds it, or the row it is the own key of.
+    pub(super) grouped: bool,
     keys: BTreeSet<KeySource>,
 }
 
@@ -106,6 +108,7 @@ impl Flow {
         self.origins.extend(other.origins);
         self.unknown |= other.unknown;
         self.loose |= other.loose;
+        self.grouped |= other.grouped;
         self.keys.extend(other.keys);
     }
 
@@ -203,6 +206,8 @@ pub(super) struct Flows<'t> {
     at: bool,
     binders: BTreeMap<Var, Binder>,
     under_at: BTreeSet<Tm>,
+    /// The value each group's function takes of one of its rows, by the variable of the function.
+    grouped: BTreeMap<Var, Tm>,
     /// The flow of each term, with the open fixpoints it was found by.
     memo: BTreeMap<Tm, (Flow, Open)>,
     fix: BTreeMap<Var, Flow>,
@@ -256,6 +261,7 @@ impl<'t> Flows<'t> {
             at: ctx.at,
             binders: BTreeMap::new(),
             under_at: BTreeSet::new(),
+            grouped: BTreeMap::new(),
             memo: BTreeMap::new(),
             fix: BTreeMap::new(),
             open: Vec::new(),
@@ -294,6 +300,14 @@ impl<'t> Flows<'t> {
                 | Form::Whole => Vec::new(),
             };
             bound.extend(kind.as_range().map(|(v, s)| (v, Binder::Elements(s))));
+            if let Kind::Let(f, value, rest) = kind
+                && let Kind::Lam(row, value) = terms.kind(*value)
+                && let Kind::For(_, group, _) = terms.kind(*rest)
+                && let Kind::Group { source, .. } = terms.kind(*group)
+            {
+                bound.push((*row, Binder::Elements(*source)));
+                self.grouped.insert(*f, *value);
+            }
             if let Some((binds, _)) = kind.as_fix() {
                 bound.extend(binds.iter().map(|&(v, _)| (v, Binder::Fix(t))));
             }
@@ -327,6 +341,14 @@ impl<'t> Flows<'t> {
         self.at || self.under_at.contains(&t)
     }
 
+    /// Returns the value `t` takes of a row of a group, when it applies the group's function.
+    pub(super) fn grouped(&self, t: Tm) -> Option<Tm> {
+        let Kind::App(f, _) = self.terms.kind(t) else {
+            return None;
+        };
+        self.grouped.get(&self.terms.kind(*f).as_var()?).copied()
+    }
+
     /// Returns what the value of `t` holds.
     pub(super) fn flow(&mut self, bodies: &mut Bodies, t: Tm) -> Flow {
         let mut chain = Vec::new();
@@ -344,7 +366,8 @@ impl<'t> Flows<'t> {
             Some(found) => found.clone(),
             None => {
                 let outer = std::mem::take(&mut self.read);
-                let raw = self.raw(bodies, end);
+                let mut raw = self.raw(bodies, end);
+                raw.grouped |= self.grouped(end).is_some();
                 let f = typed(bodies.schema, self.terms.ty(end), raw);
                 let by = std::mem::replace(&mut self.read, outer);
                 self.memo.insert(end, (f.clone(), by));
@@ -417,6 +440,7 @@ impl<'t> Flows<'t> {
         }
         Flow {
             keys: BTreeSet::from([KeySource::Row]),
+            grouped: self.flow(bodies, x).grouped,
             ..Flow::built()
         }
     }
@@ -426,6 +450,7 @@ impl<'t> Flows<'t> {
     fn field(&mut self, bodies: &mut Bodies, x: Tm, name: &str) -> Flow {
         let mut f = self.flow(bodies, x).loosened();
         let schema = bodies.schema;
+        f.grouped &= f.origins.iter().any(|o| schema.self_key(o.rel, name));
         let (mut declaring, mut built) = (BTreeSet::new(), false);
         for d in stored_field(schema, self.terms, x, name).1 {
             let ty = &schema.ty(d.def()).field_def(d).ty;
@@ -490,6 +515,7 @@ impl<'t> Flows<'t> {
             Kind::Prim(_, xs) => self.join(bodies, xs.iter().copied()).loosened().given(),
             Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => {
                 let mut out = Flow::built();
+                out.loose = terms.kind(t).as_record().is_none();
                 for &(_, a) in fs {
                     out.join(self.flow(bodies, a));
                     if let Kind::Field(row, _) = terms.kind(a)
@@ -501,6 +527,7 @@ impl<'t> Flows<'t> {
                 out
             }
             Kind::Field(x, name) if terms.ty(t).mentions(&is_key) => self.field(bodies, *x, name),
+            Kind::Field(x, _) if matches!(terms.ty(*x), Ty::Record(_)) => self.flow(bodies, *x),
             Kind::Field(x, _) => self.flow(bodies, *x).loosened(),
             Kind::Case { scrutinee, arms } => {
                 let live: Vec<Tm> = arms
@@ -549,7 +576,7 @@ impl<'t> Flows<'t> {
                 f.unknown |= matches!(op, Agg::User(_));
                 f
             }
-            Kind::Group { source, by, .. } => self.join(bodies, [*source, *by]).loosened(),
+            Kind::Group { source, by, .. } => self.join(bodies, [*source, *by]),
             Kind::Fix(binds, body) => {
                 for &(v, _) in binds {
                     self.fix.insert(v, Flow::default());
@@ -590,6 +617,7 @@ impl<'t> Flows<'t> {
                 let args = args.iter().map(|&a| self.flow(bodies, a)).collect();
                 called(bodies, *func, Context::call(args, self.at(t)))
             }
+            Kind::App(..) if let Some(value) = self.grouped(t) => self.flow(bodies, value),
             Kind::App(..)
             | Kind::AtApart { .. }
             | Kind::Insert(..)

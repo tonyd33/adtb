@@ -468,7 +468,10 @@ field of a relation is read whenever a row is ranged over. Rows of one
 relation read at one state are equal exactly when their keys are, so
 merging only such rows, as a union or the result of a comprehension
 does when it drops duplicates, reads their key and no other field of
-them. This
+them. A group reads its key, the value it groups of each row, and of that
+value what an aggregate or the `select` inspects; it reads its rows whole
+only where the result keeps them. An aggregate over several generators
+reads what its value and condition inspect. This
 definition of reading serves
 grants, translation across migrations
 ([evolution.md §7.2](evolution.md#72-translation-is-decided-at-apply))

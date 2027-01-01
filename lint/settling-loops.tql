@@ -51,6 +51,7 @@ ends = [
   (r"adtb-lang/src/reads/mod\.rs$", "occurrences"),
   (r"adtb-lang/src/reads/mod\.rs$", "stored_field"),
   (r"adtb-lang/src/reads/mod\.rs$", "chain"),
+  (r"adtb-lang/src/reads/mod\.rs$", "chain"),
   (r"adtb-lang/src/reads/mod\.rs$", "parameters"),
   (r"adtb-lang/src/reads/origin\.rs$", "flow"),
   (r"adtb-lang/src/reads/origin\.rs$", "called"),

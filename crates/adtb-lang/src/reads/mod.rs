@@ -501,6 +501,7 @@ impl ReadSet {
         let mut passed: Vec<(Tm, BTreeSet<How>)> = Vec::new();
         if let Kind::App(_, a) = terms.kind(o.t)
             && live
+            && arena.flows.grouped(o.t).is_none()
         {
             passed.push((*a, BTreeSet::from([any])));
         }
@@ -659,11 +660,16 @@ impl ReadSet {
             match declared(schema, *rel) {
                 Some(rel) => {
                     self.reached.insert(rel);
-                    let mut from = arena.flows.flow(bodies, *key).keys().clone();
+                    let flow = arena.flows.flow(bodies, *key);
+                    let mut from = flow.keys().clone();
                     if from.is_empty() {
                         from.insert(KeySource::Unknown);
                     }
-                    (self.references.entry((rel, admits.clone())).or_default()).extend(from);
+                    // The own key of a row a group holds may name a row of any constructor.
+                    (self.references)
+                        .entry((rel, admits.clone().filter(|_| !flow.grouped)))
+                        .or_default()
+                        .extend(from);
                 }
                 None if used != Use::Unused => rows_in(terms.ty(t), &mut self.rows),
                 None => {}
@@ -908,7 +914,8 @@ fn binds_alias(terms: &Terms, e: Tm) -> bool {
 /// field's value and they are used as values. A branch of an `if` on a constructor built in
 /// place, or an arm of a `match` on one, that evaluation does not take is unused. The value a
 /// `let` binds and each argument of a call are evaluated, not whole; their other uses are those
-/// of the variable's occurrences and of the body's parameter. Any other child is used as `t` is.
+/// of the variable's occurrences and of the body's parameter. The function of a group uses the
+/// value it takes of a row as `t` is, and no more of the row. Any other child is used as `t` is.
 ///
 /// Preconditions: `o` is used.
 fn operands(bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) -> Vec<Occurrence> {
@@ -929,13 +936,8 @@ fn operands(bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) -> Vec<Occurr
         }
     };
     let tests = decides(true);
-    let all = |whole: Whole| {
-        kind.children()
-            .into_iter()
-            .map(|c| (c, whole, used))
-            .collect()
-    };
     let with = |cs: Vec<(Tm, Whole)>| cs.into_iter().map(|(c, w)| (c, w, used)).collect();
+    let all = |whole| with(kind.children().into_iter().map(|c| (c, whole)).collect());
     let children: Vec<(Tm, Whole, Use)> = match kind {
         Kind::Field(..)
         | Kind::Key(..)
@@ -978,12 +980,6 @@ fn operands(bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) -> Vec<Occurr
         Kind::Block(w, body) => with(vec![(*w, Whole::Yes), (*body, whole)]),
         Kind::At { point, .. } if !bodies.past => with(vec![(*point, Whole::Yes)]),
         Kind::At { point, body, .. } => with(vec![(*point, Whole::Yes), (*body, whole)]),
-        Kind::AtApart { point, args, .. } => with(
-            std::iter::once(point)
-                .chain(args)
-                .map(|x| (*x, Whole::Yes))
-                .collect(),
-        ),
         Kind::Case { scrutinee, arms } => {
             let matched = decides(arms.iter().any(|a| a.body != arms[0].body));
             let w = if arms_bind_rows(terms, *scrutinee, arms) {
@@ -1037,10 +1033,12 @@ fn operands(bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) -> Vec<Occurr
         Kind::Upsert {
             rows, otherwise, ..
         } => with(vec![(*rows, Whole::No), (*otherwise, Whole::Yes)]),
+        Kind::App(..) if let Some(t) = arena.flows.grouped(t) => with(vec![(t, whole)]),
         Kind::Var(..)
         | Kind::Const(..)
         | Kind::Prim(..)
         | Kind::App(..)
+        | Kind::AtApart { .. }
         | Kind::Caller
         | Kind::Rel(..)
         | Kind::Transition(..)
@@ -1087,22 +1085,49 @@ fn merging(bodies: &mut Bodies, arena: &mut Arena, of: Tm, whole: Whole) -> Whol
 }
 
 /// Returns the sources and the innermost body of the chain of `for`s from `t`, each the body of
-/// the one before, with whether each is used whole: the body as `t` is when it yields only values
-/// the chain's generators bind, else as a merge of what it yields.
+/// the one before, with whether each is used whole: the body as the merge of what it yields, by
+/// each field of a record it builds, but those that no two elements of `t` need comparing for.
 fn chain(bodies: &mut Bodies, arena: &mut Arena, t: Tm, whole: Whole) -> Vec<(Tm, Whole)> {
     let terms = arena.terms;
-    let (mut vars, mut out, mut body) = (Vec::new(), Vec::new(), t);
-    while let Kind::For(y, e, b) = terms.kind(body) {
-        vars.push(*y);
+    let (mut out, mut body) = (Vec::new(), t);
+    while let Kind::For(_, e, b) = terms.kind(body) {
         out.push((*e, Whole::No));
         body = *b;
     }
-    let yields = if yields(terms, body, &vars) {
-        whole
+    let (mut sources, mut end) = (BTreeMap::new(), terms.kind(t));
+    loop {
+        end = if let Some((v, e, b)) = end.as_for() {
+            sources.insert(v, e);
+            terms.kind(b)
+        } else if let Kind::If(_, b, none) = end
+            && terms.kind(*none).is_empty_set()
+        {
+            terms.kind(*b)
+        } else {
+            break;
+        }
+    }
+    let one = if let Kind::Singleton(t) = end {
+        *t
     } else {
-        merging(bodies, arena, body, whole)
+        body
     };
-    out.push((body, yields));
+    let fields = terms.kind(one).as_record();
+    let values: Vec<Tm> = fields.map_or(vec![one], |fs| fs.iter().map(|f| f.1).collect());
+    let source = |k: &Kind| sources.get(&k.as_var()?);
+    // The elements of a source are distinct, and the source is one while the variables it reads
+    // are: a value bound from one needs comparing only with those of another.
+    let compared = values.iter().filter(|t| {
+        source(terms.kind(**t)).is_none_or(|e| {
+            terms.any(*e, |k| {
+                source(k).is_some() && !values.iter().any(|t| terms.kind(*t) == k)
+            })
+        })
+    });
+    out.push((
+        body,
+        compared.fold(whole, |w, t| w.max(merging(bodies, arena, *t, whole))),
+    ));
     out
 }
 

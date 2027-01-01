@@ -35,6 +35,8 @@ use adtb_testkit::spec::{
 };
 use adtb_testkit::{Rng, profile, running};
 
+#[path = "soundness/answers.rs"]
+mod answers;
 #[path = "soundness/reads.rs"]
 mod reads;
 

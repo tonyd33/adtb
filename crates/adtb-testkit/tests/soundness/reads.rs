@@ -27,11 +27,10 @@ const READ_SEEDS: u64 = 1000;
 
 /// Each kind of case, and the fewest drawn cases of it a run reaches per [`READ_SEEDS`] seeds,
 /// and at least one.
-const FLOORS: [(&str, usize); 20] = [
+const FLOORS: [(&str, usize); 19] = [
     ("field access", 10),
     ("whole row", 10),
     ("union", 30),
-    ("select", 10),
     ("match", 10),
     ("field deciding", 10),
     ("admitted with the charged fields", 10),
@@ -121,7 +120,7 @@ struct Recorded {
     charged: BTreeSet<Charge>,
     /// The relations whose stored rows were read.
     read_rels: BTreeSet<RelId>,
-    /// Whether a union or `for` merged stored rows of one relation only.
+    /// Whether a union merged stored rows of one relation only.
     keyed: bool,
     /// The constructors of each relation ranged over with a set that leaves one out.
     selected: BTreeMap<RelId, BTreeSet<u32>>,
@@ -414,7 +413,7 @@ impl Observe for Seen<'_> {
 
     fn whole(&self, ty: &Ty, how: Whole, values: &[Value]) {
         let elem = match (how, ty) {
-            (Whole::Union | Whole::Select, Ty::Set(t) | Ty::NonEmpty(t)) => &**t,
+            (Whole::Union, Ty::Set(t) | Ty::NonEmpty(t)) => &**t,
             _ => ty,
         };
         let rels: BTreeSet<Option<RelId>> = values
@@ -428,10 +427,7 @@ impl Observe for Seen<'_> {
             at.hows.insert(how);
         }
         // Rows of one relation as stored are equal exactly when their keys are.
-        if matches!(how, Whole::Union | Whole::Select)
-            && rels.len() == 1
-            && rels.first().is_some_and(Option::is_some)
-        {
+        if how == Whole::Union && rels.len() == 1 && rels.first().is_some_and(Option::is_some) {
             at.keyed = true;
             return;
         }
@@ -522,7 +518,7 @@ impl Observe for Seen<'_> {
 }
 
 /// Returns the registered query of ad hoc query `text` in `fx`, or why it does not check.
-fn registered(fx: &Fixture, module: ModuleId, text: &str) -> Result<Query, String> {
+pub(super) fn registered(fx: &Fixture, module: ModuleId, text: &str) -> Result<Query, String> {
     let items = adtb_lang::parse::parse_adhoc(text, Options::default())
         .ok()
         .map_err(|ds| format!("it does not parse: {ds:?}"))?;
@@ -757,7 +753,6 @@ impl Run {
                 !at.fields.is_empty(),
                 at.hows.contains(&Whole::Operand) || at.hows.contains(&Whole::Compared),
                 at.hows.contains(&Whole::Union),
-                at.hows.contains(&Whole::Select),
                 at.matched,
                 !at.decided.is_empty(),
                 granted.is_ok(),
@@ -898,7 +893,7 @@ fn show(schema: &Schema, f: FieldRef) -> String {
 /// each field read of a stored row, or of a stored row a value used whole holds, is charged to the
 /// relation and constructor the row is stored in, each field a `match` or `if` outside a
 /// product's field argument chooses by, through calls, function values and user aggregates,
-/// decides and distinguishes there. A union or `for` that merges stored rows of one relation only
+/// decides and distinguishes there. A union that merges stored rows of one relation only
 /// compares their keys and reads no other field of them. The engine's ad hoc gate finds a role
 /// granted exactly what the read set reads lacking nothing of the query, and one granted that less
 /// any one field but a key the reference read lacking that field alone.
@@ -906,9 +901,9 @@ fn show(schema: &Schema, f: FieldRef) -> String {
 /// The observer shares these rules with the read set, so the search cannot find them wrong: a
 /// choice within a field argument of a product the query builds, the query's function values
 /// included, decides nothing; a `match` whose arms all have one body does not distinguish; a
-/// field `with` carries unchanged, or of a value built in place, reads no stored row; a `for`
-/// yielding an element one of its generators bound merges no rows; and a union or `for` that
-/// merges rows chooses which elements a set holds, not their values.
+/// field `with` carries unchanged, or of a value built in place, reads no stored row; and a union
+/// that merges rows chooses which elements a set holds, not their values. The observer is told
+/// nothing of what a `for` merges: the search by answers finds a read set short of it.
 ///
 /// The read set counts more than the observer sees where a function value is applied: the
 /// argument decides by every field of its types, whatever the function value's body reads. Each
