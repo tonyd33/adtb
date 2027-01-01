@@ -112,7 +112,7 @@ add type {k} = A | B
 add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64, z: I64 } | C { y: I64 }
 add relation {r} : {t} key id generate sequence
 define fn {g} (t: {t}) -> I64 = match t | A _ -> 1 | B _ -> 2 | C _ -> 3
-add check {c} on {r}.(A | B) (x != 5 or exists t in {r} where t.id == id and {g}(t) == 3)
+add check {c} on {r}.(A | B) (x != 5 or {g}(self) == 3)
 split constructor {t}.C into C1 { y: I64 } | C2 { y: I64 }
   by match
     | C { y } -> if y > 1 then C1 { y: y } else C2 { y: y }
@@ -127,7 +127,7 @@ add type {k} = A | B
 add type {t} { id: Key {r}, n: I64 } = A { x: I64, z: I64 } | B { x: I64 } | C { y: I64 }
 add relation {r} : {t} key id generate sequence
 define fn {g} (t: {t}) -> I64 = match t | A _ -> 1 | B _ -> 2 | C _ -> 3
-add check {c} on {r}.(A | B) (x != 5 or exists t in {r} where t.id == id and {g}(t) == 3)
+add check {c} on {r}.(A | B) (x != 5 or {g}(self) == 3)
 split constructor {t}.C into C1 { y: I64 } | C2 { y: I64 }
   by match
     | C { y } -> if y > 1 then C1 { y: y } else C2 { y: y }
@@ -224,8 +224,8 @@ shape SplitCheckFnComputed Split refused
 add type {k} = G | F
 add type {t} { id: Key {r}, n: I64 } = S { p: {k}, sub: I64 } | E { e: I64 }
 add relation {r} : {t} key id generate sequence
-define fn {g} (k: Key {r}) -> Set I64 = from x in {r}.S where x.id == k select x.sub
-add check {c} on {r}.S (exists v in {g}(id) where v >= (-2))
+define fn {g} (t: {t}) -> I64 = match t | S s -> s.sub | E _ -> 0
+add check {c} on {r}.S ({g}(self) >= (-2))
 split constructor {t}.S into G { sub: I64 } | F { sub: I64 }
   by match
     | S { p: G, sub } -> G { sub: sub + 1 }

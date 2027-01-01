@@ -56,8 +56,17 @@ impl<'a> Judge<'a> {
     }
 
     /// Refuse `t` of `terms`, a body of kind `root`, when it reaches what the entry of `root`
-    /// forbids, through every function and aggregate it calls, dead terms included.
+    /// forbids, through every function and aggregate it calls, dead terms included. A check is
+    /// judged by what it reads for each row it ranges over.
     pub(crate) fn judge(&self, root: RootKind, terms: &Terms, t: Tm) -> Result<(), Refusal> {
+        let t = match *terms.kind(t) {
+            Kind::For(_, rows, each)
+                if root == RootKind::Check && matches!(terms.kind(rows), Kind::Rel(..)) =>
+            {
+                each
+            }
+            _ => t,
+        };
         admit(root, &self.closure(terms, &[t]).0)
     }
 

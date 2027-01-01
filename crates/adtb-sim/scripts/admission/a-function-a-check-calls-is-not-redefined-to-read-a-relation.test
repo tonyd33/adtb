@@ -1,0 +1,12 @@
+# A function a check calls is not given a body that reads a relation.
+migrate
+  module app
+  add module app
+  add type User = { id: I64, n: I64 }
+  add relation users : User key id
+  define fn f (n: I64) -> I64 = n
+  add check c on users (f(n) > 0)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "redefine fn f (n: I64) -> I64 = count(u for u in users)", detail: "a row check must not read a relation: write a constraint" } } }
+  module app
+  redefine fn f (n: I64) -> I64 = count(u for u in users)

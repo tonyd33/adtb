@@ -1,0 +1,9 @@
+# A check reads only its row, so it reads no relation.
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "add check c on phones (exists u in users where u.name == \"a\")", detail: "a row check must not read a relation: write a constraint" } } }
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  add type Phone = { id: Key phones, owner: Key users, seen: I64 }
+  add relation phones : Phone key id generate sequence
+  add check c on phones (exists u in users where u.name == "a")

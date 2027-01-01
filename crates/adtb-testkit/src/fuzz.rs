@@ -1427,7 +1427,9 @@ fn schema_text(rng: &mut Rng) -> String {
     for k in 0..rng.below(2) {
         let r = rng.below(n as u64) as usize;
         let fields = world.rels[r].1.clone();
-        let cond = g.with_all(&fields, |s| s.expr(rng, &G::Bool, 2));
+        let cond = std::iter::repeat_with(|| g.with_all(&fields, |s| s.expr(rng, &G::Bool, 2)))
+            .find(|cond| !cond.contains(" in "))
+            .expect("a draw that reads no relation");
         out.push_str(&format!("check k{k} on r{r} ({cond})\n"));
     }
     out

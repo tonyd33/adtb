@@ -1,0 +1,22 @@
+# A check is judged whatever the query memory. A domain whose predicate faults over a row is broken by
+# it.
+migrate
+  module app
+  add module app
+  add type X = { id: I64, k: I64 }
+  add relation xs : X key id
+
+run
+  insert xs { id: 1, k: 1 }
+
+option query_memory_bytes 1
+
+migrate
+  module app
+  add check own on xs (k > 0)
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add field X.d: Div fill match", detail: "constraint app::Div.domain is violated by X { id: 1, k: 1, d: Div(0) }" } } }
+  module app
+  add type Div = new I64 where 10 / self > 0
+  add field X.d: Div fill match
+    | X x -> Div(x.k - 1)

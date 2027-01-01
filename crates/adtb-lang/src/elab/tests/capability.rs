@@ -13,6 +13,17 @@ const ALL_REFUSED: &[Reach] = &[
     Reach::Write,
 ];
 
+const VALUE_ONLY: &[Reach] = &[
+    Reach::Volatile,
+    Reach::Caller,
+    Reach::Nondeterministic,
+    Reach::File,
+    Reach::Transition,
+    Reach::Write,
+    Reach::Deref,
+    Reach::Relation,
+];
+
 const ROW_ONLY: &[Reach] = &[
     Reach::Volatile,
     Reach::Caller,
@@ -40,21 +51,12 @@ const REFUSED: [(RootKind, &[Reach], &str); 17] = [
     ),
     (
         RootKind::Check,
-        ALL_REFUSED,
-        "constraints.md 2.2: the constraint over one row; security.md 1.2",
+        VALUE_ONLY,
+        "constraints.md 2.2: reads only its row; security.md 1.2",
     ),
     (
         RootKind::Domain,
-        &[
-            Reach::Volatile,
-            Reach::Caller,
-            Reach::Nondeterministic,
-            Reach::File,
-            Reach::Transition,
-            Reach::Write,
-            Reach::Deref,
-            Reach::Relation,
-        ],
+        VALUE_ONLY,
         "constraints.md 2.3: reads only its value",
     ),
     (
@@ -64,16 +66,7 @@ const REFUSED: [(RootKind, &[Reach], &str); 17] = [
     ),
     (
         RootKind::Default,
-        &[
-            Reach::Volatile,
-            Reach::Caller,
-            Reach::Nondeterministic,
-            Reach::File,
-            Reach::Transition,
-            Reach::Write,
-            Reach::Deref,
-            Reach::Relation,
-        ],
+        VALUE_ONLY,
         "derived.md 4.1: closed and deterministic, calls allowed",
     ),
     (
@@ -347,7 +340,7 @@ fn every_root_is_refused_exactly_the_reaches_its_entry_forbids() {
     assert_eq!(REFUSALS, refusals);
 }
 
-const REFUSALS: usize = 206;
+const REFUSALS: usize = 214;
 
 #[test]
 fn an_at_body_never_writes() {

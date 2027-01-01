@@ -11,7 +11,7 @@ migrate
   add type T { id: Key ts } = A { x: I64 } | B { x: I64 } | C { y: I64 }
   add relation ts : T key id generate sequence
   define fn f (t: T) -> I64 = match t | A _ -> 1 | B _ -> 2 | C _ -> 3
-  add check pos on ts.(A | B) (x > 0 or exists t in ts where t.id == id and f(t) == 3)
+  add check pos on ts.(A | B) (x > 0 or f(self) == 3)
 
 migrate
   module app

@@ -3,6 +3,7 @@
 # comparison stops at line N, at a step or a result of KIND no run past is comparable. A case
 # passes only while its parity reaches as listed here, and a case not listed only while it
 # compares every operation.
+scripts/admission/a-function-a-check-calls-is-not-redefined-to-read-a-relation.test: in process only: no step has a wire form
 scripts/admission/a-migration-past-its-spend-building-incremental-checks-is-refused.test: in process only: no step has a wire form
 scripts/admission/constraint-calls-a-nondeterministic-host-fn.test: in process only: no step has a wire form
 scripts/admission/constraint-reads-a-dead-volatile-relation.test: in process only: no step has a wire form
@@ -20,6 +21,10 @@ scripts/admission/read-no-field-connects-is-refused.test: in process only: no st
 scripts/admission/recursion-is-outside-the-bound.test: in process only: no step has a wire form
 scripts/admission/refused-relation-reports-only-its-refusal.test: in process only: no step has a wire form
 scripts/admission/refused-type-or-function-reports-only-its-refusal.test: in process only: no step has a wire form
+scripts/admission/row-check-dereferences-a-key-through-a-computed-field.test: in process only: no step has a wire form
+scripts/admission/row-check-dereferences-a-key.test: in process only: no step has a wire form
+scripts/admission/row-check-reads-a-relation-through-a-fn.test: in process only: no step has a wire form
+scripts/admission/row-check-reads-a-relation.test: in process only: no step has a wire form
 scripts/admission/transition-read-in-an-if-condition-is-refused.test: in process only: no step has a wire form
 scripts/admission/transition-read-inside-an-aggregate-is-refused.test: in process only: no step has a wire form
 scripts/admission/transition-read-under-negation-is-refused.test: in process only: no step has a wire form

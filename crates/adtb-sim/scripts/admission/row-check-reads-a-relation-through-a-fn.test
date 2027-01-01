@@ -1,0 +1,10 @@
+# A check reads only its row, so it calls no function that reads a relation.
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "add check c on phones (named(seen) == 0)", detail: "a row check must not read a relation: write a constraint" } } }
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  add type Phone = { id: Key phones, owner: Key users, seen: I64 }
+  add relation phones : Phone key id generate sequence
+  define fn named (n: I64) -> I64 = count(u for u in users where n > 0)
+  add check c on phones (named(seen) == 0)

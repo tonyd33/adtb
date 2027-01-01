@@ -11,7 +11,7 @@ migrate
   add type T { id: Key ts } = A { x: I64 } | B { x: I64, z: I64 } | C { y: I64 }
   add relation ts : T key id generate sequence
   define fn g (t: T) -> I64 = match t | A _ -> 1 | B _ -> 2 | C _ -> 3
-  add check c on ts.(A | B) (x != 5 or exists t in ts where t.id == id and g(t) == 3)
+  add check c on ts.(A | B) (x != 5 or g(self) == 3)
 
 migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into M { k: K, x: I64 }", detail: "check `c` has no image under the merge: its reads could not be judged, as fn `g` does not check here\n`M` is not a constructor of T\n`C` is not a constructor of T" } } }
   module app

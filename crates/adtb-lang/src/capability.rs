@@ -51,7 +51,7 @@ pub enum Reads {
     Past,
     /// The snapshot, through a pin that hides constructors added after it.
     HidingPin,
-    /// The value it constrains or the literals it holds.
+    /// The value or row it constrains or the literals it holds.
     Value,
 }
 
@@ -109,9 +109,8 @@ pub fn entry(kind: RootKind) -> Entry {
             Reads::Unchecked,
             &[Volatile, Caller, Nondeterministic, File, Write],
         ),
-        RootKind::Check => (Reads::Unchecked, PURE),
         RootKind::DeleteAction => (Reads::Value, PURE),
-        RootKind::Domain | RootKind::Default => (
+        RootKind::Check | RootKind::Domain | RootKind::Default => (
             Reads::Value,
             &[
                 Volatile,
@@ -217,7 +216,13 @@ impl Refusal {
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} must not {}", self.root, self.reach)
+        write!(f, "{} must not {}", self.root, self.reach)?;
+        match (self.root, self.reach) {
+            (RootKind::Check, Reach::Relation | Reach::Deref) => {
+                f.write_str(": write a constraint")
+            }
+            _ => Ok(()),
+        }
     }
 }
 

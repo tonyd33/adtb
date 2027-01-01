@@ -188,7 +188,9 @@ constraint email_length =
 
 The expression of a check is a `Bool` expression over one row of the
 scope. The row's fields are in scope by name and the row itself as
-`self`. It may not read any relation. Scopes are in §3.
+`self`. It may not read a relation or follow a key, directly or through
+a function or a computed field it uses. Such a check is refused when
+declared, and a constraint states it instead. Scopes are in §3.
 
 ### 2.3 Domains
 
@@ -641,9 +643,9 @@ two identities, both checks of `has_identity` pass on their own
 snapshots, and at most one of the two commits; the other fails with a
 serialization failure and may be retried.
 
-A check that reads a stored view or a maintained aggregate records that
-read like any other, even where writes maintaining the view record
-none ([derived.md](derived.md)), so a constraint over a stored total
+A constraint over a stored view or a maintained aggregate records its
+read of it like any other, even where writes maintaining the view record
+none ([derived.md](derived.md)), so one over a stored total
 cannot be jointly violated either.
 
 Rulings: constraint/concurrent/serial-checks, engine/write-skew/by-isolation, engine/serializable-only

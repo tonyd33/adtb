@@ -23,8 +23,8 @@ migrate
   add check one on ws.S (sub > 0)
   add type V { id: Key vs } = S { p: P, sub: I64 } | E { e: I64 }
   add relation vs : V key id generate sequence
-  define fn subof (k: Key vs) -> Set I64 = from x in vs.S where x.id == k select x.sub
-  add check viafn on vs.S (exists v in subof(id) where v >= 0)
+  define fn subof (v: V) -> I64 = match v | S s -> s.sub | E _ -> 0
+  add check viafn on vs.S (subof(self) >= 0)
 
 run
   insert identities.Social { provider: Google, sub: "g1" }
@@ -82,7 +82,7 @@ query rowsort
 "check beside on us.(S | E) (sub > 0)"
 "check one on ws.G (gid > 0)"
 "check sub_present on identities.(Google | Facebook) (scalar_len(gid) > 0)"
-"check viafn on vs.S (exists v in subof(id) where v >= 0)"
+"check viafn on vs.S (subof(self) >= 0)"
 "key id"
 
 query rowsort
@@ -109,7 +109,7 @@ query rowsort
 "check beside on us.(S | E) (sub > 0)"
 "check one on ws.S (sub > 0)"
 "check sub_present on identities.Social (scalar_len(sub) > 0)"
-"check viafn on vs.S (exists v in subof(id) where v >= 0)"
+"check viafn on vs.S (subof(self) >= 0)"
 "key id"
 
 query rowsort
@@ -139,7 +139,7 @@ query rowsort
 "check beside on us.(S | E) (sub > 0)"
 "check one on ws.G (uid > 0)"
 "check sub_present on identities.(Gmail | Facebook) (scalar_len(gid) > 0)"
-"check viafn on vs.S (exists v in subof(id) where v >= 0)"
+"check viafn on vs.S (subof(self) >= 0)"
 "key id"
 
 reopen
@@ -164,7 +164,7 @@ query rowsort
 "check beside on us.(S | E) (sub > 0)"
 "check one on ws.G (gid > 0)"
 "check sub_present on identities.(Google | Facebook) (scalar_len(gid) > 0)"
-"check viafn on vs.S (exists v in subof(id) where v >= 0)"
+"check viafn on vs.S (subof(self) >= 0)"
 "key id"
 
 query rowsort
