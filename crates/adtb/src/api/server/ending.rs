@@ -987,10 +987,14 @@ impl<R: Runtime> Shared<R> {
 
     /// Record the owner's request `r`, and stop the call unless it has committed, settled, or
     /// produced and drained its output: cancel its running statement through `token` and
-    /// withdraw it from the scheduler. A call that committed keeps its output on a cancel.
+    /// withdraw it from the scheduler. A call that committed keeps its output on a cancel. A Begin,
+    /// Commit or Rollback only takes another step, in which a Begin finds its session terminated.
     pub(super) fn request(&self, admitted: &exec::Admitted<R>, r: Request, token: &CancelToken) {
+        if self.state.lock(&self.rt).control {
+            return admitted.waker().wake();
+        }
         let stop = self.with(|s| {
-            if s.control || (s.drained && s.produced) || (s.decided && !s.kept) {
+            if (s.drained && s.produced) || (s.decided && !s.kept) {
                 return (false, [None, None]);
             }
             if s.kept {

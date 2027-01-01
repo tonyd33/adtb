@@ -23,6 +23,7 @@ use super::super::stop::Stops;
 use super::super::text::Prepared;
 use super::super::txn::{TxnOptions, expired};
 use super::super::{Durability, Entered, Error, RejectReason, TxnId, Unreturned};
+use super::activity::Live;
 use super::binding::RoleBinding;
 use super::deferring::Deferring;
 use super::ending::{
@@ -118,6 +119,17 @@ impl<R: Runtime> Registry<R> {
         }
     }
 
+    /// Have the engine end each transaction session `session` began, one that a request holds as
+    /// that request ends, unless it commits or rolls back.
+    pub(super) fn terminate(&self, session: u64) {
+        let open = self.open.lock(&self.rt).clone();
+        for o in open.values() {
+            if o.session == session {
+                o.slot.terminate();
+            }
+        }
+    }
+
     fn forget(&self, id: TxnId) {
         let gone = self.open.lock(&self.rt).remove(&id);
         drop(gone);
@@ -137,6 +149,8 @@ pub(super) struct Open<R: Runtime> {
     rt: R,
     id: TxnId,
     key: Key,
+    /// The session that began it.
+    session: u64,
     slot: Arc<Slot<R>>,
     began: Instant,
     read_only: bool,
@@ -280,7 +294,7 @@ impl<R: Runtime> Open<R> {
 
     /// Returns when the transaction passes its transaction limit, and the failure there.
     pub(super) fn expires(&self) -> Option<exec::Deadline> {
-        self.slot.ends().map(|(at, limit)| exec::Deadline {
+        self.slot.limit().map(|(at, limit)| exec::Deadline {
             at,
             error: exec::Error::TransactionExpired(limit),
         })
@@ -386,7 +400,7 @@ enum Act<R: Runtime> {
 /// A Begin, and the deferrable read it waits on once begun.
 struct Begin {
     key: Key,
-    session: u64,
+    session: Arc<Live>,
     /// The role and caller its `Commit` row names.
     by: By,
     opts: TxnOptions,
@@ -463,11 +477,13 @@ impl<R: Runtime> Doing for Control<R> {
 
 /// Begin the transaction of `b`, waiting without the worker for a deferrable read's snapshot to
 /// be safe, and add it to the registry. Returns its completion naming it, `None` while it waits.
+/// Fail with `Terminated` once its session is terminated.
 fn begin<R: Runtime>(
     e: &Entered<'_, R>,
     b: &mut Begin,
     waker: &Waker,
 ) -> Result<Option<Completion>, Error> {
+    b.session.open()?;
     let d = match b.deferring.take() {
         Some(d) => d,
         None => {
@@ -501,13 +517,15 @@ fn begin<R: Runtime>(
 /// Add `tx`, the transaction `id` that `b` began, to the registry under the file's transaction
 /// and idle limits. Returns the Begin's completion.
 fn opened<R: Runtime>(e: &Entered<'_, R>, b: &Begin, id: TxnId, tx: Txn) -> Completion {
-    e.db.tag(&tx, id.get(), b.session, true);
+    let session = b.session.id();
+    e.db.tag(&tx, id.get(), session, true);
     let began = tx.began();
     let expiry = Expiry::new(e.rt.now(), &e.settings.lock(&e.rt));
     let open = Arc::new(Open {
         rt: e.rt.clone(),
         id,
         key: b.key.clone(),
+        session,
         slot: Slot::new(e.rt.clone(), id, tx, expiry, &e.reaper),
         began,
         read_only: b.opts.read_only,
@@ -521,7 +539,10 @@ fn opened<R: Runtime>(e: &Entered<'_, R>, b: &Begin, id: TxnId, tx: Txn) -> Comp
         by: b.by.clone(),
     });
     let registry = &e.activity.registry;
-    registry.open.lock(&registry.rt).insert(id, open);
+    (registry.open.lock(&registry.rt)).insert(id, open.clone());
+    if b.session.open().is_err() {
+        open.slot.terminate();
+    }
     Completion::Begun { txn: id }
 }
 
@@ -652,7 +673,7 @@ impl<R: Runtime> Through<'_, R> {
         let entry = queued.entry(&handle.enter().rt);
         let begin = Begin {
             key: self.key(),
-            session: self.session.live.id(),
+            session: self.session.live.clone(),
             by: (row.role, row.caller),
             opts: opts.clone(),
             class: entry.priority,

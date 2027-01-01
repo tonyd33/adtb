@@ -311,6 +311,16 @@ impl State {
         }
     }
 
+    /// End it, where it runs, with the session that began it. Returns the state in which it had
+    /// passed its transaction limit before.
+    pub(super) fn terminate(&mut self) -> Option<State> {
+        let expired = self.expiring();
+        if self.life == Life::Open {
+            self.life = Life::Aborted;
+        }
+        expired
+    }
+
     fn living(&self, life: Life) -> State {
         State {
             life,
@@ -683,7 +693,12 @@ fn ended(
         None => Vec::new(),
     };
     let commits = matches!(r, Request::Commit(_));
+    let open = past.terminated && commits && from.life == Life::Open;
+    let terminated = open.then(|| from.living(Life::Aborted));
     match got {
+        Answer::Failed(Error::Rejected {
+            reason: RejectReason::UnknownTransaction,
+        }) if open => terminated.into_iter().collect(),
         Answer::Refused(e) if commits && refused_before(from, e) => vec![from.clone()],
         Answer::Failed(e) | Answer::Refused(e)
             if commits && from.expiring().is_some_and(|s| s.expired() == *e) =>
@@ -693,12 +708,14 @@ fn ended(
         Answer::Unseen if past.halting.is_some() => {
             let mut states = halted(past.halting);
             states.push(next);
+            states.extend(terminated);
             states.extend(doomed(from, r));
             states.extend(from.expiring().filter(|_| commits));
             states
         }
         Answer::Unseen => {
             let mut states = vec![next];
+            states.extend(terminated);
             states.extend(doomed(from, r));
             states.extend(from.expiring().filter(|_| commits));
             states

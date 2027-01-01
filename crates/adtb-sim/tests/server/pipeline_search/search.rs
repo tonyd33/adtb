@@ -1487,6 +1487,14 @@ impl Case {
                 self.quiet(&book.what);
             }
             if past.terminated {
+                let more: Vec<Way> = (book.ways.iter_mut())
+                    .filter_map(|w| {
+                        let state = w.state.terminate()?;
+                        let audited = w.audited.clone();
+                        Some(Way { state, audited })
+                    })
+                    .collect();
+                book.ways.extend(more);
                 by = Conn::new(self.db(), CLERK);
                 self.settle(&by, &mut book);
             }

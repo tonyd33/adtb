@@ -22,6 +22,8 @@ pub(super) struct Expiry {
     open: Option<(Instant, Duration)>,
     /// When the transaction's last call ended, else when it began, and its idle limit.
     idle: Option<(Instant, Duration)>,
+    /// When the session that began it was terminated.
+    terminated: Option<Instant>,
 }
 
 impl Expiry {
@@ -30,18 +32,27 @@ impl Expiry {
         Expiry {
             open: s.transaction().map(|l| (now, l)),
             idle: s.idle().map(|l| (now, l)),
+            terminated: None,
         }
     }
 
     /// Returns when the transaction passes its transaction limit, and the limit.
-    fn ends(&self) -> Option<(Instant, Duration)> {
+    fn limit(&self) -> Option<(Instant, Duration)> {
         self.open.map(|(began, limit)| (began + limit, limit))
     }
 
-    /// Returns when the transaction passes a limit while no call of it runs.
+    /// Returns each instant the transaction ends at while no call of it runs, with the reason.
+    fn ends(&self) -> impl Iterator<Item = (Instant, RejectReason)> {
+        let past = |limit, idle| RejectReason::TransactionExpired { limit, idle };
+        let open = self.limit().map(|(at, limit)| (at, past(limit, false)));
+        let idle = (self.idle).map(|(since, limit)| (since + limit, past(limit, true)));
+        let terminated = (self.terminated).map(|at| (at, RejectReason::UnknownTransaction));
+        [open, idle, terminated].into_iter().flatten()
+    }
+
+    /// Returns when the transaction ends while no call of it runs.
     fn due(&self) -> Option<Instant> {
-        let idle = self.idle.map(|(since, limit)| since + limit);
-        self.ends().map(|(at, _)| at).into_iter().chain(idle).min()
+        self.ends().map(|(at, _)| at).min()
     }
 
     /// Start the idle limit again at `now`, as a call ends.
@@ -51,19 +62,12 @@ impl Expiry {
         }
     }
 
-    /// Returns the refusal of a transaction past a limit at `now`, naming the one it passed
-    /// first, or the transaction limit when it passed both at once.
+    /// Returns the refusal of a transaction that ends by `now`, naming what ended it first, or the
+    /// transaction limit when it passed both limits at once.
     fn passed(&self, now: Instant) -> Option<Error> {
-        let open = self.ends().map(|(at, limit)| (at, limit, false));
-        let idle = self.idle.map(|(since, limit)| (since + limit, limit, true));
-        [open, idle]
-            .into_iter()
-            .flatten()
-            .filter(|(at, ..)| *at <= now)
-            .min_by_key(|(at, ..)| *at)
-            .map(|(_, limit, idle)| {
-                Error::rejected(RejectReason::TransactionExpired { limit, idle })
-            })
+        let ended = self.ends().filter(|(at, _)| *at <= now);
+        let (_, reason) = ended.min_by_key(|(at, _)| *at)?;
+        Some(Error::rejected(reason))
     }
 }
 
@@ -190,6 +194,17 @@ impl<R: Runtime> Slot<R> {
         self.held.lock(&self.rt).expiry.rest(now);
     }
 
+    /// Have the reaper end the transaction now, or as the call that holds it ends.
+    pub(super) fn terminate(self: &Arc<Self>) {
+        {
+            let mut h = self.held.lock(&self.rt);
+            h.expiry.terminated = Some(self.rt.now());
+        }
+        if let Some(reaper) = self.reaper.upgrade() {
+            reaper.watch(self);
+        }
+    }
+
     /// Put back `tx`, taken by [`Slot::take`], as its call ends, starting the idle limit again, and
     /// have the reaper end it at the next limit it passes.
     fn put(&self, tx: Box<Txn>) {
@@ -233,8 +248,8 @@ impl<R: Runtime> Slot<R> {
     }
 
     /// Returns when the transaction passes its transaction limit, and the limit.
-    pub(super) fn ends(&self) -> Option<(Instant, Duration)> {
-        self.held.lock(&self.rt).expiry.ends()
+    pub(super) fn limit(&self) -> Option<(Instant, Duration)> {
+        self.held.lock(&self.rt).expiry.limit()
     }
 
     /// Returns `f` of the open transaction, `None` once it has ended.

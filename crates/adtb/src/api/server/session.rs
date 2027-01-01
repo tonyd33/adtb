@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::task::Waker;
 use std::time::{Duration, SystemTime};
 
 use crate::api::entered::{Enters, RETRY, WeakHandle};
@@ -46,6 +47,18 @@ impl<R: Runtime> RoleSession<R> {
     /// Returns the role name authenticated when the session was issued.
     pub fn role_name(&self) -> &str {
         &self.name
+    }
+
+    /// Have `waker` woken once the session is terminated, unless it was given one before.
+    pub fn wake_when_terminated(&self, waker: &Waker) {
+        if let Some(e) = self.engine.upgrade() {
+            e.enter().activity.wake_when_terminated(&self.live, waker);
+        }
+    }
+
+    /// Fail with `Terminated` once the session is terminated.
+    pub fn live(&self) -> Result<(), Error> {
+        self.live.open()
     }
 
     /// Run `f`, a step of a connection as [`RoleAuthority::step`] runs one, which begins a call or a

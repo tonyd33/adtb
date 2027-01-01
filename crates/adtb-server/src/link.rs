@@ -63,7 +63,7 @@ pub struct Turn<'a> {
     /// Until when no wait for the peer ends anything: the deadline the turn before left, or, where
     /// the server stood still past it, a moment in which what the peer did meanwhile arrives.
     pub spare: Instant,
-    /// Set once the server shuts down.
+    /// Set once the server shuts down or the service said that it drains.
     pub draining: bool,
     /// Set once the peer sends nothing more.
     pub ended: bool,
@@ -78,6 +78,9 @@ pub struct Served {
     pub done: bool,
     /// The connection closes at once, sending nothing more.
     pub cut: bool,
+    /// The service ends of itself: the connection closes within its linger limit from the first turn
+    /// that says so, whatever its peer takes.
+    pub drains: bool,
     /// When the service next needs a turn that nothing else wakes it for.
     pub wake_at: Option<Instant>,
     /// The bytes of all it holds beside `inbound` and `out`.
@@ -644,6 +647,9 @@ impl<R: Runtime> Link<R> {
             self.out.clear();
             self.end(now + self.linger);
             return;
+        }
+        if served.drains {
+            self.watch.drain_by.no_later(&self.hub, now + self.linger);
         }
         if served.cut {
             self.end(now);

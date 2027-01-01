@@ -1995,9 +1995,10 @@ call stops at whichever comes first. Deadlines travel with each call
   to the end of its statement. The call fails with `Rejected { reason: Cancelled }`. An interactive
   transaction the call belongs to stays open and may continue or roll
   back; a registered transaction, which is one call, aborts.
-- `terminate session s` aborts every open transaction of the session,
+- `terminate session s` aborts every open transaction the session began,
   fails each of its running calls with `Rejected { reason: Terminated
-  }`, and ends the session.
+  }`, and ends the session. Over the server its connection ends with it
+  ([wire.md](wire.md#35-ping-and-goodbye)).
 - In process, a call may be given a cancellation token; cancelling the
   token from another thread has the effect of `cancel call`
   ([embedding.md](embedding.md#7-cancellation)). Over the server, a call

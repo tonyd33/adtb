@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
+use std::task::Waker;
 use std::time::Duration;
 
 use adtb_lang::ids::{CatCtorId, CatRelId, engine_ctor as k, engine_field as f, engine_rel};
@@ -64,6 +65,8 @@ pub(in crate::api) struct Live {
     /// The row of `catalog::bundles` of the bundle it last bound.
     bundle: OnceLock<i64>,
     terminated: AtomicBool,
+    /// Wakes the connection it serves once it is terminated.
+    waker: OnceLock<Waker>,
     /// Whether a call of it was admitted past the admission bounds and has not ended.
     stopping: AtomicBool,
     whose: Whose,
@@ -77,6 +80,7 @@ impl Live {
             started,
             bundle: OnceLock::new(),
             terminated: AtomicBool::new(false),
+            waker: OnceLock::new(),
             stopping: AtomicBool::new(false),
             whose,
         }
@@ -310,9 +314,15 @@ impl<R: Runtime> Activity<R> {
         self.sessions.lock(&self.rt).remove(&id);
     }
 
-    /// End role session `id`: refuse its later calls with `Terminated` and stop each call of it
-    /// that has not returned with `Terminated`. Returns the keys of the calls stopped, none for a
-    /// session that has ended.
+    /// Have `waker` woken once `live` is terminated, unless it was given one before.
+    pub(super) fn wake_when_terminated(&self, live: &Live, waker: &Waker) {
+        let _calls = self.calls.lock(&self.rt);
+        live.waker.get_or_init(|| waker.clone());
+    }
+
+    /// End role session `id`: refuse its later calls with `Terminated`, stop each call of it
+    /// that has not returned with `Terminated`, end the transactions it began and wake its
+    /// connection. Returns the keys of the calls stopped, none for a session that has ended.
     ///
     /// Errors:
     /// - `Invalid` when `id` is the engine's session or the program's in process, which end only
@@ -349,6 +359,10 @@ impl<R: Runtime> Activity<R> {
         let stopped = calls.of(live.id);
         for &call in &stopped {
             calls.stop(call, Request::Terminate);
+        }
+        self.registry.terminate(live.id);
+        if let Some(waker) = live.waker.get() {
+            waker.wake_by_ref();
         }
         Ok(stopped)
     }

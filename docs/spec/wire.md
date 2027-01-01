@@ -368,7 +368,12 @@ with the same nonce after every frame it queued before the Ping. A
 client ends a connection with Goodbye: the server stops reading,
 finishes no stream, and closes. Closing a connection cancels every
 call still running on it (§5.7) but does not end interactive
-transactions (§6.2).
+transactions (§6.2). Once the connection's session is terminated
+([catalog.md](catalog.md#84-cancel-and-terminate)), the server reads nothing
+more on it, answers each open stream, with `Rejected { reason: Terminated }`
+unless the call had ended, and closes it when none is left, 2 seconds later at
+most, whatever its client takes. A connection whose database a storage failure
+stopped ends alike, its streams answered with that failure.
 
 ### 3.6 Sessions hold no state
 
@@ -818,7 +823,9 @@ answered with Error `TransactionExpired`. The limits are the `TransactionLimit` 
 `IdleLimit` file settings ([catalog.md](catalog.md#102-file-settings));
 `TransactionLimit` is 5 seconds by default, and Ready sends both
 (§3.4). Losing a connection does not end a
-transaction; the time limit does.
+transaction; the time limit does. `terminate session`
+([catalog.md](catalog.md#84-cancel-and-terminate)) aborts the transactions
+the session began, one a request is running in once that request ends.
 
 ### 6.3 Commit and Rollback
 

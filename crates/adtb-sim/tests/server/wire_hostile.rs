@@ -21,6 +21,19 @@ fn long_names(db: &Database<SimRuntime>) {
     write(db, &format!("{text}\"{long}\" }})"));
 }
 
+/// Let the clients' role stop another session.
+pub(super) fn may_cancel(db: &Database<SimRuntime>) {
+    let granted = (db.role_authority()).grant_capability("web", adtb::Capability::Cancel, false);
+    granted.expect("it grants");
+}
+
+/// Terminate the session of the connection that got `r` by a call of `by` on `stream`.
+pub(super) fn terminate(by: &mut Client, stream: u32, r: &Ready) {
+    let stop = format!("terminate session sys::sessions.key({})", r.connection);
+    by.message(stream, Kind::CallText, &text(&stop, vec![], CREDIT));
+    end_of(&until_final(by, stream).1);
+}
+
 /// Returns the body of a call that reads every name on `credit`.
 fn every(credit: u64) -> Vec<u8> {
     text("from c in shop::customers select c.name", vec![], credit)
@@ -365,4 +378,80 @@ fn values_are_decoded_for_a_role_that_may_send_them_and_within_the_largest_call(
             c.close();
         },
     );
+}
+
+/// Contract: a terminated session's connection closes once each of its streams is answered, one with
+/// no stream at once.
+#[test]
+fn a_terminated_session_answers_its_streams_and_closes_its_connection() {
+    const TERMINATED: u64 = 79;
+    let prepare = |db: &Database<SimRuntime>| {
+        (db.role_authority()
+            .grant_capability("web", adtb::Capability::Cancel, false))
+        .expect("it grants");
+        long_names(db);
+    };
+    served_db(50, 60, Ending::Shutdown, prepare, |rt, addr, _| {
+        let (mut other, _) = ready(rt, addr, bound());
+        for (at, streams) in [(1, 0), (2, MAX_STREAMS)] {
+            let (mut c, r) = ready(rt, addr, bound());
+            for s in 1..=streams {
+                c.message(s, Kind::CallText, &every(CREDIT));
+                until_stalled(&mut c, s);
+            }
+            terminate(&mut other, at, &r);
+            for _ in 0..streams {
+                let m = c.next_within(PROMPT).expect("each is answered");
+                assert_eq!(reason(REJECTED, TERMINATED, &[]), error_of(&m));
+            }
+            assert!(c.closed_within(PROMPT), "{streams} streams");
+            c.close();
+        }
+        other.close();
+    });
+}
+
+/// Contract: a terminated session's connection closes within the drain limit of its listener,
+/// whatever its client still sends and however little of what it is sent the client takes.
+#[test]
+fn a_terminated_client_that_sends_on_and_takes_little_is_closed_at_the_drain_limit() {
+    let prepare = |db: &Database<SimRuntime>| {
+        (db.role_authority()
+            .grant_capability("web", adtb::Capability::Cancel, false))
+        .expect("it grants");
+    };
+    served_db(52, 60, Ending::Shutdown, prepare, |rt, addr, _| {
+        let (mut other, _) = ready(rt, addr, bound());
+        let (mut c, r) = ready(rt, addr, bound());
+        let bad: Vec<u8> = (1..100_000)
+            .flat_map(|s| framed(s, Kind::Call, &[9; 3]))
+            .collect();
+        let mut sent = 0;
+        let mut send = |c: &mut Client| loop {
+            let op = Op::Send {
+                socket: c.socket,
+                buf: AlignedBuf::from_slice(&bad[sent..]),
+                bytes: 0..bad.len() - sent,
+            };
+            match c.until(op, rt.now() + PROMPT / 10).result {
+                Ok(Done::Sent(n)) => sent += n,
+                _ => return,
+            }
+        };
+        send(&mut c);
+        terminate(&mut other, 1, &r);
+        let terminated = rt.now();
+        while !c.ended && rt.now() < terminated + 4 * Settings::default().linger {
+            send(&mut c);
+            c.recv(rt.now() + PROMPT);
+            nap(rt, PROMPT / 2);
+        }
+        let took = rt.now().saturating_since(terminated);
+        assert!(
+            c.ended && took <= Settings::default().linger + PROMPT,
+            "{took:?}"
+        );
+        c.close();
+        other.close();
+    });
 }

@@ -377,7 +377,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         stops.check(&e.rt).map_err(Failed::kept)?;
         let own = OwnThread::current();
         let bounds = stops.bounds(e, opts.fix_rounds, OnWait::Park(own));
-        let expires = self.slot.ends().map(|(at, limit)| exec::Deadline {
+        let expires = self.slot.limit().map(|(at, limit)| exec::Deadline {
             at,
             error: exec::Error::TransactionExpired(limit),
         });

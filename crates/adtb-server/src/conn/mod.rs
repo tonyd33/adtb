@@ -119,6 +119,14 @@ struct Session<R: Runtime> {
     failed: Option<Error>,
 }
 
+impl<R: Runtime> Session<R> {
+    /// Fail with what every request is answered with once the database has stopped or the session is
+    /// terminated.
+    fn serves(&self) -> Result<(), Error> {
+        self.failed.clone().map_or_else(|| self.role.live(), Err)
+    }
+}
+
 enum Phase<R: Runtime> {
     Preface,
     Hello,
@@ -230,8 +238,11 @@ impl<R: Runtime> Wire<R> {
     }
 
     /// Read the preface and the frames that have arrived, as far as the phase and the bound on the
-    /// replies not yet sent allow.
+    /// replies not yet sent allow, and nothing once its session serves no more.
     fn read(&mut self, turn: &mut Turn<'_>) {
+        if matches!(&self.phase, Phase::Serving(s) if s.serves().is_err()) {
+            return;
+        }
         turn.inbound.drain(..std::mem::take(&mut self.consumed));
         if matches!(self.phase, Phase::Preface) {
             if turn.inbound.len() < PREFACE.len() {
@@ -386,11 +397,10 @@ impl<R: Runtime> Wire<R> {
             );
         }
         s.highest = id;
-        let answered = s.failed.is_some() || turn.draining;
         let open = s.streams.len() + s.waiting.len();
         let waiting = s.waiting.iter().map(|w| w.bytes);
         let full = waiting.sum::<usize>() + bytes > self.config.max_message;
-        if !answered && (full || open >= self.config.max_streams as usize) {
+        if !turn.draining && (full || open >= self.config.max_streams as usize) {
             return self.ctl.error(id, &overloaded());
         }
         s.waiting.push_back(Waiting {
@@ -415,8 +425,8 @@ impl<R: Runtime> Wire<R> {
         let mut at = 0;
         while let Some(w) = s.waiting.remove(at) {
             let id = w.stream.0;
-            let opened = if let Some(e) = &s.failed {
-                Err(e.clone())
+            let opened = if let Err(e) = s.serves() {
+                Err(e)
             } else if turn.draining {
                 Err(shutdown())
             } else {
@@ -537,7 +547,10 @@ impl<R: Runtime> Wire<R> {
             }
             match authority.session(&role) {
                 Ok(_) if !turn.seat.take() => Err(overloaded()),
-                Ok(session) => Ok((session, last)),
+                Ok(session) => {
+                    session.wake_when_terminated(turn.waker);
+                    Ok((session, last))
+                }
                 Err(Error::Rejected {
                     reason: RejectReason::Denied { .. },
                 }) => Err(failed()),
@@ -662,14 +675,17 @@ impl<R: Runtime> Wire<R> {
         Ok((ready, session))
     }
 
-    /// Take each stream's results, and stop the streams stopped by shutdown.
+    /// Take each stream's results, and stop the streams where the server shuts down or the session
+    /// serves no more.
     fn pump(&mut self, turn: &Turn<'_>) {
         let Phase::Serving(s) = &mut self.phase else {
             return;
         };
+        let over = (s.serves().err()).map(|e| Stop::Failed(Box::new(e)));
+        let over = over.or(turn.draining.then_some(Stop::Shutdown));
         for st in s.streams.values_mut() {
-            if turn.draining {
-                st.stop(Stop::Shutdown);
+            if let Some(why) = &over {
+                st.stop(why.clone());
             }
             st.pump(turn.waker, turn.sent);
         }
@@ -738,14 +754,14 @@ impl<R: Runtime> Service for Wire<R> {
         self.write(turn.out, turn.bound);
         let idle_at = self.idle_at(turn);
         let (own, results) = self.held();
-        let (open, failed) = match &self.phase {
+        let (open, stopped) = match &self.phase {
             Phase::Serving(s) => (
                 !s.streams.is_empty() || !s.waiting.is_empty(),
-                s.failed.is_some(),
+                s.serves().is_err(),
             ),
             _ => (after.is_some(), false),
         };
-        let last = matches!(self.phase, Phase::Ended) || turn.draining || turn.ended || failed;
+        let last = matches!(self.phase, Phase::Ended) || turn.draining || turn.ended || stopped;
         let done = self.ctl.held() == 0 && last && !open;
         let over = (self.limit.filter(|_| last))
             .map(|limit| (turn.stuck.unwrap_or(turn.now) + limit).max(turn.spare));
@@ -754,6 +770,7 @@ impl<R: Runtime> Service for Wire<R> {
             settled: self.settled,
             done,
             cut,
+            drains: stopped,
             wake_at: idle_at.into_iter().chain(again).chain(over).min(),
             held: own + results,
         }
@@ -767,9 +784,6 @@ impl<R: Runtime> Service for Wire<R> {
         };
         if let Some(id) = self.opening.take() {
             self.ctl.error(id, &e);
-        }
-        for st in s.streams.values_mut() {
-            st.stop(Stop::Failed(Box::new(e.clone())));
         }
         s.failed = Some(e);
     }

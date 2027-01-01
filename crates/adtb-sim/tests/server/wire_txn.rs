@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 use adtb_wire::wire::{Begin, Commit, read_txn};
 
+use super::hostile::{may_cancel, terminate};
+use super::stop::served_db;
 use super::*;
 
 const DENIED: u64 = 72;
@@ -596,4 +598,48 @@ fn cancelled_at_each_point(rt: &SimRuntime, addr: &Addr, seed: u64) -> ([u64; 2]
     }
     c.close();
     (cancelled, ended)
+}
+
+/// Contract: a terminated session's open transaction is aborted once the call of another session that
+/// holds it has run to its end: it is then unknown, and another session writes the row it wrote
+/// without a wait for it. A deferrable Begin that waits is answered Terminated.
+#[test]
+fn a_termination_lets_a_call_of_another_session_end_and_stops_a_begin_that_waits() {
+    let update = |name: &str, options: CallOptions| {
+        let t = format!("update c in shop::customers set {{ c with name: \"{name}\" }}");
+        text_with(&t, Vec::new(), CREDIT, options)
+    };
+    served_db(55, 1, Ending::Shutdown, may_cancel, move |rt, addr, _| {
+        let (mut other, _) = ready(rt, addr, bound());
+        let (mut a, of_a) = ready(rt, addr, bound());
+        let (mut b, _) = ready(rt, addr, bound());
+        let (mut c, of_c) = ready(rt, addr, bound());
+        let writer = begin(&mut other, 1, &Begin::default());
+        other.message(2, Kind::CallText, &update("back", inside(writer)));
+        end_of(&until_final(&mut other, 2).1);
+        let t = begin(&mut a, 1, &Begin::default());
+        b.message(1, Kind::CallText, &update("lost", inside(t)));
+        let deferrable = Begin {
+            read_only: true,
+            deferrable: true,
+            ..Begin::default()
+        };
+        c.message(1, Kind::Begin, &deferrable.write());
+        assert!(c.next_within(PAUSE).is_none(), "it waits for the writers");
+        assert!(b.next_within(PAUSE).is_none(), "it waits for the writer");
+        terminate(&mut other, 3, &of_a);
+        terminate(&mut other, 4, &of_c);
+        assert_eq!(reason(REJECTED, 79, &[]), error_of(&c.next()));
+        other.message(5, Kind::Rollback, &writer.to_le_bytes());
+        end_of(&until_final(&mut other, 5).1);
+        end_of(&until_final(&mut b, 1).1);
+        let unknown = reason(REJECTED, UNKNOWN_TRANSACTION, &[]);
+        assert_eq!(unknown, refused(&mut b, 2, Kind::Commit, &commit(t)));
+        other.message(6, Kind::CallText, &update("kept", CallOptions::default()));
+        let wrote = other.next_within(Duration::from_millis(100));
+        end_of(&wrote.expect("it waits for no transaction"));
+        let (read, _) = names(&mut other, 7, CallOptions::default());
+        assert_eq!(vec!["kept".to_owned()], read);
+        [other, a, b, c].into_iter().for_each(Client::close);
+    });
 }

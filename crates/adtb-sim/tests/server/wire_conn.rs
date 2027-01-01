@@ -32,7 +32,8 @@ add type Customer = { id: Key customers, name: Text }
 add relation customers : Customer key id generate sequence
 ";
 
-const GRANTS: &str = "module shop\ngrant read customers, insert customers to web\n";
+const GRANTS: &str =
+    "module shop\ngrant read customers, insert customers, update customers to web\n";
 
 const LOG: &[&str] = &[SCHEMA, GRANTS];
 

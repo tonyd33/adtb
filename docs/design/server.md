@@ -253,7 +253,11 @@ Postconditions of a connection:
   handshake limit ends it. While it serves, its streams have their idle
   limits, each over as soon as its client has taken nothing of the
   connection for the limit, and it stays open for as long as its client
-  keeps it. Once the client has ended its sending side, or nothing more
+  keeps it or until its session serves no more: once `terminate session`
+  ended it, which wakes the connection, or a fatal I/O failure stopped the
+  database. It then reads nothing more, stops its streams, and has the linger
+  limit from that turn as its drain deadline. Once the client has ended its
+  sending side, or nothing more
   is served and replies are still to be framed, it closes at once when
   the client has taken nothing for the idle limit. Once its
   service ends it has one drain deadline: that of the server's shutdown,
@@ -267,8 +271,8 @@ Postconditions of a connection:
   database, it enters the engine no more: it stops each open stream's
   call and answers the stream, through the stream's final message, with
   `Fatal { Storage }` naming the failure, unless the call had settled
-  first, answers the request it was opening and each request that
-  arrives with the same error, and ends once no stream is open. Before
+  first, answers the request it was opening and each that waits
+  with the same error, reads no other, and ends once no stream is open. Before
   Ready it ends unanswered.
 
 A connection relies on nothing of the runtime but the order, short
