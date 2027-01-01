@@ -17,6 +17,7 @@ pub(crate) type Field = (String, Node);
 /// Where each part of a value of one row type stands in a file.
 #[derive(Debug)]
 pub struct Flat {
+    pub(crate) format: FileFormat,
     pub(crate) root: Node,
     /// Each column a file of the type may have.
     pub(crate) columns: Vec<Column>,
@@ -368,6 +369,7 @@ impl Flat {
             )),
             _ if met.is_empty() || met.contains("") => map.refused("", ty),
             _ => Ok(Flat {
+                format,
                 root,
                 columns: map.columns,
             }),

@@ -196,6 +196,7 @@ fn queued_behind(seed: u64, holder: Holder, frees: bool) -> bool {
     };
     run(&mut Sim::new(seed, config), |rt| {
         let mut rng = Rng::new(seed);
+        files.sent(&rt);
         let what = format!("seed {seed}, {holder:?}, freed {frees}");
         let db = opened(
             &rt,
@@ -314,6 +315,7 @@ fn a_step_never_tried_again_holds_up_no_switch() {
     let files = Files::new("abandoned");
     let [apply, more] = [2, 3].map(|n| files.nth(n));
     once(6231, move |rt| {
+        files.sent(&rt);
         let db = opened(&rt, FILE, &Log::new([APP]), &options(2));
         unlimited(&db);
         let by = owner(&db);
@@ -376,6 +378,7 @@ fn a_call_at_the_door_ends_with_its_session_its_database_and_its_client() {
         let files = Files::new(&format!("ends-{n}"));
         let apply = files.apply();
         once(6240 + n as u64, move |rt| {
+            files.sent(&rt);
             // The memory of three calls: a vacuum's, the terminate's and that of `whole`.
             let options = match ends {
                 Ends::Terminate => memory(3),
@@ -457,6 +460,7 @@ fn a_host_function_calls_in_while_the_door_is_shut() {
     let files = Files::new("host");
     let applies = [2, 3].map(|n| files.nth(n));
     once(6250, move |rt| {
+        files.sent(&rt);
         let own: Arc<Mutex<Option<Database<SimRuntime>>>> = Arc::default();
         let called = Arc::new(Mutex::new(Vec::new()));
         let (on, handle, calls) = (rt.clone(), own.clone(), called.clone());
@@ -504,6 +508,7 @@ fn a_migration_beside_a_reindex_is_refused_within_its_bound() {
     let files = Files::new("reindex");
     let apply = files.apply();
     once(6260, move |rt| {
+        files.sent(&rt);
         let db = opened(&rt, FILE, &Log::new([APP]), &options(3));
         prepare(&db, false);
         let go = Arc::new(AtomicBool::new(false));
@@ -539,6 +544,7 @@ fn statistics_give_way_to_a_migration_and_come_under_repeated_ones() {
     let files = Files::new("statistics");
     let apply = files.apply();
     once(6277, move |rt| {
+        files.sent(&rt);
         // A pool too small for the relations has the vacuum read them, which its budget paces.
         let options = OpenOptions {
             pool_bytes: Some(1),

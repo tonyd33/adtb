@@ -5,11 +5,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use adtb_file::{Files, Refused};
 use adtb_lang::ast::{self, AdhocItem};
 use adtb_lang::check::Command;
 
+use crate::TxnId;
 use crate::runtime::Runtime;
+use crate::write::Stop;
 
 use super::error::RejectReason;
 use super::stop::Stops;
@@ -69,31 +70,12 @@ impl<R: Runtime> Engine<R> {
     /// Fail with `Denied` when a confined `path` lies outside the file roots, and with `BadInput`
     /// when `path` names no file, or several, or one that does not read as UTF-8 text.
     pub(super) fn read_text(&self, path: &str, confined: bool) -> Result<String, Error> {
-        let bad = |detail: String| {
-            Error::rejected(RejectReason::BadInput {
-                source: path.to_owned(),
-                line: 0,
-                detail,
-            })
-        };
-        let files = self.db.files();
-        let found = if confined {
-            files.read_confined(path).map_err(|refused| match refused {
-                Refused::Outside(file) => Error::rejected(RejectReason::Denied {
-                    detail: format!("file `{file}` is outside file_roots"),
-                }),
-                Refused::Unreadable(detail) => bad(detail),
-            })?
-        } else {
-            files.read(path).map_err(bad)?
-        };
-        let [(_, bytes)] = found.as_slice() else {
-            return Err(bad(format!(
-                "names {} files; the command reads one",
-                found.len()
-            )));
-        };
-        String::from_utf8(bytes.clone()).map_err(|e| bad(format!("not UTF-8 text: {e}")))
+        let (stop, grant) = (Stop::unwaiting(), self.db.engine_grant());
+        let mut host = self.db.reading(&grant, &stop);
+        // No page of the database is read, so no failure is damage to map.
+        adtb_file::text(&mut host, self.db.files(), confined, path).map_err(|e| {
+            Error::of_unmapped(self.schema(), TxnId::NONE, e, |_| String::new(), |_| None)
+        })
     }
 
     /// Claim the one `apply migrations` of this database.

@@ -656,8 +656,10 @@ pub fn on_engine(script: &Script, dir: &Path) -> Vec<Difference> {
 pub(crate) fn engine_ran(script: &Script, dir: &Path) -> (Vec<Difference>, Option<String>) {
     let mut found = Vec::new();
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        adtb_sim::Sim::new(0, adtb_sim::Config::default())
-            .run(|rt| found = run_engine_in(rt, script, dir))
+        adtb_sim::Sim::new(0, adtb_sim::Config::default()).run(|rt| {
+            files::take_in(&rt, dir);
+            found = run_engine_in(rt, script, dir);
+        })
     }));
     match ran {
         Ok(adtb_sim::Outcome::Finished) => (found, None),

@@ -404,6 +404,10 @@ impl Uring {
         if matches!(
             op,
             Op::List { .. }
+                | Op::Open {
+                    how: OpenFor::Foreign,
+                    ..
+                }
                 | Op::CreateNew { .. }
                 | Op::RemoveDir { .. }
                 | Op::Rename { .. }

@@ -218,6 +218,7 @@ fn steps(run: &mut Run<'_>) {
     std::fs::write(&latest, run.file("later-1.1", 1)).expect("a scratch file");
     let next = run.path("0003-labels.adt");
     std::fs::write(&next, UNRELATED).expect("a scratch file");
+    run.rt.take_in(run.dir, &|_| true);
     let authority = db.role_authority();
     let web = authority.session("web").expect("the role's session");
     authority

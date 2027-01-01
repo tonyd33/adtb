@@ -257,6 +257,7 @@ fn a_call_a_function_makes_on_another_database_waits_and_ends_at_its_door() {
     let files = Files::new("across");
     let [first, second] = [2, 3].map(|n| files.nth(n));
     once(6300, move |rt| {
+        files.sent(&rt);
         let pair = Pair::new(&rt);
         overlapping(&rt, &pair, first);
         stopped(&rt, &pair, &second);
@@ -490,6 +491,7 @@ fn two_migrations_end_beside_functions_that_call_each_others_database() {
     let each_other = [2, 3].map(|n| files[n - 2].with(n, KEYED));
     let [outer, inner] = [0, 1].map(|n| files[n].with(n + 3, CONSTRAINT));
     once(6302, move |rt| {
+        files.iter().for_each(|f| f.sent(&rt));
         let pair = Pair::new(&rt);
         for db in &pair.dbs {
             call(db, "insert notes { body: \"y\" }").expect("a note");
@@ -568,6 +570,7 @@ fn clones_wait_for_themselves(rt: &SimRuntime, db: &Database<SimRuntime>, files:
         .collect();
     for n in 1..=4 {
         let apply = files.nth(n + 1);
+        files.sent(rt);
         asked.store(n, Ordering::SeqCst);
         call(db, &apply).expect("it applies");
         ended.store(n, Ordering::SeqCst);
@@ -591,6 +594,7 @@ fn what_waits_for_a_switch_ends_at_its_deadline_and_keeps_its_own_place() {
     };
     run(&mut Sim::new(6306, config), |rt| {
         let db = opened(&rt, FILE, &Log::new([APP]), &options(2));
+        files.sent(&rt);
         ends_at_its_deadline(&rt, &db, &files.apply());
         clones_wait_for_themselves(&rt, &db, &files);
         db.close().expect("the database closes");

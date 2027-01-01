@@ -37,6 +37,8 @@
   "flat",
   "csv",
   "json",
+  "files",
+  "scan",
 ]
 "adtb-heap" = [
   "btree",

@@ -2,7 +2,7 @@
 
 use std::ffi::{CStr, CString};
 use std::fs::File;
-use std::io::{self, ErrorKind, Write as _};
+use std::io::{self, BufWriter, ErrorKind, Write as _};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -19,10 +19,8 @@ pub(crate) fn held(path: &std::path::Path) -> io::Result<File> {
     open_root(path).map(File::from)
 }
 
-/// Returns the file `path` names beneath `root` opened to read.
-pub(crate) fn read_only(root: &File, path: &str) -> io::Result<File> {
-    resolve(root, path, libc::O_RDONLY | libc::O_NONBLOCK).map(File::from)
-}
+/// The flags of a `Foreign` open. Without `O_NONBLOCK` one of a pipe waits for a writer.
+pub(super) const FOREIGN: libc::c_int = libc::O_NONBLOCK | libc::O_NOCTTY;
 
 /// A file written beside the path it is to be renamed to.
 #[derive(Debug)]
@@ -34,7 +32,7 @@ pub(crate) struct Staged {
     pub(crate) at: String,
 }
 
-/// Write `bytes` to a new file beside `path` beneath `root`, under a name no other write holds,
+/// Write `blocks` to a new file beside `path` beneath `root`, under a name no other write holds,
 /// and sync it. Fail when an entry of any kind has the name `path`.
 ///
 /// Postconditions:
@@ -42,7 +40,7 @@ pub(crate) struct Staged {
 pub(crate) fn stage(
     root: &File,
     path: &str,
-    bytes: &[u8],
+    blocks: impl IntoIterator<Item = io::Result<impl AsRef<[u8]>>>,
 ) -> Result<Staged, (io::Error, Option<Staged>)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let (dir, name) = leaf(root, path).map_err(|e| (e, None))?;
@@ -61,14 +59,18 @@ pub(crate) fn stage(
     };
     let dir = File::from(dir);
     let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL;
-    let mut file = File::from(resolve(&dir, &partial, flags).map_err(|e| (e, None))?);
+    let file = File::from(resolve(&dir, &partial, flags).map_err(|e| (e, None))?);
     let staged = Staged {
         partial: c_str(partial.as_bytes()).map_err(|e| (e, None))?,
         dir,
         name,
         at,
     };
-    match file.write_all(bytes).and_then(|()| file.sync_all()) {
+    let mut out = BufWriter::new(&file);
+    let written = (blocks.into_iter())
+        .try_for_each(|block| out.write_all(block?.as_ref()))
+        .and_then(|()| out.flush());
+    match written.and_then(|()| file.sync_all()) {
         Ok(()) => Ok(staged),
         Err(e) => Err(match remove(&staged) {
             Ok(()) => (e, None),
@@ -107,6 +109,10 @@ pub(super) fn open_root(path: &std::path::Path) -> io::Result<OwnedFd> {
 /// - `op` is not a path op.
 pub(super) fn perform(files: &Files, root: &File, op: Op) -> Outcome {
     let result = match op {
+        Op::Open {
+            path,
+            how: OpenFor::Foreign,
+        } => files.foreign(resolve(root, &path, FOREIGN).map(File::from), beneath_error),
         Op::Open { path, how } => open_file(files, root, &path, access(how)),
         Op::CreateNew { path } => {
             let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL;
@@ -219,7 +225,7 @@ fn leaf(root: &File, path: &str) -> io::Result<(OwnedFd, CString)> {
 /// Returns the access flags of an open for `how`.
 pub(super) fn access(how: OpenFor) -> libc::c_int {
     match how {
-        OpenFor::Reading => libc::O_RDONLY,
+        OpenFor::Reading | OpenFor::Foreign => libc::O_RDONLY,
         OpenFor::Writing => libc::O_RDWR,
         OpenFor::Creating => libc::O_RDWR | libc::O_CREAT,
     }
@@ -319,7 +325,7 @@ fn rename(root: &File, from: &str, to: &str, replace: bool) -> Result<(), IoErro
 }
 
 /// Returns the path from the root of each entry of `dir`.
-pub(crate) fn list(root: &File, dir: &str) -> io::Result<Vec<String>> {
+fn list(root: &File, dir: &str) -> io::Result<Vec<String>> {
     let fd = resolve(root, dir, libc::O_RDONLY | libc::O_DIRECTORY)?;
     let raw = std::os::fd::IntoRawFd::into_raw_fd(fd);
     // SAFETY: `raw` is an open directory descriptor whose ownership passes to the stream.

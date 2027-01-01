@@ -286,10 +286,12 @@ impl World {
     fn applies(&self, n: usize, text: Option<fn(usize) -> String>) -> String {
         let count = query(&self.dbs[n], "count(m for m in catalog::migrations)");
         let at = count[0].parse::<usize>().expect("a count") + 1;
-        match text {
+        let text = match text {
             Some(text) => self.files[n].with(at, &text(at)),
             None => self.files[n].nth(at),
-        }
+        };
+        self.files[n].sent(&self.rt);
+        text
     }
 
     /// Hold the second database as `holder` does, on a thread of its own, running `then` as it does.

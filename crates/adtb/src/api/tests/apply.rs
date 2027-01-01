@@ -92,11 +92,12 @@ struct Seen {
 #[test]
 fn calls_arriving_while_migrations_apply_wait_and_run_at_the_new_version() {
     for seed in 0..count(3) {
-        let (_dir, options) = migrations(&format!("calls-{seed}"));
+        let (dir, options) = migrations(&format!("calls-{seed}"));
         let seen = Arc::new(Mutex::new(Seen::default()));
         let moved_before = MOVED_TO_SUCCESSOR.load(Ordering::Relaxed);
         let mut sim = Sim::new(seed, Config::default());
         process::run(&mut sim, |rt| {
+            rt.take_in(&dir, &|_| true);
             let db = open::opened(&rt, open::FILE, &Log::new([APP]), &options);
             let mut threads = Vec::new();
             for r in 0..READERS {
@@ -149,9 +150,10 @@ fn calls_arriving_while_migrations_apply_wait_and_run_at_the_new_version() {
 #[test]
 fn a_worker_that_asks_the_switched_engine_for_its_scheduler_does_not_hold_up_the_apply() {
     for seed in 0..count(3) {
-        let (_dir, options) = migrations(&format!("asks-{seed}"));
+        let (dir, options) = migrations(&format!("asks-{seed}"));
         let mut sim = Sim::new(seed, Config::default());
         process::run(&mut sim, |rt| {
+            rt.take_in(&dir, &|_| true);
             let db = open::opened(&rt, open::FILE, &Log::new([APP]), &options);
             let asked = Arc::new(AtomicBool::new(false));
             let task = {
@@ -177,9 +179,10 @@ fn a_worker_that_asks_the_switched_engine_for_its_scheduler_does_not_hold_up_the
 /// as a migration in progress, and the first gives up naming the transaction.
 #[test]
 fn a_second_apply_while_the_first_waits_on_a_transaction_is_refused_as_in_progress() {
-    let (_dir, options) = migrations("held");
+    let (dir, options) = migrations("held");
     let mut sim = Sim::new(7, Config::default());
     process::run(&mut sim, |rt| {
+        rt.take_in(&dir, &|_| true);
         let db = open::opened(&rt, open::FILE, &Log::new([APP]), &options);
         let mut tx = db.begin_unlimited(&TxnOptions::default()).unwrap();
         tx.query_text("insert entries { id: 1 }", &[], &Default::default())
@@ -248,6 +251,7 @@ fn an_apply_waiting_while_a_compaction_switches_is_refused_naming_the_compaction
         let got: Arc<Mutex<Option<Result<usize, Error>>>> = Arc::default();
         let mut sim = Sim::new(seed, Config::default());
         process::run(&mut sim, |rt| {
+            rt.take_in(&dir, &|_| true);
             let db = open::opened(&rt, open::FILE, &Log::new([APP]), &options);
             applied(&db, r#"compact into "copy.adt""#).unwrap();
             let reader = TxnOptions {

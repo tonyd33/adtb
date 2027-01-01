@@ -17,7 +17,7 @@ bundle load-1.0 pins 1 edition "2026-10"
       return 1
 reopen
 
-call load-1.0 1 error BadInput { source: "names.csv", line: 0, detail: "names.csv: No such file or directory (os error 2)" }
+call load-1.0 1 error BadInput { source: "names.csv", line: 0, detail: "names.csv: no such file" }
 
 bundle load-1.0 pins 1 edition "2026-10"
   import shop

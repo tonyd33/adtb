@@ -455,10 +455,11 @@ fn check(outer: &'static Outer, calls: &'static [Inner]) {
     for (name, text) in [("checked", CHECKED), ("keyed", KEYED), ("more", MORE)] {
         std::fs::write(dir.join(format!("0003-{name}.adt")), text).expect("the file is written");
     }
-    let dir = dir.path().display().to_string();
+    let (dir, kept) = (dir.path().display().to_string(), dir);
     let made: Arc<Mutex<Vec<Made>>> = Arc::default();
     let seen = made.clone();
     once(5, move |rt| {
+        rt.take_in(&kept, &|_| true);
         let (armed, clock, files) = (AtomicBool::new(true), rt.clone(), dir.clone());
         let caller: Arc<OnceLock<ThreadId>> = Arc::default();
         let runs = caller.clone();
@@ -956,8 +957,9 @@ fn reporting(
 fn check_callback(beside: &'static Beside, calls: &'static [Inner]) {
     let dir = Scratch::new("callback-calls", &format!("{}-{}", beside.name, calls[0].0));
     std::fs::write(dir.join("0003-more.adt"), MORE).expect("the file is written");
-    let dir = dir.path().display().to_string();
+    let (dir, kept) = (dir.path().display().to_string(), dir);
     once(11, move |rt| {
+        rt.take_in(&kept, &|_| true);
         let made: Arc<Mutex<Vec<Made>>> = Arc::default();
         let [began, ended, returned]: [Arc<AtomicBool>; 3] = Default::default();
         let (seen, clock, files) = (made.clone(), rt.clone(), dir.clone());
@@ -1179,8 +1181,9 @@ const LONG: Duration = Duration::from_secs(9);
 fn check_busy(waits: fn(&SimRuntime, &Database<SimRuntime>, &str) -> Ran) {
     let dir = Scratch::new("callback-busy", "0003");
     std::fs::write(dir.join("0003-more.adt"), MORE).expect("the file is written");
-    let dir = dir.path().display().to_string();
+    let (dir, kept) = (dir.path().display().to_string(), dir);
     once(13, move |rt| {
+        rt.take_in(&kept, &|_| true);
         let [began, returned]: [Arc<AtomicBool>; 2] = Default::default();
         let (clock, began_in, returned_in) = (rt.clone(), began.clone(), returned.clone());
         let (own, _, options) = reporting(move |db| {
@@ -1258,8 +1261,9 @@ fn a_compaction_waits_for_a_long_metrics_callback_beside_short_transactions() {
 fn check_long(runs: Duration, beside: fn(&SimRuntime, &Database<SimRuntime>, &str, &AtomicBool)) {
     let dir = Scratch::new("callback-long", &format!("{runs:?}"));
     std::fs::write(dir.join("0003-more.adt"), MORE).expect("the file is written");
-    let dir = dir.path().display().to_string();
+    let (dir, kept) = (dir.path().display().to_string(), dir);
     once(15, move |rt| {
+        rt.take_in(&kept, &|_| true);
         let [began, returned]: [Arc<AtomicBool>; 2] = Default::default();
         let (clock, began_in, returned_in) = (rt.clone(), began.clone(), returned.clone());
         let (own, _, options) = reporting(move |db| {
@@ -1379,11 +1383,13 @@ fn a_close_waits_for_the_metrics_callback_that_closed_or_migrated_the_database()
     assert_reached("a first call", firsts.len(), 2);
     let dir = Scratch::new("callback-first", "0003");
     std::fs::write(dir.join("0003-more.adt"), MORE).expect("the file is written");
-    let dir = dir.path().display().to_string();
+    let (dir, kept) = (dir.path().display().to_string(), dir);
     for (first, call) in firsts {
         for (then, close) in CLOSES {
             let files = dir.clone();
+            let kept = &kept;
             once(14, move |rt| {
+                rt.take_in(kept, &|_| true);
                 let [called, returned]: [Arc<AtomicBool>; 2] = Default::default();
                 let (clock, called_in, returned_in) =
                     (rt.clone(), called.clone(), returned.clone());
@@ -1549,7 +1555,7 @@ fn check_pairs(cases: u64, interval: Duration, together: bool) -> Vec<Arc<Pair>>
     for (name, text) in [("0003-more", MORE), ("0004-labels", LABELS)] {
         std::fs::write(dir.join(format!("{name}.adt")), text).expect("the file is written");
     }
-    let dir = dir.path().display().to_string();
+    let (dir, kept) = (dir.path().display().to_string(), dir);
     let mut pairs = Vec::new();
     for seed in 0..count(cases) {
         let case = usize::try_from(seed).expect("a small seed");
@@ -1563,7 +1569,9 @@ fn check_pairs(cases: u64, interval: Duration, together: bool) -> Vec<Arc<Pair>>
             ..Config::default()
         };
         let mut sim = Sim::new(seed, config);
+        let kept = &kept;
         pairs.push(simulate(&mut sim, move |rt| {
+            rt.take_in(kept, &|_| true);
             let pair: Arc<Pair> = Arc::default();
             let (own, clock) = (pair.clone(), rt.clone());
             let after = together.then(|| Duration::from_micros(seed * 97 % 1500));

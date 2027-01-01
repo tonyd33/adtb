@@ -144,6 +144,7 @@ fn opened<'s>(
         log = Log::new(ms);
         directives = rest;
     }
+    crate::files::take_in(rt, dir);
     let options = crate::engine::options(dir);
     let options = OpenOptions {
         file_roots: vec![".".into()],

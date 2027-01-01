@@ -455,8 +455,8 @@
 "crates/adtb/src/write/apply.rs" = 3
 "crates/adtb/src/write/change.rs" = 5
 "crates/adtb/src/write/check.rs" = 6
-"crates/adtb/src/write/eval.rs" = 21
-"crates/adtb/src/write/input.rs" = 14
+"crates/adtb/src/write/eval.rs" = 20
+"crates/adtb/src/write/input.rs" = 13
 "crates/adtb/src/write/insert.rs" = 9
 "crates/adtb/src/write/keyed.rs" = 5
 

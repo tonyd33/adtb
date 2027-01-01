@@ -495,7 +495,7 @@ fn an_insert_draws_a_key_for_each_record_given() {
             fx.ok(w);
         }
         process(&mut Sim::new(seed, Config::default()), |rt| {
-            let db = open(rt, std::slice::from_ref(&migration));
+            let db = open(rt.clone(), std::slice::from_ref(&migration));
             write(&db, &load);
             for (n, i) in inserts.iter().enumerate() {
                 let path = dir.join(format!("{seed}-{n}.csv"));
@@ -504,6 +504,7 @@ fn an_insert_draws_a_key_for_each_record_given() {
                 let csv = format!("a,b\n{}", lines.collect::<String>());
                 if !i.file.is_empty() {
                     std::fs::write(path, &csv).expect("the file is written");
+                    rt.take_in(&dir, &|p| p.ends_with(path));
                     let of = |(line, (a, b)): (i64, &Pair)| Record {
                         source: path.to_owned(),
                         line,

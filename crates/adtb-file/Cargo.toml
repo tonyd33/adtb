@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 adtb-lang.workspace = true
 adtb-sys.workspace = true
+blake3 = { version = "1.8.3", default-features = false }
 unicode-normalization = { version = "0.1.26", default-features = false }
 
 [dev-dependencies]

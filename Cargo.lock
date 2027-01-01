@@ -102,6 +102,7 @@ dependencies = [
  "adtb-heap-cap",
  "adtb-lang",
  "adtb-sys",
+ "blake3",
  "unicode-normalization",
 ]
 

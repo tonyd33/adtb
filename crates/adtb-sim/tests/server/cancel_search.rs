@@ -141,6 +141,7 @@ impl World<'_> {
     fn file(&self, v: i64) {
         std::fs::write(self.files.join("f.csv"), format!("line,v\n1,{v}\n"))
             .expect("it is written");
+        self.rt.take_in(self.files, &|_| true);
     }
 
     fn wait(&self, d: Duration) {

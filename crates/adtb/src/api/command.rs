@@ -539,24 +539,25 @@ impl<R: Runtime> Engine<R> {
             flat: &flat,
             sums_text,
         };
-        let mut text = String::new();
-        for row in std::iter::once(None).chain(found.iter().map(Some)) {
-            text += &writer.line(row).map_err(write::Broken::Unprintable)?;
-        }
-        let outside = format!("path `{path}` is outside export_roots");
-        self.db
-            .files()
-            .write(path, text.as_bytes(), confined)
-            .map_err(|refused| match refused {
-                adtb_file::Refused::Outside(_) => write::Error::Denied(outside.clone()),
-                adtb_file::Refused::Unreadable(detail) => {
-                    write::Error::Exec(exec::Error::Rejected {
-                        source: path.to_owned(),
-                        line: 0,
-                        detail,
-                    })
-                }
-            })?;
+        let mut unprintable = Ok(());
+        let lines = (std::iter::once(None).chain(found.iter().map(Some))).map(|row| {
+            writer.line(row).map_err(|e| {
+                unprintable = Err(write::Broken::Unprintable(e));
+                std::io::Error::other("a row does not print")
+            })
+        });
+        let written = self.db.files().write(path, lines, confined);
+        unprintable?;
+        written.map_err(|refused| match refused {
+            adtb_file::Refused::Outside(_) => {
+                write::Error::Denied(format!("path `{path}` is outside export_roots"))
+            }
+            adtb_file::Refused::Unwritable(detail) => write::Error::Exec(exec::Error::Rejected {
+                source: path.to_owned(),
+                line: 0,
+                detail,
+            }),
+        })?;
         let ty = Ty::Record(Fields::new([
             ("path".into(), Ty::Base(Base::Text)),
             ("rows".into(), Ty::Base(Base::I64)),

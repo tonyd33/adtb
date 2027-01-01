@@ -355,7 +355,10 @@ fn checks<R: Runtime>(rt: R, schema: &str, dir: &Path, name: &str) -> Result<Str
 fn on_engine_checks(schema: &str, dir: &Path, name: &str) -> Result<String, String> {
     let mut found = Err("the simulation does not run".to_owned());
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {
-        Sim::new(0, Config::default()).run(|rt| found = checks(rt, schema, dir, name))
+        Sim::new(0, Config::default()).run(|rt| {
+            crate::files::take_in(&rt, dir);
+            found = checks(rt, schema, dir, name);
+        })
     }));
     match ran {
         Ok(Outcome::Finished) => found,

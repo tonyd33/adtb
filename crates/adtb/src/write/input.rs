@@ -4,19 +4,21 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use adtb_file::{Disk, Files, Flat, Record, Refused};
+use adtb_file::Sum;
 use adtb_lang::evolve::Source;
 use adtb_lang::ids::TempRelId;
 use adtb_lang::kernel::{Build, FileFormat, Prim, StatedVersion, Terms, Tm, Var};
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{CtorSet, RelId, Ty};
+use adtb_store::storage::Driver;
 
 use crate::exec::key_fields;
 use crate::exec::{self, Val};
 
 use super::eval::Eff;
-use super::{Error, Rejection};
+use super::{Database, Error, Rejection, Stop};
 use crate::catalog;
+use crate::runtime::{Completion, Op, Runtime};
 
 /// What one transaction holds outside the database file: the rows of its temp relations and
 /// the files its scans read.
@@ -25,7 +27,7 @@ pub(crate) struct Local {
     /// The rows of each temp relation, by its declaration and by key.
     temps: BTreeMap<TempRelId, Arc<BTreeMap<Val, Val>>>,
     /// The files each scanned path named, by name, with their BLAKE3 checksums.
-    pins: BTreeMap<String, Vec<(String, [u8; 32])>>,
+    pins: BTreeMap<String, Vec<(String, Sum)>>,
 }
 
 /// What a variable [`rewrite`] introduced stands for.
@@ -246,60 +248,75 @@ impl Local {
         Ok(())
     }
 
-    /// Returns the records of the files `path` names, read through `files` in `format` at
-    /// `row`, pinning them to the transaction.
-    ///
-    /// Errors:
-    /// - `Denied` for a `confined` read of a file outside the file roots.
-    /// - `FileChanged` when the transaction read `path` before and the files it names,
-    ///   or their contents, differ.
-    pub(crate) fn scan(
-        &mut self,
-        schema: &Committed,
-        files: &Disk,
-        confined: bool,
-        format: FileFormat,
-        path: &str,
-        row: &Ty,
-    ) -> Result<Vec<Record<Val>>, Error> {
-        let unreadable = |source: String, detail: String| {
-            Error::Exec(exec::Error::Rejected {
+    /// Pin the files `path` named, by name with their checksums, to the transaction. Fail with
+    /// `FileChanged` when it read `path` before and these differ.
+    pub(super) fn pin(&mut self, path: &str, sums: Vec<(String, Sum)>) -> Result<(), Error> {
+        let pinned = self.pins.entry(path.to_owned());
+        if *pinned.or_insert_with(|| sums.clone()) != sums {
+            return Err(Error::FileChanged(path.to_owned()));
+        }
+        Ok(())
+    }
+}
+
+/// What the files of a statement are read through, in memory of its grant.
+pub(crate) struct Reading<'s, R: Runtime> {
+    rt: &'s R,
+    drv: Driver<R>,
+    arena: exec::Arena,
+    stop: &'s Stop,
+}
+
+impl<R: Runtime> Database<R> {
+    /// Returns what reads files in memory of `grant` until `stop` stops it.
+    pub(crate) fn reading<'s>(
+        &'s self,
+        grant: &Arc<exec::Grant>,
+        stop: &'s Stop,
+    ) -> Reading<'s, R> {
+        Reading {
+            rt: &self.rt,
+            drv: self.pager.drives().driver(),
+            arena: grant.arena(),
+            stop,
+        }
+    }
+}
+
+impl<R: Runtime> adtb_file::Host for Reading<'_, R> {
+    type Error = Error;
+
+    fn run(&mut self, op: Op) -> Result<Completion, Error> {
+        if !matches!(op, Op::Close { .. }) {
+            self.stop.check(self.rt.now())?;
+        }
+        Ok(self.drv.run(op))
+    }
+
+    fn take(&mut self, bytes: usize) -> Result<(), Error> {
+        Ok(self.arena.grow(bytes)?)
+    }
+
+    fn give(&mut self, bytes: usize) {
+        self.arena.release(bytes);
+    }
+}
+
+impl From<adtb_file::Error> for Error {
+    fn from(e: adtb_file::Error) -> Error {
+        match e {
+            adtb_file::Error::Outside(file) => {
+                Error::Denied(format!("file `{file}` is outside file_roots"))
+            }
+            adtb_file::Error::Unreadable { source, detail } => Error::Exec(exec::Error::Rejected {
                 source,
                 line: 0,
                 detail,
-            })
-        };
-        let flat = Flat::of(schema, format, row)
-            .map_err(|detail| Error::Rejected(Rejection::Invalid { detail }))?;
-        let found = if confined {
-            files.read_confined(path).map_err(|refused| match refused {
-                Refused::Outside(file) => {
-                    Error::Denied(format!("file `{file}` is outside file_roots"))
-                }
-                Refused::Unreadable(e) => unreadable(path.to_string(), e),
-            })?
-        } else {
-            files
-                .read(path)
-                .map_err(|e| unreadable(path.to_string(), e))?
-        };
-        let sums: Vec<(String, [u8; 32])> = found
-            .iter()
-            .map(|(name, bytes)| (name.clone(), *blake3::hash(bytes).as_bytes()))
-            .collect();
-        match self.pins.get(path) {
-            Some(pinned) if *pinned != sums => return Err(Error::FileChanged(path.to_string())),
-            Some(_) => {}
-            None => {
-                self.pins.insert(path.to_string(), sums);
+            }),
+            adtb_file::Error::Changed(path) => Error::FileChanged(path),
+            adtb_file::Error::NotYet(what) => {
+                Error::Exec(exec::Error::Unsupported(what.to_owned()))
             }
         }
-        adtb_file::records_in(&flat, format, found).map_err(|e| match e {
-            adtb_file::Error::Unreadable { source, detail } => unreadable(source, detail),
-            adtb_file::Error::Formless(detail) => Error::Rejected(Rejection::Invalid { detail }),
-            adtb_file::Error::NotYet(what) => {
-                Error::Exec(exec::Error::Unsupported(what.to_string()))
-            }
-        })
     }
 }

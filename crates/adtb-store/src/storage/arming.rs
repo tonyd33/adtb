@@ -1,7 +1,7 @@
 use crate::runtime::IoError;
 
 use super::Lsn;
-use super::error::{Damage, io_text};
+use super::error::Damage;
 use super::pager::PageError;
 
 /// Why the read-in gate is not armed for this open: a read the device failed, or one that
@@ -22,7 +22,7 @@ impl std::fmt::Display for Unarmed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Unarmed::Log { path, error } => {
-                write!(f, "the log at `{path}` cannot be read: {}", io_text(*error))
+                write!(f, "the log at `{path}` cannot be read: {}", error.text())
             }
             Unarmed::LogBlock(lsn) => {
                 write!(f, "the log block holding LSN {} cannot be read", lsn.get())

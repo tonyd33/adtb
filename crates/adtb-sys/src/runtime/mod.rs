@@ -187,11 +187,16 @@ impl Ticket {
 
 /// What an [`Op::Open`] opens a file for: reads alone, which needs no permission to write the
 /// file, reads and writes, or those with the file created empty when it is absent.
+///
+/// `Foreign` is for reads alone of a file the engine did not make, on any file system and at any
+/// offset. It waits for no writer of a pipe, and fails with `Irregular` when the path names no
+/// regular file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenFor {
     Reading,
     Writing,
     Creating,
+    Foreign,
 }
 
 impl OpenFor {

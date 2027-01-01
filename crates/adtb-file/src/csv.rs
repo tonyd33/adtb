@@ -30,7 +30,10 @@ enum State {
 /// The cells of the record in hand, read as its bytes arrive.
 #[derive(Debug, Default)]
 pub(crate) struct Cells {
-    pub(crate) cells: Vec<Cell>,
+    cells: Vec<Cell>,
+    /// The most cells kept, and how many there are.
+    most: usize,
+    pub(crate) count: usize,
     state: State,
     /// Where the cell in hand starts.
     from: usize,
@@ -41,6 +44,14 @@ pub(crate) struct Cells {
 }
 
 impl Cells {
+    /// Returns what keeps the first `most` cells of a record and counts them all.
+    pub(crate) fn new(most: usize) -> Cells {
+        Cells {
+            most,
+            ..Cells::default()
+        }
+    }
+
     /// Read on in `record`, which holds the record from its first byte. Returns where it ends,
     /// `None` when `record` ends first. A line feed and a carriage return each end a record.
     pub(crate) fn end(&mut self, record: &[u8]) -> Option<usize> {
@@ -82,15 +93,23 @@ impl Cells {
     /// End the cell in hand where the bytes read end.
     pub(crate) fn close(&mut self) {
         let quoted = self.state == State::Closed;
-        self.cells.push(Cell {
-            text: self.from..self.seen - usize::from(quoted),
-            quoted,
-        });
+        self.count += 1;
+        if self.count <= self.most {
+            self.cells.push(Cell {
+                text: self.from..self.seen - usize::from(quoted),
+                quoted,
+            });
+        }
     }
 
-    /// Returns where the quote opens that the bytes read do not close.
-    pub(crate) fn unclosed(&self) -> Option<usize> {
-        (self.state == State::Quoted).then(|| self.from - 1)
+    /// Returns where the quote opens of the quoted cell the bytes read end in, and whether their
+    /// last quote may end it.
+    pub(crate) fn quoted(&self) -> Option<(usize, bool)> {
+        match self.state {
+            State::Quoted => Some((self.from - 1, false)),
+            State::Closed => Some((self.from - 1, true)),
+            State::Start | State::Plain | State::Faulty => None,
+        }
     }
 }
 
@@ -107,17 +126,21 @@ fn text<'r>(record: &'r str, cell: &Cell) -> Cow<'r, str> {
 #[derive(Debug)]
 pub(crate) struct Header {
     at: Vec<Option<usize>>,
-    cells: usize,
+    pub(crate) cells: usize,
 }
 
 impl Header {
-    /// Returns the header `record` writes. Fail when it names a column of `flat` twice.
-    pub(crate) fn of(flat: &Flat, record: &str, cells: &[Cell]) -> Result<Header, String> {
+    /// Returns the header `record` writes, of `count` cells. Fail when it names a column of `flat` twice.
+    pub(crate) fn of(flat: &Flat, record: &str, count: usize) -> Result<Header, String> {
+        let mut all = Cells::new(count);
+        if all.end(record.as_bytes()).is_none() {
+            all.close();
+        }
         let columns: BTreeMap<&str, usize> = (flat.columns.iter().map(|c| c.name.as_str()))
             .zip(0..)
             .collect();
         let mut at = vec![None; flat.columns.len()];
-        for (i, cell) in cells.iter().enumerate() {
+        for (i, cell) in all.cells.iter().enumerate() {
             let name = text(record, cell);
             if let Some(&c) = columns.get(&*name)
                 && at[c].replace(i).is_some()
@@ -125,10 +148,7 @@ impl Header {
                 return Err(format!("the header names column `{name}` twice"));
             }
         }
-        Ok(Header {
-            at,
-            cells: cells.len(),
-        })
+        Ok(Header { at, cells: count })
     }
 
     /// Returns whether an empty line is a record, which holds `None`.
@@ -147,16 +167,15 @@ pub(crate) struct Row<'r> {
     pub(crate) flat: &'r Flat,
     pub(crate) header: &'r Header,
     pub(crate) record: &'r str,
-    pub(crate) cells: &'r [Cell],
+    pub(crate) cells: &'r Cells,
 }
 
 impl Row<'_> {
     pub(crate) fn value<V: Textual>(&self) -> Result<V, String> {
-        if self.cells.len() != self.header.cells {
+        if self.cells.count != self.header.cells {
             return Err(format!(
                 "the record has {} fields and the header {}",
-                self.cells.len(),
-                self.header.cells
+                self.cells.count, self.header.cells
             ));
         }
         self.read(&self.flat.root)
@@ -168,7 +187,7 @@ impl Row<'_> {
 
     fn text(&self, column: usize) -> Result<Cow<'_, str>, String> {
         match self.header.at[column] {
-            Some(i) => Ok(text(self.record, &self.cells[i])),
+            Some(i) => Ok(text(self.record, &self.cells.cells[i])),
             None => Err(format!("the file has no column `{}`", self.name(column))),
         }
     }
@@ -177,7 +196,7 @@ impl Row<'_> {
     fn set(&self, mut columns: Range<usize>) -> Option<usize> {
         columns.find(|c| {
             self.header.at[*c].is_some_and(|i| {
-                let cell = &self.cells[i];
+                let cell = &self.cells.cells[i];
                 cell.quoted || !cell.text.is_empty()
             })
         })

@@ -143,8 +143,8 @@ and returns its buffer. They differ only in cost:
 
 Its threads are host threads, its clock is `CLOCK_MONOTONIC` and its
 entropy is `getrandom`. A panic in any of its threads, the backend's
-own included, aborts the process. Every file it opens is opened with
-`O_DIRECT`, so a file system without direct I/O fails `Open` with
+own included, aborts the process. Every file it opens but one for
+`Foreign` is opened with `O_DIRECT`, so a file system without direct I/O fails `Open` with
 `Failed`.
 
 It injects the faults of §3 into the ops on its files when made with
@@ -242,7 +242,7 @@ is one of:
 
 ```text
 enum Op {
-  Open     { path, how }             // -> Opened { file, len }; how: Reading, Writing or Creating
+  Open     { path, how }             // -> Opened { file, len }; how: Reading, Writing, Creating or Foreign
   CreateNew { path }                 // -> Opened { file, len: 0 }; Exists when the name is taken
   Read     { file, offset, buf }     // -> Read(n); 0 at the end of the file
   Write    { file, offset, buf }     // -> Written; the whole buffer
@@ -259,7 +259,7 @@ enum Op {
   Timer    { at }                    // -> Fired, once now() >= at
 }
 struct Completion { ticket, buf: Option<AlignedBuf>, result: Result<Done, IoError> }
-enum IoError { NotFound, Exists, NotADirectory, Full, Failed }
+enum IoError { NotFound, Exists, NotADirectory, Outside, Irregular, Full, Failed }
 op.kind() -> OpKind   // the op's variant without its arguments: Open, CreateNew, ..., Timer
 ```
 
@@ -309,6 +309,9 @@ Postconditions every backend must meet:
 - `Open` for `Reading` needs no permission to write the file. A `Write`
   to a file it opened, and an `Allocate` that would extend it, complete
   with `Failed` and change nothing.
+- `Open` for `Foreign` opens a file the process did not make, to read. It
+  completes with `Irregular`, at once, when the path names anything
+  but a regular file: a directory, a device, a pipe or a socket.
 - `Open` for `Creating` and `CreateDir` complete with `NotFound` when
   the parent directory is absent; `Open` for anything else, `List` and
   `Remove` do when their path is absent.
@@ -703,6 +706,7 @@ sim.set_faults(faults)   // from now on; the sector and atomic unit stay
 sim.crash_at(t); sim.run(|rt| ...) -> Finished | Crashed
 sim.set_crash(Crash::Power | Crash::Process)   // what a crash of a later run takes
 rt.crash_after(d)        // inside a run: crash it at now + d, in place of sim.crash_at
+rt.take_in(dir, keep)    // the host's files under `dir` copied to the disk, every byte forced
 ```
 
 A plan acts on chosen ops, from inside a run or between runs:

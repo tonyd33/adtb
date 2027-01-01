@@ -121,3 +121,22 @@ error Invalid
 error KeyViolation
   insert outs from (from r in read_csv("data/scan/rejects-of-two/" ++ "*.csv", Small) select r)
   rejects into out_rejects
+# Bytes that are not UTF-8, a quote out of place and one nothing closes each reject their record alone, naming the byte of the file, and a record after them that does not convert is a reject of its own.
+run
+  delete j in out_rejects
+  delete o in outs
+  insert outs from (from r in read_csv("data/scan/faults.csv", Small) select r)
+  rejects into out_rejects
+query rowsort
+  from o in outs select o.id
+----
+1
+6
+query rowsort
+  from j in out_rejects select { line: j.line, raw: j.raw, byte: if matches(j.reason, "^byte 17: ") then 17 else if matches(j.reason, "^byte 26: ") then 26 else if matches(j.reason, "^byte 31: ") then 31 else if matches(j.reason, "^byte 36: ") then 36 else 0 }
+----
+{ line: 6, raw: "x,gil", byte: 0 }
+{ line: 2, raw: "2,b�o", byte: 17 }
+{ line: 3, raw: "3,\"cy\"x", byte: 26 }
+{ line: 4, raw: "4,d\"e", byte: 31 }
+{ line: 5, raw: "5,\"fay", byte: 36 }

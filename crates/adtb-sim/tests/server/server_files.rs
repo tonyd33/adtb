@@ -95,6 +95,7 @@ pub(super) struct Server {
 
 impl Server {
     pub(super) fn new(rt: SimRuntime, base: &Path, roots: Vec<PathBuf>) -> Server {
+        rt.take_in(base, &|_| true);
         let gate = Arc::new(Gate::default());
         let files_at = |log: &[&str]| {
             let opts = OpenOptions {
@@ -322,6 +323,7 @@ fn a_directory_a_pattern_matches_is_no_file_of_the_read_and_a_symlinked_one_refu
         let s = Server::new(rt, &base, vec!["root".into()]);
         assert_eq!(1, s.scan("root/*").expect("the directory is skipped").len());
         std::os::unix::fs::symlink(base.join("out"), base.join("root/away")).expect("the link");
+        s.rt.take_in(&base, &|_| true);
         s.refused_naming("root/*", "root/away");
     });
 }

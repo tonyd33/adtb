@@ -159,41 +159,42 @@ impl<R: Runtime> Stmt<'_, R> {
         env: &Env,
         mut rejected: Option<&mut Held<Vec<Rejected>>>,
     ) -> Result<Held<BTreeSet<Val>>, Error> {
-        let records = self.scan_records(scan)?;
         let mut out: Held<BTreeSet<Val>> = self.grant().held();
-        for (i, r) in (0..).zip(records) {
+        let mut position = 0;
+        self.scan(scan, &mut |r| {
             let reason = match r.row {
                 Ok(p) => {
-                    self.record.set(rejected.is_some().then_some(i));
+                    self.record.set(rejected.is_some().then_some(position));
                     let rows = self.set(body, &bind(env, x, p));
                     self.record.set(None);
                     match rows {
                         Ok(vs) => {
                             out.append(vs);
-                            continue;
+                            None
                         }
-                        Err(Error::Exec(exec::Error::Rejected { detail, .. })) => detail,
+                        Err(Error::Exec(exec::Error::Rejected { detail, .. })) => Some(detail),
                         Err(e) => return Err(e),
                     }
                 }
-                Err(reason) => reason,
+                Err(reason) => Some(reason),
             };
-            match &mut rejected {
-                Some(js) => js.push(Rejected {
-                    line: r.line,
-                    source: r.source,
-                    raw: r.raw,
+            position += 1;
+            let (source, line) = (r.source.to_owned(), r.line);
+            match (reason, &mut rejected) {
+                (None, _) => Ok(()),
+                (Some(reason), Some(js)) => Ok(js.push(Rejected {
+                    line,
+                    source,
+                    raw: r.raw.into_owned(),
                     reason,
-                })?,
-                None => {
-                    return Err(Error::Exec(exec::Error::Rejected {
-                        source: r.source,
-                        line: r.line,
-                        detail: reason,
-                    }));
-                }
+                })?),
+                (Some(detail), None) => Err(Error::Exec(exec::Error::Rejected {
+                    source,
+                    line,
+                    detail,
+                })),
             }
-        }
+        })?;
         Ok(out)
     }
 

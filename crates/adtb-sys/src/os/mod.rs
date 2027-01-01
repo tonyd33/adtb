@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
 use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, SystemTime};
 
-pub(crate) use self::beneath::{held, is_outside, list, place, read_only, remove, stage};
+pub(crate) use self::beneath::{held, is_outside, place, remove, stage};
 pub use self::faults::{Damage, DamageKind, Lasting, Loss, LostWrite};
 use self::files::Files;
 use self::pool::Pool;

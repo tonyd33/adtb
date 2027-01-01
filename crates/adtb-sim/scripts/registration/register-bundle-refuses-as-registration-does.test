@@ -43,7 +43,7 @@ Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pin
 adhoc error Invalid { detail: "bundle web-1.0 is registered with different content; a new release is a bundle of a new name" }
   register bundle "bundles/web-1.0-other.adb"
 
-adhoc error BadInput { source: "bundles/absent.adb", line: 0, detail: "bundles/absent.adb: No such file or directory (os error 2)" }
+adhoc error BadInput { source: "bundles/absent.adb", line: 0, detail: "bundles/absent.adb: no such file" }
   register bundle "bundles/absent.adb"
 
 adhoc error Invalid { detail: "contacts-at-1.csv: unexpected character \"@\"\nexpected `bundle`, found `name`" }

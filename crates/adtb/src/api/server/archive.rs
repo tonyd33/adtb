@@ -373,7 +373,7 @@ impl<R: Runtime> Entered<'_, R> {
                 TxnId::NONE,
                 write::Error::Denied(format!("path `{path}` is outside export_roots")),
             ),
-            Refused::Unreadable(detail) => self.write_error(
+            Refused::Unwritable(detail) => self.write_error(
                 TxnId::NONE,
                 write::Error::Exec(exec::Error::Rejected {
                     source: path.to_owned(),
@@ -401,7 +401,7 @@ impl<R: Runtime> Entered<'_, R> {
             After::Unplaced { error, staged } => {
                 let why = match error {
                     Refused::Outside(_) => format!("path `{path}` is outside export_roots"),
-                    Refused::Unreadable(detail) => detail,
+                    Refused::Unwritable(detail) => detail,
                 };
                 Error::invalid(format!(
                     "the archive committed, but its file was not renamed to `{path}`: {why}; \

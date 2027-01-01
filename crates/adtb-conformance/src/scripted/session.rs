@@ -411,6 +411,9 @@ impl Script {
         self.next += 1;
         rt.disarm();
         self.faults.start(rt);
+        if self.parity.is_some() {
+            rt.take_in(Path::new("."), &|_| false);
+        }
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) = Some(rt.clone());
         self.handles = Handles::default();
         self.tasks = task::Tasks::default();
@@ -579,7 +582,7 @@ impl Script {
             | Head::Bundle { .. }
             | Head::Host(_)
             | Head::Loose(_) => {
-                self.closed(first);
+                self.closed(rt, first);
                 None
             }
             Head::Restore(_) | Head::Prove { .. } => {
@@ -803,7 +806,7 @@ impl Script {
     }
 
     /// Run a step that needs no open database.
-    fn closed(&mut self, step: &Step) {
+    fn closed(&mut self, rt: &SimRuntime, step: &Step) {
         match &step.head {
             Head::QueryMemory(bytes) => {
                 self.options.query_memory = self.options.query_memory.with_budget(*bytes);
@@ -815,7 +818,10 @@ impl Script {
             Head::FileRoots(paths) => {
                 self.options.file_roots = paths.iter().map(PathBuf::from).collect();
             }
-            Head::FileRoot(path) => self.options.file_root = Some(PathBuf::from(path)),
+            Head::FileRoot(path) => {
+                crate::files::take_in(rt, Path::new(path));
+                self.options.file_root = Some(PathBuf::from(path));
+            }
             Head::Archive(path) => self.options.log_archive = path.as_ref().map(PathBuf::from),
             Head::Log => self.log.extend(read::migrations(&step.body)),
             Head::Bundle { .. } | Head::Loose(_) => self.bundles.push(step.clone()),
@@ -886,7 +892,7 @@ impl Script {
             | Head::Bundle { .. }
             | Head::Host(_)
             | Head::Loose(_) => {
-                self.closed(step);
+                self.closed(rt, step);
                 Ok(())
             }
             Head::Begin { .. } | Head::Commit { .. } | Head::Rollback { .. } => {
@@ -1387,7 +1393,12 @@ fn run_steps(
     let dir = dir.parent().unwrap_or(root);
     for step in &mut steps {
         if let Head::FileRoot(at) = &mut step.head {
-            *at = dir.join(&*at).to_string_lossy().into_owned();
+            let root = dir.join(&*at);
+            *at = root
+                .canonicalize()
+                .unwrap_or(root)
+                .to_string_lossy()
+                .into_owned();
         }
     }
     let (seed, start) = match steps.first().map(|s| &s.head) {

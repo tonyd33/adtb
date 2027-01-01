@@ -208,8 +208,11 @@ fn traced(
     if at.exists() {
         fs::remove_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
     }
+    // An absolute name is a file of the host the case took in, which joining would overwrite.
     for (name, bytes) in &setup.files {
-        sparse(&at.join("setup").join(name), bytes)?;
+        if Path::new(name).is_relative() {
+            sparse(&at.join("setup").join(name), bytes)?;
+        }
     }
     let mut deploy = Vec::new();
     for (i, text) in setup.deployed.iter().enumerate() {

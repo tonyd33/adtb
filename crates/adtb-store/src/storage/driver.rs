@@ -115,6 +115,20 @@ pub struct Driver<R: Runtime> {
     reads_only: bool,
 }
 
+/// Returns whether `op` could change a file or a directory.
+fn changes(op: &Op) -> bool {
+    match op {
+        Op::Open { how, .. } => !matches!(how, OpenFor::Reading | OpenFor::Foreign),
+        Op::Beneath { op, .. } => changes(op),
+        Op::Read { .. }
+        | Op::Size { .. }
+        | Op::List { .. }
+        | Op::OpenRoot { .. }
+        | Op::Close { .. } => false,
+        _ => true,
+    }
+}
+
 impl<R: Runtime> Driver<R> {
     /// Returns a driver over a new I/O queue of `rt` whose fatal failure stops the database of
     /// `stop`.
@@ -177,13 +191,8 @@ impl<R: Runtime> Driver<R> {
     /// Panics:
     /// - The driver only reads, and `op` could change a file or a directory.
     fn submit(&mut self, op: Op) -> Ticket {
-        let changes = match &op {
-            Op::Open { how, .. } => *how != OpenFor::Reading,
-            Op::Read { .. } | Op::Size { .. } | Op::List { .. } | Op::Close { .. } => false,
-            _ => true,
-        };
         assert!(
-            !(self.reads_only && changes),
+            !(self.reads_only && changes(&op)),
             "an open that only reads submits no {:?}",
             op.kind()
         );

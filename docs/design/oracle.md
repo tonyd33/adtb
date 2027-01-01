@@ -43,19 +43,24 @@ Postconditions:
   is rejected with `Internal { what }`. `try` does not catch it, and a
   checked primitive does not turn it into `None`.
 
-A CSV or NDJSON file scan reads the files `with_files` gives, a
-`Files` that returns the files a path names, by name in name order,
-with their contents; without one it reads the file system, a relative
-path against the working directory. `Disk::new(root)` reads the file
-system with relative paths against `root`, and `InMemory` holds files
-by name. `Files`, `Disk` and `InMemory` are those of `adtb-file`, whose
-`records` returns each record of the files a path names, in order, with
-its file, its number, its text as the file holds it, and its row or why
-it does not convert; the engine reads files through them. A component of a path holding `*` or `?` matches every name it
-matches. A file that cannot be read, or whose text is not UTF-8, is
-`BadInput` naming it with line 0. Each file's records are numbered from 1
-within that file; the files are read in name order. A file scan does not pin the
-files it reads across statements.
+A file scan reads the records `with_files` gives for its path, by the trait
+`Files`: each with its file, its number, its text and its row or why it
+does not convert. `Records` holds them by path. The conformance runner
+gives those of the files under a directory, read by `adtb-file`, as the
+engine's are: what the reader makes of a file is so judged by the rows a
+case states, never by the reference.
+
+`adtb_file::scan` reads the files a path names, a component holding `*` or
+`?` matching every name it matches, and gives its caller each record in
+turn, the files in name order, by the map `Flat` of the row type, which
+`Writer` writes an export by. It runs its I/O and takes its memory through
+the caller's `Host`, and holds of a file one block and the bytes of the
+record in hand, each taken before it is filled, and beside them what the
+record converts in. A file it cannot read is `Unreadable`, which the engine
+and the runner make a `BadInput` with line 0. It returns the BLAKE3
+checksum of each file, whole, also when its caller takes no more records.
+A file scan of the reference does not pin the files it reads across
+statements.
 
 `caller` denotes the value given by `with_caller`. In a constraint
 body, `inserted`, `deleted` and `prior` read the transition given by

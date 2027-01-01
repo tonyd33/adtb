@@ -73,7 +73,7 @@ pub use dump::{
     publish_database, read_dump, refuse_taken, restore_aside, write_dump,
 };
 pub use dump_crypt::Passphrase;
-pub use error::{Damage, LogUnread, OpenError, Shape, Undecoded, io_text};
+pub use error::{Damage, LogUnread, OpenError, Shape, Undecoded};
 #[cfg(any(test, feature = "testing"))]
 pub use evidence::Judged;
 pub use header::FILE_FORMAT;

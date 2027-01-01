@@ -53,6 +53,7 @@ pub(super) fn host_error(e: IoError) -> std::io::Error {
         IoError::NotADirectory => ErrorKind::NotADirectory,
         IoError::Full => ErrorKind::StorageFull,
         IoError::Failed | IoError::Reset | IoError::Refused | IoError::Canceled => ErrorKind::Other,
+        IoError::Irregular => ErrorKind::InvalidInput,
         IoError::Outside => ErrorKind::PermissionDenied,
     })
 }

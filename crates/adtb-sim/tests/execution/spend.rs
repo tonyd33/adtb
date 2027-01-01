@@ -387,6 +387,7 @@ fn a_registration_with_no_header_past_its_allowance_is_refused_alone_at_an_open_
             for file in ["opened.adt", "applied.adt"] {
                 with(file, &[STEPS]).close().expect("it closes");
             }
+            rt.take_in(&scratch, &|_| true);
             let base = BASE_SPEND.hold(first);
             let applied = with("applied.adt", &[STEPS]);
             assert_eq!([Ok(()), Ok(())], calls(&applied), "at the first version");

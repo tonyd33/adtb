@@ -453,7 +453,7 @@ query
 }
 
 /// An export puts in place the trace of each case that passes, whole, and none of a case that
-/// fails, even one an earlier export left; and a comparison names each case selected whose trace is
+/// fails, even one an earlier export left, and writes no file the cases read; and a comparison names each case selected whose trace is
 /// absent and each trace of no case selected.
 #[test]
 fn an_export_leaves_the_traces_of_the_cases_that_pass_and_a_comparison_wants_each_by_name() {
@@ -463,16 +463,20 @@ fn an_export_leaves_the_traces_of_the_cases_that_pass_and_a_comparison_wants_eac
         &[
             ("conformance/a/passes.test", &passes),
             ("conformance/a/fails.test", ROWS),
+            ("conformance/a/read.csv", "n\n1\n"),
             ("traces/conformance/a/fails.test/trace.json", "{}"),
             ("traces/conformance/gone.test/trace.json", "{}"),
         ],
     );
+    let written = || fs::metadata(ws.join("conformance/a/read.csv")).and_then(|m| m.modified());
+    let before = written().expect("the file is there");
     let selected = ["--file-name", "conformance"];
     let (code, out) = runner(
         &ws,
         &[&["--parity", "--export", "traces"], &selected[..]].concat(),
     );
     assert_eq!(1, code, "{out}");
+    assert_eq!(before, written().expect("the file is there"));
     let trace = |case: &str| ws.join("traces/conformance").join(case).join("trace.json");
     assert_eq!(
         (true, false),

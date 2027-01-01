@@ -258,6 +258,10 @@ impl Files {
 
     fn open(&self, path: &str, how: OpenFor) -> Result<Done, IoError> {
         let mut options = OpenOptions::new();
+        if how == OpenFor::Foreign {
+            options.read(true).custom_flags(super::beneath::FOREIGN);
+            return self.foreign(options.open(self.path(path)), error);
+        }
         options
             .write(how != OpenFor::Reading)
             .create(how == OpenFor::Creating);
@@ -278,6 +282,28 @@ impl Files {
         Ok(Done::Opened {
             file: self.insert(file),
             len,
+        })
+    }
+
+    /// Complete a `Foreign` open, which `opened` with [`FOREIGN`](super::beneath::FOREIGN), a
+    /// failure named by `named`.
+    pub(super) fn foreign(
+        &self,
+        opened: io::Result<File>,
+        named: fn(&io::Error) -> IoError,
+    ) -> Result<Done, IoError> {
+        let file = opened.map_err(|e| match e.raw_os_error() {
+            Some(libc::ENXIO) => IoError::Irregular,
+            _ => named(&e),
+        })?;
+        let meta = file.metadata().map_err(|e| error(&e))?;
+        // SAFETY: the descriptor belongs to `file`, which outlives the call.
+        if !meta.is_file() || unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, 0) } != 0 {
+            return Err(IoError::Irregular);
+        }
+        Ok(Done::Opened {
+            file: self.insert(file),
+            len: meta.len(),
         })
     }
 

@@ -5,5 +5,5 @@ error Invalid { detail: "1:44: a file scan pins version 1 with hash 000000000000
   from r in read_csv("items.csv", Item) pins 1 (0000000000000000000000000000000000000000000000000000000000000000) select r.name
 
 # The log's hash passes to the read.
-error BadInput { source: "items.csv", line: 0, detail: "items.csv: No such file or directory (os error 2)" }
+error BadInput { source: "items.csv", line: 0, detail: "items.csv: no such file" }
   from r in read_csv("items.csv", Item) pins 1 select r.name

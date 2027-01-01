@@ -4,7 +4,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use adtb_file::Record;
+use adtb_file::{Flat, Record};
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{CaseArm, Form, Kind, Terms, Tm, Valid, ValidTerms, Var};
 use adtb_lang::limit::Purse;
@@ -83,6 +83,9 @@ struct PlanKey {
     bound: Vec<Var>,
 }
 
+/// The path a file scan reads, and its rows once a term reads them as a set.
+type Scanned = (Arc<str>, Option<Held<Val>>);
+
 /// One statement of a transaction.
 pub(super) struct Stmt<'a, R: Runtime> {
     pub db: &'a Database<R>,
@@ -97,10 +100,8 @@ pub(super) struct Stmt<'a, R: Runtime> {
     pasts: crate::plan::Pasts<'a>,
     /// What each variable standing for a temp relation's rows or a file scan stands for.
     inputs: BTreeMap<Var, Input>,
-    /// The records of each file scan.
-    scans: RefCell<BTreeMap<Var, Vec<Record<Val>>>>,
-    /// Why each file scan holding a record that does not convert fails.
-    unconverted: RefCell<BTreeMap<Var, exec::Error>>,
+    /// What is read of each file scan.
+    scans: RefCell<BTreeMap<Var, Scanned>>,
     /// What the transaction holds outside the file, while the statement runs.
     local: RefCell<Local>,
     fresh: Occurrences,
@@ -214,12 +215,6 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             .chain(inputs.keys().copied())
             .collect();
         let terms = ValidTerms::new(schema, terms, &[(root, free)]).map_err(Broken::IllTyped)?;
-        let scans_files = (inputs.values()).any(|i| matches!(i, Input::File { .. }));
-        let rows_in = if scans_files {
-            super::grant::unbounded()
-        } else {
-            rows
-        };
         Ok(Stmt {
             db,
             tx,
@@ -229,7 +224,6 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             pasts: text.items.pasts(),
             inputs,
             scans: RefCell::default(),
-            unconverted: RefCell::default(),
             local: RefCell::default(),
             fresh,
             root,
@@ -246,12 +240,12 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             stop,
             grant,
             store: db.store(tx),
-            drawn: RefCell::new(rows_in.held()),
+            drawn: RefCell::new(rows.held()),
             kept: None,
-            undo: RefCell::new(UndoLog::new(&rows_in)),
+            undo: RefCell::new(UndoLog::new(&rows)),
             changes: RefCell::new(super::compacting::StmtRows::of(db)),
             judged: true,
-            rows_in,
+            rows_in: rows,
             load: Cell::default(),
             record: Cell::default(),
             plans: RefCell::default(),
@@ -331,7 +325,6 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             pasts: crate::plan::Pasts::default(),
             inputs: BTreeMap::new(),
             scans: RefCell::default(),
-            unconverted: RefCell::default(),
             local: RefCell::default(),
             fresh: Occurrences::new(),
             root,
@@ -446,9 +439,8 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         })
     }
 
-    /// Bind in `env` the variable of each read of a temp relation to its rows, and of each file
-    /// scan to its rows when every record converts. Returns the rows bound, held in the grant of
-    /// the statement's rows.
+    /// Bind in `env` the variable of each read of a temp relation to its rows, and keep the path of
+    /// each file scan. Returns the rows bound, held in the grant of the statement's rows.
     fn bind_inputs(&self, env: &mut Env) -> Result<Vec<Held<Val>>, Error> {
         let bound: BTreeSet<Var> = env.keys().copied().collect();
         let mut facts = crate::plan::Facts::default();
@@ -475,12 +467,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     }
                     hold(env, *v, rows)?;
                 }
-                Input::File {
-                    format,
-                    path,
-                    row,
-                    pins,
-                } => {
+                Input::File { path, .. } => {
                     if !(facts.free(&self.terms, *path).iter()).all(|v| bound.contains(v)) {
                         return Err(Error::Exec(exec::Error::Unsupported(
                             "a file scan whose path depends on a row".into(),
@@ -490,42 +477,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     else {
                         return Err(Broken::ScanPathNotText.into());
                     };
-                    let named = match pins {
-                        Some(v) => Some(input::named_at(self.schema, &self.db.source, *v, &at)?),
-                        None => None,
-                    };
-                    let records = self.local.borrow_mut().scan(
-                        named.as_ref().unwrap_or(self.schema),
-                        &self.db.files,
-                        self.stop.confined,
-                        *format,
-                        &at,
-                        row,
-                    )?;
-                    let mut rows = BTreeSet::new();
-                    let mut failed = None;
-                    for r in &records {
-                        match &r.row {
-                            Ok(x) => {
-                                rows.insert(x.clone());
-                            }
-                            Err(detail) => {
-                                failed = Some(exec::Error::Rejected {
-                                    source: r.source.clone(),
-                                    line: r.line,
-                                    detail: detail.clone(),
-                                });
-                                break;
-                            }
-                        }
-                    }
-                    match failed {
-                        Some(why) => {
-                            self.unconverted.borrow_mut().insert(*v, why);
-                        }
-                        None => hold(env, *v, rows)?,
-                    }
-                    self.scans.borrow_mut().insert(*v, records);
+                    self.scans.borrow_mut().insert(*v, (at, None));
                 }
             }
         }
@@ -535,16 +487,6 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     /// Returns the value of term `t` of arena `a` in `env`, its placeholders filled, held in the
     /// statement's grant.
     pub(super) fn eval(&self, a: Arena, t: Tm, env: &Env) -> Result<Held<Val>, Error> {
-        if a == Arena::Statement {
-            let unconverted = self.unconverted.borrow();
-            let mut facts = crate::plan::Facts::default();
-            if let Some(why) = unconverted
-                .iter()
-                .find_map(|(v, why)| facts.mentions(&self.terms, t, &[*v]).then_some(why))
-            {
-                return Err(Error::Exec(why.clone()));
-            }
-        }
         let params: Vec<Var> = env.keys().copied().collect();
         let key = PlanKey {
             arena: a,
@@ -585,7 +527,16 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     super::query_stats::HeapReads::new(self.db.rt.clone(), tally.clone(), heaps);
                 call = call.counting(Arc::new(reads));
             }
-            let bound = (program.clone()).bind(self.caller.clone(), |v| env.get(&v).cloned())?;
+            let mut unread = Ok(());
+            let bound = (program.clone()).bind(self.caller.clone(), |v| match env.get(&v) {
+                Some(value) => Some(value.clone()),
+                None => self.scanned(v).unwrap_or_else(|e| {
+                    unread = Err(e);
+                    None
+                }),
+            });
+            unread?;
+            let bound = bound?;
             let v = exec::execute(self.db.rt.clone(), bound, call);
             let undrawn = draws.undrawn();
             if undrawn.is_empty() {
@@ -728,10 +679,68 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         std::iter::once(self.root).chain(paths)
     }
 
-    /// Returns the records file scan `scan` read.
-    pub(super) fn scan_records(&self, scan: Var) -> Result<Vec<Record<Val>>, Error> {
-        let scans = self.scans.borrow();
-        Ok(scans.get(&scan).cloned().ok_or(Broken::ScanUnread)?)
+    /// Returns the rows of the file scan `v` stands for, read once, `None` when it stands for none.
+    /// Fail with `BadInput` when a record does not convert.
+    fn scanned(&self, v: Var) -> Result<Option<Val>, Error> {
+        match self.scans.borrow().get(&v) {
+            Some((_, None)) => {}
+            read => return Ok(read.and_then(|(_, rows)| rows.as_deref().cloned())),
+        }
+        let mut rows: Held<BTreeSet<Val>> = self.rows_in.held();
+        self.scan(v, &mut |r| {
+            let row = r.row.map_err(|detail| exec::Error::Rejected {
+                source: r.source.to_owned(),
+                line: r.line,
+                detail,
+            })?;
+            rows.insert(row)?;
+            Ok(())
+        })?;
+        let rows = rows.into_value()?;
+        let value = (*rows).clone();
+        if let Some((_, held)) = self.scans.borrow_mut().get_mut(&v) {
+            *held = Some(rows);
+        }
+        Ok(Some(value))
+    }
+
+    /// Give `each` every record of the file scan `v` stands for, until it fails. Its failure by a
+    /// record is the scan's only when the files are those the transaction read before.
+    pub(super) fn scan(
+        &self,
+        v: Var,
+        each: &mut dyn FnMut(Record<'_, Val>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Some(Input::File {
+            format, row, pins, ..
+        }) = self.inputs.get(&v)
+        else {
+            return Err(Broken::ScanUnread.into());
+        };
+        let path = self.scans.borrow().get(&v).map(|(path, _)| path.clone());
+        let path = path.ok_or(Broken::ScanUnread)?;
+        let named = (pins.as_ref())
+            .map(|v| input::named_at(self.schema, &self.db.source, *v, &path))
+            .transpose()?;
+        let flat = Flat::of(named.as_ref().unwrap_or(self.schema), *format, row)
+            .map_err(|detail| Error::Rejected(Rejection::Invalid { detail }))?;
+        let mut failed = Ok(());
+        let sums = adtb_file::scan(
+            &mut self.db.reading(&self.grant, &self.stop),
+            &self.db.files,
+            self.stop.confined,
+            &flat,
+            &path,
+            &mut |r| match each(r) {
+                Err(e @ Error::Exec(exec::Error::Rejected { .. })) => {
+                    failed = Err(e);
+                    Ok(false)
+                }
+                done => done.map(|()| true),
+            },
+        )?;
+        self.local.borrow_mut().pin(&path, sums)?;
+        failed
     }
 
     pub(super) fn local(&self) -> &RefCell<Local> {

@@ -4,6 +4,7 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -144,6 +145,8 @@ struct State {
     reading: BTreeSet<FileId>,
     /// The path of each root held open, by the id its open took among the handles.
     roots: BTreeMap<FileId, String>,
+    /// The paths that are symbolic links on the host they were copied from.
+    links: BTreeSet<String>,
     next_ticket: u64,
     /// The switches in a row that gave the processor to a daemon while no other thread could run
     /// and no event but a daemon's was pending.
@@ -298,6 +301,7 @@ impl Sim {
             handles: Vec::new(),
             reading: BTreeSet::new(),
             roots: BTreeMap::new(),
+            links: BTreeSet::new(),
             next_ticket: 0,
             daemons_alone: 0,
             host: Ok(HOST),
@@ -902,10 +906,16 @@ impl State {
     /// Run `op` on the disk. Returns its buffer and result.
     fn perform(&mut self, op: Op, upto: u64) -> (Option<AlignedBuf>, Result<Done, IoError>) {
         match op {
+            Op::Open {
+                path,
+                how: OpenFor::Foreign,
+            } if self.disk.is_dir(&path) => (None, Err(IoError::Irregular)),
             Op::Open { path, how } => {
                 let r = self.disk.open(&path, how == OpenFor::Creating);
                 let r = r.map(|(ino, len)| self.opened(ino, path, len));
-                if let (OpenFor::Reading, Ok(Done::Opened { file, .. })) = (how, &r) {
+                if let (OpenFor::Reading | OpenFor::Foreign, Ok(Done::Opened { file, .. })) =
+                    (how, &r)
+                {
                     self.reading.insert(*file);
                 }
                 (None, r)
@@ -1016,7 +1026,7 @@ impl State {
     }
 
     /// Returns `rel` resolved from root `root`. Fail with `Outside` when it is absolute or names
-    /// an empty component, `.` or `..`; the disk has no symbolic links.
+    /// an empty component, `.` or `..`, or passes a symbolic link.
     fn joined(&self, root: FileId, rel: &str) -> Result<String, IoError> {
         let base = (self.roots.get(&root).cloned())
             .unwrap_or_else(|| panic!("{root:?} is not open in this process"));
@@ -1029,11 +1039,15 @@ impl State {
         {
             return Err(IoError::Outside);
         }
-        Ok(if base.is_empty() {
-            rel.to_owned()
-        } else {
-            format!("{base}/{rel}")
-        })
+        let path = match base.as_str() {
+            "" => rel.to_owned(),
+            _ => format!("{base}/{rel}"),
+        };
+        let links = || Path::new(&path).ancestors().map(Path::to_string_lossy);
+        match links().any(|p| self.links.contains(&*p)) {
+            true => Err(IoError::Outside),
+            false => Ok(path),
+        }
     }
 
     /// Returns the path op `op` with its paths resolved from `root`.
@@ -1279,6 +1293,31 @@ impl SimRuntime {
             .disk
             .recording()
             .map_or(0, Recording::len)
+    }
+
+    /// Copy the host's directory `dir`, with each entry of it and of the directories under it that
+    /// `keep` keeps, to the same absolute path of the device, every byte forced, over the one there. What a
+    /// symbolic link names is copied to the link's path, which no op beneath a root passes.
+    pub fn take_in(&self, dir: &Path, keep: &dyn Fn(&Path) -> bool) {
+        let dir = std::path::absolute(dir).expect("a directory has an absolute path");
+        (lock(&self.shared.state).disk).place_dir(&dir.to_string_lossy());
+        for entry in std::fs::read_dir(&dir).into_iter().flatten() {
+            let path = entry.expect("the host lists its directory").path();
+            if path.is_symlink() {
+                let link = path.to_string_lossy().into_owned();
+                lock(&self.shared.state).links.insert(link);
+            }
+            if !keep(&path) {
+                continue;
+            }
+            if path.is_dir() {
+                self.take_in(&path, keep);
+            } else {
+                let bytes = std::fs::read(&path).expect("the host reads its file");
+                let path = path.to_string_lossy().into_owned();
+                lock(&self.shared.state).disk.place(path, bytes);
+            }
+        }
     }
 
     /// Returns the contents of every file as a reader would see it now.

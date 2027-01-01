@@ -50,7 +50,8 @@ fn an_open_transactions_requests_pass_those_a_migration_holds_and_the_server_ser
     );
     let db = Arc::new(Mutex::new(None));
     let kept = db.clone();
-    let prepare = move |_: &SimRuntime, db: Database<SimRuntime>| {
+    let prepare = move |rt: &SimRuntime, db: Database<SimRuntime>| {
+        rt.take_in(&dir, &|_| true);
         *kept.lock().expect("unpoisoned") = Some(db.clone());
         db
     };

@@ -198,14 +198,12 @@ add type LoanRow = { isbn: Text, days: I64 }
 
 ```console
 $ adtb --schema library.adt --schema loans.adt library.db
-adtb> from l in read_csv("./loans-2026-*.csv", LoanRow), b in books where l.isbn == b.isbn group l by b.title into g select { title: g.key, days: sum(x.days for x in g) }
+adtb> from l in read_csv("loans-2026-*.csv", LoanRow), b in books where l.isbn == b.isbn group l by b.title into g select { title: g.key, days: sum(x.days for x in g) }
 { title: "Invisible Cities", days: 7 }
 { title: "The Left Hand of Darkness", days: 35 }
 adtb> \q
 ```
 
-Write the glob with a directory part, as `./` here: in this engine a
-glob with no directory part matches no file, and the scan is empty.
 `LoanRow` was added by a migration, because the database already
 exists; [Evolving a schema](evolving-a-schema.md) covers migrations.
 

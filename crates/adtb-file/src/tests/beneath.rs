@@ -2,7 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::{After, Disk, Refused, Undone};
+use adtb_sys::os::{Backend, OsRuntime};
+use adtb_sys::runtime::{Completion, Io as _, Op, Runtime as _, Threads as _};
+
+use crate::{After, Disk, Error, Host, Refused, Undone, text};
 
 /// The flips of a root's directory and symbolic link the writes or reads run across, and the
 /// least reads of each outcome.
@@ -52,11 +55,14 @@ fn a_confined_write_lands_inside_its_export_root_while_a_directory_flips_to_a_sy
     std::os::unix::fs::symlink(&outside, base.join("roots/out/sub-link")).expect("the link");
     let disk = Disk::confined(&base, Vec::new(), vec![PathBuf::from("roots/out")]);
 
-    assert_eq!(Ok(()), disk.write("roots/out/sub/still.csv", b"a\n", true));
+    assert_eq!(
+        Ok(()),
+        disk.write("roots/out/sub/still.csv", [Ok(b"a\n")], true)
+    );
     flip(&base, "roots/out", false);
     assert_eq!(
         Err(Refused::Outside("roots/out/sub/linked.csv".into())),
-        disk.write("roots/out/sub/linked.csv", b"a\n", true)
+        disk.write("roots/out/sub/linked.csv", [Ok(b"a\n")], true)
     );
     flip(&base, "roots/out", true);
 
@@ -77,10 +83,10 @@ fn a_confined_write_lands_inside_its_export_root_while_a_directory_flips_to_a_sy
                 break;
             }
             let path = format!("roots/out/sub/f{i}.csv");
-            match disk.write(&path, b"a\n", true) {
+            match disk.write(&path, [Ok(b"a\n")], true) {
                 Ok(()) => written += 1,
                 Err(Refused::Outside(p)) => assert_eq!(path, p),
-                Err(Refused::Unreadable(_)) => {}
+                Err(Refused::Unwritable(_)) => {}
             }
         }
     });
@@ -102,6 +108,30 @@ fn a_confined_write_lands_inside_its_export_root_while_a_directory_flips_to_a_sy
     fs::remove_dir_all(&base).expect("the scratch directory removed");
 }
 
+/// The files of the host, in memory without bound.
+struct Reader(OsRuntime);
+
+impl Host for Reader {
+    type Error = Error;
+
+    fn run(&mut self, op: Op) -> Result<Completion, Error> {
+        let mut io = self.0.io();
+        io.submit(op);
+        loop {
+            match io.poll() {
+                Some(done) => return Ok(done),
+                None => self.0.park(),
+            }
+        }
+    }
+
+    fn take(&mut self, _: usize) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn give(&mut self, _: usize) {}
+}
+
 #[test]
 fn a_confined_read_returns_only_files_inside_its_root_while_a_directory_flips_to_a_symlink() {
     let base = scratch("read-flip");
@@ -114,19 +144,15 @@ fn a_confined_read_returns_only_files_inside_its_root_while_a_directory_flips_to
     std::os::unix::fs::symlink(base.join("roots/in/sub"), base.join("roots/in/alias"))
         .expect("the link inside");
     let disk = Disk::confined(&base, vec![PathBuf::from("roots/in")], Vec::new());
-    let inside = |name: &str| Ok(vec![(name.to_string(), b"inside".to_vec())]);
+    let mut host = Reader(OsRuntime::new(&base, Backend::Pool { threads: 1 }));
+    let mut read_at = |path: &str| text(&mut host, &disk, true, path);
 
-    assert_eq!(
-        inside("roots/in/sub/f.csv"),
-        disk.read_confined("roots/in/sub/f.csv")
-    );
-    assert_eq!(
-        inside("roots/in/sub/f.csv"),
-        disk.read_confined("roots/in/sub/*.csv")
-    );
-    let linked = Err(Refused::Outside("roots/in/alias/f.csv".into()));
-    assert_eq!(linked, disk.read_confined("roots/in/alias/f.csv"));
-    assert_eq!(linked, disk.read_confined("roots/in/*/f.csv"));
+    for path in ["roots/in/sub/f.csv", "roots/in/sub/*.csv"] {
+        assert_eq!(Ok("inside".to_owned()), read_at(path));
+    }
+    let linked = Err(Error::Outside("roots/in/alias/f.csv".into()));
+    assert_eq!(linked, read_at("roots/in/alias/f.csv"));
+    assert_eq!(linked, read_at("roots/in/*/f.csv"));
     fs::remove_file(base.join("roots/in/alias")).expect("the link inside removed");
 
     let stop = AtomicBool::new(false);
@@ -150,17 +176,15 @@ fn a_confined_read_returns_only_files_inside_its_root_while_a_directory_flips_to
             }
             let path = ["roots/in/sub/f.csv", "roots/in/sub/*.csv"][(i % 2) as usize];
             let before = renames.load(Ordering::Acquire);
-            let got = disk.read_confined(path);
+            let got = read_at(path);
             raced += u64::from(renames.load(Ordering::Acquire) != before);
             match got {
-                Ok(files) => {
-                    for (name, bytes) in &files {
-                        assert_eq!(b"inside", &bytes[..], "{path} read {name} outside its root");
-                    }
-                    read += u64::from(!files.is_empty());
+                Ok(text) => {
+                    assert_eq!("inside", text, "{path} read a file outside its root");
+                    read += 1;
                 }
-                Err(Refused::Outside(p)) if p == path || p == "roots/in/sub/f.csv" => refused += 1,
-                Err(Refused::Unreadable(_)) => {}
+                Err(Error::Outside(p)) if p == path || p == "roots/in/sub/f.csv" => refused += 1,
+                Err(Error::Unreadable { .. }) => {}
                 Err(other) => panic!("{path} refused as {other:?}"),
             }
         }
@@ -240,7 +264,7 @@ fn a_write_after_a_commit_places_its_file_only_when_the_commit_succeeds() {
             ran = true;
             Ok::<(), ()>(())
         });
-        let exists = Refused::Unreadable("out/placed.txt: File exists (os error 17)".to_owned());
+        let exists = Refused::Unwritable("out/placed.txt: File exists (os error 17)".to_owned());
         assert_eq!(
             Err(After::Undone(Undone::Write(exists))),
             taken,

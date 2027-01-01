@@ -1,7 +1,6 @@
 //! Paths confined to the roots a configuration names, each opened beneath its root held open with
 //! no symbolic link below it followed. Off Linux every confined op fails.
 
-use std::convert::Infallible;
 use std::fmt;
 use std::fs::File;
 use std::io;
@@ -79,47 +78,21 @@ fn confined(e: io::Error) -> RootError {
 }
 
 impl Root {
-    fn run<T>(&self, op: impl FnOnce(&File) -> io::Result<T>) -> Result<T, RootError> {
-        op(&self.0).map_err(confined)
-    }
-
     /// Returns the directory `path` held open, a symbolic link in its path followed.
     pub fn held(path: &Path) -> io::Result<Root> {
         at::held(path).map(Root)
     }
 
-    /// Returns the file `path` names opened to read.
-    pub fn read_only(&self, path: &str) -> Result<File, RootError> {
-        self.run(|root| at::read_only(root, path))
-    }
-
-    /// Returns the path from the root of each entry of the directory `dir`.
-    pub fn list(&self, dir: &str) -> Result<Vec<String>, RootError> {
-        self.run(|root| at::list(root, dir))
-    }
-
-    /// Write `bytes` to a new file at `path`, which appears whole or not at all, leaving nothing
-    /// else behind. Fail with `Io` when an entry of any kind has the name, a dangling symbolic
-    /// link included.
-    pub fn write_new(&self, path: &str, bytes: &[u8]) -> Result<(), RootError> {
-        match self.write_new_after(path, bytes, || Ok::<(), Infallible>(())) {
-            Ok(()) => Ok(()),
-            Err(
-                After::Undone(Undone::Write(e))
-                | After::Left {
-                    undone: Undone::Write(e),
-                    ..
-                }
-                | After::Unplaced { error: e, .. },
-            ) => Err(e),
-            Err(
-                After::Undone(Undone::Commit(never))
-                | After::Left {
-                    undone: Undone::Commit(never),
-                    ..
-                },
-            ) => match never {},
-        }
+    /// Write `blocks` to a new file at `path`, which appears whole or not at all. Fail with `Io`
+    /// when an entry of any kind has the name, a dangling symbolic link included, and with the
+    /// failure of a block.
+    pub fn write_new(
+        &self,
+        path: &str,
+        blocks: impl IntoIterator<Item = io::Result<impl AsRef<[u8]>>>,
+    ) -> Result<(), RootError> {
+        let staged = at::stage(&self.0, path, blocks).map_err(|(e, _)| confined(e))?;
+        at::place(&staged).map_err(|e| confined(at::remove(&staged).err().unwrap_or(e)))
     }
 
     /// Write `bytes` to a new file beside `path`, run `commit` once the file is written whole,
@@ -137,7 +110,7 @@ impl Root {
         bytes: &[u8],
         commit: impl FnOnce() -> Result<(), E>,
     ) -> Result<(), After<E>> {
-        let staged = match at::stage(&self.0, path, bytes) {
+        let staged = match at::stage(&self.0, path, [Ok(bytes)]) {
             Ok(staged) => staged,
             Err((e, None)) => return Err(After::Undone(Undone::Write(confined(e)))),
             Err((e, Some(staged))) => {
@@ -169,15 +142,6 @@ impl Root {
 pub struct Roots {
     base: Result<PathBuf, Unresolved>,
     held: Arc<[Held]>,
-}
-
-impl Default for Roots {
-    fn default() -> Roots {
-        Roots {
-            base: Ok(PathBuf::new()),
-            held: Arc::new([]),
-        }
-    }
 }
 
 /// The working directory a relative base resolves against could not be read.
@@ -230,21 +194,18 @@ impl Roots {
         self.held.iter().map(|h| h.configured.as_path())
     }
 
-    /// Returns the absolute directory a relative root or path resolves against, `None` when
-    /// there are no roots.
-    pub fn base(&self) -> Result<Option<&Path>, Unresolved> {
-        if self.held.is_empty() {
-            return Ok(None);
-        }
-        self.base.as_deref().map(Some).map_err(Unresolved::clone)
+    /// Returns the absolute directory a relative root or path resolves against.
+    pub fn base(&self) -> Result<&Path, Unresolved> {
+        self.base.as_deref().map_err(Unresolved::clone)
     }
 
     /// Returns where `path`, resolved against the base with `..` taken as written, lies below
     /// the deepest root it lies in, `None` when it lies in none or there are no roots.
     pub fn deepest(&self, path: &str) -> Result<Option<Below<'_>>, Unresolved> {
-        let Some(base) = self.base()? else {
+        if self.held.is_empty() {
             return Ok(None);
-        };
+        }
+        let base = self.base()?;
         let at = lexical(&base.join(path));
         Ok(self
             .held
@@ -264,6 +225,11 @@ impl<'r> Below<'r> {
         &self.held.configured
     }
 
+    /// Returns the root's absolute path.
+    pub fn at(&self) -> PathBuf {
+        self.base.join(&self.held.configured)
+    }
+
     /// Returns the components of the path below the root, joined by `/`.
     pub fn below(&self) -> &str {
         &self.below
@@ -275,7 +241,7 @@ impl<'r> Below<'r> {
         if let Some(root) = self.held.root.get() {
             return Ok(root);
         }
-        let opened = Root(at::held(&self.base.join(&self.held.configured))?);
+        let opened = Root(at::held(&self.at())?);
         Ok(self.held.root.get_or_init(|| opened))
     }
 }
@@ -316,14 +282,6 @@ mod at {
         Err(unsupported())
     }
 
-    pub(super) fn read_only(_: &File, _: &str) -> io::Result<File> {
-        Err(unsupported())
-    }
-
-    pub(super) fn list(_: &File, _: &str) -> io::Result<Vec<String>> {
-        Err(unsupported())
-    }
-
     /// No file is staged off Linux.
     #[derive(Debug)]
     pub(super) struct Staged {
@@ -334,7 +292,7 @@ mod at {
     pub(super) fn stage(
         _: &File,
         _: &str,
-        _: &[u8],
+        _: impl IntoIterator<Item = io::Result<impl AsRef<[u8]>>>,
     ) -> Result<Staged, (io::Error, Option<Staged>)> {
         Err((unsupported(), None))
     }

@@ -249,7 +249,7 @@ impl fmt::Display for LogUnread {
                 write!(f, "{finding}")
             }
             LogUnread::File { path, error } => {
-                write!(f, "the log at `{path}` cannot be read: {}", io_text(*error))
+                write!(f, "the log at `{path}` cannot be read: {}", error.text())
             }
         }
     }
@@ -273,7 +273,7 @@ impl fmt::Display for OpenError {
                 "segment size {n} is not a positive multiple of the log block"
             ),
             OpenError::NoHeader => f.write_str("neither copy of the file header verifies"),
-            OpenError::Io(e) => write!(f, "the data file does not open: {}", io_text(*e)),
+            OpenError::Io(e) => write!(f, "the data file does not open: {}", e.text()),
             OpenError::OtherLayout(layout) => write!(
                 f,
                 "the file header has layout {layout}, not one this engine reads"
@@ -293,19 +293,5 @@ impl fmt::Display for OpenError {
             OpenError::Unrecovered => f.write_str("the file needs recovery, which writes it"),
             OpenError::Settle(e) => write!(f, "settling an interrupted compaction: {e:?}"),
         }
-    }
-}
-
-/// Returns what the device answered with `e`, for a person.
-pub fn io_text(e: IoError) -> &'static str {
-    match e {
-        IoError::NotFound => "no such file",
-        IoError::Exists => "the name is taken",
-        IoError::NotADirectory => "a component of the path is not a directory",
-        IoError::Full => "the device is full",
-        IoError::Failed | IoError::Reset | IoError::Refused | IoError::Canceled => {
-            "the device refused the operation"
-        }
-        IoError::Outside => "the path leaves its root or passes a symbolic link",
     }
 }

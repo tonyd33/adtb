@@ -120,7 +120,7 @@ enum Switch {
     Compaction,
 }
 
-/// The migration file of a test, read from the host.
+/// The migration files of a test, written on the host.
 pub(super) struct Files(Scratch);
 
 impl Files {
@@ -133,6 +133,11 @@ impl Files {
     pub(super) fn apply(&self) -> String {
         let dir = self.0.path().display();
         format!("apply migrations \"{dir}/0002-more.adt\"")
+    }
+
+    /// Copy the files written so far to the device of `rt`.
+    pub(super) fn sent(&self, rt: &SimRuntime) {
+        rt.take_in(&self.0, &|_| true);
     }
 
     /// Returns the text that applies a migration numbered `n`.
@@ -289,6 +294,7 @@ fn beside_overlapping(seed: u64, how: Switch) -> [[usize; 2]; 2] {
         ..Config::default()
     };
     run(&mut Sim::new(seed, config), |rt| {
+        files.sent(&rt);
         let mut rng = Rng::new(seed);
         let db = opened(&rt, FILE, &Log::new([APP]), &options(3));
         let shared = Arc::new(Beside {
@@ -387,7 +393,9 @@ fn a_call_waits_for_no_switch_asked_for_after_it() {
                     if over.load(Ordering::SeqCst) > 0 {
                         return;
                     }
-                    call(&db, &files.nth(n)).expect("it applies");
+                    let apply = files.nth(n);
+                    files.sent(&rt2);
+                    call(&db, &apply).expect("it applies");
                     applied.fetch_add(1, Ordering::SeqCst);
                     rt2.yield_now();
                 }
@@ -504,7 +512,9 @@ fn a_call_held_for_a_switch_ends_when_it_is_stopped() {
     let after = ms(50);
     for waits in [true, false] {
         let apply = apply.clone();
+        let files = &files;
         once(6130 + u64::from(waits), move |rt| {
+            files.sent(&rt);
             let db = opened(&rt, FILE, &Log::new([APP]), &options(2));
             unlimited(&db);
             let by = owner(&db);
@@ -593,6 +603,7 @@ fn a_call_admitted_before_a_switch_waits_for_it_and_holds_nothing() {
     let files = Files::new("admitted");
     let apply = files.apply();
     once(6135, move |rt| {
+        files.sent(&rt);
         let db = opened(&rt, FILE, &Log::new([APP]), &sized(true));
         prepare(&db, false);
         let by = owner(&db);
@@ -917,6 +928,7 @@ fn fail_beside(seed: u64, served: &[Wait], own: &[Wait]) -> Vec<(bool, Wait)> {
     let any = |of: Wait| served.contains(&of) || own.contains(&of);
     run(&mut Sim::new(seed, config), |rt| {
         let mut rng = Rng::new(seed);
+        files.sent(&rt);
         let alone = any(Wait::Admission);
         let db = opened(&rt, FILE, &Log::new([APP]), &sized(alone));
         prepare(&db, any(Wait::Lock) || any(Wait::Vacuum));

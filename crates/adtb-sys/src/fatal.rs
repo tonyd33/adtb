@@ -18,12 +18,31 @@ pub enum IoError {
     /// A path of a `Beneath` op leaves its root: it is absolute, names `.` or `..`, or passes a
     /// symbolic link.
     Outside,
+    /// The path of a `Foreign` open names a directory, a device, a pipe or a socket.
+    Irregular,
     /// An established connection was reset, broke or timed out.
     Reset,
     /// A `Connect` that nothing accepted: refused, unreachable or timed out.
     Refused,
     /// A `Cancel` took the op.
     Canceled,
+}
+
+impl IoError {
+    /// Returns what the device answered, for a person.
+    pub fn text(self) -> &'static str {
+        match self {
+            IoError::NotFound => "no such file",
+            IoError::Exists => "the name is taken",
+            IoError::NotADirectory => "a component of the path is not a directory",
+            IoError::Full => "the device is full",
+            IoError::Failed | IoError::Reset | IoError::Refused | IoError::Canceled => {
+                "the device refused the operation"
+            }
+            IoError::Irregular => "the path names no regular file",
+            IoError::Outside => "the path leaves its root or passes a symbolic link",
+        }
+    }
 }
 
 /// Prefix the diagnostic of a fatal storage I/O failure.

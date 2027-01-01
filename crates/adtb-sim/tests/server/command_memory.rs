@@ -194,6 +194,7 @@ fn ran(sizes: &[u64], served: bool, bundled: bool) -> (u64, Ran) {
     );
     std::fs::write(dir.join("web-1.1.adb"), bundle("web-1.1")).expect("the bundle is written");
     once(sizes[0] ^ u64::from(served), |rt| {
+        rt.take_in(&dir, &|_| true);
         let opts = OpenOptions {
             file_roots: vec![dir.to_path_buf()],
             export_roots: vec![dir.to_path_buf(), ".".into()],

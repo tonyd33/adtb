@@ -160,10 +160,7 @@ pub(crate) fn detail(e: &Error) -> String {
         Error::Conflict(_) => {
             "another transaction wrote a key of the catalog this one writes".into()
         }
-        Error::Spill(e) => format!(
-            "the spill file failed: {}",
-            adtb_store::storage::io_text(*e)
-        ),
+        Error::Spill(e) => format!("the spill file failed: {}", e.text()),
         Error::Quarantined(_, what) => format!("{what} is quarantined"),
         Error::Exec(e) => exec::detail(e.error()),
         Error::FormatTooOld(format) => format!(

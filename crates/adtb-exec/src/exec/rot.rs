@@ -4,7 +4,6 @@ use super::layout::RowStep;
 use crate::btree;
 
 use super::{Broken, Error, Exceeded};
-use crate::storage::io_text;
 
 /// Damage in a stored structure or a spill file that a plan reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,7 +72,7 @@ pub fn detail(e: &Error) -> String {
         Error::Serialization(_) => "the transaction conflicts with a concurrent one".to_owned(),
         Error::Page(p) => p.to_string(),
         Error::OrphanEntry(index) => format!("an entry of index {index} names no version"),
-        Error::Spill(e) => format!("the spill file failed: {}", io_text(*e)),
+        Error::Spill(e) => format!("the spill file failed: {}", e.text()),
         Error::Corrupt(r) => r.to_string(),
         Error::Unsupported(what) => format!("{what} does not run in this engine yet"),
         Error::NoCaller => "the plan reads `caller` and the statement has none".to_owned(),

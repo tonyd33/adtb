@@ -375,11 +375,29 @@ inferred from a file, so a query naming one is checked before any file
 exists. A file whose content does not convert fails at read: an ad hoc
 query or a registered call fails with `Rejected { reason: BadInput
 {..} }` naming the file, row and column, unless the read is the source
-of a load with a rejects relation (§4.5). A file that is missing or
-cannot be read, or a CSV or NDJSON file whose bytes are not UTF-8,
-fails at read with `Rejected { reason: BadInput {..} }` whose
-`source` names that file. A `BadInput`'s `line` counts the records of
-the file its `source` names, from 1.
+of a load with a rejects relation (§4.5). A file that is missing,
+cannot be read or is no regular file, a directory a pattern matches in
+that may not be listed, and a CSV file whose header does not read fail
+at read with `Rejected { reason: BadInput {..} }` whose `source` names
+that file, or the path, and whose `line` is 0. A pattern that matches
+no file names the empty relation, and passes over a directory it
+matches. Any other `BadInput`'s `line` counts the records of the file
+its `source` names, from 1.
+
+The records of an NDJSON file are its lines, each ended by LF or CRLF,
+without the blank ones. Those of a CSV file follow its header, each
+ended by LF, CRLF or CR outside a quoted cell, without the empty ones;
+only where the row type has one column, and that of an `Option`, is an
+empty line a record, holding `None`. The line end that closes the last
+record begins no other. A byte order mark at the start of either file
+is no part of it. Three faults are of one record and leave those after
+it: bytes that are not UTF-8, a quote out of place, and a quoted cell
+that nothing closes, whose record is its first line. The detail of each
+names the byte of the file it is at, from 0.
+
+A read takes its memory from the grant of its statement, a record at a
+time; a record that passes it fails the statement with `StatementLimit
+{ limit: Memory }`, with a rejects relation too.
 
 Through a server, a file read needs the `read_files` privilege
 ([catalog.md](catalog.md#93-capabilities)), held by the caller for ad
@@ -633,9 +651,10 @@ its key. `raw` is the record as the file held it, in the file's
 own text where it has one and in the textual syntax otherwise. For a
 load of a registered bundle, the record of a relation has the fields,
 and it and `source` have the names, of the version the bundle pins.
-`reason` is the conversion error, naming the column, or the `reject`
-message. A load from a relation with `rejects into` reads every field
-of the rows of its source, whether or not it rejects one
+`reason` is the conversion error, naming the column or, for bytes that
+are not UTF-8 and a fault of a quote, the byte of the file, or the
+`reject` message. `raw` holds U+FFFD for what is not UTF-8. A load from
+a relation with `rejects into` reads every field of the rows of its source, whether or not it rejects one
 ([security.md §3.3](security.md#33-field-lists)).
 
 Files that a pattern names (§3.1) each have a record of number 1, so

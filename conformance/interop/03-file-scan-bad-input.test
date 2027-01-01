@@ -27,11 +27,24 @@ error BadInput { source: "data/scan/other-tag.csv", line: 1 }
 # A tag naming no constructor is a conversion failure.
 error BadInput { source: "data/scan/no-level.csv", line: 1 }
   read_csv("data/scan/no-level.csv", Leveled)
-# A file that cannot be read, or is not UTF-8, is named as the source.
-error BadInput { source: "data/scan/missing.csv" }
+# A file that cannot be read is named as the source, a directory too.
+error BadInput { source: "data/scan/missing.csv", line: 0 }
   read_csv("data/scan/missing.csv", Small)
-error BadInput { source: "data/scan/not-utf8.csv" }
+error BadInput { source: "data/scan/logs", line: 0 }
+  read_csv("data/scan/logs", Small)
+# A pattern that matches no file, or a directory alone, names no row.
+query
+  count(r for r in read_csv("data/scan/nosuch*.csv", Small)) + count(r for r in read_csv("data/scan/log?", Small))
+----
+0
+# Bytes that are not UTF-8 are a fault of their record, in a header one of the file.
+error BadInput { source: "data/scan/faults.csv", line: 2 }
+  read_csv("data/scan/faults.csv", Small)
+error BadInput { source: "data/scan/not-utf8.csv", line: 0 }
   read_csv("data/scan/not-utf8.csv", Small)
+# A number that is no JSON fails its record, in a member the row type does not name too.
+error BadInput { source: "data/scan/bad-number.ndjson", line: 1 }
+  read_ndjson("data/scan/bad-number.ndjson", Small)
 # A byte order mark after the start of a file is text.
 query
   from r in read_csv("data/scan/inner-bom.csv", Small) select r.name == "\u{feff}ann"

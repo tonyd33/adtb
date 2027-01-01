@@ -210,24 +210,31 @@ impl Disk {
     pub(crate) fn from_files(files: BTreeMap<String, Vec<u8>>) -> Disk {
         let mut disk = Disk::default();
         for (path, bytes) in files {
-            disk.names.insert(path, disk.inodes.len());
-            let bytes = Sparse::from(bytes);
-            disk.inodes.push(Inode {
-                visible: bytes.clone(),
-                durable: bytes,
-                ..Inode::default()
-            });
+            disk.place(path, bytes);
         }
-        for path in disk.names.keys() {
-            let mut dir = parent(path);
-            while !dir.is_empty() {
-                disk.dirs.insert(dir.to_owned());
-                dir = parent(dir);
-            }
-        }
-        disk.durable_names = disk.names.clone();
-        disk.durable_dirs = disk.dirs.clone();
         disk
+    }
+
+    /// Make the directory `dir` and those above it, every name forced.
+    pub(crate) fn place_dir(&mut self, mut dir: &str) {
+        while !dir.is_empty() {
+            self.dirs.insert(dir.to_owned());
+            self.durable_dirs.insert(dir.to_owned());
+            dir = parent(dir);
+        }
+    }
+
+    /// Put a file of `bytes` at `path`, its directories made, every byte and name forced.
+    pub(crate) fn place(&mut self, path: String, bytes: Vec<u8>) {
+        self.place_dir(parent(&path));
+        self.names.insert(path.clone(), self.inodes.len());
+        self.durable_names.insert(path, self.inodes.len());
+        let bytes = Sparse::from(bytes);
+        self.inodes.push(Inode {
+            visible: bytes.clone(),
+            durable: bytes,
+            ..Inode::default()
+        });
     }
 
     /// Start recording, taking every write and name change so far as forced.

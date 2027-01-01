@@ -21,7 +21,6 @@ use super::block::ends_life;
 use super::create::parent;
 use super::digest::hex;
 use super::driver::Failed;
-use super::error::io_text;
 use super::log::{parse_segment, segment_name};
 use super::pager::Pager;
 use super::{Life, Lsn, Position};
@@ -329,7 +328,7 @@ impl Status {
             ));
         };
         Some(match failure {
-            BackupError::Io { what, error } => format!("`{what}`: {}", io_text(*error)),
+            BackupError::Io { what, error } => format!("`{what}`: {}", error.text()),
             BackupError::Damaged { part } => format!("`{part}` is damaged or differs from the log"),
             BackupError::Occupied(name) => format!("`{name}` is taken"),
             BackupError::Exists(name) => format!("`{name}` exists"),

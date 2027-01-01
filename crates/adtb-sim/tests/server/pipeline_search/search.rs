@@ -981,6 +981,7 @@ impl Case {
         self.version += 1;
         let before = self.db().schema();
         let (db, apply) = (self.db().clone(), self.files.nth(self.version));
+        self.files.sent(&self.rt);
         let (rt, applied) = (self.rt.clone(), Answered::default());
         let out = applied.clone();
         let thread = self.rt.spawn("the migration", move || {

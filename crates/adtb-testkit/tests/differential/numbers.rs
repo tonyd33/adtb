@@ -156,7 +156,7 @@ fn a_number_reads_back_as_itself_however_it_is_written() {
             file_root: Some(root.to_path_buf()),
             ..creating()
         };
-        let db = Database::open_in(rt, "numbers.adt", &Log::new([decls]), &options)
+        let db = Database::open_in(rt.clone(), "numbers.adt", &Log::new([decls]), &options)
             .expect("the database opens");
         for (k, (t, b)) in TYPES.into_iter().enumerate() {
             let form = Form::Base(b);
@@ -222,6 +222,7 @@ fn a_number_reads_back_as_itself_however_it_is_written() {
             for (scan, text) in [("read_csv", csv), ("read_ndjson", json)] {
                 std::fs::write(root.join(format!("{k}.{scan}")), text)
                     .expect("the file is written");
+                rt.take_in(&root, &|_| true);
                 let query = format!(
                     "from x in {scan}(\"{k}.{scan}\", R{k}), y in r{k} \
                      where x.v == y.v and x.i == y.i select x.i"

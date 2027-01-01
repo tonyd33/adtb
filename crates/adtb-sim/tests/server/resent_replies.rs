@@ -532,6 +532,7 @@ impl Served<'_> {
         let n = self.state.migrations.len() + 2;
         let file = self.dir.join(format!("{n:04}-next.adt"));
         std::fs::write(&file, &migration).expect("the file is written");
+        self.rt.take_in(&self.dir, &|_| true);
         self.state.migrations.push(migration);
         if !live {
             return self.restarted();
