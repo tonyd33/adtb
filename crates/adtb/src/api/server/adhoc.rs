@@ -4,25 +4,23 @@ use std::collections::BTreeSet;
 
 use adtb_lang::check::Command;
 use adtb_lang::evolve::{DeployedGrant, Granted, Privilege, RowTarget};
-use adtb_lang::ids::{
-    CatFieldId, CatFunctionId, EngineRel, Rule, Stored, engine_field, engine_rel,
-};
+use adtb_lang::ids::{CatFieldId, CatFunctionId, EngineRel, Stored, engine_field, engine_rel};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, Nameable, Requirement, Requirements};
 use adtb_lang::reads;
-use adtb_lang::schema::Schema;
+use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{DenialIdx, FnId, RelId};
 
 use crate::catalog::{GrantKind, engine_relation};
 use crate::runtime::Runtime;
-use crate::write;
+use crate::write::{self, Reads};
 
 use super::super::cause::Broken;
 use super::super::dump::read_by_dump;
 use super::super::text::Prepared;
-use super::super::{Engine, Error, RejectReason};
+use super::super::{Engine, Entered, Error, OWNER_ROLE};
 use super::session::RoleSession;
 use super::tables::{Grant, Tables, deployed};
-use super::{Capability, RoleAuthority, denied};
+use super::{Capability, RoleAuthority, denied, store};
 
 /// The catalog relations the printed schema states.
 const SCHEMA_RELATIONS: [EngineRel; 15] = [
@@ -169,16 +167,23 @@ impl Holds {
         Ok(lacking)
     }
 
-    /// Returns whether the role may read every row of the relation variable whose rows violate
-    /// generated constraint `rule`; never for a domain, whose rows may be of any relation variable.
-    pub(in super::super) fn reads_rule<R: Runtime>(&self, e: &Engine<R>, rule: Rule) -> bool {
-        let rel = match rule {
-            Rule::Key(r) | Rule::Unique(r, _) | Rule::Reference(r, _) => r,
-            Rule::Domain(_) => return false,
+    /// Returns whether the role may be shown a value taken from rows of `schema` that `by` reads.
+    ///
+    /// Fail as [`Holds::reads_denial`] does.
+    pub(in super::super) fn shows<R: Runtime>(
+        &self,
+        e: &Engine<R>,
+        schema: &Committed,
+        by: &Reads,
+    ) -> Result<bool, write::Broken> {
+        let needs = match *by {
+            Reads::Denial(d) => return self.reads_denial(e, d),
+            Reads::Relation(r) => Requirements::whole(schema, [r]),
+            Reads::Row(r, c) => Requirements::row(schema, r, c, None),
+            Reads::Field(r, c, at) => Requirements::row(schema, r, c, Some(at)),
+            Reads::Data => return Ok(self.data),
         };
-        let schema = e.compiled.committed();
-        self.lacking(schema, &Requirements::whole(schema, [rel]))
-            .is_empty()
+        Ok(self.lacking(schema, &needs).is_empty())
     }
 
     /// Returns whether the role may read what constraint or check `d` reads; not when the read set
@@ -186,11 +191,7 @@ impl Holds {
     ///
     /// Fail with [`write::Broken::NoDenial`] when the engine's program holds no checked term of
     /// `d`.
-    pub(in super::super) fn reads_denial<R: Runtime>(
-        &self,
-        e: &Engine<R>,
-        d: DenialIdx,
-    ) -> Result<bool, write::Broken> {
+    fn reads_denial<R: Runtime>(&self, e: &Engine<R>, d: DenialIdx) -> Result<bool, write::Broken> {
         let program = e.compiled.program();
         let (src, module, name) = match d {
             DenialIdx::Constraint(c) => {
@@ -214,48 +215,51 @@ impl Holds {
         let needs = permission::reads(e.schema(), &read);
         Ok(self.lacking(e.schema(), needs.requirements()).is_empty())
     }
+}
 
-    /// Returns `err` with what the role may not read taken out of a violation's report, the
-    /// statement refused having violated `violated`.
-    pub(super) fn redact<R: Runtime>(
-        &self,
-        e: &Engine<R>,
-        err: Error,
-        violated: Option<write::Violated>,
-    ) -> Error {
-        let Error::Rejected { reason } = err else {
-            return err;
-        };
-        let reason = match reason {
-            RejectReason::Violated { .. } => {
-                let visible = match violated {
-                    Some(write::Violated::Other(write::Violator::Denial(d))) => {
-                        match self.reads_denial(e, d) {
-                            Ok(visible) => visible,
-                            Err(b) => return Error::internal(Broken::Write(b)),
-                        }
-                    }
-                    _ => false,
-                };
-                let most = if visible { usize::MAX } else { 0 };
-                return Error::Rejected { reason }.within(most);
-            }
-            RejectReason::KeyViolation { relation, key } => {
-                let held = match violated {
-                    Some(write::Violated::Key(r)) => self
-                        .lacking(e.schema(), &Requirements::whole(e.schema(), [r]))
-                        .is_empty(),
-                    _ => false,
-                };
-                RejectReason::KeyViolation {
-                    relation,
-                    key: if held { key } else { String::new() },
-                }
-            }
-            other => other,
-        };
-        Error::Rejected { reason }
+/// Returns whether the principal whose rights `p` runs with may be shown a value taken from rows
+/// that `by` reads: the role sending it, or the one the bundle a role calls runs as, which reads
+/// none once the file holds the bundle or the role no more.
+pub(in super::super) fn may_show<R: Runtime>(
+    e: &Entered<'_, R>,
+    p: &Prepared,
+    by: &Reads,
+) -> Result<bool, Error> {
+    match (&p.issuer, &p.definer) {
+        (Some(issuer), _) => {
+            let holds = issuer.holds.as_ref();
+            (holds.map_or(Ok(false), |h| h.shows(e, p.schema(), by))).map_err(unchecked)
+        }
+        (None, None) => Ok(true),
+        (None, Some(bundle)) => {
+            let owner = store::run(e, false, &mut |e, tx, id, _| {
+                let mut names = Tables::new(e.schema(), id, None).role_names(e, tx)?;
+                let stored = e.deployed.read(&e.rt);
+                let row = stored.bundles.get(bundle);
+                Ok(row.and_then(|row| names.remove(&stored.owner_of(row))))
+            })?;
+            owner.map_or(Ok(false), |owner| role_shown(e, &owner, by))
+        }
     }
+}
+
+fn unchecked(b: write::Broken) -> Error {
+    Error::internal(Broken::Write(b))
+}
+
+/// Returns whether role `name` may now be shown a value taken from rows that `by` reads.
+pub(super) fn role_shown<R: Runtime>(
+    e: &Entered<'_, R>,
+    name: &str,
+    by: &Reads,
+) -> Result<bool, Error> {
+    if name == OWNER_ROLE {
+        return Ok(true);
+    }
+    store::run(e, false, &mut |e, tx, id, _| {
+        let holds = Holds::of(e, name, &Tables::new(e.schema(), id, None).grants(e, tx)?);
+        (holds.shows(e, e.schema(), by)).map_err(unchecked)
+    })
 }
 
 /// Returns the functions `name` holds a grant to call directly.

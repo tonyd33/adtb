@@ -21,7 +21,7 @@ use super::eval::Stmt;
 use super::grant::unbounded;
 use super::reindex::Scan;
 use super::schema::Indexed;
-use super::violation::{Violations, Violator, refuse, violate, violate_key};
+use super::violation::{Reads, Violations, Violator, refuse, violate, violate_key, violate_unique};
 use super::{Broken, Database, Error, Recorded, Rejection, Rows, Stop, Txn};
 
 /// The bytes of rows, by [`Val::size`], past which a restore commits the rows it holds.
@@ -237,11 +237,12 @@ impl<R: Runtime> Restoring<'_, R> {
         let denials = |of: &Denier, _: &BTreeSet<RelId>| matches!(of, Denier::Denial { .. });
         catalog.denied(&stmt.store, &db.normal, denials, |d| match d {
             Denial::Violated { of, rows } => {
-                let violator = match &of {
-                    Denier::Denial { of, .. } => Violator::Denial(*of),
-                    Denier::Domain { of, .. } => Violator::Domain(*of),
+                let (violator, by) = match &of {
+                    Denier::Denial { of, .. } => (Violator::Denial(*of), Reads::Denial(*of)),
+                    Denier::Domain { of, .. } => (Violator::Domain(*of), Reads::Data),
                 };
-                violate(viol, violator, of.name(), &rows.ty, rows.rows)
+                let found = rows.rows.into_iter().map(|v| (by, v));
+                violate(viol, violator, of.name(), &rows.ty, found)
             }
             Denial::Unrun { why: detail, .. } => {
                 Err(Error::Rejected(Rejection::Invalid { detail }))
@@ -310,7 +311,7 @@ fn duplicates<R: Runtime>(
             violate_key(viol, name, rel, stmt.key_of(rel, &rows[0].1)?)
         } else {
             let rows = rows.into_iter().map(|(_, row)| row);
-            violate(viol, Violator::Unique(id), name, &r.elem, rows)
+            violate_unique(viol, r, id, name, rows)
         }
     })
 }

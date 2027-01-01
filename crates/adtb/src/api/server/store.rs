@@ -7,10 +7,11 @@ use std::sync::Arc;
 use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
 use crate::write::{
-    Bounds, Holding, Items, Leave, Local, Recorded, Replan, Text, Txn, Waited, either,
+    self, Bounds, Holding, Items, Leave, Local, Recorded, Replan, Text, Txn, Waited, either,
 };
 
 use super::super::{Engine, Entered, Error, Position, TxnId};
+use super::adhoc::role_shown;
 use super::tables::Stated;
 
 /// A row to insert, or to delete.
@@ -29,6 +30,22 @@ pub(super) struct Changes {
 }
 
 impl Changes {
+    /// Returns the client error of `error`, met applying these in transaction `id`, showing the
+    /// values of rows that the role making them may read.
+    pub(super) fn refused<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        id: TxnId,
+        error: write::Error,
+    ) -> Error {
+        match (error, &self.by) {
+            (write::Error::Rejected(r), Some(by)) => {
+                Error::refused(e.schema(), r, |reads| role_shown(e, &by.role, reads))
+            }
+            (error, _) => e.write_error(id, error),
+        }
+    }
+
     pub(super) fn insert(&mut self, relation: RelId, row: Val) {
         self.rows.push(Change {
             rel: relation,
@@ -54,7 +71,7 @@ impl Changes {
         tx: &Txn,
         grant: Option<&Arc<Grant>>,
         waited: Waited,
-    ) -> Result<(), crate::write::Error> {
+    ) -> Result<(), write::Error> {
         if self.rows.is_empty() {
             return Ok(());
         }
@@ -183,7 +200,7 @@ fn run_committing<R: Runtime, T, B, C>(
     commit: &mut C,
 ) -> Result<T, Error>
 where
-    C: FnMut(&Entered<'_, R>, (Txn, B), &T, Recorded<'_>) -> Result<(), crate::write::Error>,
+    C: FnMut(&Entered<'_, R>, (Txn, B), &T, Recorded<'_>) -> Result<(), write::Error>,
 {
     let retries = e.settings.lock(&e.rt).retries;
     let mut attempt = 0;
@@ -194,7 +211,7 @@ where
         let result = body(e, &tx, id, &mut changes).and_then(|value| {
             changes
                 .apply(e, &tx, grant, e.waited())
-                .map_err(|error| e.write_error(id, error))?;
+                .map_err(|error| changes.refused(e, id, error))?;
             Ok(value)
         });
         let result = match result {

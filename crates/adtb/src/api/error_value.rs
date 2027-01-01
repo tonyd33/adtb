@@ -238,19 +238,20 @@ impl Sums {
 }
 
 /// Returns the refusal of a statement that violates `constraint`, whose query returns `rows` of
-/// type `row` at `schema`: `Violated` with their report, or `Internal` naming why they have no
-/// wire encoding.
+/// type `row` at `schema` and `redacted` more: `Violated` with their report, or `Internal` naming
+/// why they have no wire encoding.
 pub(super) fn violated(
     schema: &Schema,
     constraint: String,
     row: &Ty,
     rows: Vec<Val>,
+    redacted: i64,
 ) -> RejectReason {
     match super::wire::report(schema, row, &rows) {
         Ok(WireReport { descriptor, body }) => RejectReason::Violated {
             constraint,
             report: Report::new(row.clone(), rows, descriptor, body),
-            redacted: 0,
+            redacted,
         },
         Err(why) => unwired(Unwired::Report(constraint), why),
     }

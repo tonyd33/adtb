@@ -33,6 +33,7 @@ mod server_authority;
 mod server_binding;
 mod server_commands;
 mod server_files;
+mod shown_search;
 mod stored_spend;
 mod switch_door;
 mod switch_holders;

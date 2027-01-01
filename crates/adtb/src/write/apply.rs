@@ -16,7 +16,7 @@ use super::admit::Admitted;
 use super::change::ChangeSet;
 use super::eval::Stmt;
 use super::keyed::KeyRow;
-use super::violation::{Violations, Violator, shared, violate, violate_key};
+use super::violation::{Violations, violate_key, violate_unique};
 use super::{Awaited, Broken, Error, OnWait};
 
 /// Returns the write error of heap error `e`, met taking back a version's change.
@@ -308,8 +308,10 @@ impl<R: Runtime> Stmt<'_, R> {
             self.entries(w, viol, &mut groups)?;
         }
         for (UniqueKey { rel, index, .. }, (name, group)) in groups.iter() {
-            let row = &self.rel(*rel).elem;
-            violate(viol, Violator::Unique(*index), name, row, shared([group]))?;
+            if group.len() > 1 {
+                let of = self.rel(*rel);
+                violate_unique(viol, of, *index, name, group.values().cloned())?;
+            }
         }
         Ok(())
     }

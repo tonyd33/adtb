@@ -1,7 +1,7 @@
 //! The commands of ad hoc text run in process, from their checked terms.
 
 use adtb_lang::capability::RootKind;
-use std::cell::OnceCell;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use adtb_lang::kernel::{Build, FileFormat, IndexFieldAt, Terms, Tm, alpha_equal}
 use adtb_lang::resolve::Visible;
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::textual::{Form, print};
-use adtb_lang::types::{Base, CtorSet, Ctors, DenialIdx, Fields, KeyCtors, RelId, RelRef, Ty};
+use adtb_lang::types::{Base, CtorSet, Ctors, Fields, KeyCtors, RelId, RelRef, Ty};
 
 use crate::api::settings::{Sampling, StatsWindows};
 use crate::catalog::{Codec, Rot, SettingRow, engine_relation, saturated};
@@ -21,7 +21,7 @@ use crate::exec::{self, Val};
 use crate::plan::Node;
 use crate::runtime::Runtime;
 use crate::write::{
-    self, Bounds, Charge, HoldWait, Items, Local, OnWait, Outcome, Rejection, Text, Txn,
+    self, Bounds, Charge, HoldWait, Items, Local, OnWait, Outcome, Reads, Rejection, Text, Txn,
     VacuumHold, Vacuumed,
 };
 
@@ -636,29 +636,12 @@ impl<R: Runtime> Engine<R> {
     /// witness, which reveals field values.
     fn refuse_witnesses(
         &self,
-        schema: &Schema,
+        schema: &Committed,
         issuer: &Issuer,
         found: &DynRows,
     ) -> Result<(), write::Error> {
         let codec = self.verifier.codec();
-        let readable = OnceCell::new();
-        let readable_set = || {
-            readable.get_or_init(|| {
-                let mut set = BTreeSet::new();
-                if let Some(h) = issuer.holds.as_ref() {
-                    let constraints = schema
-                        .constraint_defs()
-                        .map(|(c, _)| DenialIdx::Constraint(c));
-                    let checks = schema.check_defs().map(|(c, _)| DenialIdx::Check(c));
-                    for d in constraints.chain(checks) {
-                        if h.reads_denial(self, d)? {
-                            set.insert(d);
-                        }
-                    }
-                }
-                Ok::<_, write::Broken>(set)
-            })
-        };
+        let broken = Cell::new(None);
         let unreadable = |row: &Val| {
             let violated = match codec.decode_val(schema, row) {
                 Ok(read) => read.violated(),
@@ -667,21 +650,18 @@ impl<R: Runtime> Engine<R> {
             let Some(violated) = violated else {
                 return false;
             };
-            if let Some(rule) = schema.ids().rule_of(violated) {
-                return !issuer
-                    .holds
-                    .as_ref()
-                    .is_some_and(|h| h.reads_rule(self, rule));
-            }
-            let at = schema.ids().denial_of(violated);
-            match readable_set() {
-                Ok(set) => !at.is_some_and(|c| set.contains(&c)),
-                Err(_) => true,
-            }
+            let (Some(by), Some(holds)) = (Reads::of_witness(schema, violated), &issuer.holds)
+            else {
+                return true;
+            };
+            !holds.shows(self, schema, &by).unwrap_or_else(|b| {
+                broken.set(Some(b));
+                false
+            })
         };
         let refused = found.any_left(unreadable);
-        if let Some(Err(b)) = readable.get() {
-            return Err(b.clone().into());
+        if let Some(b) = broken.take() {
+            return Err(b.into());
         }
         if !refused {
             return Ok(());

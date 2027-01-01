@@ -775,7 +775,17 @@ when it is a key and `Violated` otherwise.
 Its report holds the rows of that constraint's denial query that the
 caller may read, and the number of rows redacted: rows that touch a
 constructor set or field the caller may not read are left out, and
-carry no key, constructor or field. For a registered call the caller's
+carry no key, constructor or field. What a row needs read depends on
+what the constraint is:
+
+| Constraint | A row is shown to a caller that may read |
+| --- | --- |
+| A `constraint` or `check` | Everything its query reads |
+| A unique, a reference | Every field of the row's constructor |
+| The domain of a newtype | The field of the row that holds the value |
+| A key | Every row of the relation; otherwise the key of `KeyViolation` is empty |
+
+For a registered call the caller's
 rights are its bundle owner's; for ad hoc text they are the sending
 role's own grants ([wire.md](wire.md#11-errors)). In process no row is
 redacted for a privilege, since the handle holds every one.

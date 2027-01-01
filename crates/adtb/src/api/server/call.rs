@@ -219,8 +219,6 @@ pub(super) struct Call<R: Runtime> {
     safe: Option<Deferring>,
     /// The vacuum a `vacuum` of the call waits for.
     asking: Asking,
-    /// What the statement whose failure the call last met violated.
-    violated: Option<write::Violated>,
     /// The request that committed or runs, for a call that resends it.
     resent: Option<Resent<R>>,
 }
@@ -277,7 +275,6 @@ impl<R: Runtime> Call<R> {
             phase: Phase::Start,
             safe: None,
             asking: Asking::default(),
-            violated: None,
             resent,
         }
     }
@@ -815,7 +812,7 @@ impl<R: Runtime> Call<R> {
                         .apply(e, &tx, id, &mut changes, &issued.by)
                         .and_then(|()| {
                             (changes.apply(e, &tx, self.owed.grant.as_ref(), e.waited()))
-                                .map_err(|err| e.write_error(id, err))
+                                .map_err(|err| changes.refused(e, id, err))
                         });
                     match applied {
                         Ok(()) => return self.commit(e, w, id, tx, rows),
@@ -854,7 +851,6 @@ impl<R: Runtime> Call<R> {
                     }
                 }
                 Err(Halted::Failed(f)) => {
-                    self.violated = f.violated();
                     let err = self.abandon(e, id, tx, || f.error)?;
                     self.retry(&mut w, err, f.commanded)?;
                 }
@@ -931,7 +927,6 @@ impl<R: Runtime> Call<R> {
                     };
                 }
                 Err(Halted::Failed(f)) => {
-                    self.violated = f.violated();
                     return Err(either(self.abandon(e, id, tx, || f.error)));
                 }
                 Err(Halted::Blocked { on, rerun }) => {
@@ -1080,7 +1075,6 @@ impl<R: Runtime> Call<R> {
                 }
             }
             Err(Halted::Failed(f)) => {
-                self.violated = f.violated();
                 if f.ends || expired(&f.error) {
                     self.owed.shared.fix();
                     return Err(open.end(e, lent, f.error));
@@ -1356,15 +1350,10 @@ impl<R: Runtime> Doing for Call<R> {
         self.advance(e, waker)
     }
 
-    fn shown(&mut self, e: &Entered<'_, R>, err: Error) -> Error {
-        let err = match &self.work {
+    fn shown(&mut self, _: &Entered<'_, R>, err: Error) -> Error {
+        match &self.work {
             Work::Registered(bound) => bound.reported(err),
             Work::Text | Work::Manage(_) | Work::Replays(_) => err,
-        };
-        let issuer = self.admitted.prepared().issuer.as_ref();
-        match issuer.and_then(|i| i.holds.as_ref()) {
-            Some(holds) => holds.redact(e, err, self.violated),
-            None => err,
         }
     }
 

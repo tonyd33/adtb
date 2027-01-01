@@ -176,6 +176,8 @@ pub(super) struct Prepared {
     pub deferrable: bool,
     /// The role session the text runs for, unless it runs with every privilege.
     pub issuer: Option<Issuer>,
+    /// The bundle whose owner's rights a role's call of the text runs with.
+    pub definer: Option<String>,
     /// The row of `catalog::registered` and fingerprint a registered call is counted under.
     registered: Option<(Option<i64>, [u8; 8])>,
     /// What the calls of this call's key did, from its admission on.
@@ -529,6 +531,7 @@ impl Prepared {
             retry,
             deferrable,
             issuer: None,
+            definer: None,
             registered: None,
             tally: None,
             pasts: past.programs(),
@@ -563,6 +566,7 @@ impl Prepared {
             retry,
             deferrable: false,
             issuer: None,
+            definer: None,
             registered: None,
             tally: None,
             pasts: Vec::new(),

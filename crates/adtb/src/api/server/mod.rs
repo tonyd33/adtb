@@ -60,7 +60,7 @@ use tables::{Given, Grant, Tables};
 
 #[cfg(any(test, feature = "testing"))]
 pub(super) use adhoc::granted_lacking;
-pub(super) use adhoc::{Holds, holds_monitor, monitored, not_run};
+pub(super) use adhoc::{Holds, holds_monitor, may_show, monitored, not_run};
 pub use binding::{Binding, CallDescriptor, CallKind, Pins, RoleBinding};
 pub use credential::Credential;
 pub use peer::TxnLimits;

@@ -55,29 +55,28 @@ impl Requirements {
     /// temp relation requires nothing.
     pub fn whole(schema: &Committed, relations: impl IntoIterator<Item = RelId>) -> Requirements {
         let mut out = Requirements::default();
-        for rel in relations
-            .into_iter()
-            .filter(|&r| schema.temp_id(r).is_none())
-        {
-            let def = schema.relation(rel).elem_def;
-            let relation = held_id(schema.ids().relation_id(rel));
-            let td = schema.ty(def);
-            for ctor in (0..td.ctors().len() as u32).filter_map(|at| td.ctor_at(at)) {
-                let target = Target {
-                    relation,
-                    constructor: held_id(schema.ids().ctor_id(ctor)),
-                };
-                out.required.insert(Requirement::ReadConstructor(target));
-                let fields = td
-                    .field_refs()
-                    .filter(|(f, _)| f.ctor().is_none_or(|c| c == ctor.index()));
-                for (f, _) in fields {
-                    let id = held_id(schema.ids().field_id(f));
-                    out.required.insert(Requirement::ReadField(target, id));
-                }
+        for rel in relations {
+            for c in 0..schema.ty(schema.relation(rel).elem_def).ctors().len() as u32 {
+                out.union(Requirements::row(schema, rel, c, None));
             }
         }
         out
+    }
+
+    /// Returns the requirements of reading the rows of constructor `c` of `rel`: the field at
+    /// position `at` of each, the header's fields first, or every field when `None`, and the key,
+    /// which any read of the relation grants; a temp relation requires nothing.
+    pub fn row(schema: &Committed, rel: RelId, c: u32, at: Option<usize>) -> Requirements {
+        let mut out = ReadNeeds::none();
+        out.range(schema, rel, c);
+        let fields = (schema.ty(schema.relation(rel).elem_def).field_refs())
+            .filter(|(f, _)| f.ctor().is_none_or(|own| own == c));
+        for (i, (f, _)) in fields.enumerate() {
+            if at.is_none_or(|at| at == i) {
+                out.read_field(schema, rel, c, f, Requirement::ReadField);
+            }
+        }
+        out.0
     }
 
     /// Add every requirement of `other`.

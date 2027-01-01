@@ -70,16 +70,8 @@ pub(super) fn reported(versions: &Versions<'_>, err: Error) -> Error {
     }
     let row = row.unwrap_or(Ty::Unit);
     let rows = rows.into_iter().collect();
-    let reason = match super::error_value::violated(pinned, constraint, &row, rows) {
-        RejectReason::Violated {
-            constraint, report, ..
-        } => RejectReason::Violated {
-            constraint,
-            report,
-            redacted: redacted.saturating_add(lost),
-        },
-        other => other,
-    };
+    let redacted = redacted.saturating_add(lost);
+    let reason = super::error_value::violated(pinned, constraint, &row, rows, redacted);
     Error::Rejected { reason }
 }
 

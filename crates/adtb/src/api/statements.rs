@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use adtb_lang::schema::Schema;
 use adtb_sys::worker::OwnThread;
 
 use crate::exec;
@@ -10,7 +9,8 @@ use crate::write::{self, Bounds, Halt, Kept, Local, OnWait, Outcome, Place, Stop
 
 use super::admitted::Allowed;
 use super::command::{Running, only_reads};
-use super::text::DynRows;
+use super::server::may_show;
+use super::text::{DynRows, Prepared};
 use super::vacuuming::Asking;
 use super::{Entered, Error, TxnId};
 
@@ -53,24 +53,6 @@ pub(super) struct Failure {
     ///
     /// Precondition on a command: one that fails with a serialization failure has taken no effect.
     pub(super) commanded: bool,
-    violated: Option<write::Violated>,
-}
-
-impl Failure {
-    /// Returns the failure `error`, which no violation refused.
-    pub(super) fn new(error: Error, ends: bool, commanded: bool) -> Failure {
-        Failure {
-            error,
-            ends,
-            commanded,
-            violated: None,
-        }
-    }
-
-    /// Returns what the statement violated, when a violation refused it.
-    pub(super) fn violated(&self) -> Option<write::Violated> {
-        self.violated
-    }
 }
 
 /// The failure of a command a call of text runs: the client error, and whether it ends the
@@ -244,37 +226,41 @@ impl<R: Runtime> Entered<'_, R> {
                 }
                 refused => refused,
             };
-            self.halted(id, schema, stopped, commanded)
+            self.halted(id, p, stopped, commanded)
         })
     }
 
-    /// Returns why the statements of the transaction `id` over `schema` that `stopped` did,
+    /// Returns why the statements of `p` in the transaction `id` that `stopped` did,
     /// `commanded` once a command of theirs had run.
     fn halted(
         &self,
         id: TxnId,
-        schema: &Schema,
+        p: &Prepared,
         stopped: Stopped<Refusal>,
         commanded: bool,
     ) -> Halted {
         match stopped {
-            Stopped::Refused(r) => Halted::Failed(Failure::new(r.error, r.ends, commanded)),
+            Stopped::Refused(r) => Halted::Failed(Failure {
+                error: r.error,
+                ends: r.ends,
+                commanded,
+            }),
             Stopped::Failed(write::Failed {
                 error: write::Error::Blocked { on, rerun },
                 ..
             }) => Halted::Blocked { on, rerun },
             Stopped::Failed(f) => {
                 let ends = f.ends();
-                let violated = match &f.error {
-                    write::Error::Rejected(r) => r.violated(),
-                    _ => None,
+                let error = match f.error {
+                    write::Error::Rejected(r) => {
+                        Error::refused(p.schema(), r, |by| may_show(self, p, by))
+                    }
+                    e => Error::of_write(&self.db, p.schema(), id, self.mapping().fail(e)),
                 };
-                let mapped = self.mapping().fail(f.error);
                 Halted::Failed(Failure {
-                    error: Error::of_write(&self.db, schema, id, mapped),
+                    error,
                     ends,
                     commanded,
-                    violated,
                 })
             }
         }
@@ -312,7 +298,11 @@ impl<R: Runtime> Entered<'_, R> {
                     let paused = self.db.pause(&stop, "what another call holds");
                     paused.map_err(|e| {
                         let Refusal { error, ends } = self.met(id, e);
-                        Failure::new(error, ends, progress.commanded())
+                        Failure {
+                            error,
+                            ends,
+                            commanded: progress.commanded(),
+                        }
                     })?;
                 }
                 Err(Halted::Failed(failure)) => return Err(failure),

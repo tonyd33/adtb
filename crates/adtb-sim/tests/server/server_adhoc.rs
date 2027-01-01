@@ -89,7 +89,7 @@ const ROLES: [&str; 17] = [
     "cataloged",
 ];
 
-fn adhoc_at(rt: &SimRuntime, opts: &OpenOptions, log: &[&str]) -> Database<SimRuntime> {
+pub(super) fn adhoc_at(rt: &SimRuntime, opts: &OpenOptions, log: &[&str]) -> Database<SimRuntime> {
     open::open(rt, "adhoc.adt", &Log::new(log.iter().copied()), opts).expect("the database opens")
 }
 
@@ -126,11 +126,11 @@ fn secrets_id(db: &Database<SimRuntime>) -> RelId {
     }
 }
 
-fn session(db: &Database<SimRuntime>, role: &str) -> RoleSession<SimRuntime> {
+pub(super) fn session(db: &Database<SimRuntime>, role: &str) -> RoleSession<SimRuntime> {
     db.role_authority().session(role).expect("the session")
 }
 
-fn send(
+pub(super) fn send(
     rt: &SimRuntime,
     db: &Database<SimRuntime>,
     role: &str,

@@ -55,7 +55,8 @@ fn engine_error(schema: &Schema, e: &write::Error) -> Failed {
                     rel: RelRef::Declared(*relation),
                     ctors: KeyCtors::All,
                 };
-                let printed = textual::print(key, &Form::of(schema, &ty)).expect("a key prints");
+                let printed = textual::print(key.least().expect("a key"), &Form::of(schema, &ty))
+                    .expect("a key prints");
                 plain(format!(
                     "KeyViolation {} {printed}",
                     schema.relation(*relation).name
@@ -63,7 +64,10 @@ fn engine_error(schema: &Schema, e: &write::Error) -> Failed {
             }
             WRejection::Violated {
                 constraint, report, ..
-            } => (format!("Violated {constraint}"), report.clone()),
+            } => {
+                let all = report.clone().shown(|_| Ok::<_, ()>(true));
+                (format!("Violated {constraint}"), all.expect("rows").0)
+            }
             WRejection::KeyChanged { relation } => {
                 plain(format!("KeyChanged {}", schema.relation(*relation).name))
             }

@@ -552,7 +552,11 @@ impl<R: Runtime> Entered<'_, R> {
         let p = allowed.admitted.prepared();
         let (cancel, deadline) = (bounds.cancel.clone(), bounds.deadline.clone());
         let grant = bounds.grant.clone();
-        let past_commands = |error| Failure::new(error, true, !p.commands().is_empty());
+        let past_commands = |error| Failure {
+            error,
+            ends: true,
+            commanded: !p.commands().is_empty(),
+        };
         let rows = self
             .statements(id, &tx, allowed, &mut Local::default(), bounds, own)
             .and_then(|rows| {

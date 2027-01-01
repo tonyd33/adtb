@@ -16,7 +16,7 @@ use crate::exec::key_fields;
 use crate::exec::{self, Val};
 
 use super::eval::Eff;
-use super::{Database, Error, Rejection, Stop};
+use super::{Database, Error, Rejection, Stop, Withheld};
 use crate::catalog;
 use crate::runtime::{Completion, Op, Runtime};
 
@@ -215,7 +215,10 @@ impl Local {
             (schema.temp_id(rel)).expect("the effects applied here are of temp relations")
         };
         let violation = |relation: RelId, key: Val| {
-            Err(Error::Rejected(Rejection::KeyViolation { relation, key }))
+            Err(Error::Rejected(Rejection::KeyViolation {
+                relation,
+                key: Withheld::key(relation, key),
+            }))
         };
         for (r, v) in &inserted {
             let k = temp_key(schema, *r, v)?;

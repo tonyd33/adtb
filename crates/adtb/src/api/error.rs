@@ -12,7 +12,7 @@ use crate::catalog::{relation_name, saturated};
 use crate::exec::{self, Exceeded, Val};
 use crate::mvcc::{Conflict, On};
 use crate::runtime::Runtime;
-use crate::write::{self, Rejection};
+use crate::write::{self, Reads, Rejection, Withheld};
 use adtb_store::storage::{FILE_FORMAT, MarkFailure, Quarantine};
 
 pub use crate::exec::Fault;
@@ -476,17 +476,14 @@ impl Error {
 
     /// Returns the `KeyViolation` of two rows of `relation` with `key`, of a database of `schema`.
     pub(super) fn key_violation(schema: &Schema, relation: RelId, key: &Val) -> Error {
-        Error::rejected(rejection(
-            schema,
-            Rejection::KeyViolation {
-                relation,
-                key: key.clone(),
-            },
-        ))
+        let key = Withheld::key(relation, key.clone());
+        Error::refused(schema, Rejection::KeyViolation { relation, key }, |_| {
+            Ok(true)
+        })
     }
 
     /// Returns the client error of write-path failure `e` of database `db`, met by transaction
-    /// `txn` of a database of `schema`.
+    /// `txn` of a database of `schema`, showing no value of a row.
     pub(super) fn of_write<R: Runtime>(
         db: &write::Database<R>,
         schema: &Schema,
@@ -495,6 +492,16 @@ impl Error {
     ) -> Error {
         let names = |objects: &BTreeMap<_, _>| db.quarantined_names(objects);
         Error::of_mapped(schema, txn, e, names, |heap| db.relation_of(heap))
+    }
+
+    /// Returns the client error of `r`, a statement's refusal by a database of `schema`, showing
+    /// the values of rows that `may` shows by what reads them.
+    pub(super) fn refused(
+        schema: &Schema,
+        r: Rejection,
+        may: impl FnMut(&Reads) -> Result<bool, Error>,
+    ) -> Error {
+        rejection(schema, r, may).map_or_else(|e| e, Error::rejected)
     }
 
     /// Returns the client error of write-path failure `e`, met by transaction `txn` of a
@@ -520,7 +527,7 @@ impl Error {
         relation: impl FnOnce(u32) -> Option<(RelId, u32)>,
     ) -> Error {
         match e {
-            write::Error::Rejected(r) => Error::rejected(rejection(schema, r)),
+            write::Error::Rejected(r) => Error::refused(schema, r, |_| Ok(false)),
             write::Error::Denied(detail) => Error::rejected(RejectReason::Denied { detail }),
             write::Error::Spent(spent) => Error::invalid(spent),
             write::Error::Quarantined { objects, .. } => Error::Fatal {
@@ -1010,21 +1017,32 @@ fn named(
     }
 }
 
-fn rejection(schema: &Schema, r: Rejection) -> RejectReason {
-    match r {
+fn rejection(
+    schema: &Schema,
+    r: Rejection,
+    may: impl FnMut(&Reads) -> Result<bool, Error>,
+) -> Result<RejectReason, Error> {
+    Ok(match r {
         Rejection::Violated {
             constraint,
             row,
             report,
-            ..
-        } => super::error_value::violated(schema, constraint, &row, report.into_iter().collect()),
-        Rejection::KeyViolation { relation, key } => match print_key(schema, relation, &key) {
-            Ok(key) => RejectReason::KeyViolation {
-                relation: relation_name(schema, relation),
-                key,
-            },
-            Err(e) => internal(Broken::UnprintableKey(e)),
-        },
+        } => {
+            let (rows, redacted) = report.shown(may)?;
+            let rows = rows.into_iter().collect();
+            super::error_value::violated(schema, constraint, &row, rows, saturated(redacted))
+        }
+        Rejection::KeyViolation { relation, key } => {
+            let (shown, _) = key.shown(may)?;
+            let least = shown.first();
+            match least.map_or(Ok(String::new()), |key| print_key(schema, relation, key)) {
+                Ok(key) => RejectReason::KeyViolation {
+                    relation: relation_name(schema, relation),
+                    key,
+                },
+                Err(e) => internal(Broken::UnprintableKey(e)),
+            }
+        }
         Rejection::KeyChanged { relation } => RejectReason::KeyChanged {
             relation: relation_name(schema, relation),
         },
@@ -1067,7 +1085,7 @@ fn rejection(schema: &Schema, r: Rejection) -> RejectReason {
             size: saturated(size),
             limit: saturated(limit),
         },
-    }
+    })
 }
 
 /// Returns the form of a key of `rel`, one of `schema`.

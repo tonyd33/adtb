@@ -292,8 +292,9 @@ impl<R: Runtime> RoleBinding<R> {
             row.args = Some(self.registered().arguments(ordinal, args)?);
         }
         let caller = row.caller.clone();
-        let (bound, p) = (self.registered().bound(e, ordinal, args, caller, in_txn))
+        let (bound, mut p) = (self.registered().bound(e, ordinal, args, caller, in_txn))
             .map_err(GateRefusal::checked)?;
+        p.definer = Some(self.registered().name().to_owned());
         let readmission = Readmission::Registered {
             binding: self.clone(),
             ordinal,

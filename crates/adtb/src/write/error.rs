@@ -1,14 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use adtb_lang::types::{RelId, Ty};
 
-use crate::exec::{self, Val};
+use crate::exec;
 use crate::mvcc::{Conflict, Gate, Xid};
 use crate::sequence;
 use crate::vacuum;
 use adtb_store::storage::{MarkFailure, PageError, Quarantine};
 
-use super::{Broken, By, Rerun, Rot, Stage, Violator};
+use super::{Broken, By, Rerun, Rot, Stage, Withheld};
 
 /// Why a statement was rejected.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,15 +23,14 @@ pub enum Rejection {
     /// `constraint` is the violated constraint's name; `report` the rows its query returns, of
     /// type `row`.
     Violated {
-        violator: Violator,
         constraint: String,
         row: Box<Ty>,
-        report: BTreeSet<Val>,
+        report: Withheld,
     },
     /// Two rows of `relation` hold `key`, the least such key.
     KeyViolation {
         relation: RelId,
-        key: Val,
+        key: Withheld,
     },
     KeyChanged {
         relation: RelId,

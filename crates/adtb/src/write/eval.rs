@@ -1222,7 +1222,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 Rejection::Violated { constraint, .. } => Some((constraint.clone(), None)),
                 Rejection::KeyViolation { relation, key } => {
                     let name = format!("{}.key", self.rel(*relation).qualified);
-                    Some((name, Some(key.clone())))
+                    Some((name, key.least().cloned()))
                 }
                 _ => None,
             };

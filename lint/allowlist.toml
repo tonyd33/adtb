@@ -252,7 +252,7 @@
 "crates/adtb/src/write/quarantine.rs" = 1
 "crates/adtb/src/write/rot.rs" = 1
 "crates/adtb/src/write/verify.rs" = 1
-"crates/adtb/src/write/violation.rs" = 3
+"crates/adtb/src/write/violation.rs" = 1
 
 [raw_parks]
 "crates/adtb-exec/src/exec/links.rs" = 1
@@ -429,7 +429,7 @@
 "crates/adtb/src/write/session.rs" = 4
 "crates/adtb/src/write/vacuums.rs" = 1
 "crates/adtb/src/write/verify.rs" = 5
-"crates/adtb/src/write/violation.rs" = 3
+"crates/adtb/src/write/violation.rs" = 1
 
 [type_equality]
 "crates/adtb-exec/src/plan/lower/movable.rs" = 1

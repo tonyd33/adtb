@@ -1,0 +1,68 @@
+# The report of each kind of violation holds the rows its caller may read whole, and counts the
+# others: of a unique and of a reference by the constructor of each row, of a domain by the field
+# its value is in, of a key by its relation. The key of a temp relation is shown to the role
+# declaring it.
+seed 821
+migrate
+  module app
+  add module app
+  add type Short = new Text where scalar_len(self) < 4
+  add type Item { id: Key items, tag: Text } = Open { body: Text } | Shut { name: Short }
+  add relation items : Item key id generate sequence
+  add unique (tag) in items
+  add type Link = { id: I64, to: Key items, note: Text }
+  add relation links : Link key id
+role opener
+role shutter
+role namer
+role all
+grant
+  grant adhoc to opener
+  grant adhoc to shutter
+  grant adhoc to namer
+  grant adhoc to all
+migrate
+  module app
+  grant insert items to opener
+  grant read items.Open to opener
+  grant insert items.Shut to shutter
+  grant read items.Shut (tag) to shutter
+  grant insert items.Shut to namer
+  grant read items.Shut (name) to namer
+  grant insert items to all
+  grant read items to all
+  grant insert links to opener
+  grant read links (id, to) to opener
+  grant insert links to all
+  grant read links to all
+run
+  insert items.Open { id: items.key(1), tag: "a", body: "b" }
+  insert items.Shut { id: items.key(2), tag: "c", name: Short("abc") }
+
+as opener failed Violated { constraint: "app::items.unique(tag)", report: 2 rows, redacted: 0 }
+  insert items.Open { id: items.key(3), tag: "a", body: "d" }
+as opener failed Violated { constraint: "app::items.unique(tag)", report: 1 rows, redacted: 1 }
+  insert items.Open { id: items.key(3), tag: "c", body: "d" }
+as shutter failed Violated { constraint: "app::items.unique(tag)", report: 0 rows, redacted: 2 }
+  insert items.Shut { id: items.key(3), tag: "a", name: Short("abc") }
+as all failed Violated { constraint: "app::items.unique(tag)", report: 2 rows, redacted: 0 }
+  insert items.Shut { id: items.key(3), tag: "a", name: Short("abc") }
+
+as shutter failed Violated { constraint: "app::Short.domain", report: 0 rows, redacted: 1 }
+  insert items.Shut { id: items.key(3), tag: "d", name: Short("long") }
+as namer failed Violated { constraint: "app::Short.domain", report: 1 rows, redacted: 0 }
+  insert items.Shut { id: items.key(3), tag: "d", name: Short("long") }
+
+as opener failed Violated { constraint: "app::links.Link.to", report: 0 rows, redacted: 1 }
+  insert links { id: 1, to: items.key(9), note: "n" }
+as all failed Violated { constraint: "app::links.Link.to", report: 1 rows, redacted: 0 }
+  insert links { id: 1, to: items.key(9), note: "n" }
+
+as opener failed KeyViolation { relation: "app::items", key: "" }
+  insert items.Open { id: items.key(2), tag: "d", body: "d" }
+as all failed KeyViolation { relation: "app::items", key: "items.key(2)" }
+  insert items.Open { id: items.key(2), tag: "d", body: "d" }
+as opener failed KeyViolation { relation: "temp::kept", key: "kept.key(1)" }
+  temp relation kept : { n: I64 } key n
+  insert kept { n: 1 }
+  insert kept { n: 1 }

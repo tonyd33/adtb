@@ -1147,7 +1147,10 @@ fn fill<R: Runtime>(
     engine.restore_ledger(&parsed.ledger)?;
     restoring
         .validate(&engine.catalog, &dumped(schema).collect::<Vec<_>>())
-        .map_err(failed)?;
+        .map_err(|e| match e {
+            write::Error::Rejected(r) => Error::refused(schema, r, |_| Ok(true)),
+            e => failed(e),
+        })?;
     for (r, next) in resumed {
         engine
             .db

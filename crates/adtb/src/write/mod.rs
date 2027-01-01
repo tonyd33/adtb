@@ -116,7 +116,7 @@ pub(crate) use stream::{Produced, Production};
 pub(crate) use underway::{STAYS, Waited};
 pub(crate) use vacuums::{Due, Target};
 pub(crate) use verify::{FindingSource, Found, VerifyScope};
-pub(crate) use violation::{Violated, Violator};
+pub(crate) use violation::{Reads, Withheld};
 
 use schema::Rels;
 

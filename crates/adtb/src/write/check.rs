@@ -17,7 +17,7 @@ use super::change::ChangeSet;
 use super::eval::{Arena, Env, Stmt};
 use super::keyed::KeyRow;
 use super::schema::RefField;
-use super::violation::{Violations, Violator, denial_row, violate};
+use super::violation::{Reads, Violations, Violator, denial_row, violate};
 use super::{Broken, Error};
 
 /// A constraint or check of the schema, as its incremental checks ready to run.
@@ -129,7 +129,13 @@ impl<R: Runtime> Stmt<'_, R> {
                     {
                         let row = &self.rel(r).elem;
                         let name = self.field_name(r, c, f);
-                        violate(viol, reference(r, c, f), &name, row, [u.clone()])?;
+                        violate(
+                            viol,
+                            reference(r, c, f),
+                            &name,
+                            row,
+                            [(Reads::Row(r, c), u.clone())],
+                        )?;
                     }
                 }
             }
@@ -162,7 +168,8 @@ impl<R: Runtime> Stmt<'_, R> {
                 }
                 let report = self.report(program, &params)?;
                 let of = Violator::Denial(d.of());
-                violate(viol, of, &d.name, &d.row, report.iter().cloned())?;
+                let rows = report.iter().map(|v| (Reads::Denial(d.of()), v.clone()));
+                violate(viol, of, &d.name, &d.row, rows)?;
             }
         }
         Ok(())
@@ -209,20 +216,32 @@ impl<R: Runtime> Stmt<'_, R> {
                 {
                     let name = self.field_name(*r, *c, f);
                     let row = &self.rel(*r).elem;
-                    violate(viol, reference(*r, *c, f), &name, row, [n.clone()])?;
+                    violate(
+                        viol,
+                        reference(*r, *c, f),
+                        &name,
+                        row,
+                        [(Reads::Row(*r, *c), n.clone())],
+                    )?;
                 }
             }
         }
-        for ((r, _), v) in set.plus() {
+        for ((r, c), v) in set.plus() {
             let elem = self.rel(*r).elem.clone();
-            self.check_domains(v, &elem, viol)?;
+            self.check_domains(v, &elem, Reads::Row(*r, *c), viol)?;
         }
         Ok(())
     }
 
-    /// Check every value of a newtype with a domain inside `v`, of type `ty`, reporting each value
-    /// that fails its domain.
-    fn check_domains(&self, v: &Val, ty: &Ty, viol: &mut Violations) -> Result<(), Error> {
+    /// Check every value of a newtype with a domain inside `v`, of type `ty`, which `by` reads,
+    /// reporting each value that fails its domain.
+    fn check_domains(
+        &self,
+        v: &Val,
+        ty: &Ty,
+        by: Reads,
+        viol: &mut Violations,
+    ) -> Result<(), Error> {
         let schema = &self.db.schema;
         match ty {
             Ty::Data { def, args, .. } => match &schema.ty(*def).kind {
@@ -234,29 +253,29 @@ impl<R: Runtime> Stmt<'_, R> {
                             .truth()?
                         {
                             let name = domain_name(schema, *def);
-                            violate(viol, Violator::Domain(*def), &name, ty, [v.clone()])?;
+                            violate(viol, Violator::Domain(*def), &name, ty, [(by, v.clone())])?;
                         }
                     }
-                    self.check_domains(v, &base.subst(args), viol)
+                    self.check_domains(v, &base.subst(args), by, viol)
                 }
                 TypeDefKind::Sum { .. } => {
                     let c = v.ctor_of()?;
                     let fields = ctors(schema, ty).expect("a sum")[c as usize].clone();
-                    for ((_, t), x) in fields.iter().zip(v.fields()?) {
-                        self.check_domains(x, t, viol)?;
+                    for (at, ((_, t), x)) in fields.iter().zip(v.fields()?).enumerate() {
+                        self.check_domains(x, t, by.field(at), viol)?;
                     }
                     Ok(())
                 }
             },
             Ty::Record(fs) => {
                 for ((_, t), x) in fs.iter().zip(v.fields()?) {
-                    self.check_domains(x, t, viol)?;
+                    self.check_domains(x, t, by, viol)?;
                 }
                 Ok(())
             }
             Ty::Sum { ctors: cs, .. } => {
                 for ((_, t), x) in cs[v.ctor_of()? as usize].1.iter().zip(v.fields()?) {
-                    self.check_domains(x, t, viol)?;
+                    self.check_domains(x, t, by, viol)?;
                 }
                 Ok(())
             }
