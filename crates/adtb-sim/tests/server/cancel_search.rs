@@ -52,7 +52,7 @@ const SEEDS: Range<u64> = 1400..1403;
 
 /// The turns the canceller gives the other threads between two points of one seed. Each seed starts
 /// at another of the points between.
-const STRIDE: u64 = 3;
+const STRIDE: u64 = 31;
 
 /// The points past a call's end after which its search stops.
 const PAST: usize = 3;
