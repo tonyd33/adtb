@@ -14,11 +14,14 @@ add relation ts : T key id
 add type W { n: I64 } = C | D
 add type H = { id: I64, w: W }
 add relation hs : H key id
+add type U = { id: I64, t: Tag P }
+add relation us : U key id
 ";
 
-const ROWS: [&str; 2] = [
+const ROWS: [&str; 3] = [
     "insert ts from [A { id: 1, n: 1, v: V { a: 7, p: L }, b: Box { x: 8, y: 0 }, c: Box { x: M, y: 0 } }, B { id: 2, n: 2, v: V { a: 9, p: M } }]",
     "insert hs from [H { id: 1, w: C { n: 1 } }, H { id: 2, w: D { n: 2 } }]",
+    "insert us from [U { id: 1, t: L }, U { id: 2, t: M }]",
 ];
 
 /// A query: its result, its text and the kind of [`OPERATORS`] that moves the type of the rows it
@@ -38,8 +41,9 @@ const BUNDLES: [(&[Asked], &str); 3] = [
         &[
             ("I64", "from t in ts.A select t.b.x", 'T'),
             ("I64", "from t in ts select t.id", 'T'),
+            ("Tag P", "from u in us select u.t", ' '),
         ],
-        "",
+        "us.t",
     ),
     (
         &[
@@ -52,7 +56,7 @@ const BUNDLES: [(&[Asked], &str); 3] = [
 
 /// The operators of a migration, by kind, and the rows they left without their fill. `#` is a
 /// number no other migration of the case has.
-const OPERATORS: [(char, &str, &str); 9] = [
+const OPERATORS: [(char, &str, &str); 10] = [
     (
         'N',
         "add type E# = Q# | R#\nadd field V.e#: E# fill R#",
@@ -80,6 +84,11 @@ const OPERATORS: [(char, &str, &str); 9] = [
         "",
     ),
     ('E', "add constructor P.S#\nenable P.S#", ""),
+    (
+        'C',
+        "add constructor P.C#\nadd field U.c#: Tag P fill C#",
+        "",
+    ),
     (
         'T',
         "move field T.n to T.(B)\nmove field T.B.n to T fill match | A _ -> #",
@@ -126,13 +135,15 @@ fn a_migration_under_a_live_bundle_leaves_a_file_that_opens_and_serves_it() {
     let mut reached = std::collections::BTreeMap::new();
     for (seed, at) in seeds_of(1).flat_map(|s| (0..BUNDLES.len()).map(move |b| (s, b))) {
         let (queries, field) = BUNDLES[at];
-        let refuses = |k: char| (k == 'E' && !field.is_empty()) || queries.iter().any(|q| q.2 == k);
+        let refuses = |k: char| {
+            k == 'C' || (k == 'E' && !field.is_empty()) || queries.iter().any(|q| q.2 == k)
+        };
         let rng = &mut Rng::new(seed * 7 + at as u64);
         let mut sim = Sim::new(seed, Config::default());
         let mut log = vec![FIRST.to_owned()];
         let mut text = String::new();
         for (i, (result, query, _)) in queries.iter().enumerate() {
-            text.push_str(&format!("query q{i} () -> Set {result} = {query}\n"));
+            text.push_str(&format!("query q{i} () -> Set ({result}) = {query}\n"));
         }
         let options = pinned::pinned_to(FIRST, &text);
         let first = process(&mut sim, |rt| {
@@ -157,13 +168,19 @@ fn a_migration_under_a_live_bundle_leaves_a_file_that_opens_and_serves_it() {
                 .filter(|(_, w)| !w.is_empty());
             let wrong: Vec<String> = wrong.map(fresh).collect();
             log.push(format!("module app\n{}\n", ops.join("\n")));
-            let moved = drawn.iter().position(|o| o.0 != 'E' && refuses(o.0));
-            let enabled = drawn.iter().position(|o| refuses(o.0));
-            let refusal = moved.or(enabled).map(|at| {
+            let moved = drawn
+                .iter()
+                .position(|o| !matches!(o.0, 'C' | 'E') && refuses(o.0));
+            let enabled = drawn.iter().position(|o| o.0 == 'E' && refuses('E'));
+            let closed = drawn.iter().position(|o| o.0 == 'C');
+            let refusal = moved.or(enabled).or(closed).map(|at| {
                 let lines: Vec<&str> = ops[at].lines().collect();
                 let (op, why) = if moved.is_some() {
                     let i = queries.iter().position(|q| q.2 == drawn[at].0).expect("a query");
                     (lines[0], format!("bundle web-1.0 pins 1: `q{i}` has no translation: it reaches what the operator changes, and this engine does not translate across it"))
+                } else if enabled.is_none() {
+                    let ctor = lines[0].trim_start_matches("add constructor ");
+                    (lines[1], format!("us: it gives a value of `{ctor}`, which is declared; enable it in the same migration"))
                 } else {
                     let ctor = lines[1].trim_start_matches("enable ");
                     (lines[1], format!("`enable {ctor}` is refused: bundle web-1.0, pinned at version 1, reads {field}, whose type reaches {ctor}; a bundle stops blocking only when it is released"))
@@ -188,20 +205,136 @@ fn a_migration_under_a_live_bundle_leaves_a_file_that_opens_and_serves_it() {
         }
     }
     println!("{reached:?}");
-    for (kind, ..) in OPERATORS {
+    for (kind, ..) in OPERATORS.iter().filter(|o| o.0 != 'C') {
         profile::assert_reached(
             &format!("{kind} committed"),
-            reached.get(&(kind, false)).copied().unwrap_or(0),
+            reached.get(&(*kind, false)).copied().unwrap_or(0),
             1,
         );
     }
-    for kind in ['E', 'T', 'W'] {
+    for kind in ['C', 'E', 'T', 'W'] {
         profile::assert_reached(
             &format!("{kind} refused"),
             reached.get(&(kind, true)).copied().unwrap_or(0),
             1,
         );
     }
+}
+
+/// The rows a transaction writes with a tag it takes from a row, and the constructors the tag can
+/// be of, by letter.
+const TAKES: [(&str, &str); 6] = [
+    (
+        "insert rs from (from p in ps.A select R { id: p.id + 9, t: tag(p) })",
+        "A",
+    ),
+    (
+        "insert rs from (from p in ps.(A | C) select R { id: p.id + 9, t: tag(p) })",
+        "AC",
+    ),
+    (
+        "insert rs from (from p in ps select R { id: p.id + 9, t: match p | A a -> tag(a) | B _ -> C | C _ -> C })",
+        "AC",
+    ),
+    (
+        "insert rs from (from p in ps where tag(p) == A select R { id: p.id + 9, t: A })",
+        "A",
+    ),
+    (
+        "insert rs from (from p in ps select R { id: p.id + 9, t: tag(p) })",
+        "ABC",
+    ),
+    (
+        "insert rs from (from h in hs select R { id: h.id + 9, t: tag(h.p) })",
+        "ABC",
+    ),
+];
+
+/// The values a transaction inserts as field `p` of `H`, whose fill takes the tag of it, and the
+/// constructors the value can be, by letter.
+const GIVES: [(&str, &str, &str); 3] = [
+    ("", "A { id: 1 }", "A"),
+    ("", "C { id: 1 }", "C"),
+    ("p: P", "p", "ABC"),
+];
+
+#[test]
+fn a_bundle_that_takes_a_tag_stops_only_what_closes_a_constructor_the_tagged_value_can_be() {
+    let first = "module app
+add module app
+add type P { id: I64 } = A | B | C
+add relation ps : P key id
+add type R = { id: I64, t: Tag P }
+add relation rs : R key id
+add type H = { id: I64, p: P }
+add relation hs : H key id
+";
+    let rows = [
+        "insert ps.A { id: 1 }",
+        "insert hs { id: 1, p: A { id: 1 } }",
+    ];
+    let taken = TAKES.map(|(body, can)| (String::new(), body.to_owned(), can));
+    let given = GIVES.map(|(param, value, can)| {
+        let body = format!("insert hs {{ id: 10, p: {value} }}");
+        (param.to_owned(), body, can)
+    });
+    let (mut closed, mut kept, mut called_on) = (0, 0, 0);
+    let all = || taken.iter().chain(&given);
+    let closes = [("deprecate", "deprecated"), ("disable", "declared")];
+    for (i, (op, stage)) in closes.into_iter().enumerate() {
+        for (param, body, can) in all().skip(i).step_by(2) {
+            let fills = body.contains("hs {");
+            let text = format!("txn w ({param}) -> I64 = transact\n  {body}\n  return 0\n");
+            let options = pinned::pinned_to(first, &text);
+            let mut sim = Sim::new(1, Config::default());
+            let mut log = vec![first.to_owned()];
+            let mut step = |op: &str, why: Option<String>| {
+                log.push(format!("module app\n{op}\n"));
+                let at = log.len();
+                let want = why.map_or(Ok(()), |why| {
+                    Err(format!("migration {at} is refused: `{op}`: bundle web-1.0 pins 1: `w` has no translation: {why}"))
+                });
+                let got = process(&mut sim, |rt| opened(rt, &log, &options).map(close));
+                let got = got.map_err(|e| e.to_string());
+                assert_eq!(want, got, "{body}\n{}", log.join("\n"));
+                if want.is_err() {
+                    log.pop();
+                }
+            };
+            if fills {
+                let add = "add field H.t: Tag P fill match | H h -> tag(h.p)";
+                step(add, None);
+            }
+            step("add constructor P.Z", None);
+            for c in ["A", "B", "C"] {
+                let stops = can.contains(c);
+                let why = format!("it writes `P.{c}`, which is {stage} now");
+                step(&format!("{op} P.{c}"), stops.then_some(why));
+                *if stops { &mut closed } else { &mut kept } += 1;
+            }
+            if !param.is_empty() || !fills && !can.contains('A') {
+                continue;
+            }
+            let (rel, tag) = if fills { ("hs", *can) } else { ("rs", "A") };
+            process(&mut sim, |rt| {
+                let db = opened(rt, &log, &options).unwrap_or_else(|e| panic!("{body}: {e}"));
+                if !fills {
+                    write(&db, &rows.map(str::to_owned));
+                }
+                called(&db, "web-1.0").unwrap_or_else(|e| panic!("{body}: {e}"));
+                let held = ad_hoc(
+                    &db,
+                    &format!("from r in {rel} where r.t == {tag} select r.id"),
+                );
+                assert_eq!(Some(vec!["Int(10)".to_owned()]), held, "{body}");
+                close(db);
+            });
+            called_on += 1;
+        }
+    }
+    profile::assert_reached("a call under a constructor closed since", called_on, 1);
+    profile::assert_reached("a constructor the tag can be of", closed, 1);
+    profile::assert_reached("a constructor the tag cannot be of", kept, 1);
 }
 
 const CTORS: [&str; 3] = ["A", "B", "C"];
@@ -269,7 +402,10 @@ add relation rs : R key id
         let mut placed = Placed::default();
         let mut undo: Option<(Placed, &str)> = None;
         let mut undone = Vec::new();
-        for v in (100..800).step_by(100) {
+        for v in (100..3_000).step_by(100) {
+            if v >= 800 && undone.len() == 2 && undo.is_none() {
+                break;
+            }
             let (text, kind) = if let Some((was, kind)) = undo.take() {
                 let mut text = format!("revert {:04}", log.len());
                 if kind == "down" && placed.at.len() < 3 {

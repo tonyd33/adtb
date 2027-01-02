@@ -39,6 +39,7 @@ pub use frees::{Frees, Vars};
 pub use named::{Compared, Itself, Named};
 pub(crate) use prim_ty::{Bounds, fixed_operands, prim_ty};
 pub(crate) use sets::{TmMap, TmSet};
+pub use stored::Taken;
 
 pub use valid::{
     Body, Invalid, Valid, ValidTerms, assert_valid, validate, validate_node, validate_normal,

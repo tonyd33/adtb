@@ -604,16 +604,9 @@ fn is_sum(schema: &Schema, t: TypeId) -> bool {
     matches!(schema.ty(t).kind, TypeDefKind::Sum { record: false, .. })
 }
 
-/// Returns the keys of `case`'s relation `rel` among `rows`, by row, with each row's constructor
-/// and field names.
-fn keyed(
-    case: &schemas::Case,
-    rows: &Rows,
-    rel: &str,
-) -> Vec<(Vec<Value>, String, BTreeSet<String>)> {
-    let Some((_, key)) = case.relations().into_iter().find(|(r, _)| r == rel) else {
-        return Vec::new();
-    };
+/// Returns the value of `key`, the key of relation `rel`, of each of its rows among `rows`, with
+/// the row's constructor and field names.
+fn keyed(rows: &Rows, rel: &str, key: &[String]) -> Vec<(Vec<Value>, String, BTreeSet<String>)> {
     rows.of(rel)
         .map(|rs| {
             rs.iter()

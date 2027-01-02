@@ -219,40 +219,38 @@ impl Effect {
     }
 
     /// Returns each refusal line the engine may give the operator for a tag `rows` hold that
-    /// names a constructor it replaces by no one constructor; empty when the rows hold none.
+    /// names a constructor it removes or replaces by no one constructor; empty when the rows hold none.
     pub(super) fn tagged(&self, rows: &Rows) -> BTreeSet<String> {
-        let (rel, ty, gone, why) = match self {
+        let (rel, ty, gone) = match self {
             Effect::Split {
                 rel,
                 ty,
                 ctor,
                 products,
                 ..
-            } if products.len() > 1 => (
-                rel,
-                ty,
-                std::slice::from_ref(ctor),
-                "whose values the routing sends to no one product",
-            ),
+            } if products.len() > 1 => (rel, ty, std::slice::from_ref(ctor)),
             Effect::Merge {
                 rel, ty, sources, ..
-            } => (
-                rel,
-                ty,
-                sources.as_slice(),
-                "which the operator replaces by no one constructor",
-            ),
-            Effect::Unnest { rel, ty, ctor, .. } | Effect::RemoveCtor { rel, ty, ctor } => (
-                rel,
-                ty,
-                std::slice::from_ref(ctor),
-                "which the operator replaces by no one constructor",
-            ),
+            } => (rel, ty, sources.as_slice()),
+            Effect::Unnest { rel, ty, ctor, .. } | Effect::RemoveCtor { rel, ty, ctor } => {
+                (rel, ty, std::slice::from_ref(ctor))
+            }
             _ => return BTreeSet::new(),
         };
+        let why = match self {
+            Effect::Split { .. } => "whose values the routing sends to no one product",
+            _ => "which the operator replaces by no one constructor",
+        };
+        let removed = matches!(self, Effect::RemoveCtor { .. });
         rows.tags()
             .filter(|(_, r, c)| *r == rel && gone.iter().any(|g| g == c))
-            .map(|(holder, _, c)| format!("{holder}: a stored tag names `{ty}.{c}`, {why}"))
+            .flat_map(|(holder, _, c)| {
+                let held = || {
+                    format!("a field of {holder} holds a value of {ty}.{c}; it cannot be removed")
+                };
+                let named = format!("{holder}: a stored tag names `{ty}.{c}`, {why}");
+                removed.then(held).into_iter().chain([named])
+            })
             .collect()
     }
 

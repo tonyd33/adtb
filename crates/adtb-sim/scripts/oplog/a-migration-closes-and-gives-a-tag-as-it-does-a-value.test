@@ -1,0 +1,74 @@
+# A migration is refused for the tag of a constructor as for a value of it: where a live bundle or a
+# delete action stores it, where a row holds it and where an operator gives it.
+schema
+  module app
+  type P { id: I64, k: Option (Tag P) } = A | B
+  relation ps : P key id
+  type R = { id: I64, c: Tag P }
+  relation rs : R key id
+
+run
+  insert rs { id: 1, c: A }
+
+register w-1.0 pins 1 edition "2026-10"
+  import app
+  query all () -> Set (Tag P) = from r in rs select r.c
+  txn put (c: Tag P) -> I64 = transact
+    insert rs { id: 2, c: c }
+    return 0
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "deprecate P.B", detail: "bundle w-1.0 pins 1: `put` has no translation: it writes `P.B`, which is deprecated now" } } }
+  module app
+  deprecate P.B
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "disable P.B", detail: "bundle w-1.0 pins 1: `put` has no translation: it writes `P.B`, which is declared now" } } }
+  module app
+  disable P.B
+
+schema
+  module app
+  type P { id: I64 } = A | B | C
+  relation ps : P key id
+  type R = { id: I64, c: Tag P }
+  relation rs : R key id
+  type S { id: I64 } = N { k: Key rs on delete retag M { c: C } } | M { c: Tag P }
+  relation ss : S key id
+
+run
+  insert rs { id: 1, c: A }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "disable P.A", detail: "a field of rs holds a value of P.A; it cannot be disabled" } } }
+  module app
+  disable P.A
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "disable P.C", detail: "`disable P.C` is refused: a delete action of `ss` stores it" } } }
+  module app
+  disable P.C
+
+migrate
+  module app
+  deprecate P.A
+  deprecate P.B
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add field R.d: Tag P fill B", detail: "rs: it gives a value of `P.B`, which is deprecated; enable it in the same migration" } } }
+  module app
+  add field R.d: Tag P fill B
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "split constructor P.A into A1 by match | A a -> A1 { id: a.id }", detail: "rs: it gives a value of `P.A1`, which is deprecated; enable it in the same migration" } } }
+  module app
+  split constructor P.A into A1 by match | A a -> A1 { id: a.id }
+
+migrate
+  module app
+  split constructor P.A into A1 by match | A a -> A1 { id: a.id }
+  enable P.A1
+
+migrate
+  module app
+  deprecate P.A1
+  add field R.d: Tag P fill match | R r -> r.c
+
+query
+  from r in rs select { c: r.c, d: r.d }
+----
+{ c: A1, d: A1 }

@@ -161,7 +161,7 @@ impl Model {
     /// under a fresh name, after an `add field` of a tag naming `c` on half its draws, applying
     /// them to the model.
     fn renamed_split(&mut self, rng: &mut Rng, i: usize, c: usize) -> Vec<Op> {
-        let mut out: Vec<Op> = self.tag_of(rng, i, &[c], false).into_iter().collect();
+        let mut out = self.tag_of(rng, i, &[c], false);
         let r = self.rel(i);
         let bare = r.ctors[c]
             .fields
@@ -540,11 +540,10 @@ impl Model {
                 format!("add constructor {ty}.{name}{record}"),
             ));
             let r = &mut self.s.rels[i];
-            r.ctors.push(Ctor {
+            r.add(Ctor {
                 name,
                 fields: fields.clone(),
             });
-            r.states.push(Stage::Declared);
         }
         if self.version.is_multiple_of(3) {
             out.push(op(Kind::Enable, format!("enable {}", self.ctor_ref(i, at))));
@@ -632,11 +631,10 @@ impl Model {
             format!("add constructor {ty}.{name} {{ {}: Bool }}", flag.name),
         ));
         let r = &mut self.s.rels[i];
-        r.ctors.push(Ctor {
+        r.add(Ctor {
             name,
             fields: vec![flag.clone()],
         });
-        r.states.push(Stage::Declared);
         let c = self.rel(i).ctors.len() - 1;
         out.push(self.defaulted(i, c, &flag));
         Some((i, c))

@@ -6,6 +6,8 @@
 mod draw;
 mod migrate;
 
+use std::collections::BTreeSet;
+
 use adtb_lang::schema::canonical_unique_name;
 use draw::Draw;
 pub use migrate::{Kind, Migration, Op, ROLE, Reach, Rows, Stated, stated};
@@ -176,6 +178,8 @@ struct Rel {
     set_name: String,
     /// The write state of each constructor relation.
     states: Vec<Stage>,
+    /// The names of the constructors whose value is declared.
+    shut: BTreeSet<String>,
     uniques: Vec<Clause>,
     indexes: Vec<Clause>,
     checks: Vec<Clause>,
@@ -189,6 +193,20 @@ impl Rel {
         (0..self.ctors.len())
             .filter(|c| self.states[*c] == Stage::Enabled)
             .collect()
+    }
+
+    /// Returns the constructors whose tag a write may store.
+    fn tags(&self) -> Vec<usize> {
+        (0..self.ctors.len())
+            .filter(|c| !self.shut.contains(&self.ctors[*c].name))
+            .collect()
+    }
+
+    /// Add constructor `c`, declared as a value and in the relation.
+    fn add(&mut self, c: Ctor) {
+        self.shut.insert(c.name.clone());
+        self.ctors.push(c);
+        self.states.push(Stage::Declared);
     }
 
     fn shape(rng: &mut Rng, i: usize) -> Rel {
@@ -219,6 +237,7 @@ impl Rel {
             set: None,
             set_name: SET.to_owned(),
             states: Vec::new(),
+            shut: BTreeSet::new(),
             uniques: Vec::new(),
             indexes: Vec::new(),
             checks: Vec::new(),

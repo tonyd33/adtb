@@ -798,9 +798,12 @@ impl Model {
             let (terms, closed) = (normal.terms(), schema.ids().ctor_of(cat_ctor(ctor)));
             for (&r, &(x, row)) in normal.retags() {
                 let rel = schema.relation(r);
-                let shut = |c: CtorRef, _| Some(c) == closed && c.def() != rel.elem_def;
+                let shut = |c: CtorRef, _| Some(c) == closed;
                 let old = |t| terms.kind(t).as_var() == Some(x);
-                if terms.stores(schema, row, &old, &shut).is_some() {
+                if terms
+                    .stores(schema, rel.elem_def, row, &old, &shut)
+                    .is_some()
+                {
                     return refuse(format!(
                         "`{verb} {shown}` is refused: a delete action of `{}` stores it",
                         rel.name

@@ -1276,7 +1276,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         Ok(())
     }
 
-    /// Add to `out` every value of a declared sum inside `v`, of type `ty`, below the top,
+    /// Add to `out` every value and tag of a declared sum inside `v`, of type `ty`, below the top,
     /// with its field path, its sum and its constructor.
     fn sum_values(
         &self,
@@ -1296,6 +1296,12 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     out.push((path.clone(), def, *c, v.clone()));
                 }
                 ctors(schema, &t).expect("a sum").swap_remove(*c as usize)
+            }
+            (Ty::Tag(of), Val::Ctor(c, _)) => {
+                if let Ty::Data { def, .. } = **of {
+                    out.push((path.clone(), def, *c, v.clone()));
+                }
+                return Ok(());
             }
             _ => return Ok(()),
         };

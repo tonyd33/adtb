@@ -13,7 +13,7 @@ migrate
   module app
   add constructor K.B { y: I64 }
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "nest constructor T.(A | B) into N { k: K }", detail: "it gives a value of `K.B`, which is declared; enable it first" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "nest constructor T.(A | B) into N { k: K }", detail: "it gives a value of `K.B`, which is declared; enable it in the same migration" } } }
   module app
   nest constructor T.(A | B) into N { k: K }
 
@@ -37,7 +37,7 @@ migrate
   module app
   deprecate K.B
 
-migrate refused MigrationRefused { version: 6, reason: Rejected { reason: SchemaRefused { operator: "revert 0004", detail: "it gives a value of `K.B`, which is deprecated; enable it first" } } }
+migrate refused MigrationRefused { version: 6, reason: Rejected { reason: SchemaRefused { operator: "revert 0004", detail: "it gives a value of `K.B`, which is deprecated; enable it in the same migration" } } }
   module app
   revert 0004
 

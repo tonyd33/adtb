@@ -1,0 +1,54 @@
+# A sum's relation opens for its rows alone: the tag of one is read and compared, and no field takes it
+# while the sum's value is not open.
+schema
+  module app
+  type P { id: I64, k: Option (Tag P) } = A | B
+  relation ps : P key id
+  type R = { id: I64, c: Tag P }
+  relation rs : R key id
+
+run
+  insert rs { id: 1, c: A }
+
+register w-1.0 pins 1 edition "2026-10"
+  import app
+  query all () -> Set (Tag P) = from r in rs select r.c
+  txn put (c: Tag P) -> I64 = transact
+    insert rs { id: 2, c: c }
+    return 0
+
+migrate
+  module app
+  add constructor P.Z
+
+migrate
+  module app
+  enable ps.Z
+
+run
+  insert ps.Z { id: 5, k: Some { value: A } }
+
+query
+  from p in ps where tag(p) == Z select { id: p.id, t: tag(p) }
+----
+{ id: 5, t: Z }
+
+error NotOpen { ctor: "P.Z", stage: "Declared" }
+  insert rs { id: 2, c: Z }
+
+error NotOpen { ctor: "P.Z", stage: "Declared" }
+  insert rs from (from p in ps select R { id: p.id, c: tag(p) })
+
+error NotOpen { ctor: "P.Z", stage: "Declared" }
+  insert ps.A { id: 6, k: Some { value: Z } }
+
+error NotOpen { ctor: "P.Z", stage: "Declared" }
+  update r in rs set { r with c: Z }
+
+call w-1.0 1
+----
+A
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "enable P.Z", detail: "`enable P.Z` is refused: bundle w-1.0, pinned at version 1, reads rs.c, whose type reaches P.Z; a bundle stops blocking only when it is released" } } }
+  module app
+  enable P.Z

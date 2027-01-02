@@ -411,7 +411,7 @@ fn refused(
     if rule == Rule::Stage {
         let why = detail.trim_start_matches("xs: ");
         assert_eq!(
-            "it gives a value of `S.Hi`, which is declared; enable it first", why,
+            "it gives a value of `S.Hi`, which is declared; enable it in the same migration", why,
             "{of}"
         );
         return;

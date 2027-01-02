@@ -208,6 +208,17 @@ impl Interpreter<'_> {
                         .collect()
                 }
             },
+            (Value::Ctor(c, _), Ty::Tag(of)) => {
+                if let Ty::Data { def, .. } = **of {
+                    out.push(SumValue {
+                        path: path.clone(),
+                        sum: def,
+                        ctor: *c,
+                        value: v.clone(),
+                    });
+                }
+                Vec::new()
+            }
             _ => Vec::new(),
         };
         for (n, x, t) in fields {

@@ -63,14 +63,9 @@ struct Covers {
 type Held = BTreeMap<Vec<Value>, (String, BTreeSet<String>)>;
 
 /// Returns every covering object of the relations of module `app` of `schema`, `names` the
-/// names of each declaration of its source, `rows` the rows of `case` that declares it, and the
-/// rows of each relation by its catalog id.
-fn covers(
-    schema: &Schema,
-    names: &[Names],
-    case: &schemas::Case,
-    rows: &Rows,
-) -> (Vec<Covers>, BTreeMap<u64, Held>) {
+/// names of each declaration of its source and `rows` its rows, and the rows of each relation by
+/// its catalog id.
+fn covers(schema: &Schema, names: &[Names], rows: &Rows) -> (Vec<Covers>, BTreeMap<u64, Held>) {
     let ids = schema.ids();
     let mut out = Vec::new();
     let mut all = BTreeMap::new();
@@ -79,7 +74,7 @@ fn covers(
         let t = schema.relation(r).elem_def;
         let ty = schema.ty(t);
         let names: Vec<&str> = ty.ctors().iter().map(|c| c.name.as_str()).collect();
-        let held: Held = keyed(case, rows, &rel.name)
+        let held: Held = keyed(rows, &rel.name, &rel.key)
             .into_iter()
             .map(|(k, c, fs)| (k, (c, fs)))
             .collect();
@@ -326,9 +321,9 @@ struct Reached {
     judged: BTreeSet<Obj>,
 }
 
-/// The constructors of the relation an object's rows go to, by its relation's name and the
-/// constructors it ranged over; `None` where the model does not follow.
-type Image<'a> = &'a dyn Fn(&str, &BTreeSet<String>) -> Option<(String, BTreeSet<String>)>;
+/// The constructors of the relation an object's rows go to, by the object and the constructors it
+/// ranged over; `None` where the model does not follow.
+type Image<'a> = &'a dyn Fn(&Covers, &BTreeSet<String>) -> Option<(String, BTreeSet<String>)>;
 
 /// The name a field takes, by its relation's name, its constructor and its name.
 type FieldImage<'a> =
@@ -482,7 +477,7 @@ fn uncovered(
         let mapped = b
             .scope
             .as_ref()
-            .and_then(|s| image(&b.rel_name, s).filter(|(_, to)| to != s));
+            .and_then(|s| image(b, s).filter(|(_, to)| to != s));
         if let Some((_, to)) = mapped {
             *reached.counts.entry("a clause re-scoped").or_default() += 1;
             *reached.counts.entry(re_scoped(b.obj)).or_default() += 1;
@@ -589,8 +584,10 @@ fn uncovered(
 }
 
 /// The kinds the search schedules first in a migration: those that rewrite clauses of the
-/// relations they keep, each replacing constructors three times.
-const DRAWN: [Kind; 22] = [
+/// relations they keep, each replacing constructors three times, and one that adds a constraint
+/// for them to rewrite.
+const DRAWN: [Kind; 23] = [
+    Kind::AddConstraint,
     Kind::Split,
     Kind::Merge,
     Kind::Nest,
@@ -624,12 +621,12 @@ fn moves(case: &schemas::Case, rows: &Rows, m: &Migration) -> bool {
     let Ok(after) = m.rows(rows) else {
         return false;
     };
-    case.relations().iter().any(|(r, _)| {
-        let now: BTreeMap<Vec<Value>, String> = keyed(case, &after, r)
+    case.relations().iter().any(|(r, key)| {
+        let now: BTreeMap<Vec<Value>, String> = keyed(&after, r, key)
             .into_iter()
             .map(|(k, c, _)| (k, c))
             .collect();
-        keyed(case, rows, r)
+        keyed(rows, r, key)
             .into_iter()
             .any(|(k, c, _)| now.get(&k).is_some_and(|d| *d != c))
     })
@@ -643,7 +640,9 @@ const MOVING: [Kind; 4] = [
     Kind::Unnest,
 ];
 
-/// The counts the test asserts reached. A case draws past its migrations until it reaches them.
+/// The counts the test asserts reached. A case draws past its migrations until it reaches them,
+/// and under the profile `deep` until it or a case before it reaches each of [`RE_SCOPED`] and
+/// [`RENAMED`].
 const FLOORS: [&str; 6] = [
     "a clause judged",
     "rows that change constructor",
@@ -741,14 +740,10 @@ fn reverted(
         .source
         .names()
         .map_err(|_| fail("the names do not resolve".into()))?;
-    let now = covers(&restored, &names, &walk.case, rows);
+    let now = covers(&restored, &names, rows);
     let kept = |c: &Covers| was.0.iter().any(|w| (w.obj, w.id) == (c.obj, c.id));
-    let back = |rel: &str, cs: &BTreeSet<String>| {
-        let from = was.0.iter().find(|w| {
-            w.scope
-                .as_ref()
-                .is_some_and(|s| m.ctors(&w.rel_name, s).ok() == Some((rel.to_owned(), cs.clone())))
-        })?;
+    let back = |b: &Covers, _: &BTreeSet<String>| {
+        let from = was.0.iter().find(|w| (w.obj, w.id) == (b.obj, b.id))?;
         Some((from.rel_name.clone(), from.scope.clone()?))
     };
     let field_back =
@@ -791,6 +786,19 @@ fn reverted(
     Ok(())
 }
 
+/// Returns whether a case that reached `seen` draws no more, `reached` holding the counts of those
+/// before it.
+fn asked(seen: &Reached, reached: &Mutex<Reached>) -> bool {
+    let before = reached
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rare = || {
+        let mut all = RE_SCOPED.iter().map(|o| re_scoped(*o)).chain([RENAMED]);
+        all.all(|f| before.counts.contains_key(f) || seen.counts.contains_key(f))
+    };
+    FLOORS.iter().all(|f| seen.counts.contains_key(f)) && (!profile::every_case() || rare())
+}
+
 /// Run the coverage search over the case of `seed`.
 fn search(seed: u64, at: &mut Option<Failed>, reached: &Mutex<Reached>) -> Option<Failed> {
     let failed = |k, log: &[String], text: &str, finding: String| {
@@ -812,7 +820,7 @@ fn search(seed: u64, at: &mut Option<Failed>, reached: &Mutex<Reached>) -> Optio
     };
     let mut seen = Reached::default();
     for k in 0..migrations() * STRETCH {
-        if k >= migrations() && FLOORS.iter().all(|f| seen.counts.contains_key(f)) {
+        if k >= migrations() && asked(&seen, reached) {
             break;
         }
         let moving = k >= migrations() && !seen.counts.contains_key("rows that change constructor");
@@ -913,10 +921,10 @@ fn search(seed: u64, at: &mut Option<Failed>, reached: &Mutex<Reached>) -> Optio
             return failed(k, &log, &text, "the names do not resolve".into());
         };
         shapes(&m, &rows, &mut seen);
-        let was = covers(pre_schema, &pre_names, &walk.case, &rows);
-        let mid = covers(&mid_schema, &mid_names, &migrated, &mid_rows);
+        let was = covers(pre_schema, &pre_names, &rows);
+        let mid = covers(&mid_schema, &mid_names, &mid_rows);
         let judged = !m.ops().iter().any(|o| UNJUDGED.contains(&o.kind()));
-        let image = |rel: &str, cs: &BTreeSet<String>| m.ctors(rel, cs).ok();
+        let image = |b: &Covers, cs: &BTreeSet<String>| m.ctors(&b.rel_name, cs).ok();
         let field = |rel: &str, cs: &BTreeSet<String>, f: &str| m.fields(rel, cs, f);
         if judged {
             let lost = uncovered(&was, &mid, |_| true, (&image, &field), &mut seen);
@@ -955,6 +963,7 @@ fn a_rewritten_clause_covers_the_image_of_the_rows_it_covered() {
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let n = |what: &str| reached.counts.get(what).copied().unwrap_or(0);
+    println!("{:?}", reached.counts);
     for f in FLOORS {
         profile::assert_reached(f, n(f), 1);
     }

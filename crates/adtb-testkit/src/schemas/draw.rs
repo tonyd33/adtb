@@ -210,7 +210,7 @@ impl<'s> Draw<'s> {
             Ty::Tag(_, cs) => rng.pick(cs).clone(),
             Ty::TagOf(j) => {
                 let r = &self.s.rels[*j];
-                r.ctors[*rng.pick_some(&r.enabled()).unwrap_or(&0)]
+                r.ctors[*rng.pick_some(&r.tags()).unwrap_or(&0)]
                     .name
                     .clone()
             }

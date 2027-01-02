@@ -277,7 +277,7 @@ impl Shut {
         let gains = |id| is.hold(made, id) && !was.hold(row, id);
         match self.0.iter().find(|(id, _)| gains(*id)) {
             Some((_, shown)) => Err(Failed::Refused(format!(
-                "it gives a value of {shown}; enable it first"
+                "it gives a value of {shown}; enable it in the same migration"
             ))),
             None => Ok(()),
         }
@@ -852,9 +852,8 @@ fn tagged<'m>(types: &Types<'m>, ta: &Ty, tb: &Ty) -> Option<Plan<'m>> {
     Some(Plan::Tag(images))
 }
 
-/// Returns whether `v`, a stored value of type `t`, holds a value of the constructor stored as
-/// `id`, in a key it holds only with `keys`. A stored tag names a constructor and holds no value of
-/// it.
+/// Returns whether `v`, a stored value of type `t`, holds a value or a tag of the constructor stored
+/// as `id`, in a key it holds only with `keys`.
 pub(super) fn holds_ctor(schema: &Schema, t: &Ty, v: &Value, id: CtorId, keys: bool) -> bool {
     let within = |fs: &[(String, Ty)], vs: &[Value]| {
         fs.iter()
@@ -862,7 +861,6 @@ pub(super) fn holds_ctor(schema: &Schema, t: &Ty, v: &Value, id: CtorId, keys: b
             .any(|((_, t), v)| holds_ctor(schema, t, v, id, keys))
     };
     match (repr(schema, t), v) {
-        (Ty::Tag(_), _) => false,
         (Ty::Key { rel, .. }, v) => {
             keys && holds_ctor(schema, &exec::declared_key_ty(schema, rel), v, id, keys)
         }
@@ -870,7 +868,7 @@ pub(super) fn holds_ctor(schema: &Schema, t: &Ty, v: &Value, id: CtorId, keys: b
         (t, Value::Record(vs)) if exec::is_record(schema, &t) => {
             within(&exec::stored_ctors(schema, &t)[0].1, vs)
         }
-        (t @ (Ty::Data { .. } | Ty::Sum { .. }), Value::Sum { ctor, fields }) => {
+        (t @ (Ty::Data { .. } | Ty::Sum { .. } | Ty::Tag(_)), Value::Sum { ctor, fields }) => {
             exec::stored_ctors(schema, &t)
                 .get(*ctor as usize)
                 .is_some_and(|(c, fs)| *c == id || within(fs, fields))

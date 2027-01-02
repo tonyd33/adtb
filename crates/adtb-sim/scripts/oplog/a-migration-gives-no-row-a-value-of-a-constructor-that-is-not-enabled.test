@@ -17,11 +17,11 @@ migrate
   deprecate S.Old
   deprecate S.Hi
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add field X.t: S fill Mid", detail: "xs: it gives a value of `S.Mid`, which is declared; enable it first" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add field X.t: S fill Mid", detail: "xs: it gives a value of `S.Mid`, which is declared; enable it in the same migration" } } }
   module app
   add field X.t: S fill Mid
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add field V.t: S fill Hi", detail: "xs: it gives a value of `S.Hi`, which is deprecated; enable it first" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add field V.t: S fill Hi", detail: "xs: it gives a value of `S.Hi`, which is deprecated; enable it in the same migration" } } }
   module app
   add field V.t: S fill Hi
 

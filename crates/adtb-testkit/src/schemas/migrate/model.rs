@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::super::draw::Draw;
 use super::super::{Action, Clause, Ctor, Field, Rel, Scope, Stage, Ty};
 use super::{Effect, Kind, Model, Op, Remap, broken, data, emptying, op, remapped};
@@ -291,6 +293,9 @@ impl Model {
             stages.push(r.states[c]);
         }
         let r = &mut self.s.rels[i];
+        if olds.iter().any(|&c| r.shut.contains(&r.ctors[c].name)) {
+            r.shut.extend(products.iter().map(|p| p.name.clone()));
+        }
         r.ctors = ctors;
         r.states = stages;
         for rel in &mut self.s.rels {
@@ -566,6 +571,7 @@ impl Model {
                     set: None,
                     set_name: super::super::SET.to_owned(),
                     states: vec![Stage::Enabled],
+                    shut: BTreeSet::new(),
                     uniques: Vec::new(),
                     indexes: Vec::new(),
                     checks: Vec::new(),
@@ -924,8 +930,7 @@ impl Model {
                 });
                 let r = &mut self.s.rels[i];
                 let c = r.ctors.len();
-                r.ctors.push(Ctor { name, fields });
-                r.states.push(Stage::Declared);
+                r.add(Ctor { name, fields });
                 if joins && let Some(set) = &mut r.set {
                     set.push(c);
                 }
@@ -975,7 +980,7 @@ impl Model {
                 let alone = self.want == Some(super::Reach::RemovedAlone);
                 let mut out: Vec<Op> = match alone {
                     true => Vec::new(),
-                    false => self.tag_of(rng, i, &[c], false).into_iter().collect(),
+                    false => self.tag_of(rng, i, &[c], false),
                 };
                 self.replace(i, &[c], Vec::new(), Vec::new());
                 let reach = alone.then_some(super::Reach::RemovedAlone);
@@ -1000,7 +1005,11 @@ impl Model {
                     from: self.rel(i).ctors[c].name.clone(),
                     to: to.clone(),
                 };
-                self.s.rels[i].ctors[c].name.clone_from(&to);
+                let r = &mut self.s.rels[i];
+                if r.shut.remove(&r.ctors[c].name) {
+                    r.shut.insert(to.clone());
+                }
+                r.ctors[c].name.clone_from(&to);
                 let text = format!("rename constructor {path} to {to}");
                 Some(vec![op(kind, text).with(effect)])
             }

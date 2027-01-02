@@ -1,8 +1,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{Kind, Terms, Tm, Var};
-use crate::schema::{CtorRef, Schema};
-use crate::types::Ty;
+use crate::schema::{CtorRef, Schema, elem};
+use crate::types::{CtorSet, Ty, TypeId};
 
 impl Kind {
     /// Returns which of the term's children stay the value of a write's row or a part of it: a
@@ -70,19 +70,41 @@ impl Kind {
     }
 }
 
+/// How a term comes by a constructor it stores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// It builds the value or the tag.
+    Built,
+    /// It takes the tag of what may be a row.
+    Tagged,
+    /// A value it reads, or takes the tag of, may hold it.
+    Held,
+}
+
+/// Returns the declared sum `ty` is or tags, and its constructor set.
+fn sum(ty: &Ty) -> Option<(TypeId, &Option<CtorSet>)> {
+    match ty {
+        Ty::Data { def, ctors, .. } => Some((*def, ctors)),
+        Ty::Tag(t) => sum(t),
+        _ => None,
+    }
+}
+
 impl Terms {
-    /// Returns a constructor, of those `shut` is true of, of a value that `row`, a row or a set of
-    /// rows, can store: one it builds, for which `shut` is given `true`, or one it takes from
-    /// anywhere but the same place of a row it replaces, a term `old` is true of.
+    /// Returns a constructor, of those `shut` is true of, of a value or a tag that `row`, a row of
+    /// type `own` or a set of them, or a field of one, can store below the row: one it builds, one it
+    /// takes the tag of, or one it takes from anywhere but the same place of a row it replaces, a
+    /// term `old` is true of.
     ///
     /// A value is walked once for each place it is stored at, and a schema bounds the places of a
     /// row.
     pub fn stores(
         &self,
         schema: &Schema,
+        own: TypeId,
         row: Tm,
         old: &dyn Fn(Tm) -> bool,
-        shut: &dyn Fn(CtorRef, bool) -> bool,
+        shut: &dyn Fn(CtorRef, Taken) -> bool,
     ) -> Option<CtorRef> {
         let (mut named, mut seen) = (HashMap::new(), HashSet::new());
         let mut todo = vec![(row, Vec::new())];
@@ -91,19 +113,12 @@ impl Terms {
                 continue;
             }
             let (kind, ty) = (self.kind(t), self.ty(t));
-            match kind {
-                Kind::Let(x, value, _) => {
-                    named.insert(*x, *value);
-                }
-                Kind::Case { scrutinee, arms } => {
-                    named.extend(arms.iter().map(|a| (a.var, *scrutinee)));
-                }
-                _ => {}
-            }
+            let inner = self.inner(t, &mut named);
             if let Kind::Record(fields) | Kind::Ctor { fields, .. } = kind {
-                if let (Some((c, _)), Ty::Data { def, .. }) = (kind.as_ctor(), ty)
-                    && let Some(c) = schema.ty(*def).ctor_at(c)
-                    && shut(c, true)
+                if let (Some((c, _)), Some((def, _))) = (kind.as_ctor(), sum(ty))
+                    && (def != own || matches!(ty, Ty::Tag(_)))
+                    && let Some(c) = schema.ty(def).ctor_at(c)
+                    && shut(c, Taken::Built)
                 {
                     return Some(c);
                 }
@@ -114,21 +129,107 @@ impl Terms {
                 && let Some(&x) = named.get(v)
             {
                 todo.push((x, path));
-            } else if kind.carries().contains(&true) {
-                for (c, keeps) in kind.children().into_iter().zip(kind.carries()) {
-                    if keeps {
-                        todo.push((c, path.clone()));
-                    }
-                }
-            } else if !matches!(ty, Ty::Key { .. } | Ty::Tag(_))
-                && !matches!(kind, Kind::EmptySet | Kind::Reject(..) | Kind::Unreachable)
-            {
-                let mut defs = BTreeSet::new();
-                schema.reached(ty, &mut defs, &mut BTreeSet::new());
-                let mut ctors = defs.into_iter().flat_map(|d| schema.ty(d).ctor_refs());
-                if let Some(c) = ctors.find(|&c| shut(c, false)) {
+            } else if !inner.is_empty() {
+                todo.extend(inner.into_iter().map(|c| (c, path.clone())));
+            } else if let &Kind::Tag(of) = kind {
+                if let Some(c) = self.tagged(schema, of, &mut named, shut) {
                     return Some(c);
                 }
+            } else if !matches!(ty, Ty::Key { .. })
+                && !matches!(kind, Kind::EmptySet | Kind::Reject(..) | Kind::Unreachable)
+            {
+                let (mut defs, mut rels) = (BTreeSet::new(), BTreeSet::new());
+                let mut reach = |t| schema.reached(t, &mut defs, &mut rels);
+                match elem(ty).unwrap_or(ty) {
+                    Ty::Data { def, args, .. } if *def == own => {
+                        let row = schema.ty(own);
+                        let fields = row.ctors().iter().flat_map(|c| &c.fields);
+                        fields.chain(row.header()).for_each(|f| reach(&f.ty));
+                        args.iter().for_each(reach);
+                    }
+                    _ => reach(ty),
+                }
+                let mut ctors = defs.into_iter().flat_map(|d| schema.ty(d).ctor_refs());
+                if let Some(c) = ctors.find(|&c| shut(c, Taken::Held)) {
+                    return Some(c);
+                }
+            }
+        }
+        None
+    }
+
+    /// Returns each child of `t` that stays its value or a part of it, adding to `named` the term
+    /// of each variable `t` binds to one.
+    fn inner(&self, t: Tm, named: &mut HashMap<Var, Tm>) -> Vec<Tm> {
+        let kind = self.kind(t);
+        if let Kind::Let(x, value, _) = kind {
+            named.insert(*x, *value);
+        }
+        if let Kind::Case { scrutinee, arms } = kind {
+            named.extend(arms.iter().map(|a| (a.var, *scrutinee)));
+        }
+        let each = kind.children().into_iter().zip(kind.carries());
+        each.filter(|(_, keeps)| *keeps).map(|(c, _)| c).collect()
+    }
+
+    /// Returns a constructor, of those `shut` is true of, that the value of `of` can be, a variable
+    /// of `named` standing for its term.
+    fn tagged(
+        &self,
+        schema: &Schema,
+        of: Tm,
+        named: &mut HashMap<Var, Tm>,
+        shut: &dyn Fn(CtorRef, Taken) -> bool,
+    ) -> Option<CtorRef> {
+        let (def, _) = sum(self.ty(of))?;
+        let rows = schema.relations.iter().any(|r| r.elem_def == def);
+        // Each term holds the value at the path of fields, outermost last.
+        let (mut todo, mut seen) = (Vec::new(), HashSet::new());
+        todo.push((of, Vec::new(), schema.selected(def, &None)));
+        while let Some((t, mut path, mut set)) = todo.pop() {
+            let (kind, ty) = (self.kind(t), self.ty(t));
+            if let (true, Some((_, only))) = (path.is_empty(), sum(ty)) {
+                let only = schema.selected(def, only);
+                set.retain(|c| only.contains(c));
+            }
+            if !seen.insert((t, path.clone(), set.clone())) {
+                continue;
+            }
+            let inner = self.inner(t, named);
+            let taken = match kind {
+                Kind::EmptySet | Kind::Reject(..) | Kind::Unreachable => continue,
+                Kind::Var(v) if named.contains_key(v) => {
+                    todo.push((named[v], path, set));
+                    continue;
+                }
+                Kind::Field(x, name) => {
+                    path.push(name.as_str());
+                    todo.push((*x, path, set));
+                    continue;
+                }
+                Kind::Record(fields) | Kind::Ctor { fields, .. }
+                    if let Some(name) = path.last()
+                        && let Some((_, x)) = fields.iter().find(|(n, _)| n == name) =>
+                {
+                    path.pop();
+                    todo.push((*x, path, set));
+                    continue;
+                }
+                Kind::Ctor { ctor, .. } if path.is_empty() => {
+                    set.retain(|c| c == ctor);
+                    Taken::Built
+                }
+                _ if !inner.is_empty() => {
+                    todo.extend(inner.into_iter().map(|c| (c, path.clone(), set.clone())));
+                    continue;
+                }
+                // A field of a declared type holds a value, and no row.
+                _ if !rows || !path.is_empty() && matches!(ty, Ty::Data { .. }) => Taken::Held,
+                _ => Taken::Tagged,
+            };
+            let mut ctors = set.iter().filter_map(|&c| schema.ty(def).ctor_at(c));
+            if let Some(c) = ctors.find(|&c| shut(c, taken)) {
+                return Some(c);
             }
         }
         None

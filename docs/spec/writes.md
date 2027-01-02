@@ -371,8 +371,8 @@ Rules for both:
 An insert or a retag into a constructor that is declared but not yet
 enabled, or that is deprecated, fails the statement with `Rejected {
 reason: NotOpen {..} }`. A constructor of a value-level sum is gated
-the same way: a write that stores a value of a constructor that is
-declared or deprecated, in any field at any depth of any row, fails
+the same way: a write that stores a value or the tag of a constructor
+that is declared or deprecated, in any field at any depth of any row, fails
 with `Rejected { reason: NotOpen {..} }` naming that constructor,
 unless the pre-state row with the same key holds an equal value at
 the same field path. An update of an

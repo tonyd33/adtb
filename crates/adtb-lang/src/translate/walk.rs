@@ -5,7 +5,8 @@ use crate::ids::CatRelId;
 use std::sync::Arc;
 
 use crate::kernel::{
-    Agg, Apart, Build, CaseArm, Conflict, Frees, Kind, Prim, StatedVersion, Terms, Tm, Var, Write,
+    Agg, Apart, Build, CaseArm, Conflict, Frees, Kind, Prim, StatedVersion, Taken, Terms, Tm, Var,
+    Write,
 };
 use crate::schema::{Committed, CtorRef, Schema, Stage, fits, key_field_ty, restrict};
 use crate::types::*;
@@ -174,17 +175,17 @@ impl<'p, 'a> Walk<'p, 'a> {
         }
         let own = to.relation(site.rel).elem_def;
         let stage = |s: &Schema, c: CtorRef| s.value_stage(c.def(), c.index());
-        let shut = |c: CtorRef, built| {
+        let shut = |c: CtorRef, taken: Taken| {
             let was = (to.ids().ctor_id(c)).and_then(|id| from.ids().ctor_of(id));
-            let open = was.map_or(built, |c| stage(from, c) == Stage::Enabled);
+            let open = was.map_or(taken == Taken::Built, |c| stage(from, c) == Stage::Enabled);
             let now = stage(to, c);
-            // No row holds a value of a constructor that is declared.
-            let held = built || open || now == Stage::Deprecated;
-            held && open != spliced && now != Stage::Enabled && c.def() != own
+            // No row holds a value or a tag of a constructor that is declared.
+            let held = taken != Taken::Held || open || now == Stage::Deprecated;
+            held && open != spliced && now != Stage::Enabled
         };
         let x = site.old.filter(|_| !spliced);
         let old = |t| self.held.contains(&t) || out.kind(t).as_var().is_some_and(|v| Some(v) == x);
-        out.stores(to, row, &old, &shut).map_or(Ok(()), |c| {
+        out.stores(to, own, row, &old, &shut).map_or(Ok(()), |c| {
             Err(self.p.stopped(to, c.def(), c.index(), stage(to, c)))
         })
     }

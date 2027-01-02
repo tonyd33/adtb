@@ -346,10 +346,10 @@ and `Declared` when some source is declared
 ([evolution.md §4.3](evolution.md#43-enable-and-deprecate)).
 
 Each constructor of a declared sum that a field of any declared type
-can hold, at any depth, has one row of `value_states`, prelude sums
+can hold or tag, at any depth, has one row of `value_states`, prelude sums
 included, kept per type, with the same stages and the same
 operators naming the type (`enable T.C`, `disable T.C`, `deprecate
-T.C`). Its stage gates storing a value of the constructor in any
+T.C`). Its stage gates storing a value or the tag of the constructor in any
 field, at any depth.
 
 ### 2.2 Relation variables, named sets and indexes
@@ -1001,7 +1001,7 @@ process, and each stays below 2^63, so its `I64` fields hold them
 | `Violated` | the change set violated a constraint or a unique, including a duplicate under a unique; `constraint` is the violated constraint whose qualified name sorts first, `report` its result rows (below) | [constraints.md](constraints.md#7-checking-and-violation-reports) |
 | `KeyViolation` | two different rows with one value of the relation's key are inserted in one change set, an appended batch included, or an insert gives a key that a pre-state row the change set does not delete holds, even with an equal value; reported at the statement boundary; `key` is the key in the textual syntax. A duplicate under any unique is `Violated` with that unique's constraint | [writes.md](writes.md#14-combining-writes), [wire.md](wire.md#73-append) |
 | `KeyChanged` | an update gave a row another key | [writes.md](writes.md#3-update) |
-| `NotOpen` | an insert or retag into a constructor relation in a stage that refuses writes, or a write storing in a field a value of a value-level constructor in such a stage; `ctor` names the constructor qualified by its relation (`identities.Apple`) or by its sum (`Provider.Okta`) | [evolution.md](evolution.md#43-enable-and-deprecate) |
+| `NotOpen` | an insert or retag into a constructor relation in a stage that refuses writes, or a write storing in a field a value or the tag of a value-level constructor in such a stage; `ctor` names the constructor qualified by its relation (`identities.Apple`) or by its sum (`Provider.Okta`) | [evolution.md](evolution.md#43-enable-and-deprecate) |
 | `UserError` | a write evaluated `fail e`; `message` is the value of `e` | [writes.md](writes.md#62-meaning) |
 | `Faulted` | the statement aborted on a fault | [queries.md](queries.md#15-faults) |
 | `Denied` | the principal lacks a privilege, or a query reads a column the role may not see | [security.md](security.md#3-grants), §1.4 |

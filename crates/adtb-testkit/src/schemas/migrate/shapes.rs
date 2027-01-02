@@ -13,6 +13,7 @@
 //! `{r}` for the relation, `{k}` for the second sum, `{c}` for a check, `{g}` for a function,
 //! `{v}` for the migration's version and `{w}` for the version two after it.
 
+use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::sync::OnceLock;
 
@@ -240,6 +241,7 @@ impl Model {
             keys: 0,
             header: vec![Field::new("n", Ty::Int)],
             states: vec![Stage::Enabled; ctors.len()],
+            shut: BTreeSet::new(),
             ctors,
             retag: None,
             set: None,

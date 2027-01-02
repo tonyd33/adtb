@@ -209,12 +209,12 @@ impl Model {
         }
         let name = self.field_name(i);
         let tagged: Vec<usize> = (0..self.s.rels.len())
-            .filter(|&j| j != i && self.rel(j).sum && !self.rel(j).enabled().is_empty())
+            .filter(|&j| j != i && self.rel(j).sum && !self.rel(j).tags().is_empty())
             .collect();
         let (ty, fill, value) = match rng.pick_some(&tagged) {
             Some(&j) if rng.below(3) == 0 => {
                 let r = self.rel(j);
-                let ctor = r.ctors[*rng.pick(&r.enabled())].name.clone();
+                let ctor = r.ctors[*rng.pick(&r.tags())].name.clone();
                 let value = Literal::Tag {
                     rel: r.name.clone(),
                     ctor: ctor.clone(),
@@ -246,16 +246,17 @@ impl Model {
 
     /// Returns, always when `always` and otherwise on half its draws, an `add field` to an
     /// enabled constructor of another relation, a record's when one has one, of a field of type
-    /// `Tag` of relation `i`'s sum, filled with the tag of one of constructors `cs` of it.
+    /// `Tag` of relation `i`'s sum, filled with the tag of one of constructors `cs` of it, after an
+    /// `enable` of its value when that is declared.
     pub(super) fn tag_of(
         &mut self,
         rng: &mut Rng,
         i: usize,
         cs: &[usize],
         always: bool,
-    ) -> Option<Op> {
+    ) -> Vec<Op> {
         if !self.rel(i).sum || (!always && rng.below(2) == 0) {
-            return None;
+            return Vec::new();
         }
         let holders: Vec<((usize, usize), bool)> = (0..self.s.rels.len())
             .filter(|&h| h != i)
@@ -264,8 +265,14 @@ impl Model {
             .map(|(h, d)| ((h, d), !self.rel(h).sum))
             .collect();
         let holders = Self::steered(holders);
-        let &(h, d) = rng.pick_some(&holders)?;
-        let ctor = self.rel(i).ctors[*rng.pick(cs)].name.clone();
+        let (Some(&(h, d)), Some(&c)) = (rng.pick_some(&holders), rng.pick_some(cs)) else {
+            return Vec::new();
+        };
+        let ctor = self.rel(i).ctors[c].name.clone();
+        let mut out = Vec::new();
+        if self.s.rels[i].shut.remove(&ctor) {
+            out.push(op(Kind::Enable, format!("enable {}", self.ctor_path(i, c))));
+        }
         let name = self.field_name(h);
         let ty = Ty::TagOf(i);
         let text = format!(
@@ -283,7 +290,8 @@ impl Model {
             },
         };
         self.s.rels[h].ctors[d].fields.push(Field::new(&name, ty));
-        Some(op(Kind::AddField, text).with(effect))
+        out.push(op(Kind::AddField, text).with(effect));
+        out
     }
 
     /// Returns whether field `f` of constructor `c` of relation `i` may go without breaking
@@ -1077,11 +1085,10 @@ impl Model {
         for k in holding {
             r.defaults.push((k, f.name.clone(), v.to_owned()));
         }
-        r.ctors.push(super::super::Ctor {
+        r.add(super::super::Ctor {
             name,
             fields: vec![f.clone()],
         });
-        r.states.push(Stage::Declared);
         Some(vec![
             op(Kind::AddDefault, text),
             op(Kind::AddConstructor, added).reaching(Some(Reach::DefaultBeforeCtor)),

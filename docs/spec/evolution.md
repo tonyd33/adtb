@@ -640,11 +640,14 @@ A constructor of a sum used as a field type has the same three states,
 kept per type in `catalog::value_states`
 ([catalog.md](catalog.md#21-types-and-constructors)); its operators
 name the type: `enable Provider.Okta`. Its state gates storing a value
-of it. An insert, update or retag that stores, in any field at any
-depth, a value of a declared or deprecated constructor is refused with
-`Rejected { reason: NotOpen {..} }` naming the constructor and its
-state, unless the row with the same key before the write holds an
-equal value at the same field path. Reads are allowed in every state.
+of it. A tag is a value of its sum: the same state, never that of a
+relation variable over the sum, gates storing the tag of a constructor,
+and each rule below for a value of `C` holds for its tag. An insert,
+update or retag that stores, in any field at any depth, a value of a
+declared or deprecated constructor is refused with `Rejected { reason:
+NotOpen {..} }` naming the constructor and its state, unless the row
+with the same key before the write holds an equal value at the same
+field path. Reads are allowed in every state.
 `disable T.C` is refused while any stored field value holds `C`.
 A migration is refused when, by a fill, a routing, a discriminator or a
 nest, it gives a row a value of a constructor that is enabled neither as
@@ -808,7 +811,11 @@ Constraints are carried (§6.2) and grants re-scoped (§6.5).
 
 A stored value of `Tag Identity` naming the split constructor becomes
 the tag of the product when the routing has exactly one product. When
-it has more, the split is refused while any such value is stored.
+it has more, the split is refused while any such value is stored. As a
+field that holds a value of the product, one that takes its tag refuses
+the split while the product is not enabled at the migration's end
+(§4.3): the products of a deprecated constructor are split and enabled
+in one migration, and deprecated in a later one.
 
 ```adt fragment
 -- from a version at which
@@ -1754,8 +1761,8 @@ replace the row on every path that completes.
 reader is pinned at a version where `C` does not exist and reads a
 field whose type reaches `T` at that version and at the migration's
 result: the field's type, as the relation holds it, is `T`, or a type
-whose fields, constructors or type arguments reach `T` (`Option T`, a
-record holding a `T`). Reading a whole row reads all its fields. A reader
+whose fields, constructors or type arguments reach `T` (`Option T`,
+`Tag T`, a record holding a `T`). Reading a whole row reads all its fields. A reader
 that reads no such field does not block, and neither does one whose field
 came to reach `T` after its version, by a field or a constructor it does
 not see. `hide new constructors` does not
