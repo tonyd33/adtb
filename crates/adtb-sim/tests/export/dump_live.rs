@@ -937,7 +937,7 @@ fn session(w: &mut World, rt: &SimRuntime, rng: &mut Rng, label: &str, reached: 
         let split = w.last().iter().find(of).map(|r| {
             let (Live { name, pins, .. }, ctor) = (&new, r.ctor.as_ref().expect("a constructor"));
             format!(
-                "bundle {name}, pinned at version {pins}, reads {}.{ctor}, enabled since",
+                "bundle {name}, pinned at version {pins}, reads {0} whole: {0}.{ctor} is enabled since",
                 r.name
             )
         });
