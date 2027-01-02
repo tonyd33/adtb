@@ -259,7 +259,8 @@ impl Catalog {
         let stepped = steps::stepped(recorded.steps(), &file, text)?;
         let changed = depends::changed(&self.compiled, &next.compiled);
         self.readable(text, &next, &stepped)?;
-        let rewritten = change::rewritten(self.schema(), next.schema(), &changed);
+        let mut rewritten = change::rewritten(self.schema(), next.schema(), &changed);
+        rewritten.extend(stepped.mapped(self.schema()));
         let normal = self.admits(&next, &rewritten, account, author.map_or(&[], |a| a.later))?;
         let prepared = Prepared {
             next,

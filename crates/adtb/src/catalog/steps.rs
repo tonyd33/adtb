@@ -11,7 +11,7 @@ use adtb_lang::translate::operator_text;
 use crate::key::Value;
 
 use super::ids::{CatRelId, ctor_id, type_ctor_id};
-use super::{Broken, Data, Error, ctor_count, ctor_index, ctor_relations, relation};
+use super::{Broken, Data, Error, change, ctor_count, ctor_index, ctor_relations, relation};
 use crate::exec;
 
 /// Returns the schema `step` of operator `op` leaves, `text` the migration's text, or `None`
@@ -50,6 +50,18 @@ impl<'a> Stepped<'a> {
     /// Returns each operator in order with its steps.
     pub(super) fn ops(&self) -> impl Iterator<Item = (&'a Operator, &[(&'a Step, Schema)])> + '_ {
         self.ops.iter().map(|(op, steps)| (*op, steps.as_slice()))
+    }
+
+    /// Returns the relations whose rows a data map of a step may change, `before` the schema the
+    /// operators apply to.
+    pub(super) fn mapped(&self, before: &Schema) -> BTreeSet<CatRelId> {
+        let mut out = BTreeSet::new();
+        let mut was = before;
+        for (step, schema) in self.ops.iter().flat_map(|(_, steps)| steps) {
+            out.extend(step.maps.iter().flat_map(|map| change::mapped(was, map)));
+            was = schema;
+        }
+        out
     }
 
     /// Returns the position of the operator whose step last makes `holds` true of the schema,

@@ -16,7 +16,7 @@ use crate::key::Value;
 use crate::plan::repr;
 
 use super::change::{
-    Data, Failed, Field, Fill, Moved, Route, Rows, Shut, convert, fields, filled_type,
+    Data, Failed, Field, Fill, Moved, Route, Rows, Shut, convert, fields, filled_type, mapped,
 };
 use super::hosts::{self, classify};
 use super::ids::{
@@ -55,6 +55,9 @@ pub(super) fn moved(
     };
     let mut why = Vec::new();
     for map in maps {
+        if let Some(rid) = mapped(a, map).into_iter().find(|r| !data.contains_key(r)) {
+            return Err(Broken::Unloaded(rid).into());
+        }
         let got = match map {
             RowMap::Fill {
                 def,
@@ -692,9 +695,7 @@ impl Mapping<'_> {
             is: rb,
         } in relations_of(a, b, def)
         {
-            let Some(rows) = self.data.get(&rid) else {
-                continue;
-            };
+            let rows = &self.data[&rid];
             for &c in from {
                 let cid = ctor_id(a, ra, c);
                 let was = Rows::of(a, ra, c);
@@ -974,9 +975,7 @@ impl Mapping<'_> {
             is: rb,
         } in relations_of(a, b, def)
         {
-            let Some(data) = self.data.get(&rid) else {
-                continue;
-            };
+            let data = &self.data[&rid];
             let cb = ctor_index(b, rb, into)
                 .ok_or_else(|| Failed::from(Broken::NoCtor(into.to_string())))?;
             let to = fields(b, rb, cb);
@@ -1031,9 +1030,7 @@ impl Mapping<'_> {
             is: rb,
         } in relations_of(a, b, def)
         {
-            let Some(rows) = self.data.get(&rid) else {
-                continue;
-            };
+            let rows = &self.data[&rid];
             let cb = ctor_index(b, rb, into)
                 .ok_or_else(|| Failed::from(Broken::NoCtor(into.to_string())))?;
             let to = fields(b, rb, cb);
@@ -1072,9 +1069,7 @@ impl Mapping<'_> {
             is: rb,
         } in relations_of(a, b, def)
         {
-            let Some(rows) = self.data.get(&rid) else {
-                continue;
-            };
+            let rows = &self.data[&rid];
             let cid = ctor_id(a, ra, from);
             let from_fields = fields(a, ra, from);
             let s = last_field_def(a, ra, from)?;
@@ -1123,7 +1118,7 @@ impl Mapping<'_> {
         let rid = rel_id(a, ra);
         let rb = relation(b, rid).ok_or_else(|| Failed::from(Broken::RekeyedGone(rid)))?;
         let mut keys: HashMap<Value, Value> = HashMap::new();
-        for (&cid, rows) in self.data.get(&rid).into_iter().flatten() {
+        for (&cid, rows) in &self.data[&rid] {
             let c = ctor_index(a, ra, cid).ok_or_else(|| Failed::from(Broken::ForeignCtor(cid)))?;
             let (old, new) = (KeyAt::new(a, ra, c, a, ra)?, KeyAt::new(a, ra, c, b, rb)?);
             for row in rows {

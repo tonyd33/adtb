@@ -31,6 +31,12 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
   numbered in its header; `the_script_of_shapes_holds_each_that_commits` fails
   on a shape it misses and on a number naming no shape.
   Under deep the engine search draws the shapes its `STRUCTURAL` lists, in four slots after each case's others.
+- `a_migration_under_a_live_bundle_leaves_a_file_that_opens_and_serves_it`, in
+  `crates/adtb-testkit/tests/differential/live.rs`, draws no schema: it applies each of its
+  `OPERATORS`, alone or up to six at once, under each of its `BUNDLES`, opens the file again after each
+  commit and fails on a refusal there, on another answer of the bundle and on a row without its
+  fill. They add fields of added types, change fields of types held as values and of a generic type
+  at two arguments, and move a field down and up in one migration, which this drawer does not.
 - A known finding the search can draw is held off by a boolean switch in `mod.rs` set false,
   its doc comment stating the finding; the fix deletes the switch.
 - The revert law the search runs: for a migration `Migration::exact` accepts, a revert right

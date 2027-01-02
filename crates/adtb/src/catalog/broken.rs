@@ -118,6 +118,8 @@ pub enum Broken {
     UnnestedNotCtor,
     /// The schema after a rekey lacks the rekeyed relation.
     RekeyedGone(CatRelId),
+    /// A step has a data map over the rows of this relation, which the migration did not load.
+    Unloaded(CatRelId),
     /// The data holds a constructor the schema before lacks.
     ForeignCtor(CatCtorId),
     /// A stored value has another shape than its type stores.
@@ -220,6 +222,10 @@ impl fmt::Display for Broken {
             Broken::RoutedNotCtor => f.write_str("a routing gives a constructor"),
             Broken::UnnestedNotCtor => f.write_str("the unnested field holds a constructor"),
             Broken::RekeyedGone(r) => write!(f, "the rekeyed relation {r} is gone"),
+            Broken::Unloaded(r) => write!(
+                f,
+                "a data map meets relation {r}, whose rows are not loaded"
+            ),
             Broken::Model(why) => write!(f, "{why}"),
             Broken::Unshaped(v) => {
                 write!(f, "a stored value has another shape than its type: {v:?}")

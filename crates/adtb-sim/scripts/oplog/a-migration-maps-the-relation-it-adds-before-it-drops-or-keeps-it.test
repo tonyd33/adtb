@@ -1,0 +1,48 @@
+# A data map applies over a relation the same migration adds, which holds no rows, whether the
+# migration keeps the relation or drops it again.
+schema
+  module app
+  type O = { id: I64 }
+  relation os : O key id
+
+run
+  insert os { id: 1 }
+
+migrate
+  module app
+  add type X { id: I64, n: I64 } = A { b: Bool, m: I64 } | C
+  add relation xs : X key id
+  add field X.f: I64 fill 3
+  split constructor X.A into P { m: I64 } | Q { m: I64 }
+    by match
+      | A { b: True, m } -> P { m: m }
+      | A { b: False, m } -> Q { m: m }
+  rekey relation xs key n
+
+run
+  insert xs.P { id: 1, n: 2, f: 4, m: 5 }
+
+query
+  from x in xs select x
+----
+P { id: 1, n: 2, f: 4, m: 5 }
+
+migrate
+  module app
+  add type Y { id: I64, n: I64 } = A { b: Bool, m: I64 } | C
+  add relation ys : Y key id
+  add field Y.f: I64 fill 3
+  split constructor Y.A into P { m: I64 } | Q { m: I64 }
+    by match
+      | A { b: True, m } -> P { m: m }
+      | A { b: False, m } -> Q { m: m }
+  rekey relation ys key n
+  drop relation ys
+  drop type Y
+
+reopen
+
+query
+  from o in os select o
+----
+O { id: 1 }

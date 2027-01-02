@@ -267,7 +267,8 @@ schema at the previous version, the log unchanged and the data as it
 was.
 
 A migration is one statement of the applying transaction. It denotes
-the composite of its operators' data maps, in order. A script's data
+the composite of its operators' data maps, in order, whether or not the
+schema it ends with lays rows out as the one it began with. A script's data
 map applies its change set, evaluated on the state the operators before
 it produce, at their schema (§4.14). Every constraint of the final
 schema holds after the migration, checked once, at its end, over the rows

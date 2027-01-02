@@ -38,6 +38,8 @@ mod constraints;
 mod indexed;
 #[path = "differential/inserts.rs"]
 mod inserts;
+#[path = "differential/live.rs"]
+mod live;
 #[path = "differential/memory.rs"]
 mod memory;
 #[path = "differential/migration_searches.rs"]

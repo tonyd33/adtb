@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use adtb_lang::evolve::RowMap;
 use adtb_lang::norm::Root;
 use adtb_lang::schema::{Schema, Stage};
 use adtb_lang::textual::{key_field_ty, key_names};
@@ -179,6 +180,30 @@ pub(super) fn rewritten(
         .copied()
         .chain(elements)
         .collect()
+}
+
+/// Returns the relations of `schema` whose rows `map`, of a step that applies to it, may change: one
+/// of the map's type, one with a field that holds a value of it, a rekeyed one and one with a field
+/// that holds its key.
+pub(super) fn mapped(schema: &Schema, map: &RowMap) -> BTreeSet<CatRelId> {
+    let mut out = BTreeSet::new();
+    for (r, c) in ctor_relations(schema) {
+        let (mut defs, mut rels) = (
+            BTreeSet::from([schema.relation(r).elem_def]),
+            BTreeSet::from([r]),
+        );
+        for (_, t) in exec::row(schema, r, c) {
+            schema.reached(&t, &mut defs, &mut rels);
+        }
+        let changes = match (map, map.def()) {
+            (RowMap::Rekey { relation }, _) => rels.contains(relation),
+            (_, def) => def.is_some_and(|d| defs.contains(&d)),
+        };
+        if changes && !schema.is_engine(r) {
+            out.insert(rel_id(schema, r));
+        }
+    }
+    out
 }
 
 /// A field of a constructor of a relation.
