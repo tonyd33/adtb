@@ -4,23 +4,14 @@
 extern crate adtb_heap_cap as _;
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::ops::Range;
-use std::path::Path;
 
-use adtb_conformance as conformance;
-use adtb_conformance::files::Folder;
-use adtb_conformance::runner::{self, Corpus, Format};
 use adtb_lang::ast::{AdhocItem, QueryDecl, TxnDecl};
-use adtb_lang::check::{
-    Bundles, Program, check_adhoc_recording, check_query, check_schema, check_txn,
-};
+use adtb_lang::check::{Bundles, Program, check_adhoc_recording, check_query, check_txn};
 use adtb_lang::kernel::{Terms, Tm, Var};
 use adtb_lang::norm;
-use adtb_lang::parse::parse_schema;
 use adtb_lang::parse::{Options, parse_adhoc};
-use adtb_lang::schema::{Committed, Schema, build};
-use adtb_lang::span::FileId;
+use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::textual::Form;
 use adtb_lang::types::{ModuleId, Ty};
 use adtb_reference::{Abort, Database, Files, Interpreter, Outcome, Records, Supply, Value};
@@ -29,7 +20,7 @@ use adtb_testkit::cases::case;
 use adtb_testkit::draw::draw;
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::fuzz::{self, Kind};
-use adtb_testkit::inhabit::Judge;
+use adtb_testkit::inhabit::{Judge, outcome};
 use adtb_testkit::spec::{
     FRAGMENT, blocks, bundles, given_types, prelude_entries, prepare, registered_queries,
 };
@@ -88,28 +79,9 @@ impl Run<'_> {
     /// Judge outcome `o` of term `name`, of type `ty`, run against `prior`.
     fn judge(&self, name: &str, ty: &Ty, prior: &Database, o: &Outcome, out: &mut Report) {
         out.judged += 1;
-        let after = Judge::over(self.schema, self.program, &o.db);
-        let before = Judge::over(self.schema, self.program, prior);
-        if let Err(m) = after.result(&o.result, ty)
-            && before.result(&o.result, ty).is_err()
-        {
-            out.failures.push(format!("{name}: its result: {m}"));
-        }
-        let rows = [
-            ("inserts", &o.change.inserted, after),
-            ("deletes", &o.change.deleted, before),
-        ];
-        for (verb, change, judge) in rows {
-            for (&(rel, ctor), rows) in change {
-                for row in rows {
-                    if let Err(m) = judge.row(rel, ctor, row) {
-                        let r = &self.schema.relation(rel).name;
-                        out.failures
-                            .push(format!("{name}: it {verb} into `{r}`: {m}"));
-                    }
-                }
-            }
-        }
+        let wrong = outcome(self.schema, self.program, prior, o, ty);
+        out.failures
+            .extend(wrong.iter().map(|m| format!("{name}: {m}")));
     }
 
     /// Run `items` of `terms` in order, each named by `names`, and judge each that succeeds.
@@ -516,85 +488,4 @@ fn fuzzed_statement_results_inhabit_their_types() {
     }
     assert!(checked > 0, "no fuzzed statement checks");
     out.assert("fuzzed statements");
-}
-
-/// Returns the schema whose module files `body` holds, each starting with its `module` line.
-fn conformance_schema(body: &str) -> Option<Fixture> {
-    let mut texts: Vec<String> = Vec::new();
-    for line in body.lines() {
-        if line.starts_with("module ") || texts.is_empty() {
-            texts.push(String::new());
-        }
-        let cur = texts.last_mut().expect("a module");
-        cur.push_str(line);
-        cur.push('\n');
-    }
-    texts.retain(|m| !m.trim().is_empty());
-    let mut files = Vec::new();
-    for (i, text) in texts.iter().enumerate() {
-        files.push((
-            FileId::at(i),
-            parse_schema(text, Options::default()).ok().ok()?,
-        ));
-    }
-    let schema = build(&files).ok()?;
-    Some(Fixture::of_schema(check_schema(schema).ok()?))
-}
-
-/// Run the statements of every script of the conformance suite in order, each script on a
-/// database that starts empty, keeping the state of each `run`.
-#[test]
-fn conformance_results_inhabit_their_types() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
-    let mut out = Report::default();
-    let corpus = Corpus::new(Format::Conformance, dir.clone());
-    let selection = runner::select(&corpus, &dir);
-    assert!(
-        selection.problems().is_empty(),
-        "{:?}",
-        selection.problems()
-    );
-    for case in selection.cases() {
-        let path = case.path();
-        let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let Ok(script) = conformance::parse(&text) else {
-            continue;
-        };
-        let files = Folder(
-            path.parent()
-                .expect("a script is in a directory")
-                .to_owned(),
-        );
-        let mut fx = None;
-        for d in script.directives() {
-            let before = out.failures.len();
-            if *d.kind() == conformance::Kind::Schema {
-                fx = conformance_schema(d.body());
-                if fx.is_none() {
-                    break;
-                }
-                continue;
-            }
-            let fx = match &mut fx {
-                Some(f) => f,
-                None => fx.insert(conformance_schema("").expect("the prelude checks")),
-            };
-            let keep = matches!(d.kind(), conformance::Kind::Run { .. });
-            if let Ok(items) = parse_adhoc(d.body(), Options::default()).ok() {
-                statements(
-                    fx,
-                    d.body(),
-                    &items,
-                    &Given::default(),
-                    &files,
-                    keep,
-                    &mut out,
-                );
-            }
-            for f in &mut out.failures[before..] {
-                *f = format!("{}:{}: {f}", path.display(), d.line());
-            }
-        }
-    }
-    out.assert("conformance statements");
 }

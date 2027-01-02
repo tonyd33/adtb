@@ -143,7 +143,7 @@ const TESTS: [(&str, u32, &[&str]); 18] = [
         &["conformance", "docs/spec"],
     ),
     ("adtb-testkit::front_fuzz", 1, &["docs/spec"]),
-    ("adtb-testkit::soundness", 1, &["conformance", "docs/spec"]),
+    ("adtb-testkit::soundness", 1, &["docs/spec"]),
     (
         "adtb-tree-sitter::grammar",
         1,

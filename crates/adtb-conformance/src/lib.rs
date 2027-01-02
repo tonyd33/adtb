@@ -39,6 +39,7 @@ use adtb_lang::schema::build;
 use adtb_lang::span::FileId;
 use adtb_lang::types::Ty;
 use adtb_reference::{Abort, Database, Interpreter, Rejection, Supply, Value, textual};
+use adtb_testkit::inhabit;
 use adtb_testkit::script::{ReasonField, Unread};
 
 pub use adtb_testkit::script::{Directive, Kind, Script, directive_words};
@@ -276,7 +277,7 @@ impl Run {
         match d.kind() {
             Kind::Schema => unreachable!("handled by the caller"),
             Kind::Run { rows } => {
-                let (ended, _) = self.statements(d.body(), true)?;
+                let (ended, _) = self.statements(d, true)?;
                 for (i, ended) in ended.iter().enumerate() {
                     if let Ended::Refused(reason, detail) = ended {
                         let message =
@@ -293,7 +294,7 @@ impl Run {
             }
             Kind::Error { reason, fields } => {
                 let before = self.db.clone();
-                let outcome = self.statements(d.body(), true);
+                let outcome = self.statements(d, true);
                 self.db = before;
                 let (ended, total) = outcome?;
                 if ended.len() < total {
@@ -341,9 +342,7 @@ impl Run {
                 list,
                 rows,
             } => {
-                let (ended, _) = self
-                    .statements(d.body(), false)
-                    .map_err(|e| differ(d.line(), e.message))?;
+                let (ended, _) = self.statements(d, false)?;
                 let [one] = ended.as_slice() else {
                     return Err(differ(d.line(), "a query holds one statement"));
                 };
@@ -363,10 +362,11 @@ impl Run {
         }
     }
 
-    /// Run the statements of ad hoc text `body` in order, stopping at the first refused, and
-    /// keep the state of each that succeeds when `keep`. Returns how each ended and how many
-    /// the text holds.
-    fn statements(&mut self, body: &str, keep: bool) -> Result<(Vec<Ended>, usize), Difference> {
+    /// Run the statements of `d` in order, stopping at the first refused, and keep the state of
+    /// each that succeeds when `keep`. A result or a changed row outside its type differs. Returns
+    /// how each ended and how many the text holds.
+    fn statements(&mut self, d: &Directive, keep: bool) -> Result<(Vec<Ended>, usize), Difference> {
+        let body = d.body();
         let items = match parse_adhoc(body, Options::default()).ok() {
             Ok(items) => items,
             Err(ds) => {
@@ -398,7 +398,15 @@ impl Run {
                 Ok(o) => {
                     let changed = !o.change.inserted.is_empty() || !o.change.deleted.is_empty();
                     if changed && !keep {
-                        return Err(differ(0, "a query changes the database"));
+                        return Err(differ(d.line(), "a query changes the database"));
+                    }
+                    let program = self.compiled.program();
+                    let wrong = inhabit::outcome(schema, program, &self.db, &o, &ty);
+                    if !wrong.is_empty() {
+                        return Err(differ(
+                            d.line(),
+                            format!("outside its type: {}", wrong.join("; ")),
+                        ));
                     }
                     if keep {
                         self.db = o.db;

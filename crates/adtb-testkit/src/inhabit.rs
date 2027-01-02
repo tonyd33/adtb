@@ -6,7 +6,7 @@ use adtb_lang::check::Program;
 use adtb_lang::schema::{Committed, TypeDefKind, key_ty};
 use adtb_lang::textual::Textual;
 use adtb_lang::types::{Base, CtorSet, KeyCtors, RelId, RelRef, Ty};
-use adtb_reference::{Database, Interpreter, Value};
+use adtb_reference::{Database, Interpreter, Outcome, Value};
 use unicode_normalization::is_nfc;
 
 /// A part of a value that does not inhabit the type at its position.
@@ -34,6 +34,41 @@ impl fmt::Display for Mismatch {
 /// Returns whether `value` inhabits `ty`, a type of `schema`, by its structure alone.
 pub fn inhabits(value: &Value, ty: &Ty, schema: &Committed) -> Result<(), Mismatch> {
     Judge::new(schema).value(value, ty)
+}
+
+/// Returns what of `o`, the outcome of a term of type `ty` run against `prior`, inhabits no type it
+/// should: its result, or a row it inserts or deletes.
+pub fn outcome(
+    schema: &Committed,
+    program: &Program,
+    prior: &Database,
+    o: &Outcome,
+    ty: &Ty,
+) -> Vec<String> {
+    let after = Judge::over(schema, program, &o.db);
+    let before = Judge::over(schema, program, prior);
+    let mut wrong = Vec::new();
+    if let Err(m) = after.result(&o.result, ty)
+        && before.result(&o.result, ty).is_err()
+    {
+        wrong.push(format!("its result: {m}"));
+    }
+    let rows = [
+        ("inserts", &o.change.inserted, after),
+        ("deletes", &o.change.deleted, before),
+    ];
+    for (verb, change, judge) in rows {
+        for (&(rel, ctor), rows) in change {
+            for m in rows
+                .iter()
+                .filter_map(|row| judge.row(rel, ctor, row).err())
+            {
+                let r = &schema.relation(rel).name;
+                wrong.push(format!("it {verb} into `{r}`: {m}"));
+            }
+        }
+    }
+    wrong
 }
 
 /// A value under judgement and the type it is judged against.
