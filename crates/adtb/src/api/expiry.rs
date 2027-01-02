@@ -22,6 +22,8 @@ pub(super) struct Expiry {
     open: Option<(Instant, Duration)>,
     /// When the transaction's last call ended, else when it began, and its idle limit.
     idle: Option<(Instant, Duration)>,
+    /// The requests received that wait to be let in, beside which it is not idle.
+    coming: isize,
     /// When the session that began it was terminated.
     terminated: Option<Instant>,
 }
@@ -32,6 +34,7 @@ impl Expiry {
         Expiry {
             open: s.transaction().map(|l| (now, l)),
             idle: s.idle().map(|l| (now, l)),
+            coming: 0,
             terminated: None,
         }
     }
@@ -64,7 +67,10 @@ impl Expiry {
 
     /// Returns the refusal of a transaction that ends by `now`, naming what ended it first, or the
     /// transaction limit when it passed both limits at once.
-    fn passed(&self, now: Instant) -> Option<Error> {
+    fn passed(&mut self, now: Instant) -> Option<Error> {
+        if self.coming > 0 {
+            self.rest(now);
+        }
         let ended = self.ends().filter(|(at, _)| *at <= now);
         let (_, reason) = ended.min_by_key(|(at, _)| *at)?;
         Some(Error::rejected(reason))
@@ -106,8 +112,6 @@ pub(super) struct Slot<R: Runtime> {
 struct Held {
     state: State,
     expiry: Expiry,
-    /// The requests received that wait to be let in, beside which the transaction is not idle.
-    coming: isize,
     /// The failure of the abort record of a transaction the reaper ended, its damage mapped,
     /// owed to the next call, commit or rollback of it.
     unrecorded: Option<Error>,
@@ -161,7 +165,6 @@ impl<R: Runtime> Slot<R> {
             held: Lock::new(Held {
                 state: State::Open(Box::new(tx)),
                 expiry,
-                coming: 0,
                 unrecorded: None,
                 waiting: Vec::new(),
             }),
@@ -218,7 +221,7 @@ impl<R: Runtime> Slot<R> {
     /// Count `n` more requests that wait to be let in, and start the idle limit again.
     fn comes(&self, n: isize) {
         let mut h = self.held.lock(&self.rt);
-        h.coming += n;
+        h.expiry.coming += n;
         h.expiry.rest(self.rt.now());
     }
 
@@ -313,9 +316,6 @@ impl<R: Runtime> Slot<R> {
                 State::Open(_) => {}
                 State::Running => return Watched::Due(None),
                 State::Ending | State::Ended(_) | State::Closed => return Watched::Done,
-            }
-            if h.coming > 0 {
-                h.expiry.rest(now);
             }
             let Some(cause) = h.expiry.passed(now) else {
                 return Watched::Due(h.expiry.due());
@@ -533,3 +533,7 @@ impl<R: Runtime> Reaper<R> {
         c.until = c.until.into_iter().chain(next).min();
     }
 }
+
+#[cfg(test)]
+#[path = "tests/expiry.rs"]
+mod tests;

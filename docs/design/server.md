@@ -602,7 +602,9 @@ runs, has a record or has expired, as only the values tell whether the
 request matches its record. Where the message finds no room, `decoded`
 returns none: the request stays with those of its connection that the
 engine has not let in, holding its bytes as received and no worker,
-until the connection is woken for its turn or its soonest deadline.
+until the connection is woken for its turn or its soonest deadline. A
+step of a connection decodes at most one message past the 64 KiB, and the
+next step looks for a stop, a cut and its other messages before another.
 While a request naming a transaction waits so, or behind another, the
 server holds what `RoleSession::coming` returns, which keeps the
 transaction's idle limit from running and starts it anew when dropped.

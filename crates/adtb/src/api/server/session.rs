@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::sync::Arc;
 use std::task::Waker;
 use std::time::{Duration, SystemTime};
@@ -38,28 +39,31 @@ pub struct Decoding(Allotment);
 
 impl Decoding {
     /// Returns what `decode` makes of a message in this room, or `None` where it must wait for its
-    /// turn to decode it from the start.
+    /// turn to decode it from the start, or for the next step of its connection: `spent` says
+    /// whether this one decoded a message that asks for room, and is set where this does.
     ///
     /// `judge` is asked before the message takes more than asks for no room, and before its failure
     /// is told, and its refusal goes before either.
     pub fn decoded<T>(
         &self,
+        spent: &Cell<bool>,
         judge: impl Fn() -> Result<(), Error>,
         decode: impl Fn() -> Result<T, Error>,
     ) -> Result<Option<T>, Error> {
-        if self.0.waits() {
-            return Ok(None);
+        let mut read = Ok(None);
+        if !self.0.declined() {
+            read = decode().map(Some);
         }
-        let mut read = decode();
         if self.0.asks() {
             judge()?;
             self.0.admit();
-            read = decode();
+        }
+        if self.0.declined() && !(self.0.waits() || spent.replace(true)) {
+            read = decode().map(Some);
         }
         match read {
-            Ok(read) => Ok(Some(read)),
             Err(_) if self.0.declined() => Ok(None),
-            Err(err) => Err(judge().err().unwrap_or(err)),
+            read => read.map_err(|err| judge().err().unwrap_or(err)),
         }
     }
 }

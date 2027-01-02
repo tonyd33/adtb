@@ -7,7 +7,6 @@ mod stream;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
-use std::task::Waker;
 use std::time::{Duration, SystemTime};
 
 use adtb::runtime::{FatalIo, Instant, Length, Runtime};
@@ -447,7 +446,7 @@ impl<R: Runtime> Wire<R> {
                 let (is_within, deadline) = (w.request.txn().is_some(), w.request.deadline());
                 let open = || {
                     (authority.stream_idle_limit())
-                        .and_then(|limit| open_stream(s, &mut w, limit, turn.waker))
+                        .and_then(|limit| open_stream(s, &mut w, limit, turn))
                 };
                 self.opening = Some(id);
                 let opened = match (is_within, within) {
@@ -785,6 +784,9 @@ impl<R: Runtime> Service for Wire<R> {
     fn serve(&mut self, turn: &mut Turn<'_>) -> Served {
         let after = self.handshake(turn).or_else(|| self.open(turn));
         let again = after.map(|d| turn.now + d);
+        if turn.decoded.get() {
+            turn.waker.wake_by_ref();
+        }
         self.pump(turn);
         self.write(turn.out, turn.bound);
         let idle_at = self.idle_at(turn);
@@ -858,17 +860,18 @@ fn frame(
 
 /// Returns the stream of the request `w`, its task submitted and kept waiting by its client,
 /// without credit or with bytes not taken, for at most `limit`, or the error to answer it with.
-/// Where it waits for room to decode in, return how soon to look again: `waker` is told sooner.
+/// Where it waits for room to decode in, return how soon to look again: the waker of `turn` is
+/// told sooner.
 fn open_stream<R: Runtime>(
     s: &Session<R>,
     w: &mut Waiting<R>,
     limit: Duration,
-    waker: &Waker,
+    turn: &Turn<'_>,
 ) -> Result<Result<Stream<R>, Duration>, Error> {
     let r = &w.request;
     let decoding = match &mut w.decoding {
         Some(decoding) => decoding,
-        none => none.insert(s.role.decoding(waker)?),
+        none => none.insert(s.role.decoding(turn.waker)?),
     };
     let (task, credit) = match r {
         Request::Call(call) => {
@@ -880,6 +883,7 @@ fn open_stream<R: Runtime>(
             let opts = options(&call.options, call.format, s.client)
                 .map_err(|e| binding.may_call(ordinal, None).err().unwrap_or(e))?;
             let Some(args) = decoding.decoded(
+                &turn.decoded,
                 || binding.may_call(ordinal, opts.request),
                 || binding.arguments(ordinal, &call.args, decoding),
             )?
@@ -896,6 +900,7 @@ fn open_stream<R: Runtime>(
             let opts = options(&text.options, text.format, s.client)
                 .map_err(|e| s.role.may_send(&text.text, None).err().unwrap_or(e))?;
             let Some(params) = decoding.decoded(
+                &turn.decoded,
                 || s.role.may_send(&text.text, opts.request),
                 || s.role.text_params(text, decoding),
             )?

@@ -1,12 +1,14 @@
 //! Clients that take no reply, beside a second client whose calls are answered within a stated
 //! time.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::task::Waker;
 
 use adtb_simkit::api::query;
 
+use adtb_server::{Served, Service, Turn};
 use adtb_wire::wire::Space;
 
 use super::credit::param;
@@ -584,7 +586,11 @@ fn whole(db: &Database<SimRuntime>) -> [adtb::Decoding; 2] {
     let other = (db.role_authority().session("owner")).expect("the owner");
     [3 * LARGEST, 3 * LARGEST / 2].map(|bytes| {
         let room = other.decoding(Waker::noop()).expect("the database is open");
-        let taken = room.decoded(|| Ok(()), || Ok(Space::take(&room, bytes).is_ok()));
+        let taken = room.decoded(
+            &Cell::new(false),
+            || Ok(()),
+            || Ok(Space::take(&room, bytes).is_ok()),
+        );
         assert_eq!(Ok(Some(true)), taken, "all of the room is free");
         room
     })
@@ -675,6 +681,90 @@ fn a_transaction_is_not_idle_while_its_request_waits_and_each_keeps_its_deadline
         drop(held);
         c.close();
     });
+}
+
+/// A connection that a stop comes to during the turn that answers its second request with an Error.
+struct Stopped {
+    wire: Wire<SimRuntime>,
+    /// The Errors each turn answered with before the stop.
+    turns: Arc<Mutex<Vec<usize>>>,
+}
+
+impl Service for Stopped {
+    fn serve(&mut self, turn: &mut Turn<'_>) -> Served {
+        let mut turns = self.turns.lock().expect("unpoisoned");
+        let stopped = turns.iter().sum::<usize>() >= 2;
+        turn.draining |= stopped;
+        let mut at = turn.out.len();
+        let served = self.wire.serve(turn);
+        let mut errors = 0;
+        while let Some((head, _)) = turn.out[at..].split_first_chunk::<12>() {
+            errors += usize::from(head[8] == Kind::Error as u8);
+            let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+            at += head.len() + len as usize;
+        }
+        if !stopped {
+            turns.push(errors);
+        }
+        served
+    }
+
+    fn fatal(&mut self, failure: &FatalIo) {
+        self.wire.fatal(failure);
+    }
+}
+
+/// Contract: a connection decodes at most one message past the free room in a turn, so a stop
+/// beside many that wait finds at most one more decoded, and each other is answered `Shutdown`.
+#[test]
+fn a_stop_beside_many_waiting_messages_finds_at_most_one_more_decoded() {
+    const SENT: u32 = 8;
+    let _largest = adtb_exec::exec::LARGEST_CALL.hold(LARGEST);
+    served_db(
+        57,
+        0,
+        Ending::Shutdown,
+        |_| (),
+        |rt, _, db| {
+            let config = Arc::new(Config {
+                db: db.clone(),
+                database: "wire".into(),
+                release: "adtb test".into(),
+                max_frame: 1 << 16,
+                max_streams: SENT,
+                max_message: MAX_MESSAGE,
+            });
+            let turns = Arc::new(Mutex::new(Vec::new()));
+            let kept = turns.clone();
+            let sched = db.scheduler().expect("the scheduler");
+            let server = Server::new(rt.clone(), sched, move || {
+                Box::new(Stopped {
+                    wire: Wire::new(config.clone()),
+                    turns: kept.clone(),
+                })
+            });
+            let at = Endpoint::Unix(PathBuf::from("/run/adtb/stopped.sock"));
+            let addr = server.listen(at, Settings::default()).expect("it listens");
+            let (mut c, _) = ready(rt, &addr, None);
+            let held = whole(&db);
+            let malformed = [text("1", param("x".repeat(100_000)), CREDIT), vec![0]].concat();
+            for stream in 1..=SENT {
+                c.message(stream, Kind::CallText, &malformed);
+            }
+            assert!(c.next_within(PROMPT).is_none(), "each waits");
+            drop(held);
+            let answers: Vec<_> = (0..SENT).map(|_| c.next()).collect();
+            let (decoded, others) = answers.split_at(2);
+            assert!(decoded.iter().all(is_malformed), "{decoded:?}");
+            for m in others {
+                assert_eq!(reason(RETRY, SHUTDOWN, &[]), error_of(m));
+            }
+            let turns = turns.lock().expect("unpoisoned").clone();
+            assert_eq!((2, Some(&1)), (turns.iter().sum(), turns.iter().max()));
+            c.close();
+            server.shutdown(Duration::from_millis(50));
+        },
+    );
 }
 
 /// Contract: a message that finds no room to decode in waits for its turn, every other request being

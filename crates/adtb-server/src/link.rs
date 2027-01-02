@@ -1,6 +1,7 @@
 //! A connection's socket on the scheduler's workers: its buffers, its one `Recv` and one `Send`,
 //! its deadlines and its end.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -67,6 +68,9 @@ pub struct Turn<'a> {
     pub draining: bool,
     /// Set once the peer sends nothing more.
     pub ended: bool,
+    /// Set once the turn decoded a message past what asks for no room, which leaves the others to
+    /// later turns.
+    pub decoded: Cell<bool>,
 }
 
 /// What a turn left the connection to do.
@@ -636,6 +640,7 @@ impl<R: Runtime> Link<R> {
             spare: if now > told + LATE { now + LATE } else { now },
             draining,
             ended: self.peer_ended,
+            decoded: Cell::default(),
         };
         let served = self.service.serve(&mut turn);
         let held = self.inbound.len() + self.out.len() + served.held;
