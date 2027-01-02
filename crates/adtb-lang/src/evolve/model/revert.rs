@@ -355,17 +355,13 @@ impl Model {
         let mut undone = Undone::default();
         let applied = self.undo_all(run, steps, &gone, &mut undone);
         self.ahead = ahead;
-        applied?;
+        let again = applied?;
         if let Err(why) = &undone.steps {
             return refuse(why.clone());
         }
-        let after = self.ids().unwrap_or_else(|_| self.named_keys());
         let mut clauses = Vec::new();
-        for key in &filled {
-            let Some(key) = key else { continue };
-            let Some(&field) = after.get(key).or_else(|| src.ids.get(key)) else {
-                continue;
-            };
+        for field in filled {
+            let field = *again.get(&Space::Field.obj(field)).unwrap_or(&field);
             let Some(fill) = undone.fills.get(&field) else {
                 return broken("a revert fill no operator of its inverses resolves");
             };
@@ -383,14 +379,15 @@ impl Model {
     }
 
     /// Apply the steps of the inverse of each run of operators of a migration, last run first,
-    /// `gone` holding the objects of the source after the reverted migration.
+    /// `gone` holding the objects of the source after the reverted migration. Returns the id each
+    /// object an inverse created again takes.
     fn undo_all(
         &mut self,
         run: &mut Run,
         steps: Vec<inverse::Undoing>,
         gone: &Gone,
         undone: &mut Undone,
-    ) -> Res<()> {
+    ) -> Res<Recreated> {
         let mut again = self.replaying.clone().unwrap_or_default();
         let held = holding(&self.ids_now());
         for (s, (step, removed)) in steps.into_iter().enumerate().rev() {
@@ -429,7 +426,8 @@ impl Model {
                 }
             }
         }
-        self.carry_marks()
+        self.carry_marks()?;
+        Ok(again)
     }
 
     /// Returns the id of each object of the declarations by its key; of each named one alone

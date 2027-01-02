@@ -27,10 +27,11 @@ pub(in crate::evolve) use by_id::{DeclOf, dropped, holding, recreate};
 use of_op::Run;
 pub(in crate::evolve) use structural::{PlacedArms, Undo};
 
-/// The `fill` clauses of a revert, each with the key of the field an inverse took it for.
+/// The `fill` clauses of a revert, each with the key and the id of the field an inverse
+/// took it for.
 pub(super) struct Fills<'a> {
     given: &'a [(ast::FieldPath, Fill)],
-    taken: RefCell<Vec<Option<ObjectKey>>>,
+    taken: RefCell<Vec<Option<(ObjectKey, u64)>>>,
 }
 
 impl<'a> Fills<'a> {
@@ -560,12 +561,12 @@ impl Transient {
 
 /// The inverse of a migration of the log as a revert applies it: the steps of each run of its
 /// operators, the objects of the source after it, the relation variables the steps add back,
-/// and for each fill of the revert the key of the field an inverse took it for.
+/// and the id of the field an inverse took each fill of the revert for.
 pub(in crate::evolve::model) struct Inverted {
     pub(in crate::evolve::model) steps: Vec<Undoing>,
     pub(in crate::evolve::model) late: Late,
     pub(in crate::evolve::model) linked: Vec<Expected>,
-    pub(in crate::evolve::model) filled: Vec<Option<ObjectKey>>,
+    pub(in crate::evolve::model) filled: Vec<u64>,
 }
 
 impl Cx<'_> {
@@ -705,7 +706,9 @@ impl Cx<'_> {
             linked: linked(&steps, &logged),
             steps,
             late: late(self.src.after(pos)),
-            filled: fills.taken.into_inner(),
+            filled: (fills.taken.into_inner().into_iter().flatten())
+                .map(|(_, id)| id)
+                .collect(),
         })
     }
 
@@ -719,7 +722,7 @@ impl Cx<'_> {
         let from = p.ty.module.as_ref().map_or(p.ty.name.span, |m| m.span);
         let shown = self.slice(from.to(p.field.span));
         let keys = fill_keys(&self.src.ids, &self.module_of(&p.ty), p);
-        if taken.iter().flatten().any(|k| keys.contains(k)) {
+        if taken.iter().flatten().any(|(k, _)| keys.contains(k)) {
             return self.err(format!("the revert fills `{shown}` more than once"));
         }
         self.err(format!(
@@ -747,10 +750,11 @@ impl Cx<'_> {
     }
 
     fn taken_fill(&self, fills: &Fills, src: &Source, id: Option<u64>) -> Option<Written> {
+        let id = id?;
         let key_in = |s: &Source| {
             s.ids
                 .iter()
-                .find(|(k, x)| k.kind() == KeyKind::Field && Some(**x) == id)
+                .find(|(k, x)| k.kind() == KeyKind::Field && **x == id)
                 .map(|(k, _)| k.clone())
         };
         let field = key_in(self.src).or_else(|| key_in(src))?;
@@ -760,7 +764,7 @@ impl Cx<'_> {
             taken[i].is_none()
                 && fill_keys(&self.src.ids, &self.module_of(&p.ty), p).contains(&field)
         })?;
-        taken[i] = Some(field);
+        taken[i] = Some((field, id));
         Some(match &fills.given[i].1 {
             Fill::Expr(e) => self.copy(e.span),
             Fill::Match(arms) => {

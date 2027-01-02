@@ -267,7 +267,7 @@ impl Shut {
 
     /// Refuse `made`, a row of `is` that the operator makes of `row`, one of `was`, when it holds a
     /// value of one of these and `row` holds none.
-    pub(super) fn admit(
+    fn admit(
         &self,
         was: &Rows<'_>,
         row: &[Value],
@@ -276,7 +276,9 @@ impl Shut {
     ) -> Result<(), Failed> {
         let gains = |id| is.hold(made, id) && !was.hold(row, id);
         match self.0.iter().find(|(id, _)| gains(*id)) {
-            Some((_, shown)) => Err(Failed::Refused(format!("it gives a value of {shown}"))),
+            Some((_, shown)) => Err(Failed::Refused(format!(
+                "it gives a value of {shown}; enable it first"
+            ))),
             None => Ok(()),
         }
     }
@@ -290,7 +292,7 @@ pub(super) struct Moved {
     /// relation id, constructor id and field id.
     pub fills: BTreeMap<RowField, Box<Fill<'static>>>,
     /// The rows of the constructors the operator creates, by relation id and constructor id.
-    pub routed: BTreeMap<(CatRelId, CatCtorId), Vec<Vec<Value>>>,
+    routed: BTreeMap<(CatRelId, CatCtorId), Vec<Vec<Value>>>,
     /// The constructors, by relation id and constructor id, whose rows `routed` holds.
     pub consumed: BTreeSet<(CatRelId, CatCtorId)>,
     /// The route to the value of each field a constructor of a type held as a value gains, by type
@@ -302,6 +304,31 @@ pub(super) struct Moved {
     /// The constructor after the operator that a tag of each constructor it replaces names, by
     /// type id and constructor id; `None` when the values of the constructor go to more than one.
     pub tags: BTreeMap<(CatTypeId, CatCtorId), Option<CatCtorId>>,
+}
+
+impl Moved {
+    pub(super) fn under(shut: Shut) -> Moved {
+        Moved {
+            shut,
+            ..Moved::default()
+        }
+    }
+
+    /// Add `made` to the rows of constructor `ctor` of `rel` the operator creates, refused as [`Shut::admit`]
+    /// refuses it.
+    pub(super) fn give(
+        &mut self,
+        rel: CatRelId,
+        ctor: CatCtorId,
+        was: &Rows<'_>,
+        row: &[Value],
+        is: &Rows<'_>,
+        made: Vec<Value>,
+    ) -> Result<(), Failed> {
+        self.shut.admit(was, row, is, &made)?;
+        self.routed.entry((rel, ctor)).or_default().push(made);
+        Ok(())
+    }
 }
 
 /// The value of a field for a row, from the fields of the row before the operator.

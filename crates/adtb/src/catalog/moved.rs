@@ -42,10 +42,7 @@ pub(super) fn moved(
     end: Option<&Schema>,
 ) -> Result<Moved, Error> {
     let shut = end.map_or_else(Shut::default, |end| Shut::after(b, end));
-    let out = Moved {
-        shut,
-        ..Moved::default()
-    };
+    let out = Moved::under(shut);
     let mut m = Mapping {
         a,
         b,
@@ -713,8 +710,7 @@ impl Mapping<'_> {
                     let ids = field_ids(&fields(&routing.schema, ra, k));
                     let routed = by_id(&ids, &vals, &fields(b, rb, cb))?;
                     let now = Rows::of(b, rb, cb);
-                    self.out.shut.admit(&was, row, &now, &routed)?;
-                    self.out.routed.entry((rid, id)).or_default().push(routed);
+                    self.out.give(rid, id, &was, row, &now, routed)?;
                 }
                 self.out.consumed.insert((rid, cid));
             }
@@ -1006,8 +1002,7 @@ impl Mapping<'_> {
                             }
                         })
                         .collect::<Result<Vec<_>, _>>()?;
-                    self.out.shut.admit(&was, values, &now, &merged)?;
-                    self.out.routed.entry((rid, into)).or_default().push(merged);
+                    self.out.give(rid, into, &was, values, &now, merged)?;
                 }
                 self.out.consumed.insert((rid, cid));
             }
@@ -1044,6 +1039,7 @@ impl Mapping<'_> {
                     Failed::from(Broken::NotNested(ctor_name(a, def, c).to_owned()))
                 })?;
                 let from_fields = fields(a, ra, c);
+                let (was, now) = (Rows::of(a, ra, c), Rows::of(b, rb, cb));
                 let convs = row_convs(a, ra, c);
                 for row in rows.get(&cid).into_iter().flatten() {
                     let mut nested = outer
@@ -1052,7 +1048,7 @@ impl Mapping<'_> {
                         .collect::<Result<Vec<_>, _>>()?;
                     let inner = from_stored_row(&convs[header..], &row[header..]).map_err(shown)?;
                     nested.push(to_stored(&held.ty, &Val::ctor(k, inner)).map_err(shown)?);
-                    self.out.routed.entry((rid, into)).or_default().push(nested);
+                    self.out.give(rid, into, &was, row, &now, nested)?;
                 }
                 self.out.consumed.insert((rid, cid));
             }
@@ -1072,6 +1068,7 @@ impl Mapping<'_> {
             let rows = &self.data[&rid];
             let cid = ctor_id(a, ra, from);
             let from_fields = fields(a, ra, from);
+            let was = Rows::of(a, ra, from);
             let s = last_field_def(a, ra, from)?;
             let convs = row_convs(a, ra, from);
             let Some(held) = convs.last() else {
@@ -1106,7 +1103,8 @@ impl Mapping<'_> {
                             .map(|(t, v)| to_stored(&t.ty, v).map_err(shown)),
                     )
                     .collect::<Result<Vec<_>, _>>()?;
-                self.out.routed.entry((rid, p)).or_default().push(lifted);
+                let now = Rows::of(b, rb, cb);
+                self.out.give(rid, p, &was, row, &now, lifted)?;
             }
             self.out.consumed.insert((rid, cid));
         }

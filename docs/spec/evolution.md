@@ -646,10 +646,13 @@ depth, a value of a declared or deprecated constructor is refused with
 state, unless the row with the same key before the write holds an
 equal value at the same field path. Reads are allowed in every state.
 `disable T.C` is refused while any stored field value holds `C`.
-A migration is refused when, by a fill, a routing or a discriminator, it
-gives a row a value of a constructor that is enabled neither as the
-operator gives it nor at the migration's end, unless the row held a value
-of that constructor before. A reference a `rekey` carries gives its row no
+A migration is refused when, by a fill, a routing, a discriminator or a
+nest, it gives a row a value of a constructor that is enabled neither as
+the operator gives it nor at the migration's end, unless the row held a
+value of that constructor before; an operator an inverse applies is
+refused alike, as the nest that undoes an `unnest` of a constructor
+deprecated since. The refusal names the constructor, which an `enable` in
+the same migration opens. A reference a `rekey` carries gives its row no
 value of a constructor the target's key holds.
 
 `enable` is subject to readers-first (§8.1). `deprecate` is refused

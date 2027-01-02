@@ -1,0 +1,24 @@
+# The fill of a revert names the field the migration dropped, though another field had its name before.
+schema
+  module app
+  type T = { id: I64, a: I64, b: I64 }
+  relation ts : T key id
+
+run
+  insert ts { id: 1, a: 5, b: 6 }
+
+migrate
+  module app
+  rename field T.a to t
+  rename field T.b to a
+  drop field T.a
+
+migrate
+  module app
+  revert 0002
+    fill T.a = 0
+
+query
+  from t in ts select t
+----
+T { id: 1, a: 5, b: 0 }

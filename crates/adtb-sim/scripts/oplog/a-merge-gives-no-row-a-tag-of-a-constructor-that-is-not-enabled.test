@@ -13,6 +13,6 @@ migrate
   module app
   disable K.A
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into M { k: K, x: I64 }", detail: "it gives a value of `K.A`, which is declared" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into M { k: K, x: I64 }", detail: "it gives a value of `K.A`, which is declared; enable it first" } } }
   module app
   merge constructor T.(A | B) into M { k: K, x: I64 }

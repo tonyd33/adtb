@@ -1,0 +1,53 @@
+# A nest gives rows no value of a constructor that is not enabled.
+schema
+  module app
+  type K = A { x: I64 }
+  type T { id: I64 } = A { x: I64 } | B { y: I64 } | C
+  relation ts : T key id
+
+run
+  insert ts.A { id: 1, x: 1 }
+  insert ts.B { id: 2, y: 2 }
+
+migrate
+  module app
+  add constructor K.B { y: I64 }
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "nest constructor T.(A | B) into N { k: K }", detail: "it gives a value of `K.B`, which is declared; enable it first" } } }
+  module app
+  nest constructor T.(A | B) into N { k: K }
+
+migrate
+  module app
+  nest constructor T.(A | B) into N { k: K }
+  enable K.B
+
+query rowsort
+  from t in ts select t
+----
+N { id: 1, k: A { x: 1 } }
+N { id: 2, k: B { y: 2 } }
+
+# Nor does the nest that undoes an unnest.
+migrate
+  module app
+  unnest constructor T.N
+
+migrate
+  module app
+  deprecate K.B
+
+migrate refused MigrationRefused { version: 6, reason: Rejected { reason: SchemaRefused { operator: "revert 0004", detail: "it gives a value of `K.B`, which is deprecated; enable it first" } } }
+  module app
+  revert 0004
+
+migrate
+  module app
+  revert 0004
+  enable K.B
+
+query rowsort
+  from t in ts select t
+----
+N { id: 1, k: A { x: 1 } }
+N { id: 2, k: B { y: 2 } }

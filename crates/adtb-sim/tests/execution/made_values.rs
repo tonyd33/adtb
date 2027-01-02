@@ -410,7 +410,10 @@ fn refused(
     assert_eq!(first_line(by), operator, "{of}: {detail}");
     if rule == Rule::Stage {
         let why = detail.trim_start_matches("xs: ");
-        assert_eq!("it gives a value of `S.Hi`, which is declared", why, "{of}");
+        assert_eq!(
+            "it gives a value of `S.Hi`, which is declared; enable it first", why,
+            "{of}"
+        );
         return;
     }
     let field = |text: &str| -> String {
