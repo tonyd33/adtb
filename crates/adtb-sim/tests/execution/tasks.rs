@@ -2,6 +2,7 @@
 //! production that stops at the handoff, snapshots held until drained, and the outcome of
 //! cancel, idle expiry and drop against commit.
 
+use adtb_exec::exec::{Val, slot};
 use adtb_exec::test_world::sleep;
 use adtb_simkit::open;
 use adtb_testkit::process::{once, switching};
@@ -421,7 +422,9 @@ fn a_streamed_set_repeats_no_element_across_units() {
         assert_eq!(rows.len(), ints(&rows).len(), "each element once");
         assert_eq!(BTreeSet::from([0, 1, 2, 3, 4, 5, 6, 9]), ints(&rows));
         for (bytes, held) in held {
-            assert_eq!(bytes, held, "the sent elements are charged once each");
+            let sent = bytes / size_of::<Val>();
+            let charged: usize = (0..sent).map(slot::<Val, ()>).sum();
+            assert_eq!(charged, held, "the sent elements are charged once each");
         }
         f.db.close().unwrap();
     });

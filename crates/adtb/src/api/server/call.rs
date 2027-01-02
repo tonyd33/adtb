@@ -9,7 +9,9 @@ use std::task::Waker;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::Ty;
 
-use crate::exec::{self, Arena, Entry, Exceeded, Grant, Requested, Step, Ticket, Turn, Val};
+use crate::exec::{
+    self, Arena, Entry, Exceeded, Footprint, Grant, Requested, Step, Ticket, Turn, Val, slot,
+};
 use crate::mvcc::{Watch, Xid};
 use crate::runtime::{Instant, Runtime};
 
@@ -1258,7 +1260,7 @@ impl<R: Runtime> Call<R> {
                     for v in fresh {
                         if !s.sent.contains(&v) {
                             s.held
-                                .grow(v.size())
+                                .grow(slot::<Val, ()>(s.sent.len()) + v.footprint())
                                 .map_err(|err| e.write_error(id, err.into()))?;
                             s.sent.insert(v.clone());
                             s.pending.push_back(v);

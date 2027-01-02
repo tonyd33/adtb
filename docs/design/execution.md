@@ -845,7 +845,13 @@ rows of each morsel while the morsel runs, the columns of each frame and,
 past 64 KiB of an evaluation, those of its registers, the values its sinks
 collect, build tables, group records, the sets of each fixpoint round,
 and the deleted versions a scan of the past has passed from a current
-heap, held until that scan ends. Each arena returns to the grant when
+heap, held until that scan ends. A held set or map is charged the most
+the nodes of a B-tree of its length take, each node but the root at least
+5 of its 11 entries full, and what each value takes outside its slot; a
+held list is charged its capacity. What a collection or a list takes while
+it is moved or drained, and the table of a build, its keys and elements
+apart, are not counted, nor are the rows of a result while a call collects
+them to deliver, before it charges them. Each arena returns to the grant when
 dropped. Plans carry no grant estimate yet. The pipelines a query
 selects run one at a time, each making its frame as it starts; on the
 scheduler, and for a result produced a unit at a time, the environment

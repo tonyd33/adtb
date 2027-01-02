@@ -6,7 +6,7 @@ use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{DenialIdx, RelId, Ty, TypeId};
 
-use crate::exec::{Arena, Footprint, Grant, Val};
+use crate::exec::{Arena, Footprint, Grant, Val, slot};
 use crate::plan::IndexId;
 
 use super::schema::Rel;
@@ -134,13 +134,13 @@ pub(super) fn violate_key(
     key: Val,
 ) -> Result<(), Error> {
     let fresh = !v.keys.contains_key(&rel);
-    v.arena
-        .grow(key.footprint() + if fresh { name.len() } else { 0 })?;
+    v.arena.grow(if fresh { name.len() } else { 0 })?;
     let (_, keys) = v
         .keys
         .entry(rel)
         .or_insert_with(|| (name.to_string(), BTreeSet::new()));
-    let n = key.footprint();
+    let n = slot::<Val, ()>(keys.len()) + key.footprint();
+    v.arena.grow(n)?;
     if !keys.insert(key) {
         v.arena.release(n);
     }
@@ -169,9 +169,10 @@ pub(super) fn violate(
         rows: Withheld::default(),
     });
     for (by, row) in rows {
-        let n = row.footprint();
+        let held = report.0.entry(by).or_default();
+        let n = slot::<Val, ()>(held.len()) + row.footprint();
         v.arena.grow(n)?;
-        if !report.0.entry(by).or_default().insert(row) {
+        if !held.insert(row) {
             v.arena.release(n);
         }
     }

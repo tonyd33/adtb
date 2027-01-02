@@ -16,8 +16,8 @@ run
     select { id: posts.key(a * 100 + b * 10 + c + 1), owner: Some { value: users.key(1) },
              body: "post" ++ print(a * 100 + b * 10 + c + 1) })
 
-option query_memory_bytes 8192
-option per_query_memory_bytes 8192
+option query_memory_bytes 16384
+option per_query_memory_bytes 16384
 reopen
 
 query
@@ -25,7 +25,7 @@ query
 ----
 300
 
-error StatementLimit { limit: Memory { bytes: 8192 } }
+error StatementLimit { limit: Memory { bytes: 16384 } }
   delete u in users
 
 query

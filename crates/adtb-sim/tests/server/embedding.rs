@@ -1220,7 +1220,7 @@ pub(super) const LONG_RUN: u32 = 10;
 /// The customers the long statements join with themselves.
 pub(super) const JOINED: usize = 200;
 /// The per-query memory under which the long statements spill.
-pub(super) const SPILLING: u64 = 8 << 20;
+pub(super) const SPILLING: u64 = 12 << 20;
 /// The fractions of an uncancelled run's time, as divisors, after which a run is cancelled.
 const CANCEL_AT: [u32; 2] = [3, 2];
 

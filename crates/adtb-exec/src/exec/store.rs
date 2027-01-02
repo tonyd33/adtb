@@ -37,7 +37,7 @@ pub struct Named {
 
 impl Footprint for Named {
     fn footprint(&self) -> usize {
-        size_of::<Named>() + self.entry.as_ref().map_or(0, |(_, e)| row_size(&e.key))
+        self.entry.as_ref().map_or(0, |(_, e)| e.key.footprint())
     }
 }
 
@@ -47,7 +47,7 @@ struct Found(Vec<u8>, u32, Tid);
 
 impl Footprint for Found {
     fn footprint(&self) -> usize {
-        size_of::<Found>() + self.0.len()
+        self.0.footprint()
     }
 }
 
@@ -442,7 +442,7 @@ impl Filling {
     /// Append `row`. Returns the batch once it holds its `rows` rows, or once `row` would take
     /// a column of it past 2^31 elements or value bytes, with the arena holding it.
     fn push(&mut self, row: &[Value]) -> Result<Option<(Batch, Arena)>, Error> {
-        self.held.grow(row_size(row))?;
+        self.held.grow(size_of_val(row) + row.footprint())?;
         if let Some(full) = self.batch.push_row_or_cut(row)? {
             let fresh = self.held.grant().arena();
             let mut held = std::mem::replace(&mut self.held, fresh);
@@ -467,21 +467,6 @@ impl Filling {
     fn rest(mut self) -> Option<(Batch, Arena)> {
         (!self.batch.is_empty()).then(|| self.take())
     }
-}
-
-/// Returns an estimate of the bytes `row` occupies.
-fn row_size(row: &[Value]) -> usize {
-    row.iter().map(value_size).sum()
-}
-
-fn value_size(v: &Value) -> usize {
-    size_of::<Value>()
-        + match v {
-            Value::Text(t) | Value::ZonedDateTime { zone: t, .. } => t.len(),
-            Value::Bytes(b) | Value::SortKey(b) => b.len(),
-            Value::Record(fs) | Value::Sum { fields: fs, .. } => row_size(fs),
-            _ => 0,
-        }
 }
 
 impl<R: Runtime> Store<R> {
@@ -755,7 +740,7 @@ impl<R: Runtime> Store<R> {
                     stored
                         .heap
                         .scan_pages(&self.pager, &[pid], |v| versions.push(v))?;
-                    let size: usize = versions.iter().map(|v| row_size(&v.row)).sum();
+                    let size: usize = versions.iter().map(|v| v.row.footprint()).sum();
                     let _page = bounds.grant.take(size)?;
                     for v in versions {
                         if !rows
@@ -1049,7 +1034,7 @@ impl<R: Runtime> Store<R> {
                     (bounds.check)()?;
                     let mut versions = Vec::new();
                     stored.scan_pages(&self.pager, &[pid], |v| versions.push(v))?;
-                    let size: usize = versions.iter().map(|v| row_size(&v.row)).sum();
+                    let size: usize = versions.iter().map(|v| v.row.footprint()).sum();
                     let _page = bounds.grant.take(size)?;
                     let mut on_page = Vec::new();
                     for v in versions {

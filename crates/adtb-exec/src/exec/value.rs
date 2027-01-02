@@ -5,6 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use adtb_lang::schema::ctor;
 
+use super::memory::{Footprint, shared};
 use super::{Broken, Error};
 
 /// An `F32` with `-0.0` replaced by `0.0` and every NaN by one NaN, ordered with NaN greatest.
@@ -188,6 +189,9 @@ impl Val {
     }
 
     pub fn set(elems: BTreeSet<Val>) -> Val {
+        if elems.is_empty() {
+            return Val::empty_set();
+        }
         Val::Set(Arc::new(elems))
     }
 
@@ -273,25 +277,26 @@ impl Val {
         }
     }
 
-    /// Returns an estimate of the bytes the value occupies, its shared parts counted whole.
+    /// Returns the bytes the value is charged where it takes a slot of its own size.
     pub fn size(&self) -> usize {
-        const WORD: usize = size_of::<Val>();
-        WORD + match self {
-            Val::Text(t) | Val::Zoned { zone: t, .. } => t.len(),
-            Val::Bytes(b) | Val::SortKey(b) => b.len(),
-            Val::Ctor(_, fs)
-            | Val::Record(fs)
-            | Val::List(fs)
-            | Val::Placeholder { scope: fs, .. } => fs.iter().map(Val::size).sum(),
-            Val::Set(s) => s.iter().map(|v| v.size() + 2 * WORD).sum(),
-            _ => 0,
-        }
+        size_of::<Val>() + self.footprint()
     }
 }
 
-impl super::memory::Footprint for Val {
+impl Footprint for Val {
     fn footprint(&self) -> usize {
-        self.size()
+        match self {
+            Val::Text(t) | Val::Zoned { zone: t, .. } => shared(t.len()),
+            Val::Bytes(b) | Val::SortKey(b) => shared(b.len()),
+            Val::Ctor(_, fs) if fs.is_empty() => 0,
+            Val::Ctor(_, fs)
+            | Val::Record(fs)
+            | Val::List(fs)
+            | Val::Placeholder { scope: fs, .. } => shared(size_of_val(&**fs)) + fs.footprint(),
+            Val::Set(s) if s.is_empty() => 0,
+            Val::Set(s) => shared(size_of_val(&**s)) + s.footprint(),
+            _ => 0,
+        }
     }
 }
 

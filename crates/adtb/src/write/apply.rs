@@ -68,11 +68,7 @@ impl UndoLog {
     }
 }
 
-impl Footprint for Written<'_> {
-    fn footprint(&self) -> usize {
-        size_of::<Self>()
-    }
-}
+impl Footprint for Written<'_> {}
 
 /// A key of a unique index, encoded.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,7 +80,7 @@ struct UniqueKey {
 
 impl Footprint for UniqueKey {
     fn footprint(&self) -> usize {
-        self.rel.footprint() + self.index.footprint() + self.key.footprint()
+        self.key.footprint()
     }
 }
 

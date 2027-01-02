@@ -23,7 +23,7 @@ pub(super) struct Rejected {
 
 impl Footprint for Rejected {
     fn footprint(&self) -> usize {
-        size_of::<Rejected>() + self.source.len() + self.raw.len() + self.reason.len()
+        self.source.footprint() + self.raw.footprint() + self.reason.footprint()
     }
 }
 

@@ -1,10 +1,10 @@
-# An insert of 1024 rows over three indexes fits a grant of 245000 bytes: checking its entries
+# An insert of 1024 rows over three indexes fits a grant of 440000 bytes: checking its entries
 # against the reads of others holds nothing more for each row.
 option workers 2
 
-option query_memory_bytes 245000
+option query_memory_bytes 440000
 
-option per_query_memory_bytes 245000
+option per_query_memory_bytes 440000
 
 migrate
   module app

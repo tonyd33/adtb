@@ -132,7 +132,7 @@ impl StmtRows {
             let Some(kept) = self.kept.as_mut() else {
                 continue;
             };
-            let bytes = size_of::<RowChange>() + v.footprint();
+            let bytes = 2 * size_of::<RowChange>() + v.footprint();
             if !kept.budget.charge(bytes) {
                 self.kept = None;
                 continue;

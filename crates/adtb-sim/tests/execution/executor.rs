@@ -1241,7 +1241,7 @@ fn one_big_group(big: i64) -> Fixture {
     planned(&f)
 }
 
-/// Returns, for each grant from 4 KiB to 64 KiB in steps of 1 KiB, whether each group-holding
+/// Returns, for each grant from 8 KiB to 128 KiB in steps of 2 KiB, whether each group-holding
 /// case of `GROUP_SPILLS` over `f` stays within it.
 fn groups_fit(f: &Fixture) -> Vec<(usize, String, bool)> {
     let cases: Vec<Case> = cases_of(f, GROUP_SPILLS, &[])
@@ -1255,7 +1255,7 @@ fn groups_fit(f: &Fixture) -> Vec<(usize, String, bool)> {
     with_store(0, f, 0, |(rt, store, _)| {
         let budget = Budget::new(1 << 30);
         let mut out = Vec::new();
-        for grant in (4..=64).map(|k| k << 10) {
+        for grant in (4..=64).map(|k| k << 11) {
             for c in &cases {
                 let g = budget.admit(grant).expect("a grant fits");
                 let v = exec::execute(rt.clone(), c.bound(), call(store, g, None, opts));

@@ -49,8 +49,8 @@ impl Eff {
 impl Footprint for Eff {
     fn footprint(&self) -> usize {
         match self {
-            Eff::Ins(r, v) | Eff::Del(r, v) => r.footprint() + v.footprint(),
-            Eff::Rep(r, v, n) => r.footprint() + v.footprint() + n.footprint(),
+            Eff::Ins(_, v) | Eff::Del(_, v) => v.footprint(),
+            Eff::Rep(_, v, n) => v.footprint() + n.footprint(),
         }
     }
 }
@@ -69,11 +69,7 @@ pub(super) enum Arena {
     Program(RootKind),
 }
 
-impl Footprint for Arena {
-    fn footprint(&self) -> usize {
-        size_of::<Arena>()
-    }
-}
+impl Footprint for Arena {}
 
 /// A term planned with the variables bound around it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -407,7 +403,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 });
             }
         };
-        let temps = effects.split_off_where(|e| self.schema.temp_id(e.rel()).is_some());
+        let temps = effects.split_off_where(|e| self.schema.temp_id(e.rel()).is_some())?;
         let RowCounts {
             mut inserted,
             mut deleted,
@@ -424,7 +420,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 }
             }
         }
-        set.normalise();
+        set.normalise()?;
         let RowCounts {
             inserted: plus,
             deleted: minus,

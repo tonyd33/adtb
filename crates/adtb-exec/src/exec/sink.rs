@@ -10,6 +10,7 @@ use crate::runtime::Runtime;
 use super::code::Catch;
 use super::frame::Frame;
 use super::ir::{AggOp, Eval, Fold, GroupAgg, Sink};
+use super::memory::{Footprint, slot};
 use super::run::{Ctx, holding};
 use super::spill::Distinct;
 use super::value::{F32, F64, Val};
@@ -177,9 +178,9 @@ struct Ranked {
     desc: Arc<[bool]>,
 }
 
-impl Ranked {
-    fn size(&self) -> usize {
-        self.keys.iter().map(Val::size).sum::<usize>() + self.v.size()
+impl Footprint for Ranked {
+    fn footprint(&self) -> usize {
+        self.keys.footprint() + self.v.footprint()
     }
 }
 
@@ -373,7 +374,7 @@ impl<R: Runtime> Ctx<R> {
                 })
                 .collect();
             let rec = Val::record(fields);
-            held.grow(rec.size())?;
+            held.grow(slot::<Val, ()>(out.len()) + rec.footprint())?;
             out.insert(rec);
             Ok(())
         };
@@ -387,8 +388,9 @@ impl<R: Runtime> Ctx<R> {
                 members_held.release(usize::MAX);
                 emit(ck, ms)?;
             }
-            members_held.grow(e.size())?;
-            cur.get_or_insert_with(|| (k, BTreeSet::new())).1.insert(e);
+            let (_, ms) = cur.get_or_insert_with(|| (k, BTreeSet::new()));
+            members_held.grow(slot::<Val, ()>(ms.len()) + e.footprint())?;
+            ms.insert(e);
         }
         if let Some((k, ms)) = cur {
             members_held.release(usize::MAX);
@@ -429,11 +431,11 @@ impl<R: Runtime> Ctx<R> {
                 if best.len() == n && best.last().is_some_and(|l| r >= *l) {
                     continue;
                 }
-                held.grow(r.size())?;
+                held.grow(slot::<Ranked, ()>(best.len()) + r.footprint())?;
                 best.insert(r);
                 if best.len() > n {
                     let x = best.pop_last().expect("a ranking past its bound");
-                    held.release(x.size());
+                    held.release(slot::<Ranked, ()>(best.len()) + x.footprint());
                 }
             }
         }

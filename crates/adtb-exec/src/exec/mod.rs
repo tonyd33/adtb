@@ -53,7 +53,7 @@ pub use ledger::{Caller, LARGEST_CALL};
 pub use links::{Connection, Cx, Linked, Submitted};
 pub use memory::{
     Arena, Budget, Declined, Footprint, Grant, Held, Quota, Released, Requested, Shared, Ticket,
-    Turn,
+    Turn, slot,
 };
 pub use meter::{Meters, Tallies, Tally};
 pub use prim::{print, zoned_offset};

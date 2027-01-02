@@ -8,7 +8,7 @@ use adtb_sys::lock::Lock;
 use crate::runtime::{AlignedBuf, FileId, Instant, IoError, Op, Runtime};
 use crate::storage::{Driver, Drives, Failed, Malformed, Reader};
 
-use super::memory::{Arena, Grant};
+use super::memory::{Arena, Footprint, Grant, slot};
 use super::value::{F32, F64, Val};
 use super::{Deadline, Error, Exceeded, Rot};
 
@@ -534,7 +534,7 @@ impl Distinct {
         if let Some(s) = &self.stop {
             s.store(true, Ordering::Release);
         }
-        let n = v.size();
+        let n = slot::<Val, ()>(self.set.len()) + v.footprint();
         if self.set.insert(v) {
             if self.arena.bytes() + n > self.cap {
                 return self.spill(sp);
@@ -583,14 +583,14 @@ impl Distinct {
         let mut m = self.merge(sp)?;
         let mut out = BTreeSet::new();
         while let Some(v) = m.pop()? {
-            held.grow(v.size())?;
+            held.grow(slot::<Val, ()>(out.len()) + v.footprint())?;
             out.insert(v);
         }
         Ok(out)
     }
 
-    /// Returns the values in order, read back from memory and the spill file, each memory
-    /// holds returned to the grant as it is read.
+    /// Returns the values in order, read back from memory and the spill file, what
+    /// each memory holds takes outside its slot returned to the grant as it is read.
     pub fn merge<R: Runtime>(mut self, sp: &Spill<R>) -> Result<Merge<'_, R>, Error> {
         while self.runs.len() > FAN_IN {
             let group: Vec<Stream> = self.runs.drain(..FAN_IN).collect();
@@ -613,7 +613,7 @@ enum Source<'a, R: Runtime> {
 impl<R: Runtime> Source<'_, R> {
     fn pop(&mut self) -> Result<Option<Val>, Error> {
         match self {
-            Source::Mem(it, arena) => Ok(it.next().inspect(|v| arena.release(v.size()))),
+            Source::Mem(it, arena) => Ok(it.next().inspect(|v| arena.release(v.footprint()))),
             Source::Run(r) => Ok(r.read()?.and_then(|mut vs| vs.pop())),
         }
     }

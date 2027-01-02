@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::Error;
-use super::memory::{Arena, Grant};
+use super::memory::{Arena, Footprint, Grant};
 use super::rot::Rot;
 use super::value::Val;
 
@@ -261,7 +261,7 @@ impl Frame {
         self.cols
             .iter()
             .map(|c| match c {
-                Col::Many(vs) => vs.iter().map(|v| v.size() - size_of::<Val>()).sum(),
+                Col::Many(vs) => vs.as_slice().footprint(),
                 _ => 0,
             })
             .sum()

@@ -50,12 +50,13 @@ impl ChangeSet {
     }
 
     /// Drop each row both inserted and deleted from both.
-    pub(super) fn normalise(&mut self) {
+    pub(super) fn normalise(&mut self) -> Result<(), Error> {
         let minus = &self.minus;
-        let both = self.plus.split_off_where(|r| minus.contains(r));
+        let both = self.plus.split_off_where(|r| minus.contains(r))?;
         for r in both.iter() {
             self.minus.remove(r);
         }
+        Ok(())
     }
 
     pub(super) fn plus(&self) -> &BTreeSet<Row> {
@@ -245,7 +246,7 @@ impl<R: Runtime> Stmt<'_, R> {
         for ((r, _), u) in pre_rows.iter() {
             set.delete(*r, u.clone())?;
         }
-        set.normalise();
+        set.normalise()?;
         Ok(set)
     }
 }

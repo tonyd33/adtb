@@ -533,62 +533,58 @@ impl Drop for Arena {
     }
 }
 
-/// The bytes a value held in a grant is charged.
-pub trait Footprint {
-    fn footprint(&self) -> usize;
+/// Returns what malloc takes for a block of `bytes`.
+pub(super) fn block(bytes: usize) -> usize {
+    (bytes + size_of::<usize>()).next_multiple_of(16).max(32)
 }
+
+/// Returns what an `Arc` of `bytes` takes, its counts included.
+pub(super) fn shared(bytes: usize) -> usize {
+    block(2 * size_of::<usize>() + bytes)
+}
+
+/// The fields of a leaf of a `BTreeMap`: its parent, its place and length, its keys and values.
+type Leaf<K, V> = (usize, [u16; 2], [K; 11], [V; 11]);
+
+/// Returns the most the nodes of a B-tree of `len` entries take: each node but the root holds at
+/// least 5 of its 11 entries, and each inner one has at least 6 edges of its 12.
+fn nodes<K, V>(len: usize) -> usize {
+    let all = len.div_ceil(5);
+    let edges = 12 * size_of::<usize>();
+    all * block(size_of::<Leaf<K, V>>()) + all.div_ceil(6) * edges
+}
+
+/// Returns what one entry more adds to the charge of a B-tree of `len`.
+pub fn slot<K, V>(len: usize) -> usize {
+    nodes::<K, V>(len + 1) - nodes::<K, V>(len)
+}
+
+/// Returns what a `Vec` of `capacity` items takes for their slots.
+fn slots<T>(capacity: usize) -> usize {
+    match capacity * size_of::<T>() {
+        0 => 0,
+        n => block(n),
+    }
+}
+
+/// The bytes a value held in a grant takes outside its own slot, its shared parts counted whole.
+pub trait Footprint {
+    fn footprint(&self) -> usize {
+        0
+    }
+}
+
+impl Footprint for crate::key::Tid {}
+impl Footprint for u32 {}
+impl Footprint for u8 {}
+impl Footprint for adtb_lang::types::RelId {}
+impl Footprint for crate::plan::IndexId {}
+/// A row held elsewhere in the grant, with its constructor.
+impl Footprint for (u32, &super::Val) {}
 
 impl<A: Footprint, B: Footprint> Footprint for (A, B) {
     fn footprint(&self) -> usize {
         self.0.footprint() + self.1.footprint()
-    }
-}
-
-impl Footprint for crate::key::Tid {
-    fn footprint(&self) -> usize {
-        size_of::<Self>()
-    }
-}
-
-impl Footprint for u32 {
-    fn footprint(&self) -> usize {
-        size_of::<u32>()
-    }
-}
-
-impl Footprint for adtb_lang::types::RelId {
-    fn footprint(&self) -> usize {
-        size_of::<Self>()
-    }
-}
-
-impl Footprint for crate::plan::IndexId {
-    fn footprint(&self) -> usize {
-        size_of::<Self>()
-    }
-}
-
-impl<T> Footprint for &T {
-    fn footprint(&self) -> usize {
-        size_of::<Self>()
-    }
-}
-
-impl Footprint for u8 {
-    fn footprint(&self) -> usize {
-        size_of::<u8>()
-    }
-}
-
-impl Footprint for String {
-    fn footprint(&self) -> usize {
-        size_of::<String>() + self.len()
-    }
-}
-
-impl<A: Footprint, B: Footprint, C: Footprint> Footprint for (A, B, C) {
-    fn footprint(&self) -> usize {
-        self.0.footprint() + self.1.footprint() + self.2.footprint()
     }
 }
 
@@ -598,35 +594,46 @@ impl<T: Footprint> Footprint for Option<T> {
     }
 }
 
+impl<T: Footprint> Footprint for [T] {
+    fn footprint(&self) -> usize {
+        self.iter().map(Footprint::footprint).sum()
+    }
+}
+
+impl Footprint for String {
+    fn footprint(&self) -> usize {
+        slots::<u8>(self.capacity())
+    }
+}
+
 impl<T: Footprint> Footprint for Vec<T> {
     fn footprint(&self) -> usize {
-        size_of::<Self>() + self.iter().map(Footprint::footprint).sum::<usize>()
+        slots::<T>(self.capacity()) + self.as_slice().footprint()
+    }
+}
+
+impl<T: Footprint> Footprint for BTreeSet<T> {
+    fn footprint(&self) -> usize {
+        nodes::<T, ()>(self.len()) + self.iter().map(Footprint::footprint).sum::<usize>()
     }
 }
 
 impl<K: Footprint, V: Footprint> Footprint for BTreeMap<K, V> {
     fn footprint(&self) -> usize {
-        size_of::<Self>()
-            + self
-                .iter()
-                .map(|(k, v)| k.footprint() + v.footprint())
-                .sum::<usize>()
+        let held = self.iter().map(|(k, v)| k.footprint() + v.footprint());
+        nodes::<K, V>(self.len()) + held.sum::<usize>()
     }
 }
 
 impl Footprint for crate::key::Value {
     fn footprint(&self) -> usize {
         use crate::key::Value as V;
-        size_of::<V>()
-            + match self {
-                V::Text(t) => t.len(),
-                V::Bytes(b) | V::SortKey(b) => b.len(),
-                V::ZonedDateTime { zone, .. } => zone.len(),
-                V::Record(fs) | V::Sum { fields: fs, .. } => {
-                    fs.iter().map(Footprint::footprint).sum()
-                }
-                _ => 0,
-            }
+        match self {
+            V::Text(t) | V::ZonedDateTime { zone: t, .. } => t.footprint(),
+            V::Bytes(b) | V::SortKey(b) => b.footprint(),
+            V::Record(fs) | V::Sum { fields: fs, .. } => fs.footprint(),
+            _ => 0,
+        }
     }
 }
 
@@ -660,7 +667,7 @@ impl Grant {
 }
 
 impl Grant {
-    /// Returns the set of `vals`, each charged only its own size.
+    /// Returns the set of `vals`, each charged only its slot.
     ///
     /// Preconditions: each of `vals` shares its memory with a value held in this grant while the
     /// set lives.
@@ -668,12 +675,13 @@ impl Grant {
         self: &Arc<Grant>,
         vals: impl IntoIterator<Item = super::Val>,
     ) -> Result<Shared, Error> {
-        let mut arena = self.arena();
+        let mut arena = self.take(shared(size_of::<BTreeSet<super::Val>>()))?;
         let mut set = BTreeSet::new();
         for v in vals {
-            arena.grow(size_of::<super::Val>() + 2 * size_of::<usize>())?;
+            let n = slot::<super::Val, ()>(set.len());
+            arena.grow(n)?;
             if !set.insert(v) {
-                arena.release(size_of::<super::Val>() + 2 * size_of::<usize>());
+                arena.release(n);
             }
         }
         Ok(Shared {
@@ -684,7 +692,7 @@ impl Grant {
 }
 
 /// A set of values that share their memory with values held elsewhere in the grant, charged
-/// only their own sizes.
+/// only their slots.
 #[derive(Debug)]
 pub struct Shared {
     set: super::Val,
@@ -737,11 +745,11 @@ impl<T: Footprint> Held<T> {
 }
 
 impl Held<BTreeSet<super::Val>> {
-    /// Returns the set it holds as a value, charged as the value's size.
+    /// Returns the set it holds as a value, charged as the value is.
     pub fn into_value(mut self) -> Result<Held<super::Val>, Error> {
         let v = super::Val::set(self.items);
         self.arena
-            .grow(v.size().saturating_sub(self.arena.bytes()))?;
+            .grow(v.footprint().saturating_sub(self.arena.bytes()))?;
         Ok(Held {
             items: v,
             arena: self.arena,
@@ -765,6 +773,13 @@ impl Held<super::Val> {
 
 impl<T: Footprint> Held<Vec<T>> {
     pub fn push(&mut self, t: T) -> Result<(), Error> {
+        let held = self.items.capacity();
+        if self.items.len() == held {
+            let more = held.max(4);
+            let grown = slots::<T>(held + more) - slots::<T>(held);
+            self.arena.grow(grown)?;
+            self.items.reserve_exact(more);
+        }
         self.arena.grow(t.footprint())?;
         self.items.push(t);
         Ok(())
@@ -781,7 +796,7 @@ impl<T: Footprint> Held<Vec<T>> {
 impl<T: Ord + Footprint> Held<BTreeSet<T>> {
     /// Add `t`. Returns whether it was absent.
     pub fn insert(&mut self, t: T) -> Result<bool, Error> {
-        let n = t.footprint();
+        let n = slot::<T, ()>(self.items.len()) + t.footprint();
         self.arena.grow(n)?;
         let fresh = self.items.insert(t);
         if !fresh {
@@ -794,7 +809,8 @@ impl<T: Ord + Footprint> Held<BTreeSet<T>> {
     pub fn remove(&mut self, t: &T) -> bool {
         let gone = self.items.remove(t);
         if gone {
-            self.arena.release(t.footprint());
+            self.arena
+                .release(slot::<T, ()>(self.items.len()) + t.footprint());
         }
         gone
     }
@@ -804,25 +820,34 @@ impl<T: Ord + Footprint> Held<BTreeSet<T>> {
     pub fn append(&mut self, other: Held<BTreeSet<T>>) {
         let Held { items, arena } = other;
         self.arena.absorb(arena);
+        let apart = nodes::<T, ()>(self.items.len()) + nodes::<T, ()>(items.len());
         for t in items {
             let n = t.footprint();
             if !self.items.insert(t) {
                 self.arena.release(n);
             }
         }
+        self.arena.release(apart - nodes::<T, ()>(self.items.len()));
     }
 
-    /// Returns the items `f` holds true of, with their charge, leaving the rest.
-    pub fn split_off_where(&mut self, mut f: impl FnMut(&T) -> bool) -> Held<BTreeSet<T>> {
+    /// Returns the items `f` holds true of, with their charge, leaving the rest. Fails with the
+    /// statement limit when the grant has too little left for the nodes of two sets, leaving the
+    /// set empty with the charge of all it held.
+    pub fn split_off_where(
+        &mut self,
+        mut f: impl FnMut(&T) -> bool,
+    ) -> Result<Held<BTreeSet<T>>, Error> {
         let (taken, kept): (BTreeSet<T>, BTreeSet<T>) = std::mem::take(&mut self.items)
             .into_iter()
             .partition(|t| f(t));
+        let apart = nodes::<T, ()>(kept.len()) + nodes::<T, ()>(taken.len());
+        self.arena
+            .grow(apart - nodes::<T, ()>(kept.len() + taken.len()))?;
         self.items = kept;
-        let bytes = taken.iter().map(Footprint::footprint).sum();
-        Held {
+        Ok(Held {
+            arena: self.arena.part(taken.footprint()),
             items: taken,
-            arena: self.arena.part(bytes),
-        }
+        })
     }
 }
 
@@ -830,7 +855,8 @@ impl<K: Ord + Footprint, V: Footprint> Held<BTreeMap<K, V>> {
     /// Remove `k`, returning its charge to the grant. Returns its value.
     pub fn remove(&mut self, k: &K) -> Option<V> {
         let v = self.items.remove(k)?;
-        self.arena.release(k.footprint() + v.footprint());
+        let slot = slot::<K, V>(self.items.len());
+        self.arena.release(slot + k.footprint() + v.footprint());
         Some(v)
     }
 
@@ -841,15 +867,17 @@ impl<K: Ord + Footprint, V: Footprint> Held<BTreeMap<K, V>> {
     where
         V: Default,
     {
-        let (mut v, was) = match self.items.remove(&k) {
+        let old = self.items.remove(&k);
+        let own = slot::<K, V>(self.items.len()) + k.footprint();
+        let (mut v, was) = match old {
             Some(v) => {
-                let n = k.footprint() + v.footprint();
+                let n = own + v.footprint();
                 (v, n)
             }
             None => (V::default(), 0),
         };
         f(&mut v);
-        let now = k.footprint() + v.footprint();
+        let now = own + v.footprint();
         if now > was {
             if let Err(e) = self.arena.grow(now - was) {
                 self.arena.release(was);
@@ -865,7 +893,7 @@ impl<K: Ord + Footprint, V: Footprint> Held<BTreeMap<K, V>> {
     /// Map `k` to `v`, returning to the grant what the value `k` mapped to and the replaced key
     /// were charged.
     pub fn insert(&mut self, k: K, v: V) -> Result<(), Error> {
-        let key = k.footprint();
+        let key = slot::<K, V>(self.items.len()) + k.footprint();
         self.arena.grow(key + v.footprint())?;
         if let Some(old) = self.items.insert(k, v) {
             self.arena.release(key + old.footprint());
@@ -890,7 +918,8 @@ where
     }
 }
 
-/// The items of a [`Held`] collection, each returned to the grant as it is taken.
+/// The items of a [`Held`] collection, what each takes outside its slot returned to the grant as it
+/// is taken, and the slots once it is dropped.
 #[derive(Debug)]
 pub struct Released<I> {
     items: I,
@@ -913,12 +942,14 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::task::Waker;
 
-    use super::{Budget, Declined, Requested, Ticket, Turn};
+    use super::{Budget, Declined, Footprint, Held, Requested, Ticket, Turn};
     use crate::exec::ledger::{Admission, Caller};
     use crate::exec::sched::{Entry, Priority};
+    use crate::exec::value::{F32, F64, Val};
     use crate::runtime::Instant;
 
     fn entry(priority: Priority, start: u64, bytes: usize) -> Entry {
@@ -986,5 +1017,103 @@ mod tests {
         drop(taken.pop());
         assert!(late.poll(Waker::noop()).is_some());
         assert_eq!(0, b.waiting());
+    }
+
+    /// Returns `f`'s value and the heap it left allocated.
+    fn allocated<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        let before = adtb_heap_cap::live();
+        let t = f();
+        (t, adtb_heap_cap::live() - before)
+    }
+
+    /// Returns a distinct value of each type for `i`, of length `i` modulo 40 where it has one.
+    fn value(of: usize, i: usize) -> Val {
+        let n = i as i64;
+        let long = format!("{i:05}{}", "x".repeat(i % 40));
+        let text = Val::text(&long);
+        let mut all = [
+            Val::Int(n),
+            Val::F32(F32::new(n as f32)),
+            Val::F64(F64::new(n as f64)),
+            Val::Decimal(n.into()),
+            Val::Instant(n),
+            Val::Date(i as i32),
+            Val::Time(n),
+            Val::DateTime(n),
+            Val::Duration(n),
+            Val::Period {
+                months: 0,
+                days: i as i32,
+            },
+            Val::Bytes(long.as_bytes().into()),
+            Val::SortKey(long.as_bytes().into()),
+            Val::Zoned {
+                local: n,
+                zone: long.into(),
+            },
+            text.clone(),
+            Val::some(Val::Int(n)),
+            Val::record(vec![Val::record(vec![Val::Int(n)]), text]),
+            Val::set((i..i + 1 + i % 13).map(|j| Val::Int(j as i64)).collect()),
+        ];
+        std::mem::replace(&mut all[of], Val::Int(0))
+    }
+
+    #[track_caller]
+    fn judged<C>(outside: usize, make: impl FnOnce() -> Held<C>) {
+        let (held, took) = allocated(make);
+        let charged = held.arena.bytes();
+        assert!(charged >= took + outside, "{charged} of {took} + {outside}");
+    }
+
+    /// Contract: a held collection is charged at least what it allocates, and what its values
+    /// take outside their slots at less than a fifth over that, but for the sets among them.
+    #[test]
+    fn a_held_collection_is_charged_at_least_what_it_allocates() {
+        let grant = Budget::new(1 << 30).admit(1 << 30).expect("it fits");
+        for (of, n) in (0..17).flat_map(|of| (1..40).chain([100, 1000]).map(move |n| (of, n))) {
+            let (vals, took) = allocated(|| (0..n).map(|i| value(of, i)).collect::<Vec<_>>());
+            let outside = took - super::slots::<Val>(n);
+            let counted = vals.as_slice().footprint();
+            assert!(counted >= outside, "{of}, {n}: {counted} of {outside}");
+            assert!(of == 16 || 5 * counted <= 6 * outside, "{of}, {n}");
+            let set = |order: &mut dyn Iterator<Item = usize>| {
+                let mut set: Held<BTreeSet<Val>> = grant.held();
+                for i in order {
+                    set.insert(vals[i].clone()).expect("it fits");
+                }
+                set
+            };
+            judged(outside, || set(&mut (0..n)));
+            judged(outside, || set(&mut (0..n).rev()));
+            judged(outside, || set(&mut (0..n).map(|i| i * 7919 % n)));
+            let whole = || grant.hold(vals.iter().cloned().collect::<BTreeSet<_>>());
+            judged(outside, || whole().expect("it fits"));
+            judged(outside, || {
+                let mut s = set(&mut (0..n).step_by(2));
+                s.append(set(&mut (0..n).filter(|i| i % 3 > 0 || i % 2 > 0)));
+                s
+            });
+            judged(outside, || {
+                let mut list: Held<Vec<Val>> = grant.held();
+                for v in &vals {
+                    list.push(v.clone()).expect("it fits");
+                }
+                list
+            });
+            let kept = vals.iter().step_by(4).map(Footprint::footprint).sum();
+            judged(kept, || {
+                let mut s = set(&mut (0..n));
+                for i in (0..n).filter(|i| i % 4 > 0) {
+                    s.remove(&vals[i]);
+                }
+                s
+            });
+        }
+        assert_eq!(
+            0,
+            grant.used(),
+            "a dropped collection gives its charge back"
+        );
     }
 }

@@ -26,11 +26,7 @@ pub(super) struct Holder {
     tid: Tid,
 }
 
-impl Footprint for Holder {
-    fn footprint(&self) -> usize {
-        size_of::<Self>()
-    }
-}
+impl Footprint for Holder {}
 
 /// What one probe of a unique index finds of a key.
 enum Found {
