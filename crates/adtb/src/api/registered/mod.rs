@@ -59,7 +59,7 @@ pub(super) use check::catalog_error;
 pub(super) use plans::{Owed, ShownPlan};
 pub(super) use readers::live as live_readers;
 
-use check::{checked, stale};
+use check::{checked, unfit};
 
 /// The queries, transactions and imported schema functions one unit registers: a bundle file
 /// with its header, or the imports and items of one without.
@@ -733,7 +733,9 @@ pub(super) fn registration(
         }
     }
     pinned_within(&c, over)?;
-    if let Some(why) = stale(over, &c)? {
+    let why = unfit(over.source, over.compiled, &c)
+        .map_err(|e| catalog_error(over.compiled.committed(), e))?;
+    if let Some(why) = why.first() {
         return Err(bundle::stale(stored, h, now, s, why));
     }
     Ok(c)
@@ -798,13 +800,12 @@ pub(super) fn downgrade(
         let Ok(c) = checked else {
             continue;
         };
-        let reader = c.reader().expect("a bundle's registration has a header");
-        let schema = catalog.schema();
-        if let Ok(Some(ctor)) = catalog::enabled_since(catalog.source(), schema, &reader) {
+        let why = unfit(catalog.source(), catalog.compiled(), &c).unwrap_or_default();
+        if let Some(catalog::Unfit::Gained(g)) = why.first() {
             return Err(OpenError::DowngradeRefused {
                 cause: format!(
-                    "bundle {}, pinned at version {}, reads {ctor}, enabled since",
-                    h.name, h.pins
+                    "bundle {}, pinned at version {}, {}: {} is enabled since",
+                    h.name, h.pins, g.reads, g.shown
                 ),
             });
         }

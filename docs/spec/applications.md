@@ -265,7 +265,7 @@ Registration is refused, as a whole, when:
 4. the pinned version lacks a constructor that is enabled now, and the
    bundle reads the whole relation variable holding it, follows a
    reference whose current type admits it, or reads a field whose type
-   reaches the value-level sum holding it
+   reaches, at both versions, the value-level sum holding it
    ([evolution.md §8.1](evolution.md#81-enabling-a-constructor)): the refusal is
    `Rejected { reason: BundleStale {..} }`, naming the constructor; a bundle
    declaring `hide new constructors` is exempt from the relation and

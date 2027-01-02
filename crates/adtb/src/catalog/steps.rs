@@ -51,6 +51,22 @@ impl<'a> Stepped<'a> {
     pub(super) fn ops(&self) -> impl Iterator<Item = (&'a Operator, &[(&'a Step, Schema)])> + '_ {
         self.ops.iter().map(|(op, steps)| (*op, steps.as_slice()))
     }
+
+    /// Returns the position of the operator whose step last makes `holds` true of the schema,
+    /// `before` the one the operators apply to; the first when none does.
+    pub(super) fn turning(&self, before: &Schema, holds: impl Fn(&Schema) -> bool) -> usize {
+        let (mut held, mut at) = (holds(before), 0);
+        for (i, (_, steps)) in self.ops().enumerate() {
+            for (_, schema) in steps {
+                let now = holds(schema);
+                if now && !held {
+                    at = i;
+                }
+                held = now;
+            }
+        }
+        at
+    }
 }
 
 /// The constructors of the rows of each relation a migration rewrites, by the relation's id and

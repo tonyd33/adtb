@@ -892,22 +892,24 @@ pub(super) fn stale(
     header: &Header,
     now: i64,
     s: &Settings,
-    why: catalog::Stale,
+    why: &catalog::Unfit,
 ) -> Error {
     let bundle = header.name.clone();
     let ran_out = stored
         .bundles
         .get(&bundle)
         .is_some_and(|r| r.state == State::Active && r.expired(now, s));
-    let dropped = matches!(why, catalog::Stale::Dropped(_));
+    let dropped = matches!(why, catalog::Unfit::Lost(_));
     if ran_out || (dropped && lapsed(stored, header, now, s)) {
         return Error::rejected(RejectReason::BundleExpired {
             bundle,
             query: String::new(),
         });
     }
-    let (catalog::Stale::Enabled(ctor) | catalog::Stale::Dropped(ctor)) = why;
-    Error::rejected(RejectReason::BundleStale { bundle, ctor })
+    Error::rejected(RejectReason::BundleStale {
+        bundle,
+        ctor: why.named(),
+    })
 }
 
 /// Returns whether registering the bundle of `header` at `now`, under the file settings `s`, makes

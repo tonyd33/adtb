@@ -124,9 +124,6 @@ pub enum Broken {
     Unshaped(Value),
     /// The migration model fails on a migration, for this reason.
     Model(String),
-    /// The checker refuses a schema the catalog builds and guarantees it admits; what was built
-    /// and each diagnostic.
-    Unchecked(String, Vec<Diag>),
 }
 
 impl From<Broken> for Error {
@@ -226,14 +223,6 @@ impl fmt::Display for Broken {
             Broken::Model(why) => write!(f, "{why}"),
             Broken::Unshaped(v) => {
                 write!(f, "a stored value has another shape than its type: {v:?}")
-            }
-            Broken::Unchecked(built, diags) => {
-                write!(f, "{built} does not check: ")?;
-                for (at, d) in diags.iter().enumerate() {
-                    let sep = if at == 0 { "" } else { "; " };
-                    write!(f, "{sep}{}", d.message)?;
-                }
-                Ok(())
             }
             Broken::ForeignCtor(c) => write!(
                 f,

@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use adtb_lang::ast::{self, BundleItem, FnDecl, QName};
 use adtb_lang::check::{Bundles, Compiled, InScope, check_adhoc_in};
+use adtb_lang::evolve::Source;
 use adtb_lang::ids::CatFunctionId;
 use adtb_lang::kernel::{self, Terms, Tm, Var};
 use adtb_lang::norm::{self, AdhocParts, NormalProgram, NormalQuery, QueryParts};
@@ -310,13 +311,17 @@ pub(super) fn pasts(
     Ok(vec![(version, Arc::new(normal))])
 }
 
-/// Returns why the pin of bundle `c` is too old to register now, as [`catalog::stale`] does.
-pub(super) fn stale(now: &Over<'_>, c: &Checked) -> Result<Option<catalog::Stale>, Error> {
+/// Returns why bundle `c` does not fit the version `now` is at, as [`catalog::unfit`] does.
+pub(super) fn unfit(
+    source: &Source,
+    now: &Compiled,
+    c: &Checked,
+) -> Result<Vec<catalog::Unfit>, catalog::Error> {
     let Some(reader) = c.reader() else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    let schema = now.compiled.committed();
-    catalog::stale(now.source, now.compiled, &reader).map_err(|e| catalog_error(schema, e))
+    let pin = catalog::pinned(source, c.compiled.clone(), &reader)?;
+    catalog::unfit(&pin, source, now)
 }
 
 /// Returns the failure of a registration over a database of `schema` whose catalog read or

@@ -9,6 +9,7 @@ use crate::catalog::{Catalog, Error as CatalogError, Read, Reader};
 use crate::mvcc::{Status, StatusError, Transactions, Xid};
 use crate::verify::{self, Depth};
 use crate::{CallOptions, Database, Error, Log};
+use adtb_lang::check::Compiled;
 use adtb_lang::schema::Schema;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_store::storage::{self, Damage, Pager, Quarantine};
@@ -326,13 +327,22 @@ fn a_migration_failing_on_an_unreadable_catalog_root_leaves_no_transaction_runni
     });
 }
 
+fn compiled_at(catalog: &Catalog, version: u64) -> Compiled {
+    crate::catalog::source_at(catalog.source(), version)
+        .and_then(|s| s.check().ok()?.commit())
+        .expect("the version checks")
+}
+
 /// Returns the bundles of `readers` that refuse `enable` after `add`, and those that
 /// registration finds stale once their release lets `enable` apply.
 fn blockers(seed: u64, add: &str, enable: &str, named: &[Named]) -> [Vec<String>; 2] {
     at_catalog(seed, &[AUTH, add], |catalog, pager, txns| {
         let readers: Vec<Reader> = named.iter().map(|n| n.at(catalog.schema())).collect();
         for r in &readers {
-            catalog.register(r.clone()).expect("the reader registers");
+            let compiled = compiled_at(catalog, r.version);
+            catalog
+                .register(r.clone(), compiled)
+                .expect("the reader registers");
         }
         let why = match catalog.migrate(pager, txns, enable) {
             Ok(()) => Vec::new(),
@@ -355,9 +365,11 @@ fn blockers(seed: u64, add: &str, enable: &str, named: &[Named]) -> [Vec<String>
         let registration = readers
             .iter()
             .filter(|r| {
-                crate::catalog::stale(catalog.source(), catalog.compiled(), r)
-                    .expect("the reader resolves")
-                    .is_some()
+                let compiled = compiled_at(catalog, r.version);
+                let pin = crate::catalog::pinned(catalog.source(), compiled, r)
+                    .expect("the reader resolves");
+                let why = crate::catalog::unfit(&pin, catalog.source(), catalog.compiled());
+                !why.expect("the version compares").is_empty()
             })
             .map(|r| r.bundle.clone())
             .collect();

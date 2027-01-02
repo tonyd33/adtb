@@ -127,7 +127,7 @@ pub use oplog::chained;
 pub use oplog::version_hash;
 pub(crate) use oplog::{Hash, VersionHash, chained_last};
 use read::{Snapshot, delete_keyed, delete_rows};
-pub(crate) use readers::{Read, Reader, Stale, enabled_since, source_at, stale};
+pub(crate) use readers::{Pinned, Read, Reader, Unfit, pinned, source_at, unfit};
 pub(crate) use root::Changing;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use root::Unbegun;
@@ -146,7 +146,6 @@ use change::Data;
 pub(crate) use history::Retained;
 use history::{HeapName, Kept, key_indexes};
 use ids::{CatCtorId, CatRelId, ctor_id, ctor_index, held_id, rel_id, relation, stored};
-use readers::Pinned;
 use root::Root;
 use roots::RootsRow;
 pub(crate) use roots_heap::Reading;

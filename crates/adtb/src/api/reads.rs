@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use adtb_lang::check::{Compiled, Source};
-use adtb_lang::ids::{CatFieldId, CatSetId, held_id};
+use adtb_lang::ids::{CatFieldId, CatRelId, CatSetId, held_id};
 use adtb_lang::kernel::{Kind, Terms, Tm};
 use adtb_lang::limit::Spent;
 use adtb_lang::reads::{self, KeySource, ReadSet};
@@ -176,10 +176,10 @@ impl Reads {
                 }));
             }
         }
-        let fields: BTreeSet<CatFieldId> = (self.source.charged().keys())
-            .map(|c| held_id(ids.field_id(c.field)))
+        let fields: BTreeSet<(CatRelId, CatFieldId)> = (self.source.charged().keys())
+            .map(|c| (rel(c.rel), held_id(ids.field_id(c.field))))
             .collect();
-        reads.extend(fields.into_iter().map(Read::Field));
+        reads.extend(fields.into_iter().map(|(r, f)| Read::Field(r, f)));
         let writes = self
             .writes
             .iter()

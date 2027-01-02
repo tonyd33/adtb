@@ -303,7 +303,8 @@ not by `Catalog::migrate`, over these calls:
 
 ```text
 catalog::source_at(source, v) -> Option<Source>
-catalog::stale(source, now, &reader) -> Result<Option<Stale>, Error>
+catalog::pinned(source, compiled, &reader) -> Result<Pinned, Error>
+catalog::unfit(&pinned, source, now) -> Result<Vec<Unfit>, Error>
 catalog.committed_rows(&pager, &txns, relation) -> [(ctor, row)]
 catalog.deploy(&pager, &txns, &[Rewrite { relation, deleted, inserted }]) -> Result<(), Error>
 ```
@@ -321,14 +322,18 @@ Postconditions:
 - `source_at(source, v)` returns the source of version `v` of the log
   `source` holds, `None` for version 0 and for a version past
   `source`'s.
-- `stale(source, now, reader)`, with `now` the program of `source`,
-  returns a constructor, written `r.C` for a constructor relation or
+- `pinned(source, compiled, reader)`, with `compiled` the program of the
+  reader's version, refuses a reader `register` refuses for its version
+  or ids.
+- `unfit(pinned, source, now)`, with `now` the program of `source`,
+  returns each constructor, written `r.C` for a constructor relation or
   `T.C` for a value-level sum, whose write state in `now` is not
-  `Declared`, absent at the reader's version, and that the reader
-  would read under the rules by which a live reader blocks its `enable`
-  (§2.1), or an object its version promises over a relation it uses that
-  `now` lacks or gives another meaning; `None` when there is none. It refuses a reader `register`
-  refuses for its version or ids.
+  `Declared`, absent at the reader's version, and that the reader may
+  meet under [../spec/evolution.md §8.1](../spec/evolution.md#81-enabling-a-constructor),
+  then each object its version promises over a relation it uses that
+  `now` lacks or gives another meaning. `Catalog::migrate` asks it of its
+  result for every live reader, and reads the steps only to name the
+  operator of what it returns.
 - `committed_rows` returns the rows of the relation the latest commit
   holds.
 - `deploy` deletes and inserts its rows as one transaction and returns
@@ -339,7 +344,7 @@ Obligations of the registrant, for every bundle it serves:
 - It checks each query and transaction at the bundle's pinned version,
   the source `source_at` returns, and refuses the bundle when the
   pinned hash differs from the hash `version_hash()` gives for the
-  pinned version or when `stale` names a constructor or an object.
+  pinned version or when `unfit` returns anything.
 - A live bundle is a reader of the catalog (`Catalog::register`)
   whenever `migrate` runs, except one the running open recorded and has
   not yet registered, and it is released once the bundle is retired,
@@ -371,8 +376,8 @@ dropped and added again under its name is another field.
 
 Postconditions of `Catalog::migrate` with live readers:
 
-- A migration whose operators enable, deprecate or disable a
-  constructor, a `revert` included, in a way a live reader blocks under
+- A migration for whose result `unfit` returns a constructor for a live
+  reader, or whose operators deprecate or disable one it writes into under
   [../spec/evolution.md §4.3 and §8](../spec/evolution.md#8-readers-first)
   is refused, changing nothing; each reason names the blocking bundle. A
   reference a field holds is judged by the type the field has after the
@@ -388,15 +393,14 @@ Postconditions of `Catalog::migrate` with live readers:
   both versions have. Where they differ and the types do too,
   `Logged::taken` compares step by step, and trusts a step that changes
   the types to carry what it rewrites. The result is compared once a
-  migration, for the objects whose body `depends::changed` names, and
-  the walk runs only for those that differ. A domain ranges over each
+  migration with the version of each live reader, and the walk runs only
+  for those whose comparison is open. A domain ranges over each
   relation a row of which can hold a value of its newtype. The relations are those of `reads::stored`
   over the body, checked at the reader's version, whose passed limit
   counts as every relation. An object over only constructors a `remove
   constructor` removed and relations the result lacks refuses nothing.
 
-`stale` finds the pin of a registration too old by the same comparison, of
-the pinned version with the current one. So what a live reader's version promises
+A registration asks `unfit` of the current version. So what a live reader's version promises
 over a relation it uses is enforced now, in the file and in a copy of it.
 
 A replay of a log, a restore's or a compaction's, has no reader and judges no

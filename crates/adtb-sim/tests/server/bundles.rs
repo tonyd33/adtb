@@ -270,7 +270,7 @@ fn an_open_under_a_whole_mark_refuses_a_downgrade_as_on_any_file() {
             panic!("expected the downgrade refused, found {got:?}");
         };
         assert_eq!(
-            "bundle web-1.0, pinned at version 1, reads identities.Apple, enabled since",
+            "bundle web-1.0, pinned at version 1, reads identities whole: identities.Apple is enabled since",
             cause
         );
     });
@@ -1338,7 +1338,8 @@ add relation pads : Pad key id generate sequence
 ";
 const READER_GROW: &str = "module auth\nadd constructor Tone.Dye { hue: Text }\n";
 const READER_ENABLE: &str = "module auth\nenable Tone.Dye\n";
-const READER_REFUSED: &str = "`enable Tone.Dye` is refused: bundle web-1.0, pinned at version 2, reads a field whose type reaches Tone; a bundle stops blocking only when it is released";
+const READER_REFUSED: &str = "`enable Tone.Dye` is refused: bundle web-1.0, pinned at version 2, reads marks.tone, whose type reaches Tone.Dye; a bundle stops blocking only when it is released";
+const READER_STALE: &str = "bundle web-1.0, pinned at version 2, reads marks.tone, whose type reaches Tone.Dye: Tone.Dye is enabled since";
 const READER_TONES: &str =
     r#"from m in marks select match m.tone | Ink i -> "ink" | Dye d -> d.hue"#;
 
@@ -1368,7 +1369,8 @@ struct ReaderOutcome<'a> {
 }
 
 /// Assert that `body`, which reads a field reaching `Tone`, gives `at_pin` over a stored `Ink` at
-/// its pin and is stale once `Dye` is enabled. With `live`, also assert it blocks `enable Tone.Dye`.
+/// its pin and, with `live`, blocks `enable Tone.Dye`, else opens no file where `Dye` is enabled: one
+/// function decides both.
 fn assert_reader_blocks(
     seed: u64,
     clauses: &str,
@@ -1377,7 +1379,6 @@ fn assert_reader_blocks(
     live: bool,
 ) {
     let pin = [V1, READER_ADD];
-    let before = [V1, READER_ADD, READER_GROW];
     let log = [V1, READER_ADD, READER_GROW, READER_ENABLE];
     let text = format!("import auth\n{body}\n");
     let registered = || vec![bundle("web-1.0", &pin, clauses, &text)];
@@ -1394,9 +1395,9 @@ fn assert_reader_blocks(
         });
     }
     if live {
-        let mut sim = from_created(seed, &before);
+        let mut sim = from_created(seed, &log[..3]);
         run(&mut sim, |rt| {
-            app_db(&rt, &before, registered());
+            app_db(&rt, &log[..3], registered());
         });
         run(&mut sim, |rt| {
             let (_, detail) = refused_migration(
@@ -1405,19 +1406,14 @@ fn assert_reader_blocks(
             );
             assert_eq!(READER_REFUSED, detail, "{clauses}: {body}");
         });
+        return;
     }
-    run(&mut from_created(seed, &before), |rt| {
-        assert_eq!(
-            RejectReason::BundleStale {
-                bundle: "web-1.0".into(),
-                ctor: "Tone.Dye".into(),
-            },
-            refusal(
-                open::open(&rt, open::FILE, &self::log(&log), &with(registered())),
-                "web-1.0"
-            ),
-            "{clauses}: {body}",
-        );
+    run(&mut from_created(seed, &log), |rt| {
+        let got = open::open(&rt, open::FILE, &self::log(&log), &with(registered()));
+        let Err(OpenError::DowngradeRefused { cause }) = got else {
+            panic!("{clauses}: {body}: no downgrade is refused");
+        };
+        assert_eq!(READER_STALE, cause, "{clauses}: {body}");
     });
 }
 
@@ -1482,8 +1478,8 @@ fn reader_fixtures(dir: &str, extension: &str) -> Vec<(String, Vec<String>)> {
 }
 
 /// Assert a reader of a row each binder binds is stale once `Dye` is enabled: through every access
-/// with `rel`, a spread of [`WRITTEN`] with `upsert-old` and `direct` with the others. Under the
-/// deep profile, through every access with every binder, also with new constructors hidden.
+/// with `rel` and `direct` with the others, whose answer at its pin it asserts too. Under the deep profile, through every access with every binder, each
+/// at its pin, also with new constructors hidden.
 #[test]
 fn each_binder_with_accesses_of_tone_is_stale_after_enable() {
     let accesses = std::fs::read_to_string(
@@ -1567,25 +1563,18 @@ fn each_binder_with_accesses_of_tone_is_stale_after_enable() {
                 seed += 1;
                 let reading = reading.replace("@A", &text.replace("@R", row));
                 let body = format!("{helpers}{reading}");
-                assert_reader_blocks(seed, clauses, &body, Some(at_pin), every);
+                let at_pin = (every || *access == "direct").then_some(at_pin);
+                assert_reader_blocks(seed, clauses, &body, at_pin, every);
                 reached.insert((name.as_str(), *access));
             }
             seed += 1;
             assert_reader_runs(seed, clauses, copying, Some(over_dye));
         }
     }
-    let through = |binder: &str| reached.iter().filter(|(b, _)| *b == binder).count();
-    assert_eq!(accesses.len(), through("rel"), "every access through rel");
-    let written = if every {
-        accesses.len()
-    } else {
-        WRITTEN as usize
-    };
-    assert_eq!(
-        written,
-        through("upsert-old"),
-        "accesses through upsert-old"
-    );
+    for binder in ["rel", "upsert-old"] {
+        let through = reached.iter().filter(|(b, _)| *b == binder).count();
+        assert_eq!(taken(binder, &accesses, every).len(), through, "{binder}");
+    }
 }
 
 /// Assert an access of a row's tone that evaluation never inspects, in the branch not taken of an
@@ -1642,17 +1631,11 @@ fn an_access_evaluation_never_inspects_lets_enable_pass_and_the_reader_run() {
     assert_eq!(unread.len(), through_rel, "every unread access through rel");
 }
 
-/// How many accesses a default run takes through the write binder `upsert-old`.
-const WRITTEN: u64 = 6;
-
 /// Returns the accesses a run takes through binder `name`: every one under the deep profile and
-/// through `rel`, a spread of [`WRITTEN`] through `upsert-old`, and the first, `direct`, through
-/// any other.
+/// through `rel`, and the first, `direct`, through any other.
 fn taken<'a>(name: &str, accesses: &[(&'a str, &'a str)], every: bool) -> Vec<(&'a str, &'a str)> {
     if every || name == "rel" {
         accesses.to_vec()
-    } else if name == "upsert-old" {
-        adtb_testkit::profile::spread(accesses, WRITTEN)
     } else {
         accesses[..1].to_vec()
     }

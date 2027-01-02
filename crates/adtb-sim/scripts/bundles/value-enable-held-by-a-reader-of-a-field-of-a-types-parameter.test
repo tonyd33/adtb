@@ -1,0 +1,52 @@
+# A field typed by a parameter is judged by what the relation gives the parameter: the enable is refused
+# under the bundle that reads `Provider` and not under the one that reads `I64` through the same type.
+schema
+  module app
+  type Provider = Local | Google
+  type Box a = { id: I64, x: a }
+  relation ps : Box Provider key id
+  relation ns : Box I64 key id
+
+run
+  insert ps { id: 1, x: Local }
+  insert ns { id: 1, x: 7 }
+
+register number-1.0 pins 1 edition "2026-10"
+  import app
+  query all () -> Set I64 = from b in ns select b.x
+
+migrate
+  module app
+  add constructor Provider.Okta
+
+register provider-1.0 pins 1 edition "2026-10"
+  import app
+  query all () -> Set Provider = from b in ps select b.x
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Okta", detail: "`enable Provider.Okta` is refused: bundle provider-1.0, pinned at version 1, reads ps.x, whose type reaches Provider.Okta; a bundle stops blocking only when it is released" } } }
+  module app
+  enable Provider.Okta
+
+reopen
+
+command
+  retire bundle provider-1.0
+----
+Bundle { id: bundles.key(2), name: "provider-1.0", family: "provider", owner: "owner", pins: migrations.key(1), hash: 0x62fe0164b9787f2caf63de1c903fd599883eda40c1b66f46a02e5bcaa7665de6, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.494303Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:00.877337Z } }
+
+migrate
+  module app
+  enable Provider.Okta
+
+reopen
+
+run
+  insert ps { id: 2, x: Okta }
+
+call number-1.0 1
+----
+7
+
+register provider-2.0 pins 1 edition "2026-10" error BundleStale { bundle: "provider-2.0", ctor: "Provider.Okta" }
+  import app
+  query all () -> Set Provider = from b in ps select b.x

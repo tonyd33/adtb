@@ -1,18 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use adtb_lang::ast::{CtorOperator, Operator, OperatorKind};
 use adtb_lang::check::{AsSchema, Compiled};
 use adtb_lang::evolve::Source;
-use adtb_lang::meaning::Promise;
-use adtb_lang::norm::Root;
-use adtb_lang::schema::{Schema, Stage, Uniqueness};
+use adtb_lang::schema::{FieldPart, Schema, Stage, Uniqueness};
 use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 
 use super::ids::{
     CatConstraintId, CatCtorId, CatFieldId, CatIndexId, CatRelId, CatSetId, CatTypeId, ctor_id,
-    ctor_index, rel_id, relation, type_ctor_id,
+    ctor_index, rel_id, relation,
 };
-use super::relied::{Object, changing, lacking, lost, objects};
+use super::relied::{Lost, Object, lacking, lost, objects};
 use super::steps::Stepped;
 use super::{Catalog, Checked, Error, ctor_count};
 
@@ -48,8 +47,8 @@ pub(crate) enum Read {
         /// With the relation whose rows the field is read of where its type is a parameter's.
         field: Option<(CatFieldId, Option<CatRelId>)>,
     },
-    /// A query reads the field of the rows of its constructor.
-    Field(CatFieldId),
+    /// A query reads the field of the rows of the relation.
+    Field(CatRelId, CatFieldId),
 }
 
 /// A [`Read::Reference`]: its relation, its set and its field.
@@ -61,19 +60,20 @@ type Reference = (
 
 /// A reader pinned in the schema of its version.
 #[derive(Clone, Debug)]
-pub(super) struct Pinned {
+pub(crate) struct Pinned {
     pub(super) version: u64,
     hides_new: bool,
     whole: BTreeSet<CatRelId>,
     references: Vec<Reference>,
-    fields: BTreeSet<CatFieldId>,
+    fields: BTreeSet<(CatRelId, CatFieldId)>,
     writes: BTreeSet<(CatRelId, CatCtorId)>,
-    /// The constructors that exist at `version`.
-    ctors: BTreeSet<CatCtorId>,
     /// The relations it reads or writes at all.
     pub(super) uses: BTreeSet<CatRelId>,
     /// What `version` enforces.
     pub(super) objects: Vec<Object>,
+    /// The source and the program of `version`.
+    pub(super) source: Source,
+    pub(super) compiled: Compiled,
 }
 
 /// The identity of an object a version enforces.
@@ -91,17 +91,96 @@ pub(super) enum Kind {
     },
 }
 
-impl Pinned {
-    /// Returns how this reader reads constructor `c` of relation `r` of `schema` such that
-    /// enabling it is refused, `None` when enabling it is not.
-    fn blocks(&self, schema: &Schema, r: RelId, c: u32) -> Option<String> {
-        let rid = rel_id(schema, r);
-        if self.hides_new || self.ctors.contains(&ctor_id(schema, r, c)) {
-            return None;
+/// Why a bundle does not fit a later version than its pin.
+#[derive(Debug)]
+pub(crate) enum Unfit {
+    Gained(Gained),
+    Lost(Lost),
+}
+
+impl Unfit {
+    /// Returns the name of the constructor gained, as `relation.Ctor` or `Type.Ctor`, or of the
+    /// object lost, a constraint, check or domain after its kind.
+    pub(crate) fn named(&self) -> String {
+        match self {
+            Unfit::Gained(g) => g.shown.clone(),
+            Unfit::Lost(l) => l.object.shown(),
         }
-        let rel = schema.relation(r);
+    }
+}
+
+/// A constructor the pin lacks whose rows or values a bundle may meet.
+#[derive(Debug)]
+pub(crate) struct Gained {
+    /// The relation variable, `None` for a constructor of a type held as a value.
+    relation: Option<CatRelId>,
+    ctor: CatCtorId,
+    pub(crate) shown: String,
+    /// How the bundle meets it.
+    pub(crate) reads: String,
+}
+
+/// Returns why `pin` does not fit `now`, the program of `source`, a later version of the log that
+/// holds its own: each constructor it may meet there and lacks, then each object it relies on that
+/// is lost there.
+pub(crate) fn unfit(
+    pin: &Pinned,
+    source: &Source,
+    now: &Compiled<impl AsSchema>,
+) -> Result<Vec<Unfit>, Error> {
+    let gained = pin.gained(now.schema()).into_iter().map(Unfit::Gained);
+    let lost = lost(source, now, pin)?.into_iter().map(Unfit::Lost);
+    Ok(gained.chain(lost).collect())
+}
+
+impl Pinned {
+    /// Returns each constructor of `now` that this version lacks, that may have rows or values
+    /// there and that the bundle may meet.
+    fn gained(&self, now: &Schema) -> Vec<Gained> {
+        let lacks = |id| self.compiled.schema().ids().ctor_of(id).is_none();
+        let mut out = Vec::new();
+        for (r, rid) in now.ids().relation_ids().filter(|_| !self.hides_new) {
+            for c in 0..ctor_count(now, r) {
+                let ctor = ctor_id(now, r, c);
+                if now.stage(r, c) == Stage::Declared || !lacks(ctor) {
+                    continue;
+                }
+                let shown = shown(now, r, c);
+                if let Some(reads) = self.meets(now, r, c, &shown) {
+                    out.push(Gained {
+                        relation: Some(rid),
+                        ctor,
+                        shown,
+                        reads,
+                    });
+                }
+            }
+        }
+        let held = self.held(now);
+        for (c, ctor) in now.ids().ctor_ids() {
+            if let Some(field) = held.get(&c.def())
+                && now.value_stage(c.def(), c.index()) != Stage::Declared
+                && lacks(ctor)
+            {
+                let t = now.ty(c.def());
+                let shown = format!("{}.{}", t.name, t.ctors()[c.index() as usize].name);
+                out.push(Gained {
+                    relation: None,
+                    ctor,
+                    reads: format!("reads {field}, whose type reaches {shown}"),
+                    shown,
+                });
+            }
+        }
+        out
+    }
+
+    /// Returns how the bundle may meet a row of constructor `c` of relation `r` of `now`, which is
+    /// `shown`.
+    fn meets(&self, now: &Schema, r: RelId, c: u32, shown: &str) -> Option<String> {
+        let rid = rel_id(now, r);
         if self.whole.contains(&rid) {
-            return Some(format!("reads {} whole", rel.name));
+            return Some(format!("reads {} whole", now.relation(r).name));
         }
         let admits = |t: &Ty| {
             matches!(t, Ty::Key { rel, ctors } if *rel == RelRef::Declared(r)
@@ -109,129 +188,87 @@ impl Pinned {
         };
         let follows = self.references.iter().any(|&(to, set, field)| {
             to == rid
-                && match field.and_then(|(f, of)| Some((schema.ids().field_of(f)?, of))) {
-                    Some((f, of)) => {
-                        let of = of.and_then(|of| relation(schema, of));
-                        let args = of.map_or(&[][..], |of| schema.relation(of).elem_args());
-                        let ty = schema.ty(f.def()).field_def(f).ty.subst(args);
-                        ty.mentions(&admits)
-                    }
-                    None => set.is_none_or(|s| in_set(schema, r, s, c)),
+                && match field.and_then(|(f, of)| field_type(now, of, f)) {
+                    Some(ty) => ty.mentions(&admits),
+                    None => set.is_none_or(|s| in_set(now, r, s, c)),
                 }
         });
-        follows.then(|| {
-            let ctor = &schema.ty(rel.elem_def).ctors()[c as usize].name;
-            format!("follows a reference that admits {}.{ctor}", rel.name)
-        })
+        follows.then(|| format!("follows a reference that admits {shown}"))
     }
 
-    /// Returns how this reader reads constructor `c` of type `def` of `schema` such that
-    /// enabling it is refused, `None` when enabling it is not.
-    fn blocks_value(&self, schema: &Schema, def: TypeId, c: u32) -> Option<String> {
-        if self.ctors.contains(&type_ctor_id(schema, def, c)) {
-            return None;
-        }
-        read_fields(schema, self)
-            .any(|t| schema.reaches(t, def))
-            .then(|| format!("reads a field whose type reaches {}", schema.ty(def).name))
-    }
-}
-
-/// A constructor relation a step stops writes into, and the verb that does so.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct StoppedBy {
-    rel: CatRelId,
-    ctor: CatCtorId,
-    verb: &'static str,
-}
-
-/// What the steps of a migration do to write states, by catalog id, each with the position of the
-/// first operator whose step does it.
-#[derive(Debug, Default)]
-struct Changes {
-    /// The constructor relations a step makes writable.
-    enabled: BTreeMap<(CatRelId, CatCtorId), usize>,
-    /// The value-level constructors a step makes writable.
-    value_enabled: BTreeMap<CatCtorId, usize>,
-    /// The constructor relations a step stops writes into, with the verb that does so.
-    stopped: BTreeMap<StoppedBy, usize>,
-}
-
-impl Changes {
-    /// Record what the step from `a` to `b` of operator `op` changes.
-    fn add(&mut self, op: usize, a: &Schema, b: &Schema) {
-        let ids = b.ids().declared();
-        for (r, rid) in ids.relation_ids() {
-            let Some(was) = relation(a, rid) else {
-                continue;
-            };
-            for c in 0..ctor_count(b, r) {
-                let cid = ctor_id(b, r, c);
-                let Some(k) = ctor_index(a, was, cid) else {
-                    continue;
-                };
-                match (a.stage(was, k), b.stage(r, c)) {
-                    (Stage::Enabled, Stage::Deprecated) => {
-                        self.stopped
-                            .entry(StoppedBy {
-                                rel: rid,
-                                ctor: cid,
-                                verb: "deprecate",
-                            })
-                            .or_insert(op);
-                    }
-                    (Stage::Enabled, Stage::Declared) => {
-                        self.stopped
-                            .entry(StoppedBy {
-                                rel: rid,
-                                ctor: cid,
-                                verb: "disable",
-                            })
-                            .or_insert(op);
-                    }
-                    (Stage::Declared | Stage::Deprecated, Stage::Enabled) => {
-                        self.enabled.entry((rid, cid)).or_insert(op);
-                    }
-                    _ => {}
+    /// Returns each type of `now` that the type of a field the bundle reads reaches both at its
+    /// version and in `now`, with the first such field.
+    fn held(&self, now: &Schema) -> BTreeMap<TypeId, String> {
+        let was = self.compiled.schema();
+        let reached = |schema: &Schema, (r, f): (CatRelId, CatFieldId)| {
+            let mut defs = BTreeSet::new();
+            if let Some(ty) = field_type(schema, Some(r), f) {
+                schema.reached(&ty, &mut defs, &mut BTreeSet::new());
+            }
+            defs
+        };
+        let mut out = BTreeMap::new();
+        for &read in &self.fields {
+            let before = reached(was, read);
+            for def in reached(now, read) {
+                let id = now.ids().type_id(def);
+                if id
+                    .and_then(|id| was.ids().type_of(id))
+                    .is_some_and(|t| before.contains(&t))
+                {
+                    out.entry(def)
+                        .or_insert_with(|| field_name(now, read.0, read.1));
                 }
             }
         }
-        for (bc, id) in ids.ctor_ids() {
-            if let Some(ac) = a.ids().ctor_of(id)
-                && a.value_stage(ac.def(), ac.index()) != Stage::Enabled
-                && b.value_stage(bc.def(), bc.index()) == Stage::Enabled
-            {
-                self.value_enabled.entry(id).or_insert(op);
-            }
-        }
+        out
     }
 }
 
-/// Returns what `stepped`, the steps of a migration's operators applied to `source`, whose
-/// schema is `schema`, do to write states.
-fn changes(schema: &Schema, stepped: &Stepped) -> Changes {
-    let mut before = schema;
-    let mut changes = Changes::default();
-    for (i, (_, steps)) in stepped.ops().enumerate() {
-        for (_, schema) in steps {
-            changes.add(i, before, schema);
-            before = schema;
+/// Returns the type of field `f` in `schema`, as the rows of relation `of` hold it when given,
+/// `None` when `schema` lacks the field.
+fn field_type(schema: &Schema, of: Option<CatRelId>, f: CatFieldId) -> Option<Ty> {
+    let f = schema.ids().field_of(f)?;
+    let of = of.and_then(|of| relation(schema, of));
+    let args = of.map_or(&[][..], |of| schema.relation(of).elem_args());
+    Some(schema.ty(f.def()).field_def(f).ty.subst(args))
+}
+
+/// Returns the name of field `f` of relation `r`, after its constructor's where the type has
+/// another.
+fn field_name(schema: &Schema, r: CatRelId, f: CatFieldId) -> String {
+    let rel = relation(schema, r).map(|r| schema.relation(r).name.clone());
+    let field = schema.ids().field_of(f).map(|f| {
+        let t = schema.ty(f.def());
+        let name = &t.field_def(f).name;
+        match f.part() {
+            FieldPart::Ctor(c) if t.ctors().len() > 1 => {
+                format!("{}.{name}", t.ctors()[c as usize].name)
+            }
+            FieldPart::Header | FieldPart::Ctor(_) => name.clone(),
         }
-    }
-    changes
+    });
+    rel.into_iter().chain(field).collect::<Vec<_>>().join(".")
+}
+
+/// Returns the name of constructor `c` of relation `r`, after the relation's.
+fn shown(schema: &Schema, r: RelId, c: u32) -> String {
+    let rel = schema.relation(r);
+    let ctor = &schema.ty(rel.elem_def).ctors()[c as usize].name;
+    format!("{}.{ctor}", rel.name)
 }
 
 impl Catalog {
-    /// Record `reader` as live.
+    /// Record `reader`, `compiled` the program of its version, as live.
     ///
     /// Fail with [`Error::Refused`] when a reader of the same bundle is live, when its version
     /// is not one of the log's, or when an id it reads or writes names nothing at its version.
-    pub(crate) fn register(&mut self, reader: Reader) -> Result<(), Error> {
+    pub(crate) fn register(&mut self, reader: Reader, compiled: Compiled) -> Result<(), Error> {
         if self.readers.contains_key(&reader.bundle) {
             let why = format!("bundle {} is already live", reader.bundle);
             return Err(Error::Refused(vec![why]));
         }
-        let pinned = pinned(&self.source, &reader)?;
+        let pinned = pinned(&self.source, compiled, &reader)?;
         self.readers.insert(reader.bundle, pinned);
         Ok(())
     }
@@ -244,210 +281,154 @@ impl Catalog {
     }
 
     /// Refuse the migration of `text`, whose result is `next` and whose operators take `stepped`,
-    /// where a live reader does, naming each such reader. `changed` holds the roots
-    /// [`adtb_lang::depends::changed`] finds changed.
+    /// where a live reader does not fit `next` or can write into a constructor relation a step stops
+    /// writes into, naming each such reader.
     ///
-    /// Fail with [`Error::RefusedBy`], naming the first operator whose step one refuses.
+    /// Fail with [`Error::RefusedBy`], naming the first operator a reader is refused for.
     pub(super) fn readable(
         &self,
         text: &str,
         next: &Checked,
         stepped: &Stepped,
-        changed: &BTreeSet<Root>,
     ) -> Result<(), Error> {
-        if self.readers.is_empty() {
-            return Ok(());
-        }
-        let changes = changes(self.schema(), stepped);
-        let operators: Vec<String> = stepped
-            .ops()
-            .map(|(op, _)| operator_text(text, op))
-            .collect();
-        let refused_by = |at: usize, why: Vec<String>| Error::RefusedBy {
-            operator: operators.get(at).cloned().unwrap_or_default(),
-            why,
-        };
-        let now = &next.schema();
-        let mut refused: Vec<(usize, String)> = Vec::new();
-        let at = |op: usize| move |why: String| (op, why);
-        for (&(rid, cid), &op) in &changes.enabled {
-            if let Some((r, c)) = ctor_of(now, rid, cid) {
-                refused.extend(self.enabling(now, r, c).into_iter().map(at(op)));
-            }
-        }
-        for (&cid, &op) in &changes.value_enabled {
-            if let Some((def, c)) = value_ctor(now, cid) {
-                refused.extend(self.enabling_value(now, def, c).into_iter().map(at(op)));
-            }
-        }
-        for (
-            &StoppedBy {
-                rel: rid,
-                ctor: cid,
-                verb,
-            },
-            &op,
-        ) in &changes.stopped
-        {
-            if let Some((r, c)) = ctor_of(now, rid, cid) {
-                refused.extend(self.writing(now, r, c, verb).into_iter().map(at(op)));
-            }
-        }
-        refused.extend(self.losing(next, text, stepped, changed)?);
-        if let Some(first) = refused.iter().map(|(op, _)| *op).min() {
-            return Err(refused_by(
-                first,
-                refused.into_iter().map(|(_, why)| why).collect(),
-            ));
-        }
-        Ok(())
-    }
-
-    /// Returns why the live readers refuse enabling constructor `c` of relation `r` in a
-    /// migration whose result is `next`.
-    fn enabling(&self, next: &Schema, r: RelId, c: u32) -> Vec<String> {
-        let rel = next.relation(r);
-        let shown = format!(
-            "{}.{}",
-            rel.name,
-            next.ty(rel.elem_def).ctors()[c as usize].name
-        );
-        self.readers
-            .iter()
-            .filter_map(|(bundle, p)| {
-                let reads = p.blocks(next, r, c)?;
-                Some(blocked(&format!("enable {shown}"), bundle, p, &reads))
-            })
-            .collect()
-    }
-
-    /// Returns why the live readers refuse enabling constructor `c` of type `def` in a migration
-    /// whose result is `next`.
-    fn enabling_value(&self, next: &Schema, def: TypeId, c: u32) -> Vec<String> {
-        let shown = format!(
-            "{}.{}",
-            next.ty(def).name,
-            next.ty(def).ctors()[c as usize].name
-        );
-        self.readers
-            .iter()
-            .filter_map(|(bundle, p)| {
-                let reads = p.blocks_value(next, def, c)?;
-                Some(blocked(&format!("enable {shown}"), bundle, p, &reads))
-            })
-            .collect()
-    }
-
-    /// Returns why the live readers refuse `verb`, a deprecate or disable of constructor `c` of
-    /// relation `r` in a migration whose result is `next`: each bundle that can write into the
-    /// constructor relation.
-    fn writing(&self, next: &Schema, r: RelId, c: u32, verb: &str) -> Vec<String> {
-        let rel = next.relation(r);
-        let id = (rel_id(next, r), ctor_id(next, r, c));
-        let shown = format!(
-            "{}.{}",
-            rel.name,
-            next.ty(rel.elem_def).ctors()[c as usize].name
-        );
-        self.readers
-            .iter()
-            .filter(|(_, p)| p.writes.contains(&id))
-            .map(|(bundle, p)| {
-                format!(
-                    "`{verb} {shown}` is refused: bundle {bundle}, pinned at version {}, can write into {shown}",
-                    p.version
-                )
-            })
-            .collect()
-    }
-
-    /// Returns why the live readers refuse the migration of `text`, whose result is `next` and whose
-    /// operators take `stepped`: each bundle that uses a relation of a constraint, check, unique or
-    /// key of its version that the migration drops or takes to another meaning, with the position of
-    /// the operator that does.
-    fn losing(
-        &self,
-        next: &Checked,
-        text: &str,
-        stepped: &Stepped,
-        changed: &BTreeSet<Root>,
-    ) -> Result<Vec<(usize, String)>, Error> {
-        let of = self.reaching(next.schema(), changed);
-        let changing = changing(&self.compiled, &next.source, &next.compiled, of)?;
-        let mut out = Vec::new();
+        let mut gained = Vec::new();
+        let mut missed = Vec::new();
         for (bundle, p) in &self.readers {
-            for l in lost(&next.source, &next.compiled, p, Some(&changing))? {
-                let taken = l.object.promise().filter(|_| l.changed);
-                let at = match taken.and_then(|x| changing.get(&x)) {
-                    Some(&op) => op,
-                    None => losing_op(self.schema(), stepped, &l.object),
+            for why in unfit(p, &next.source, &next.compiled)? {
+                match why {
+                    Unfit::Gained(g) => gained.push((bundle, p, g)),
+                    Unfit::Lost(l) => missed.push((bundle, p, l)),
+                }
+            }
+        }
+        gained.sort_by_key(|(_, _, g)| (g.relation.is_none(), g.relation, g.ctor));
+        let gives = |op: &Operator| !matches!(op.kind, OperatorKind::Ctor(CtorOperator::Enable(_)));
+        let mut refused: Vec<(usize, String)> = Vec::new();
+        for (bundle, p, g) in gained {
+            let meets = |s: &Schema| {
+                let mut now = p.gained(s).into_iter();
+                now.any(|o| (o.relation, o.ctor) == (g.relation, g.ctor))
+            };
+            let at = stepped.turning(self.schema(), meets);
+            let why = match stepped.ops().nth(at).map(|(op, _)| op) {
+                Some(op) if gives(op) && self.schema().ids().ctor_of(g.ctor).is_none() => {
+                    let reads = format!("{}, and {} is new to it", g.reads, g.shown);
+                    blocked(&operator_text(text, op), bundle, p, &reads)
+                }
+                _ => blocked(&format!("enable {}", g.shown), bundle, p, &g.reads),
+            };
+            refused.push((at, why));
+        }
+        refused.extend(self.stopping(next.schema(), stepped));
+        if !missed.is_empty() {
+            let shown = objects(&self.source, self.schema())?;
+            let taken = next.source.log().last().map(|m| {
+                m.taken(
+                    &missed
+                        .iter()
+                        .filter(|(_, _, l)| l.changed)
+                        .filter_map(|(_, _, l)| l.object.promise())
+                        .collect(),
+                )
+            });
+            let taken = taken
+                .transpose()
+                .map_err(super::unresolved)?
+                .unwrap_or_default();
+            for (bundle, p, l) in missed {
+                let at = if l.changed {
+                    l.object
+                        .promise()
+                        .and_then(|x| taken.get(&x))
+                        .copied()
+                        .unwrap_or(0)
+                } else {
+                    stepped.turning(self.schema(), |s| {
+                        !lacking(std::slice::from_ref(&l.object), s).is_empty()
+                    })
                 };
-                let ops = stepped.ops().nth(at);
-                let op = ops.map_or_else(String::new, |(op, _)| operator_text(text, op));
-                let current = objects(&self.source, self.schema())?;
-                let current = current.iter().find(|o| o.kind == l.object.kind);
-                let current = current.unwrap_or(&l.object);
-                let shown = current.shown();
-                let way = match (&current.kind, current.promised(self.schema())) {
-                    (Kind::Key { .. }, _) => {
-                        "keep the key as a unique of its fields over every constructor"
-                    }
-                    (_, true) => "deprecate it first and ship one that pins a version after that",
-                    (_, false) => "ship one that pins a version since its deprecation",
-                };
-                let how = if l.changed { "changed" } else { "dropped" };
-                let reads = format!(
-                    "reads or writes {}, which the {how} {shown} ranges over",
-                    l.over.join(", ")
-                );
-                let why = blocked(&op, bundle, p, &reads);
-                out.push((
+                let op = stepped.ops().nth(at);
+                let op = op.map_or_else(String::new, |(op, _)| operator_text(text, op));
+                let current = shown.iter().find(|o| o.kind == l.object.kind);
+                refused.push((
                     at,
-                    format!("{why}: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or {way}"),
+                    self.losing(&op, bundle, p, &l, current.unwrap_or(&l.object)),
                 ));
             }
         }
-        Ok(out)
-    }
-
-    /// Returns what the live readers' versions promise that may mean otherwise in `next`: each unique,
-    /// and each constraint, check and domain whose body is among `changed`, or every one when the key
-    /// of a relation is another.
-    fn reaching(&self, next: &Schema, changed: &BTreeSet<Root>) -> BTreeSet<Promise> {
-        let ids = next.ids();
-        let named = |r: &Root| match *r {
-            Root::Constraint(c) => ids.constraint_id(c).map(Promise::Denial),
-            Root::Check(c) => ids.check_id(c).map(Promise::Denial),
-            Root::Domain(t) => ids.type_id(t).map(Promise::Domain),
-            _ => None,
+        let Some(first) = refused.iter().map(|(op, _)| *op).min() else {
+            return Ok(());
         };
-        let touched: BTreeSet<Promise> = changed.iter().filter_map(named).collect();
-        let rekeyed = ids.relation_ids().any(|(r, id)| {
-            relation(self.schema(), id)
-                .is_some_and(|was| self.schema().relation(was).key != next.relation(r).key)
-        });
-        let held = self.readers.values().flat_map(|p| &p.objects);
-        held.filter_map(Object::promise)
-            .filter(|p| rekeyed || matches!(p, Promise::Unique(_)) || touched.contains(p))
-            .collect()
+        let op = stepped.ops().nth(first);
+        Err(Error::RefusedBy {
+            operator: op.map_or_else(String::new, |(op, _)| operator_text(text, op)),
+            why: refused.into_iter().map(|(_, why)| why).collect(),
+        })
     }
-}
 
-/// Returns the position of the operator of `stepped`, applied to `before`, whose step last takes `o`
-/// from the schema.
-fn losing_op(before: &Schema, stepped: &Stepped, o: &Object) -> usize {
-    let of = std::slice::from_ref(o);
-    let (mut held, mut at) = (lacking(of, before).is_empty(), 0);
-    for (i, (_, steps)) in stepped.ops().enumerate() {
-        for (_, schema) in steps {
-            let holds = lacking(of, schema).is_empty();
-            if held && !holds {
-                at = i;
+    /// Returns why the live readers refuse each deprecate and disable of a constructor relation
+    /// among `stepped`, the steps of a migration whose result is `next`, with the position of its
+    /// operator: each bundle that can write into it.
+    fn stopping(&self, next: &Schema, stepped: &Stepped) -> Vec<(usize, String)> {
+        let mut stopped = BTreeMap::new();
+        let mut before: &Schema = self.schema();
+        for (at, (_, steps)) in stepped.ops().enumerate() {
+            for (_, after) in steps {
+                let stage =
+                    |s: &Schema, (rid, cid)| ctor_of(s, rid, cid).map(|(r, c)| s.stage(r, c));
+                for &id in self.readers.values().flat_map(|p| &p.writes) {
+                    let verb = match (stage(before, id), stage(after, id)) {
+                        (Some(Stage::Enabled), Some(Stage::Deprecated)) => "deprecate",
+                        (Some(Stage::Enabled), Some(Stage::Declared)) => "disable",
+                        _ => continue,
+                    };
+                    stopped.entry((id, verb)).or_insert(at);
+                }
+                before = after;
             }
-            held = holds;
         }
+        let mut out = Vec::new();
+        for (((rid, cid), verb), at) in stopped {
+            let Some((r, c)) = ctor_of(next, rid, cid) else {
+                continue;
+            };
+            let shown = shown(next, r, c);
+            let writers = self
+                .readers
+                .iter()
+                .filter(|(_, p)| p.writes.contains(&(rid, cid)));
+            out.extend(writers.map(|(bundle, p)| {
+                let why = format!(
+                    "`{verb} {shown}` is refused: bundle {bundle}, pinned at version {}, can write into {shown}",
+                    p.version
+                );
+                (at, why)
+            }));
+        }
+        out
     }
-    at
+
+    /// Returns the refusal of `op`, which loses `l` under `bundle`, pinned as `p`; `current` is the
+    /// object before the migration.
+    fn losing(&self, op: &str, bundle: &str, p: &Pinned, l: &Lost, current: &Object) -> String {
+        let way = match (&current.kind, current.promised(self.schema())) {
+            (Kind::Key { .. }, _) => {
+                "keep the key as a unique of its fields over every constructor"
+            }
+            (_, true) => "deprecate it first and ship one that pins a version after that",
+            (_, false) => "ship one that pins a version since its deprecation",
+        };
+        let how = if l.changed { "changed" } else { "dropped" };
+        let reads = format!(
+            "reads or writes {}, which the {how} {} ranges over",
+            l.over.join(", "),
+            current.shown()
+        );
+        let why = blocked(op, bundle, p, &reads);
+        format!(
+            "{why}: retire it, or, when the program ships it, ship a later release of it that pins the version this migration makes, or {way}"
+        )
+    }
 }
 
 /// Returns the refusal of `op` for `bundle`, pinned as `p`, which `reads` as stated.
@@ -457,65 +438,6 @@ fn blocked(op: &str, bundle: &str, p: &Pinned, reads: &str) -> String {
          blocking only when it is released",
         p.version
     )
-}
-
-/// Why a reader's version is too old to register now.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Stale {
-    /// A constructor it would read, enabled since its version, as `relation.Ctor` or `Type.Ctor`.
-    Enabled(String),
-    /// A constraint, check, unique, key or domain of its version dropped since or of another meaning
-    /// now, a constraint, check or domain after its kind.
-    Dropped(String),
-}
-
-/// Returns the constructor `reader` would read that `now`, the current schema of `source`'s log,
-/// enables and its version lacks, under the rules by which a live reader blocks its enable.
-///
-/// Fail with [`Error::Refused`] when the reader's version is not one of the log's or an id it
-/// reads or writes names nothing at its version.
-pub(crate) fn enabled_since(
-    source: &Source,
-    now: &Schema,
-    reader: &Reader,
-) -> Result<Option<String>, Error> {
-    Ok(enabled(now, &pinned(source, reader)?))
-}
-
-fn enabled(now: &Schema, p: &Pinned) -> Option<String> {
-    for (r, _) in now.ids().relation_ids() {
-        let rel = now.relation(r);
-        for (c, ctor) in now.ty(rel.elem_def).ctors().iter().enumerate() {
-            let c = u32::try_from(c).expect("a sum has fewer than 2^32 constructors");
-            if now.stage(r, c) != Stage::Declared && p.blocks(now, r, c).is_some() {
-                return Some(format!("{}.{}", rel.name, ctor.name));
-            }
-        }
-    }
-    for (c, _) in now.ids().ctor_ids() {
-        let (def, k) = (c.def(), c.index());
-        if now.value_stage(def, k) != Stage::Declared && p.blocks_value(now, def, k).is_some() {
-            let t = now.ty(def);
-            return Some(format!("{}.{}", t.name, t.ctors()[k as usize].name));
-        }
-    }
-    None
-}
-
-/// Returns why the version of `reader` is too old: the constructor [`enabled_since`] returns, else a
-/// constraint, check, unique, key or domain of it over a relation it uses that `now`, the program
-/// of the current version, lacks or has in another meaning, failing as that does.
-pub(crate) fn stale(
-    source: &Source,
-    now: &Compiled<impl AsSchema>,
-    reader: &Reader,
-) -> Result<Option<Stale>, Error> {
-    let p = pinned(source, reader)?;
-    if let Some(ctor) = enabled(now.schema(), &p) {
-        return Ok(Some(Stale::Enabled(ctor)));
-    }
-    let lost = lost(source, now, &p, None)?.into_iter().next();
-    Ok(lost.map(|l| Stale::Dropped(l.object.shown())))
 }
 
 /// Returns the schema of the version `v` of `source`'s log.
@@ -528,19 +450,22 @@ pub(crate) fn source_at(source: &Source, v: u64) -> Option<Source> {
     source.at_version(v)
 }
 
-/// Returns `reader` pinned in the schema of its version in `source`'s log.
+/// Returns `reader` pinned at its version in `source`'s log, which `compiled` is the program of.
 ///
 /// Fail with [`Error::Refused`] when the log does not hold that version, or an id the reader reads or
 /// writes names no object of it.
-fn pinned(source: &Source, reader: &Reader) -> Result<Pinned, Error> {
-    let at = source_at(source, reader.version);
-    let Some((at, schema)) = at.and_then(|at| at.schema().ok().map(|s| (at, s))) else {
+pub(crate) fn pinned(
+    source: &Source,
+    compiled: Compiled,
+    reader: &Reader,
+) -> Result<Pinned, Error> {
+    let Some(at) = source_at(source, reader.version) else {
         return Err(Error::Refused(vec![format!(
             "bundle {} is pinned at version {}, which the log does not hold",
             reader.bundle, reader.version
         )]));
     };
-    let schema = &schema;
+    let schema = compiled.schema();
     let mut promised = objects(&at, schema)?;
     promised.retain(|o| o.promised(schema));
     let mut p = Pinned {
@@ -551,8 +476,9 @@ fn pinned(source: &Source, reader: &Reader) -> Result<Pinned, Error> {
         fields: BTreeSet::new(),
         writes: BTreeSet::new(),
         uses: reader.uses.clone(),
-        ctors: schema.ids().ctor_ids().map(|(_, id)| id).collect(),
         objects: promised,
+        source: at,
+        compiled: compiled.clone(),
     };
     let lacks = |verb: &str, named: &dyn Fn(&Schema) -> Option<String>| {
         Error::Refused(vec![missing(source, reader, verb, named)])
@@ -591,9 +517,9 @@ fn pinned(source: &Source, reader: &Reader) -> Result<Pinned, Error> {
                 }
                 p.references.push((relation, set, field));
             }
-            Read::Field(f) => {
+            Read::Field(r, f) => {
                 known(f)?;
-                p.fields.insert(f);
+                p.fields.insert((r, f));
             }
         }
     }
@@ -659,10 +585,11 @@ impl Read {
     /// Returns the reads of each field `name` of a constructor of relation `module::name` of
     /// `schema`.
     pub(crate) fn fields(schema: &Schema, qualified: &str, name: &str) -> Vec<Read> {
-        let td = schema.ty(schema.relation(relation_named(schema, qualified)).elem_def);
+        let r = relation_named(schema, qualified);
+        let td = schema.ty(schema.relation(r).elem_def);
         let out: Vec<Read> = (schema.ids().type_field_ids(td.id()))
             .filter(|(f, _)| td.field_def(*f).name == name)
-            .map(|(_, id)| Read::Field(id))
+            .map(|(_, id)| Read::Field(rel_id(schema, r), id))
             .collect();
         assert!(!out.is_empty(), "{qualified} has a field {name}");
         out
@@ -695,19 +622,6 @@ fn in_set(schema: &Schema, r: RelId, set: CatSetId, c: u32) -> bool {
 fn ctor_of(schema: &Schema, rid: CatRelId, cid: CatCtorId) -> Option<(RelId, u32)> {
     let r = relation(schema, rid)?;
     Some((r, ctor_index(schema, r, cid)?))
-}
-
-/// Returns the type and constructor index of constructor `cid` of `schema`.
-fn value_ctor(schema: &Schema, cid: CatCtorId) -> Option<(TypeId, u32)> {
-    schema.ids().ctor_of(cid).map(|c| (c.def(), c.index()))
-}
-
-/// Returns the type, in `schema`, of each field `p` reads.
-fn read_fields<'s>(schema: &'s Schema, p: &'s Pinned) -> impl Iterator<Item = &'s Ty> {
-    p.fields
-        .iter()
-        .flat_map(|&id| schema.ids().field_of(id))
-        .map(|f| &schema.ty(f.def()).field_def(f).ty)
 }
 
 /// Returns the catalog id of each declared unique of `schema`.

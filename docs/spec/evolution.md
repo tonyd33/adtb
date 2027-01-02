@@ -1648,9 +1648,9 @@ when:
   after `v` and since enabled, a conflict branch naming `old` included,
   or follows a reference whose current type admits such a constructor
   (§8.1), unless it declares `hide new constructors`;
-- the bundle reads a field whose type reaches a sum that has gained,
-  after `v`, a constructor since enabled (§8.1), whether or not it
-  declares `hide new constructors`;
+- the bundle reads a field whose type reaches, both at `v` and at the
+  current version, a sum that has gained, after `v`, a constructor since
+  enabled (§8.1), whether or not it declares `hide new constructors`;
 - version `v` promises a constraint, check, unique, key or domain over a
   relation the bundle uses that the current version lacks or gives
   another meaning, so the bundle could read data its version excludes
@@ -1659,6 +1659,13 @@ when:
 Otherwise the registration starts a new lease, and from then on the
 bundle holds back later migrations as any live bundle does
 ([applications.md §4.2](applications.md#42-leases)).
+
+A registration, a migration and an open ask the same of a live bundle, so
+a file opens after every migration that applied under it. None but the
+migration asks whether the bundle can write into a constructor relation
+the migration deprecates or disables (§4.3): a bundle pinned while `r.C`
+was declared registers, and its file opens, while `r.C` is deprecated, and
+its insert into `r.C` is refused with `Rejected { reason: NotOpen {..} }`.
 
 ### 7.4 Fields a translated write lacks
 
@@ -1729,10 +1736,13 @@ replace the row on every path that completes.
 
 `enable T.C`, for a sum `T` used as a field type, is refused while any
 reader is pinned at a version where `C` does not exist and reads a
-field whose type reaches `T`: the field's type is `T`, or a type whose
-fields, constructors or type arguments reach `T` (`Option T`, a record
-holding a `T`). Reading a whole row reads all its fields. A reader that
-reads no such field does not block. `hide new constructors` does not
+field whose type reaches `T` at that version and at the migration's
+result: the field's type, as the relation holds it, is `T`, or a type
+whose fields, constructors or type arguments reach `T` (`Option T`, a
+record holding a `T`). Reading a whole row reads all its fields. A reader
+that reads no such field does not block, and neither does one whose field
+came to reach `T` after its version, by a field or a constructor it does
+not see. `hide new constructors` does not
 exempt a reader from this rule, since a value inside a row it can see
 is never hidden.
 
@@ -1746,7 +1756,11 @@ partial in such a bundle. Rows of constructors its version knows are
 never hidden, including rows that reference hidden ones. A write of
 such a bundle that conflicts with a hidden row still fails by key.
 
-The refusal of an `enable` names each blocking bundle and states that
+A `split` or `merge` whose product is not declared, and a `revert`, are
+refused for a reader as an `enable` of each constructor they give is.
+
+The refusal of an `enable` names each blocking bundle, the constructor and
+the field whose type reaches it, where one does, and states that
 the bundle stops blocking only when it is released (§8): expiry needs
 every client to stop calling it, and `sys::sessions` lists the
 sessions still bound to it. For `BlockingNoticePeriod` after the

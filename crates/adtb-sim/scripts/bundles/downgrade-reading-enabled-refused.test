@@ -9,7 +9,7 @@ reopen
 bundle web-1.0 pins 1 edition "2026-10"
   import auth
   query ids () -> Set Key users = from i in identities select i.user
-migrate at 2 refused DowngradeRefused { cause: "bundle web-1.0, pinned at version 1, reads identities.Apple, enabled since" }
+migrate at 2 refused DowngradeRefused { cause: "bundle web-1.0, pinned at version 1, reads identities whole: identities.Apple is enabled since" }
 
 bundle web-3.0 pins 3 edition "2026-10"
   import auth

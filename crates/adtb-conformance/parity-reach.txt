@@ -65,7 +65,6 @@ scripts/bundles/enable-refused-while-a-function-reaches-it-in-dead-code.test: in
 scripts/bundles/expired-untranslatable-registered-again.test: in process only: no step has a wire form
 scripts/bundles/fails-to-check-at-pin.test: in process only: no step has a wire form
 scripts/bundles/hiding-nested-field-scan-blocks-enable.test: in process only: no step has a wire form
-scripts/bundles/hiding-nested-field-scan-stale-at-registration.test: in process only: no step has a wire form
 scripts/bundles/host-default-at-other-code-refused.test: in process only: no step has a wire form
 scripts/bundles/host-default-of-changed-code.test: in process only: no step has a wire form
 scripts/bundles/host-fill-of-changed-code.test: in process only: no step has a wire form

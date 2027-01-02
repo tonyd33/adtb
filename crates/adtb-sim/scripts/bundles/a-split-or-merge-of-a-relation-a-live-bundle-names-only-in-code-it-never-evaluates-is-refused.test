@@ -1,0 +1,56 @@
+# A split or a merge gives the rows of a constructor to one the pin of a live bundle lacks. It is refused
+# under a bundle that names the relation in code no call evaluates, which translation does
+# not look at: the next open would refuse the bundle.
+schema
+  module app
+  type S { id: I64 } = A { m: I64 } | B { m: I64 } | C
+  type V = X { n: I64 } | Y { n: I64 } | Z
+  type R = { id: I64, v: V }
+  relation ss : S key id
+  relation rs : R key id
+  type Ab = A | B
+
+run
+  insert ss.A { id: 1, m: 1 }
+  insert rs { id: 1, v: X { n: 1 } }
+
+register apart-1.0 pins 1 edition "2026-10"
+  import app
+  fn f () -> Set S = from s in ss select s
+  query all () -> I64 = if True then 0 else count(s for s in f())
+
+register value-1.0 pins 1 edition "2026-10"
+  import app
+  query all () -> I64 =
+    if True then 0 else count(r for r in rs where (match r.v | X _ -> True | Y _ -> False | Z -> False))
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor S.A into P { m: I64 }", detail: "`split constructor S.A into P { m: I64 }` is refused: bundle apart-1.0, pinned at version 1, reads ss whole, and ss.P is new to it; a bundle stops blocking only when it is released" } } }
+  module app
+  split constructor S.A into P { m: I64 }
+    by match
+      | A { m } -> P { m: m }
+
+reopen
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor S.(A | B) into M { m: I64, was: Ab }", detail: "`merge constructor S.(A | B) into M { m: I64, was: Ab }` is refused: bundle apart-1.0, pinned at version 1, reads ss whole, and ss.M is new to it; a bundle stops blocking only when it is released" } } }
+  module app
+  merge constructor S.(A | B) into M { m: I64, was: Ab }
+
+reopen
+
+# No rule counts a field as read in such code, so the value's split applies and the file opens.
+migrate
+  module app
+  split constructor V.X into P { n: I64 }
+    by match
+      | X { n } -> P { n: n }
+
+reopen
+
+call apart-1.0 1
+----
+0
+
+call value-1.0 1
+----
+0

@@ -19,6 +19,6 @@ reopen
 bundle web-1.0 pins 1 edition "2026-10"
   import ts
   query q () -> Set Text = from v in vs select match v | V { x, w: M _ } -> x
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "enable W.N", detail: "`enable W.N` is refused: bundle web-1.0, pinned at version 1, reads a field whose type reaches W; a bundle stops blocking only when it is released" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "enable W.N", detail: "`enable W.N` is refused: bundle web-1.0, pinned at version 1, reads vs.w, whose type reaches W.N; a bundle stops blocking only when it is released" } } }
   module ts
   enable W.N

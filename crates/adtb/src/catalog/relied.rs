@@ -10,9 +10,9 @@ use adtb_lang::schema::{FieldDef, Schema, TypeDefKind, Uniqueness};
 use adtb_lang::types::{DenialIdx, RelId, Ty};
 
 use super::ids::{CatFieldId, CatRelId, CatTypeId, ctor_id, field_id, rel_id, relation};
-use super::readers::{Kind, Pinned, source_at, unique_ids};
+use super::readers::{Kind, Pinned, unique_ids};
 use super::rows::ElementTexts;
-use super::{Broken, Error, ctor_count};
+use super::{Error, ctor_count};
 
 /// Returns the catalog ids of the fields `names` of relation `r` of `schema`, `None` when one of
 /// them has none.
@@ -140,7 +140,8 @@ pub(super) fn objects(source: &Source, schema: &Schema) -> Result<Vec<Object>, E
 
 /// An object a live or registering reader relies on that a later version of its log lacks or
 /// takes to another meaning.
-pub(super) struct Lost {
+#[derive(Debug)]
+pub(crate) struct Lost {
     pub(super) object: Object,
     /// The names, in the schema it is lost from, of the relations the reader uses and it ranges over.
     pub(super) over: Vec<String>,
@@ -177,7 +178,7 @@ fn holding(schema: &Schema, id: CatTypeId) -> Ranged {
 
 /// Returns what `o`, an object of the version `at` is the program of, ranges over there, itself or
 /// through the functions it calls.
-fn ranged(at: &Compiled<Schema>, texts: &ElementTexts, o: &Object) -> Ranged {
+fn ranged(at: &Compiled<impl AsSchema>, texts: &ElementTexts, o: &Object) -> Ranged {
     let schema = at.schema();
     let own = o.relation.and_then(|r| relation(schema, r));
     let body = match &o.kind {
@@ -235,56 +236,25 @@ fn compared(
         .collect()
 }
 
-/// Returns each of `of` the last migration of `next`, from `before` to `now`, takes to another
-/// meaning, with the position of the operator that does.
-pub(super) fn changing(
-    before: &Compiled<impl AsSchema>,
-    next: &Source,
-    now: &Compiled<impl AsSchema>,
-    of: BTreeSet<Promise>,
-) -> Result<BTreeMap<Promise, usize>, Error> {
-    let differ = compared(before, now, of.into_iter());
-    let Some(last) = next.log().last().filter(|_| !differ.is_empty()) else {
-        return Ok(BTreeMap::new());
-    };
-    let of = differ.keys().copied().collect();
-    let taken = last.taken(&of).map_err(super::unresolved)?;
-    Ok((differ.into_iter())
-        .filter_map(|(p, same)| match (taken.get(&p), same) {
-            (Some(&at), _) => Some((p, at)),
-            (None, Same::No) => Some((p, 0)),
-            (None, _) => None,
-        })
-        .collect())
-}
-
-/// Returns each object of the version `p` pins that `now`, the current version of `source`, lacks,
-/// or has in another meaning: of `changed` alone, when given. Leaves out one over no relation `p`
-/// uses, and one no row is left for: over only relations `now` lacks and constructors a
-/// `remove constructor` since removed.
+/// Returns each object of the version `p` pins that `now`, the current version of `source`, lacks
+/// or has in another meaning. Leaves out one over no relation `p` uses, and one no row is left
+/// for: over only relations `now` lacks and constructors a `remove constructor` since removed.
 pub(super) fn lost(
     source: &Source,
     now: &Compiled<impl AsSchema>,
     p: &Pinned,
-    changed: Option<&BTreeMap<Promise, usize>>,
 ) -> Result<Vec<Lost>, Error> {
-    let dropped = lacking(&p.objects, now.schema());
-    let may_differ = |o: &&Object| {
-        o.promise()
-            .is_some_and(|x| changed.is_none_or(|c| c.contains_key(&x)))
-    };
-    let kept: Vec<&Object> = p.objects.iter().filter(may_differ).collect();
-    if dropped.is_empty() && kept.is_empty() || p.version == source.version() {
+    if p.version == source.version() {
         return Ok(Vec::new());
     }
-    let unchecked = |ds| Error::from(Broken::Unchecked(format!("version {}", p.version), ds));
-    let at = source_at(source, p.version).ok_or_else(|| unchecked(Vec::new()))?;
-    let compiled = at
-        .check()
-        .map_err(|ds| unchecked(ds.into_iter().map(|d| d.diag).collect()))?;
-    let differ = compared(&compiled, now, kept.iter().filter_map(|o| o.promise()));
+    let dropped = lacking(&p.objects, now.schema());
+    let differ = compared(
+        &p.compiled,
+        now,
+        p.objects.iter().filter_map(Object::promise),
+    );
     let differs = |o: &&Object| o.promise().is_some_and(|x| differ.contains_key(&x));
-    let kept = kept.into_iter().filter(differs).cloned();
+    let kept = p.objects.iter().filter(differs).cloned();
     let out: Vec<(Object, bool)> = (dropped.into_iter().map(|o| (o, false)))
         .chain(kept.map(|o| (o, true)))
         .collect();
@@ -292,8 +262,8 @@ pub(super) fn lost(
         return Ok(Vec::new());
     }
     let now = now.schema();
-    let schema = compiled.schema();
-    let texts = ElementTexts::of(&at, schema)?;
+    let schema = p.compiled.schema();
+    let texts = ElementTexts::of(&p.source, schema)?;
     let removed = source.removed_ctors().map_err(super::unresolved)?;
     let gone = |&(r, c): &(RelId, u32)| {
         relation(now, rel_id(schema, r)).is_none() || removed.contains(&ctor_id(schema, r, c).raw())
@@ -306,7 +276,7 @@ pub(super) fn lost(
     };
     let mut lost: Vec<Lost> = (out.into_iter())
         .filter_map(|(object, changed)| {
-            let Ranged { relations, ctors } = ranged(&compiled, &texts, &object);
+            let Ranged { relations, ctors } = ranged(&p.compiled, &texts, &object);
             if !ctors.is_empty() && ctors.iter().all(gone) {
                 return None;
             }
@@ -329,7 +299,7 @@ pub(super) fn lost(
         .collect();
     let open =
         |l: &Lost| l.changed && l.object.promise().map(|x| differ[&x]) == Some(Same::Unclear);
-    if changed.is_some() || !lost.iter().any(open) {
+    if !lost.iter().any(open) {
         return Ok(lost);
     }
     let of = lost

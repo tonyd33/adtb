@@ -56,6 +56,7 @@ scripts/commands/apply-migrations-judges-each-file-alone-so-that-a-refused-set-l
 scripts/commands/apply-migrations-keeps-the-query-windows.test: a Host step in the setup
 scripts/commands/apply-migrations-refuses-a-set-the-log-does-not-continue.test: a FileRoot step in the setup
 scripts/commands/apply-migrations-stops-at-the-first-refused-migration.test: a FileRoot step in the setup
+scripts/commands/apply-migrations-that-hold-a-type-added-since-a-live-bundles-pin-leaves-a-database-that-serves.test: a FileRoot step in the setup
 scripts/commands/apply-migrations-waits-for-an-open-transaction-and-applies-nothing-when-it-stays-open.test: a FileRoot step in the setup
 scripts/commands/set-setting-statement-limit-bounds-a-call-stating-none.test: a Loose step in the setup
 scripts/dump/a-restore-through-the-archive-to-its-end-is-refused-once-the-file-was-compacted.test: a Files step in the setup

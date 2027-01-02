@@ -1,0 +1,3 @@
+module app
+add type Colour = Red | Blue
+add field V.c: Colour fill Red

@@ -1,0 +1,37 @@
+# The field the bundle reads reached `P` at the pin and no longer does, so no value of `P` comes to it.
+schema
+  module app
+  type P = X | Y
+  type V = { a: I64, p: P }
+  type R = { id: I64, v: V }
+  relation rs : R key id
+  type Q = { id: I64, p: P }
+  relation qs : Q key id
+
+run
+  insert rs { id: 1, v: V { a: 5, p: X } }
+
+register web-1.0 pins 1 edition "2026-10"
+  import app
+  query all () -> Set I64 = from r in rs select r.v.a
+
+migrate
+  module app
+  drop field V.p
+
+migrate
+  module app
+  add constructor P.Z
+
+migrate
+  module app
+  enable P.Z
+
+reopen
+
+run
+  insert qs { id: 1, p: Z }
+
+call web-1.0 1
+----
+5

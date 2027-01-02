@@ -19,4 +19,4 @@ mark database
 bundle web-1.0 pins 1 edition "2026-10"
   import app
   query ids () -> Set Key pets = from p in pets select p.id
-reopen refused DowngradeRefused { cause: "bundle web-1.0, pinned at version 1, reads pets.Dog, enabled since" }
+reopen refused DowngradeRefused { cause: "bundle web-1.0, pinned at version 1, reads pets whole: pets.Dog is enabled since" }

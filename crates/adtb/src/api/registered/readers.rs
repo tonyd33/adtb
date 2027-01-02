@@ -48,7 +48,7 @@ fn readers(
         let c = c.map_err(refused)?;
         let reader = c.reader().expect("a bundle's registration has a header");
         catalog
-            .register(reader)
+            .register(reader, c.compiled.clone())
             .map_err(|e| refused(catalog_error(catalog.schema(), e)))?;
         let definer = definer(stored, &h.name, roles).map_err(refused)?;
         out.push(Live {

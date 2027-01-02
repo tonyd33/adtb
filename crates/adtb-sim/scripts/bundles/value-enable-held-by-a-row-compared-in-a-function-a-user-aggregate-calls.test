@@ -17,6 +17,6 @@ reopen
 bundle web-1.0 pins 2 edition "2026-10"
   import auth
   query q () -> Option I64 = tally(1 for p in profiles)
-migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Okta", detail: "`enable Provider.Okta` is refused: bundle web-1.0, pinned at version 2, reads a field whose type reaches Provider; a bundle stops blocking only when it is released" } } }
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Okta", detail: "`enable Provider.Okta` is refused: bundle web-1.0, pinned at version 2, reads accounts.provider, whose type reaches Provider.Okta; a bundle stops blocking only when it is released" } } }
   module auth
   enable Provider.Okta
