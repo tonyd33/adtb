@@ -223,7 +223,8 @@ pub(super) enum CrashAt {
 /// A change a script makes to the device's files with no database open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FileEdit {
-    /// The byte at the offset of the file at the path inverted, its middle one with none.
+    /// The byte at the offset of the file at the path, or of the one whose path starts with it,
+    /// inverted, its middle one with none.
     Spoil(String, Option<usize>),
     /// Every file whose path starts with the prefix removed.
     Remove(String),
@@ -252,10 +253,13 @@ pub(super) fn edit_files(rt: &SimRuntime, step: &Step, edit: &FileEdit) -> Resul
     let mut done = |op| complete(rt, &mut io, op).map_err(|e| Differs::at(step, e));
     match edit {
         FileEdit::Spoil(path, at) => {
-            let len = rt.files().get(path).map_or(0, Vec::len);
-            if len == 0 {
-                return Err(Differs::at(step, "no file of bytes is at the path"));
-            }
+            let paths = files(rt, path);
+            let path = match &paths[..] {
+                [one] => one,
+                [whole, ..] if whole == path => whole,
+                _ => return Err(Differs::at(step, "no one file starts with the prefix")),
+            };
+            let len = rt.files()[path].len();
             let open = Op::Open {
                 path: path.clone(),
                 how: OpenFor::Writing,
@@ -1032,7 +1036,7 @@ impl State {
                 };
                 Ok(r.dormant.iter().map(dormant).collect())
             }
-            Err(e) => Err(refused(&e)),
+            Err(e) => Err(unsummed(&refused(&e))),
         };
         settled(step, restore.want.clone(), got, "the restore differs")
     }
@@ -1076,7 +1080,19 @@ fn kind(damage: &Damage) -> String {
 
 /// Run a `probe files` step, no database open.
 pub(super) fn probe_files(rt: &SimRuntime, step: &Step, prefix: &str) -> Result<(), Differs> {
-    probe_rows(step, files(rt, prefix))
+    probe_rows(
+        step,
+        files(rt, prefix).iter().map(|p| unsummed(p)).collect(),
+    )
+}
+
+/// Returns `text` with `SUM` for each checksum of 64 hex digits an archive's file name ends with.
+fn unsummed(text: &str) -> String {
+    let parts = text.split('-').map(|part| match part.split_at_checked(64) {
+        Some((sum, rest)) if sum.bytes().all(|b| b.is_ascii_hexdigit()) => format!("SUM{rest}"),
+        _ => part.to_owned(),
+    });
+    parts.collect::<Vec<_>>().join("-")
 }
 
 fn files(rt: &SimRuntime, prefix: &str) -> Vec<String> {

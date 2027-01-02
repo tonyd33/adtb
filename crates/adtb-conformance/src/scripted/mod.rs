@@ -26,7 +26,7 @@
 //! - `option page_size N`: the page size each later open's create options state; `default`
 //!   states none.
 //! - `spoil FILE [at N]`, `remove PREFIX`, `mkdir DIR`: with no database open, the byte at offset N
-//!   of the file FILE, its middle one without N, inverted, every file whose path starts with PREFIX removed, or the directory DIR created, on
+//!   of the file FILE, or of the one whose path starts with FILE, its middle one without N, inverted, every file whose path starts with PREFIX removed, or the directory DIR created, on
 //!   the device. A spoil or remove that meets no file differs.
 //! - `migrate [at V] [refused VALUE]`: the body's migrations, each starting at a `module` line,
 //!   appended to the log, after its first V - 1 when `at V`, and the file reopened with it;
@@ -316,7 +316,8 @@
 //!   `True` or `False`, and `None` or `Some { value: INSTANT }`, each in textual syntax. A
 //!   relation the metrics count no constructor of differs.
 //! - `probe files [PREFIX]`: the database closes first, as before an open, and the rows are the
-//!   path of each file on the device beginning with PREFIX, sorted.
+//!   path of each file on the device beginning with PREFIX, sorted, the checksum an archive's
+//!   file name ends with written `SUM`, as in the refusal of a `restore`.
 //!
 //! In each row of `probe holding verify` and of `command` that is a value of `sys::Finding`, each
 //! text field but `witness` has the numbers after these phrases, each phrase starting a word and
