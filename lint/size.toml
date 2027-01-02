@@ -15,7 +15,7 @@
 [over]
 "crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 13647
 "crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10157
-"crates/adtb-sim/tests/server/bundles.rs" = 13947
+"crates/adtb-sim/tests/server/bundles.rs" = 13931
 
 [prod]
 "crates/adtb-client" = 8139
@@ -48,7 +48,7 @@
 "crates/adtb-server" = 435
 "crates/adtb-wire" = 10325
 "crates/adtb-shell" = 16699
-"crates/adtb-sim" = 590224
+"crates/adtb-sim" = 590208
 "crates/adtb-simkit" = 6472
 "crates/adtb-store" = 123476
 "crates/adtb-sys" = 19688
