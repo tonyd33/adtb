@@ -10,10 +10,14 @@ add relation ts : T key id index (n + 1) index (n * m + n)";
 /// Allowances tried past the least under which [`TEXT`] applies.
 const PAST: usize = 40;
 
+/// The allowances a search below the least tries, evenly spread, beside the ones it bisects.
+const BELOW: usize = 16;
+
 /// A migration is refused for its allowance alone, naming the pass that ran out, under each
-/// allowance below one, and applies under each from there, whether an operator or the end ran out.
+/// allowance tried below one, and applies under each of the [`PAST`] from there, whether an
+/// operator or the end ran out.
 #[test]
-fn a_migration_is_refused_for_its_allowance_alone_under_each_below_the_least_it_applies_in() {
+fn a_migration_is_refused_for_its_allowance_alone_below_the_least_it_applies_in() {
     let m = parse_migration(TEXT, Options::default()).ok();
     let m = m.expect("the migration parses");
     let start = Source::new(Vec::new()).expect("an empty source builds");
@@ -37,9 +41,18 @@ fn a_migration_is_refused_for_its_allowance_alone_under_each_below_the_least_it_
         }
         true
     };
-    let least = (0..)
-        .find(|&allowed| !refused(allowed))
-        .expect("an allowance it applies in");
+    let (mut below, mut least) = (0, 1);
+    assert!(refused(below), "no allowance refuses it");
+    while refused(least) {
+        (below, least) = (least, least * 2);
+    }
+    while least - below > 1 {
+        let mid = below + (least - below) / 2;
+        *if refused(mid) { &mut below } else { &mut least } = mid;
+    }
+    let applied: Vec<usize> = (0..BELOW).map(|i| least * i / BELOW).collect();
+    let applied: Vec<usize> = applied.into_iter().filter(|&a| !refused(a)).collect();
+    assert_eq!(Vec::<usize>::new(), applied, "applies below {least}");
     let past: Vec<usize> = (least..least + PAST)
         .filter(|&allowed| refused(allowed))
         .collect();

@@ -912,8 +912,9 @@ fn lawful(src: &Source, text: &str, seen: &mut Seen) -> Option<Source> {
     }
 }
 
-/// Every migration of the engine's script corpus, each script's applied in order from an empty
-/// source, keeps the laws [`lawful`] states.
+/// Every migration of one script in eight of the engine's corpus, and of every script under the
+/// nextest profile `deep`, each script's applied in order from an empty source, keeps the laws
+/// [`lawful`] states.
 #[test]
 fn the_migrations_of_the_script_corpus_keep_their_laws() {
     use std::sync::Mutex;
@@ -931,6 +932,12 @@ fn the_migrations_of_the_script_corpus_keep_their_laws() {
         })
         .collect();
     scripts.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    let step = if adtb_testkit::profile::every_case() {
+        1
+    } else {
+        8
+    };
+    let scripts: Vec<Vec<String>> = scripts.into_iter().step_by(step).collect();
     let mut users: BTreeMap<String, usize> = BTreeMap::new();
     for script in &scripts {
         let mut prefix = String::new();
