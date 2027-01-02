@@ -94,7 +94,7 @@ impl Terms {
     /// Returns a constructor, of those `shut` is true of, of a value or a tag that `row`, a row of
     /// type `own` or a set of them, or a field of one, can store below the row: one it builds, one it
     /// takes the tag of, or one it takes from anywhere but the same place of a row it replaces, a
-    /// term `old` is true of.
+    /// term `old` is true of. A variable of `named` stands for its term, or for an element of it.
     ///
     /// A value is walked once for each place it is stored at, and a schema bounds the places of a
     /// row.
@@ -103,10 +103,11 @@ impl Terms {
         schema: &Schema,
         own: TypeId,
         row: Tm,
+        mut named: HashMap<Var, Tm>,
         old: &dyn Fn(Tm) -> bool,
         shut: &dyn Fn(CtorRef, Taken) -> bool,
     ) -> Option<CtorRef> {
-        let (mut named, mut seen) = (HashMap::new(), HashSet::new());
+        let mut seen = HashSet::new();
         let mut todo = vec![(row, Vec::new())];
         while let Some((t, path)) = todo.pop() {
             if self.kept(t, &path, old, &named) || !seen.insert((t, path.clone())) {
@@ -131,8 +132,8 @@ impl Terms {
                 todo.push((x, path));
             } else if !inner.is_empty() {
                 todo.extend(inner.into_iter().map(|c| (c, path.clone())));
-            } else if let &Kind::Tag(of) = kind {
-                if let Some(c) = self.tagged(schema, of, &mut named, shut) {
+            } else if matches!(ty, Ty::Tag(_)) {
+                if let Some(c) = self.tagged(schema, t, &mut named, shut) {
                     return Some(c);
                 }
             } else if !matches!(ty, Ty::Key { .. })
@@ -172,8 +173,8 @@ impl Terms {
         each.filter(|(_, keeps)| *keeps).map(|(c, _)| c).collect()
     }
 
-    /// Returns a constructor, of those `shut` is true of, that the value of `of` can be, a variable
-    /// of `named` standing for its term.
+    /// Returns a constructor, of those `shut` is true of, that `of`, a value or a tag, can be or
+    /// name, a variable of `named` standing for its term.
     fn tagged(
         &self,
         schema: &Schema,
@@ -182,7 +183,8 @@ impl Terms {
         shut: &dyn Fn(CtorRef, Taken) -> bool,
     ) -> Option<CtorRef> {
         let (def, _) = sum(self.ty(of))?;
-        let rows = schema.relations.iter().any(|r| r.elem_def == def);
+        let value = matches!(self.ty(of), Ty::Tag(_));
+        let rows = !value && schema.relations.iter().any(|r| r.elem_def == def);
         // Each term holds the value at the path of fields, outermost last.
         let (mut todo, mut seen) = (Vec::new(), HashSet::new());
         todo.push((of, Vec::new(), schema.selected(def, &None)));
@@ -202,6 +204,10 @@ impl Terms {
                     todo.push((named[v], path, set));
                     continue;
                 }
+                Kind::Tag(x) => match self.tagged(schema, *x, named, shut) {
+                    None => continue,
+                    found => return found,
+                },
                 Kind::Field(x, name) => {
                     path.push(name.as_str());
                     todo.push((*x, path, set));

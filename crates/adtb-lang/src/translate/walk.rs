@@ -76,6 +76,8 @@ pub(super) struct Walk<'p, 'a> {
     probed: HashSet<Var>,
     /// The reads of the rows the inserts translated replace.
     held: Vec<Tm>,
+    /// The variables bound to a row an upsert inserts, with the rows it inserts.
+    proposed: HashMap<Var, Tm>,
     /// What the defaults and fills the translation splices read.
     spliced: ReadNeeds,
     fresh: Fresh,
@@ -139,6 +141,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             deletes: false,
             probed: HashSet::new(),
             held: Vec::new(),
+            proposed: HashMap::new(),
             spliced: ReadNeeds::none(),
             fresh: Fresh::new(),
             projected: Projected::new(),
@@ -185,9 +188,10 @@ impl<'p, 'a> Walk<'p, 'a> {
         };
         let x = site.old.filter(|_| !spliced);
         let old = |t| self.held.contains(&t) || out.kind(t).as_var().is_some_and(|v| Some(v) == x);
-        out.stores(to, own, row, &old, &shut).map_or(Ok(()), |c| {
-            Err(self.p.stopped(to, c.def(), c.index(), stage(to, c)))
-        })
+        out.stores(to, own, row, self.proposed.clone(), &old, &shut)
+            .map_or(Ok(()), |c| {
+                Err(self.p.stopped(to, c.def(), c.index(), stage(to, c)))
+            })
     }
 
     /// Note each `let`- or `fix`-bound variable whose value an insert or upsert of the arena
@@ -489,12 +493,14 @@ impl<'p, 'a> Walk<'p, 'a> {
                     }
                     Conflict::Unique(i) => Conflict::Unique(self.unique(rel, i)?),
                 };
+                let new = self.var(out, new)?;
+                self.proposed.insert(new, rows);
                 Kind::Upsert {
                     rel: to,
                     rows,
                     on,
                     old: self.bind_probed(out, old, to, &on)?,
-                    new: self.var(out, new)?,
+                    new,
                     otherwise: self.tm(out, otherwise, None)?,
                     single,
                 }

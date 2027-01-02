@@ -223,7 +223,7 @@ fn a_migration_under_a_live_bundle_leaves_a_file_that_opens_and_serves_it() {
 
 /// The rows a transaction writes with a tag it takes from a row, and the constructors the tag can
 /// be of, by letter.
-const TAKES: [(&str, &str); 6] = [
+const TAKES: [(&str, &str); 9] = [
     (
         "insert rs from (from p in ps.A select R { id: p.id + 9, t: tag(p) })",
         "A",
@@ -246,6 +246,18 @@ const TAKES: [(&str, &str); 6] = [
     ),
     (
         "insert rs from (from h in hs select R { id: h.id + 9, t: tag(h.p) })",
+        "ABC",
+    ),
+    (
+        "insert rs { id: 10, t: A } unless conflict on key else update old set { old with t: new.t }",
+        "A",
+    ),
+    (
+        "insert rs from (from p in ps.(A | C) select R { id: p.id + 9, t: tag(p) }) unless conflict on key else update old set { old with t: new.t }",
+        "AC",
+    ),
+    (
+        "insert rs from (from h in hs select R { id: h.id + 9, t: tag(h.p) }) unless conflict on key else update old set { old with t: new.t }",
         "ABC",
     ),
 ];

@@ -801,7 +801,7 @@ impl Model {
                 let shut = |c: CtorRef, _| Some(c) == closed;
                 let old = |t| terms.kind(t).as_var() == Some(x);
                 if terms
-                    .stores(schema, rel.elem_def, row, &old, &shut)
+                    .stores(schema, rel.elem_def, row, Default::default(), &old, &shut)
                     .is_some()
                 {
                     return refuse(format!(
