@@ -267,7 +267,7 @@ pub(crate) fn ty(j: &Json) -> Result<Type, String> {
             }
             Ok(Type::Sum {
                 name: text_of(&o["name"], "name")?,
-                ctors,
+                ctors: ctors.into_iter().collect(),
             })
         }
         "set" => Ok(Type::Set(Box::new(ty(&only(&["element"])?["element"])?))),

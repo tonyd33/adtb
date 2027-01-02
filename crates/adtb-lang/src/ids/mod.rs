@@ -639,6 +639,11 @@ impl CatalogIds {
         self.each(|l| &l.ctors).map(|(&c, &id)| (c, id))
     }
 
+    /// Returns the constructor of `def` whose id is `raw`.
+    pub fn ctor_numbered(&self, def: TypeId, raw: u64) -> Option<CtorRef> {
+        self.ctor_of(CatCtorId(raw)).filter(|c| c.def() == def)
+    }
+
     /// Returns each constructor of `def` by index.
     pub fn type_ctor_ids(&self, def: TypeId) -> impl Iterator<Item = (CtorRef, CatCtorId)> + '_ {
         self.range(|l| &l.ctors, CtorRef::all_of(def))

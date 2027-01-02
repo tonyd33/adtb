@@ -47,7 +47,7 @@ pub enum Type {
     /// value carries its tag exactly when the sum lists two or more.
     Sum {
         name: String,
-        ctors: Vec<Ctor>,
+        ctors: Ctors,
     },
     Set(Box<Type>),
     /// A key of `relation` naming the constructors `ctors`, encoded as its `value`.
@@ -73,6 +73,49 @@ pub struct Ctor {
     pub tag: u64,
     pub name: String,
     pub fields: Vec<Field>,
+}
+
+/// The constructors of a sum in the order listed, found by tag through a table made once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ctors {
+    listed: Vec<Ctor>,
+    /// The places of the constructors in the order of their tags.
+    by_tag: Vec<u32>,
+}
+
+impl Ctors {
+    fn tag(&self, at: &u32) -> u64 {
+        self.listed[*at as usize].tag
+    }
+
+    /// Returns the constructor of tag `tag`.
+    pub fn of(&self, tag: u64) -> Option<&Ctor> {
+        let at = self.by_tag.binary_search_by_key(&tag, |at| self.tag(at));
+        self.listed.get(self.by_tag[at.ok()?] as usize)
+    }
+
+    /// Returns a tag listed twice.
+    fn twice(&self) -> Option<u64> {
+        let twice = |p: &&[u32]| self.tag(&p[0]) == self.tag(&p[1]);
+        self.by_tag.windows(2).find(twice).map(|p| self.tag(&p[0]))
+    }
+}
+
+impl FromIterator<Ctor> for Ctors {
+    fn from_iter<I: IntoIterator<Item = Ctor>>(ctors: I) -> Ctors {
+        let listed = Vec::from_iter(ctors);
+        let mut by_tag: Vec<u32> = (0..).take(listed.len()).collect();
+        by_tag.sort_by_key(|at| listed[*at as usize].tag);
+        Ctors { listed, by_tag }
+    }
+}
+
+impl std::ops::Deref for Ctors {
+    type Target = [Ctor];
+
+    fn deref(&self) -> &[Ctor] {
+        &self.listed
+    }
 }
 
 /// A value of a [`Type`]. A newtype's value and a key's are those of the type each wraps; a value
@@ -192,10 +235,7 @@ pub fn encode(ty: &Type, v: &Value, w: &mut Writer) -> Result<()> {
         (Type::Uuid, Value::Uuid(b)) => w.fixed(b),
         (Type::Record { fields, .. }, Value::Record(xs)) => encode_fields(fields, xs, w)?,
         (Type::Sum { ctors, .. }, Value::Ctor { tag, fields }) => {
-            let c = ctors
-                .iter()
-                .find(|c| c.tag == *tag)
-                .ok_or(Error::NotOfType)?;
+            let c = ctors.of(*tag).ok_or(Error::NotOfType)?;
             if ctors.len() > 1 {
                 w.uvarint(*tag);
             }
@@ -291,14 +331,11 @@ fn decode_at(ty: &Type, r: &mut Reader<'_>) -> Result<Value> {
         Type::Uuid => Value::Uuid(array(r)?),
         Type::Record { fields, .. } => Value::Record(decode_fields(fields, r)?),
         Type::Sum { ctors, .. } => {
-            let c = match ctors.as_slice() {
+            let c = match &**ctors {
                 [one] => one,
                 _ => {
                     let tag = r.uvarint()?;
-                    ctors
-                        .iter()
-                        .find(|c| c.tag == tag)
-                        .ok_or(Error::UnknownTag(tag))?
+                    ctors.of(tag).ok_or(Error::UnknownTag(tag))?
                 }
             };
             Value::Ctor {
@@ -369,7 +406,7 @@ impl Type {
             Type::Sum { name, ctors } => {
                 w.text(name)?;
                 w.uvarint(ctors.len() as u64);
-                for c in ctors {
+                for c in ctors.iter() {
                     w.uvarint(c.tag);
                     w.text(&c.name)?;
                     write_fields(&c.fields, w)?;
@@ -430,10 +467,10 @@ impl Type {
                 if ctors.is_empty() {
                     return Err(Error::EmptySum);
                 }
-                let mut tags: Vec<u64> = ctors.iter().map(|c| c.tag).collect();
-                tags.sort_unstable();
-                if let Some(twice) = tags.windows(2).find(|t| t[0] == t[1]) {
-                    return Err(Error::DuplicateTag(twice[0]));
+                r.charge(ctors.len() * 4 * size_of::<u32>())?;
+                let ctors = Ctors::from_iter(ctors);
+                if let Some(twice) = ctors.twice() {
+                    return Err(Error::DuplicateTag(twice));
                 }
                 Type::Sum { name, ctors }
             }

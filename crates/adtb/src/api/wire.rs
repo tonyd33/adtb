@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use adtb_lang::refs::CtorRef;
 use adtb_lang::schema::{Generator, Schema, TypeDefKind};
 use adtb_lang::textual::{key_field_ty, key_names};
 use adtb_lang::types::{Base, Ctors, Fields, RelId, RelRef, Ty, TypeId};
@@ -650,23 +651,25 @@ fn back(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Value) -> Option<Val
             let at = match &**t {
                 Ty::Data { def, .. } => ctor_at(schema, *def, *tag)?,
                 Ty::Sum { ctors, .. } => {
-                    let name = &wcs.iter().find(|c| c.tag == *tag)?.name;
+                    let name = &wcs.of(*tag)?.name;
                     u32::try_from(ctors.iter().position(|(n, _)| n == name)?).ok()?
                 }
                 _ => return None,
             };
             Val::tag(at)
         }
-        (Ty::Set(t) | Ty::NonEmpty(t), Type::Set(we), Value::Set(xs)) => Val::set(
-            (xs.iter())
-                .map(|x| back(schema, t, env, we, x))
-                .collect::<Option<_>>()?,
-        ),
+        (Ty::Set(t) | Ty::NonEmpty(t), Type::Set(we), Value::Set(xs)) => {
+            let mut held = Vec::with_capacity(xs.len());
+            for x in xs {
+                held.push(back(schema, t, env, we, x)?);
+            }
+            Val::set(held.into_iter().collect())
+        }
         (Ty::Record(fs), Type::Record { fields: wfs, .. }, Value::Record(xs)) => {
             Val::record(unname(schema, fs, env, wfs, xs)?)
         }
         (Ty::Sum { ctors, .. }, Type::Sum { ctors: wcs, .. }, Value::Ctor { tag, fields }) => {
-            let c = wcs.iter().find(|c| c.tag == *tag)?;
+            let c = wcs.of(*tag)?;
             let at = ctors.iter().position(|(n, _)| *n == c.name)?;
             let fs = &ctors.get(at)?.1;
             Val::ctor(
@@ -733,11 +736,7 @@ pub(in crate::api) fn structure(w: &Type) -> Ty {
 
 /// Returns the position of the constructor of `def` whose wire tag is `tag`.
 fn ctor_at(schema: &Schema, def: TypeId, tag: u64) -> Option<u32> {
-    let TypeDefKind::Sum { ctors, .. } = &schema.ty(def).kind else {
-        return None;
-    };
-    let count = u32::try_from(ctors.len()).ok()?;
-    (0..count).find(|&at| wire_tag(schema, def, at) == Some(tag))
+    (schema.ids().ctor_numbered(def, tag)).map(CtorRef::index)
 }
 
 fn back_data(schema: &Schema, def: TypeId, env: &[Ty], w: &Type, v: &Value) -> Option<Val> {
@@ -751,7 +750,7 @@ fn back_data(schema: &Schema, def: TypeId, env: &[Ty], w: &Type, v: &Value) -> O
                     (0, fields, xs)
                 }
                 (Type::Sum { ctors: wcs, .. }, Value::Ctor { tag, fields }) => {
-                    let c = wcs.iter().find(|c| c.tag == *tag)?;
+                    let c = wcs.of(*tag)?;
                     (ctor_at(schema, def, *tag)?, &c.fields, fields)
                 }
                 _ => return None,

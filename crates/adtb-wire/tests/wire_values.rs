@@ -506,7 +506,8 @@ fn the_specification_examples_encode_as_written() {
                     field("gid", Type::Text),
                 ],
             })
-            .into(),
+            .into_iter()
+            .collect(),
     };
     let k = [0xab; 16];
     let google = Value::Ctor {
@@ -531,7 +532,9 @@ fn the_specification_examples_encode_as_written() {
                 name: "ByGoogle".into(),
                 fields: vec![field("gid", Type::Text)],
             },
-        ],
+        ]
+        .into_iter()
+        .collect(),
     };
     let by_google = Value::Ctor {
         tag: 2,
@@ -615,7 +618,9 @@ fn values_outside_their_type_are_refused() {
             tag: 5,
             name: "A".into(),
             fields: vec![],
-        }],
+        }]
+        .into_iter()
+        .collect(),
     };
     assert_eq!(
         refused(
@@ -674,7 +679,9 @@ fn descriptors_nest_to_the_depth_limit_and_no_deeper() {
                     tag: 1,
                     name: "A".into(),
                     fields: field(t),
-                }],
+                }]
+                .into_iter()
+                .collect(),
             },
             |v| Value::Ctor {
                 tag: 1,

@@ -14,7 +14,7 @@ pub use message::{
 };
 pub use primitives::{Limits, Position, Reader, Version, Writer};
 pub use reassembly::{Message, MessageLimits, Reassembler};
-pub use value::{Ctor, DEPTH, Field, ResultType, Type, Value, decode, encode, levels};
+pub use value::{Ctor, Ctors, DEPTH, Field, ResultType, Type, Value, decode, encode, levels};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {

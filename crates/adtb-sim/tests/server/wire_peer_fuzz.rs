@@ -128,7 +128,9 @@ fn typed(rng: &mut Rng) -> (Type, Vec<Vec<u8>>) {
                 ctors: vec![
                     ctor(2, "Active", Vec::new()),
                     ctor(300, "Suspended", vec![field("reason", Type::Text)]),
-                ],
+                ]
+                .into_iter()
+                .collect(),
             };
             let row = |rng: &mut Rng| match rng.below(2) {
                 0 => vec![2],
