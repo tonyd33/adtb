@@ -44,7 +44,7 @@ reopen
 command
   retire bundle before-1.0
 ----
-Bundle { id: bundles.key(1), name: "before-1.0", family: "before", owner: "owner", pins: migrations.key(1), hash: 0xe9dbeb8355f7cf24accb216a36f493d9e6af45fe7aa9cbedf18ed47e4cb126ab, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.013934Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:00.702502Z } }
+Bundle { id: bundles.key(1), name: "before-1.0", family: "before", owner: "owner", pins: migrations.key(1), hash: 0xe9dbeb8355f7cf24accb216a36f493d9e6af45fe7aa9cbedf18ed47e4cb126ab, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t1, priority: Regular, memory_share: None, workers: None, state: Retired { at: t2 } }
 
 migrate
   module app
@@ -70,7 +70,7 @@ reopen
 command
   retire bundle after-1.0
 ----
-Bundle { id: bundles.key(3), name: "after-1.0", family: "after", owner: "owner", pins: migrations.key(3), hash: 0x33815f81c157d99b197dd4005f938425acff1a5d2cec2d4f79dec48cfb53bea5, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.807033Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:01.570112Z } }
+Bundle { id: bundles.key(3), name: "after-1.0", family: "after", owner: "owner", pins: migrations.key(3), hash: 0x33815f81c157d99b197dd4005f938425acff1a5d2cec2d4f79dec48cfb53bea5, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t3, priority: Regular, memory_share: None, workers: None, state: Retired { at: t4 } }
 
 migrate
   module app

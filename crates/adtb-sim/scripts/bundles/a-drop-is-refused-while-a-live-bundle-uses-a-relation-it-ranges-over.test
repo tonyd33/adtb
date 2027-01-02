@@ -88,7 +88,7 @@ migrate
 command
   retire bundle xs-1.0
 ----
-Bundle { id: bundles.key(2), name: "xs-1.0", family: "xs", owner: "owner", pins: migrations.key(1), hash: 0x901d0913fcbbc34cc517653f4b886eb661531f0559d571e4361a8b70a063de9e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.014891Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:03.180153Z } }
+Bundle { id: bundles.key(2), name: "xs-1.0", family: "xs", owner: "owner", pins: migrations.key(1), hash: 0x901d0913fcbbc34cc517653f4b886eb661531f0559d571e4361a8b70a063de9e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t1, priority: Regular, memory_share: None, workers: None, state: Retired { at: t3 } }
 
 migrate
   module app
@@ -105,7 +105,7 @@ reopen
 command
   retire bundle ys-1.0
 ----
-Bundle { id: bundles.key(3), name: "ys-1.0", family: "ys", owner: "owner", pins: migrations.key(1), hash: 0x901d0913fcbbc34cc517653f4b886eb661531f0559d571e4361a8b70a063de9e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.015013Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:03.867759Z } }
+Bundle { id: bundles.key(3), name: "ys-1.0", family: "ys", owner: "owner", pins: migrations.key(1), hash: 0x901d0913fcbbc34cc517653f4b886eb661531f0559d571e4361a8b70a063de9e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t2, priority: Regular, memory_share: None, workers: None, state: Retired { at: t4 } }
 
 migrate
   module app

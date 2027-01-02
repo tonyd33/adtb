@@ -109,7 +109,7 @@ migrate
 command
   retire bundle web-1.0
 ----
-Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0xb96878d812b50d25893fbd558808e2c4d553fe1c624553fb077328a59eee1ef9, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.013934Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:03.904924Z } }
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0xb96878d812b50d25893fbd558808e2c4d553fe1c624553fb077328a59eee1ef9, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t1, priority: Regular, memory_share: None, workers: None, state: Retired { at: t2 } }
 
 migrate
   module app
@@ -132,7 +132,7 @@ reopen
 command
   retire bundle web-1.2
 ----
-Bundle { id: bundles.key(2), name: "web-1.2", family: "web", owner: "owner", pins: migrations.key(3), hash: 0xc93a76d0148a66d6849de54c164120c192cc40c727e108f35e25a57932d66865, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:04.020992Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:04.400432Z } }
+Bundle { id: bundles.key(2), name: "web-1.2", family: "web", owner: "owner", pins: migrations.key(3), hash: 0xc93a76d0148a66d6849de54c164120c192cc40c727e108f35e25a57932d66865, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t3, priority: Regular, memory_share: None, workers: None, state: Retired { at: t4 } }
 
 migrate
   module app

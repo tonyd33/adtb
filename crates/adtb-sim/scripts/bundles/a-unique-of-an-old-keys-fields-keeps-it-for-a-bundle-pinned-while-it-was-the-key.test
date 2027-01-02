@@ -86,7 +86,7 @@ reopen
 command
   retire bundle old-1.0
 ----
-Bundle { id: bundles.key(1), name: "old-1.0", family: "old", owner: "owner", pins: migrations.key(1), hash: 0xc3db055bc2083bed98768aee9dd658304a24e30499cc62f9f0a66caeb2e26b9d, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.013934Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:02.945571Z } }
+Bundle { id: bundles.key(1), name: "old-1.0", family: "old", owner: "owner", pins: migrations.key(1), hash: 0xc3db055bc2083bed98768aee9dd658304a24e30499cc62f9f0a66caeb2e26b9d, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t1, priority: Regular, memory_share: None, workers: None, state: Retired { at: t2 } }
 
 migrate
   module app

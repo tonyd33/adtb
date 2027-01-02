@@ -29,7 +29,7 @@ reopen
 command
   retire bundle web-1.0
 ----
-Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(2), hash: 0x47e8ae87d6291155e0b423a3e7b88acbc6596151671741475e324d553c911903, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: 2026-01-01T00:00:00.319126Z, priority: Regular, memory_share: None, workers: None, state: Retired { at: 2026-01-01T00:00:00.699431Z } }
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(2), hash: 0x47e8ae87d6291155e0b423a3e7b88acbc6596151671741475e324d553c911903, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t1, priority: Regular, memory_share: None, workers: None, state: Retired { at: t2 } }
 
 migrate
   module app

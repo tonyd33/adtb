@@ -170,6 +170,43 @@ impl Differs {
     }
 }
 
+/// Returns each text `found` holds.
+fn texts(found: &mut Found) -> Vec<&mut String> {
+    let mut out = vec![&mut found.head];
+    if let Some(c) = &mut found.values {
+        out.extend([&mut c.expected, &mut c.actual]);
+    }
+    if let Some(c) = &mut found.rows {
+        out.extend(c.expected.iter_mut().chain(&mut c.actual));
+    }
+    match &mut found.rewrite {
+        Some(Rewrite::Refusal { want, got }) => out.extend([want, got]),
+        Some(Rewrite::Rows(rows)) => out.extend(rows),
+        None => {}
+    }
+    out
+}
+
+/// Write each instant `found` prints as its token, and drop each difference whose tokens stand
+/// for what the step got.
+fn named(found: &mut Vec<Found>) {
+    let printed: Vec<String> = (found.iter_mut().flat_map(texts))
+        .map(|t| t.clone())
+        .collect();
+    let instants = clock::ranked(&printed);
+    found.retain_mut(|f| {
+        let held = (f.values.iter()).any(|c| clock::holds(&c.expected));
+        for text in texts(f) {
+            *text = clock::shown(text, &instants);
+        }
+        let same = match (&f.rows, &f.values) {
+            (Some(c), _) => c.expected == c.actual,
+            (None, c) => c.iter().any(|c| c.expected == c.actual),
+        };
+        !(held && same)
+    });
+}
+
 /// The version hash of each pinned log this process hashed, by its texts.
 static HASHED: Mutex<BTreeMap<Vec<String>, Result<String, String>>> = Mutex::new(BTreeMap::new());
 
@@ -303,11 +340,13 @@ pub(super) enum Answer {
 }
 
 /// Returns the difference of a step whose rows `d` states differ.
-fn rows_differ(step: &Step, d: Difference) -> Differs {
-    match d.got {
-        Some(Got::Rows(rows)) => Differs::at(step, "the rows differ").rows(&step.rows, &rows),
-        _ => Differs::at(step, d.message),
-    }
+fn rows_differ(step: &Step, d: Difference, unordered: bool) -> Differs {
+    let Some(Got::Rows(rows)) = d.got else {
+        return Differs::at(step, d.message);
+    };
+    let mut differs = Differs::at(step, "the rows differ");
+    differs.rowsort |= unordered;
+    differs.rows(&step.rows, &rows)
 }
 
 /// Compare the rows of a call with the step's as [`engine::compare`] does.
@@ -319,7 +358,7 @@ pub(super) fn call_rows(
     rowsort: bool,
 ) -> Result<(), Differs> {
     engine::compare(step.line, form, ordered, got, rowsort, &step.rows)
-        .map_err(|d| rows_differ(step, d))
+        .map_err(|d| rows_differ(step, d, !ordered))
 }
 
 /// Returns the values the queries of the step's body evaluate to, one per line.
@@ -385,7 +424,8 @@ struct Script {
     /// The position each `commit NAME position P` took, by P, and the id of each `begin NAME id
     /// I`, by I, in textual syntax.
     positions: BTreeMap<String, String>,
-    clock: clock::Clock,
+    /// Whether a value the script compares holds a token.
+    tokened: bool,
     faults: fault::State,
     out: Vec<Differs>,
     /// The runtime of the process running, which a sleeping host function waits in.
@@ -752,14 +792,19 @@ impl Script {
         let place = |text: &mut String| placed(text, &self.positions).map(|t| *text = t);
         let compare = |text: &mut String| {
             let t = placed(text, &self.positions)?;
-            *text = self.clock.place(&t)?;
+            if let Some(i) = clock::read(&t).first() {
+                return Err(format!(
+                    "`{i}` is an instant of the clock, which a token names"
+                ));
+            }
+            *text = clock::placed(&t);
             Ok(())
         };
         let mut done = Ok(());
         for row in &mut step.rows {
             done = done.and_then(|()| compare(row));
         }
-        if !matches!(self.clock, clock::Clock::Untokened) && clock::tokened(&step.body) {
+        if self.tokened && clock::tokened(&step.body) {
             done = Err("a token in a body, which is input and never compared".to_owned());
         }
         if let Head::Restore(r) = &mut step.head
@@ -984,7 +1029,7 @@ impl Script {
                     list: false,
                     rows: step.rows.clone(),
                 };
-                engine::directive(db, &conformance(kind)).map_err(|d| rows_differ(step, d))
+                engine::directive(db, &conformance(kind)).map_err(|d| rows_differ(step, d, false))
             }
             Head::Error(reason) => {
                 let want = rejected(reason);
@@ -1066,9 +1111,6 @@ fn answered(
 
 /// Run the script at `path` under the corpus `root`. Returns each directive that differs from
 /// it, each instant it prints as its token.
-///
-/// A script that states a token runs twice: the first run learns the instants it prints from
-/// what differs, each token standing for an instant no run prints.
 pub fn run_file(root: &Path, path: &Path) -> Vec<Found> {
     checked_file(root, path, false, None).0
 }
@@ -1092,63 +1134,14 @@ pub fn checked_file(
             return (vec![Found::at(None, e)], parity.then_some(tally));
         }
     };
-    let tokened = steps.iter().any(|s| {
-        let mut head = s.head.clone();
-        let value = compared(&mut head).map(|v| v.clone());
-        s.rows.iter().chain(&value).any(|t| clock::tokened(t))
-    });
-    let instants = tokened.then(|| {
-        let learnt = run_steps(root, path, steps.clone(), clock::Clock::Learning, None).found;
-        clock::ranked(&learnt.iter().map(Found::shown).collect::<Vec<_>>())
-    });
-    let clock = match &instants {
-        Some(i) => clock::Clock::Ranked(i.clone()),
-        None => clock::Clock::Untokened,
-    };
-    let ran = || run_steps(root, path, steps.clone(), clock, None);
+    let ran = || run_steps(root, path, steps.clone(), None);
     let (ran, noted) = if parity {
         parity::recorded(ran)
     } else {
         (ran(), Run::default())
     };
     let tally = parity.then(|| wire_parity(root, path, &steps, noted, ran.stopped, export));
-    let Some(instants) = instants else {
-        return (ran.found, tally);
-    };
-    let tokens = |t: &String| clock::shown(t, &instants);
-    let all = |ts: &Vec<String>| ts.iter().map(tokens).collect::<Vec<_>>();
-    let found = (ran.found.into_iter())
-        .map(|f| Found {
-            line: f.line,
-            head: tokens(&f.head),
-            values: f.values.map(
-                |Compared {
-                     expected: e,
-                     actual: a,
-                 }| Compared {
-                    expected: tokens(&e),
-                    actual: tokens(&a),
-                },
-            ),
-            rows: f.rows.map(
-                |Compared {
-                     expected: e,
-                     actual: a,
-                 }| Compared {
-                    expected: all(&e),
-                    actual: all(&a),
-                },
-            ),
-            rewrite: f.rewrite.map(|r| match r {
-                Rewrite::Refusal { want, got } => Rewrite::Refusal {
-                    want: tokens(&want),
-                    got: tokens(&got),
-                },
-                Rewrite::Rows(rows) => Rewrite::Rows(all(&rows)),
-            }),
-        })
-        .collect();
-    (found, tally)
+    (ran.found, tally)
 }
 
 /// Returns what comparing `process`, the operations the in-process run of `steps` noted, ending
@@ -1207,13 +1200,7 @@ fn wire_parity(
     }
     let last = steps.iter().rposition(|s| unformed(s, steps).is_none());
     let ran = &steps[..cut.unwrap_or(steps.len()).min(last.map_or(0, |l| l + 1))];
-    let wire = run_steps(
-        root,
-        path,
-        ran.to_vec(),
-        clock::Clock::Untokened,
-        Some(Parity::default()),
-    );
+    let wire = run_steps(root, path, ran.to_vec(), Some(Parity::default()));
     let mut over = wire.parity.unwrap_or_default();
     if let Some(why) = wire.stopped {
         over.stopped.get_or_insert(why);
@@ -1270,7 +1257,7 @@ fn exported(
     let setup = setup.map(|()| {
         let at = Parity::setup(trace::setup_origin(dir), steps, wire);
         let setup = steps[..first].to_vec();
-        let ran = run_steps(root, path, setup, clock::Clock::Untokened, Some(at));
+        let ran = run_steps(root, path, setup, Some(at));
         let mut run = ran.parity.unwrap_or_default();
         if let Some(why) = ran.stopped {
             run.stopped.get_or_insert(why);
@@ -1380,15 +1367,8 @@ struct Ran {
     stopped: Option<String>,
 }
 
-/// Run `steps`, the script at `path`, its tokens standing for what `clock` says, as the wire
-/// run `parity` when one.
-fn run_steps(
-    root: &Path,
-    path: &Path,
-    mut steps: Vec<Step>,
-    clock: clock::Clock,
-    parity: Option<Parity>,
-) -> Ran {
+/// Run `steps`, the script at `path`, as the wire run `parity` when one.
+fn run_steps(root: &Path, path: &Path, mut steps: Vec<Step>, parity: Option<Parity>) -> Ran {
     let dir = root.join(path);
     let dir = dir.parent().unwrap_or(root);
     for step in &mut steps {
@@ -1405,7 +1385,13 @@ fn run_steps(
         Some(Head::Seed(n)) => (*n, 1),
         _ => (0, 0),
     };
+    let tokened = steps.iter().any(|s| {
+        let mut head = s.head.clone();
+        let value = compared(&mut head).map(|v| v.clone());
+        s.rows.iter().chain(&value).any(|t| clock::tokened(t))
+    });
     let mut script = Script {
+        tokened,
         steps,
         next: start,
         log: Vec::new(),
@@ -1420,7 +1406,6 @@ fn run_steps(
         handles: Handles::default(),
         tasks: task::Tasks::default(),
         positions: BTreeMap::new(),
-        clock,
         faults: fault::State::new(FILE),
         out: Vec::new(),
         running: role::Running::default(),
@@ -1464,6 +1449,7 @@ fn run_steps(
     let mut out: Vec<Found> = script.out.iter().map(Differs::found).collect();
     let unopened = |s| Differs::at(s, "no open registers the bundle").found();
     out.extend(script.bundles.iter().map(unopened));
+    named(&mut out);
     let stopped = match ran {
         Ok(stopped) => stopped,
         Err(p) => Some(format!(

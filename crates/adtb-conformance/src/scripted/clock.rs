@@ -1,10 +1,25 @@
 //! Instants of the simulated clock in a script's values, compared by rank: a script states the
 //! instant of rank N among the distinct instants printed where its compared values hold a token
-//! as the token `tN`.
+//! as the token `tN`. A run compares a token as an instant no clock reads, and every step that
+//! holds one so differs until the run ends and its instants are ranked.
 
-/// The instant a token stands for in a run that has not yet learned its instants. No
-/// simulated clock reads it.
-const UNKNOWN: &str = "1970-01-01T00:00:00.000000Z";
+use std::fmt::Write as _;
+
+/// What the instant a token stands for while a script runs starts with.
+const HELD: &str = "1969-01-01T00:00:00.";
+
+/// Returns whether `text` holds an instant a token stands for.
+pub(super) fn holds(text: &str) -> bool {
+    text.contains(HELD)
+}
+
+/// Returns each instant in textual syntax `text` holds that the simulated clock can have read, in
+/// order: those of the half year after its start.
+pub(super) fn read(text: &str) -> Vec<&str> {
+    let mut all = instants_in(text);
+    all.retain(|i| ("2026-01-01T00:00:00.000001Z".."2026-07").contains(i));
+    all
+}
 
 /// Returns the length of the instant in textual syntax that starts `s`, if one does.
 fn instant_at(s: &[u8]) -> Option<usize> {
@@ -51,39 +66,18 @@ fn instants_in(text: &str) -> Vec<&str> {
     out
 }
 
-/// What an instant sorts by in time order.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct SortsBy {
-    seconds: String,
-    /// The digits after the point, padded.
-    fraction: String,
-}
-
-/// Returns the key `instant` sorts by in time order.
-fn when(instant: &str) -> SortsBy {
-    let body = instant.trim_end_matches('Z');
-    let (seconds, fraction) = body.split_once('.').unwrap_or((body, ""));
-    SortsBy {
-        seconds: seconds.to_owned(),
-        fraction: format!("{fraction:0<9}"),
-    }
-}
-
-/// Returns the distinct instants `texts` hold, in time order, leaving out the one a token
-/// stands for before a run learns its instants.
+/// Returns the distinct instants of the clock `texts` hold, in time order.
 pub(super) fn ranked(texts: &[String]) -> Vec<String> {
-    let mut all: Vec<String> = texts
-        .iter()
-        .flat_map(|t| instants_in(t))
-        .filter(|&i| i != UNKNOWN)
+    let mut all: Vec<String> = (texts.iter().flat_map(|t| read(t)))
         .map(str::to_owned)
         .collect();
-    all.sort_by_key(|i| when(i));
-    all.dedup_by_key(|i| when(i));
+    all.sort();
+    all.dedup();
     all
 }
 
-/// Call `f` with the byte range and rank of each token `tN` in `text` outside a text literal.
+/// Call `f` with the byte range and rank of each token `tN` in `text` outside a text literal, or
+/// after `at: ` inside one.
 fn each_token(text: &str, mut f: impl FnMut(std::ops::Range<usize>, usize)) {
     let bytes = text.as_bytes();
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -91,7 +85,8 @@ fn each_token(text: &str, mut f: impl FnMut(std::ops::Range<usize>, usize)) {
     let mut i = 0;
     while i < bytes.len() {
         let c = bytes[i];
-        if quoted {
+        let named = c == b't' && text[..i].ends_with("at: ");
+        if quoted && !named {
             (quoted, escaped) = (escaped || c != b'"', !escaped && c == b'\\');
             i += 1;
             continue;
@@ -121,60 +116,28 @@ pub(super) fn tokened(text: &str) -> bool {
     any
 }
 
-/// What a script's tokens stand for in one run.
-pub(super) enum Clock {
-    /// The script states no token: its values are compared as written.
-    Untokened,
-    /// A first run, learning the instants: each token stands for an instant no run prints.
-    Learning,
-    /// Each token stands for the instant of its rank.
-    Ranked(Vec<String>),
-}
-
-impl Clock {
-    /// Returns compared value `text` with each token replaced by the instant it stands for.
-    pub(super) fn place(&self, text: &str) -> Result<String, String> {
-        match self {
-            Clock::Untokened => Ok(text.to_owned()),
-            Clock::Learning => placed(text, None),
-            Clock::Ranked(instants) => placed(text, Some(instants)),
-        }
-    }
-}
-
-/// Returns `text` with each token replaced by the instant of its rank in `instants`, or by an
-/// instant no run prints when `instants` is not known yet.
-fn placed(text: &str, instants: Option<&[String]>) -> Result<String, String> {
-    let mut out = String::new();
-    let mut last = 0;
-    let mut missing = None;
+/// Returns `text` with each token replaced by the instant it stands for while a script runs.
+pub(super) fn placed(text: &str) -> String {
+    let (mut out, mut last) = (String::new(), 0);
     each_token(text, |range, rank| {
-        let instant = match instants {
-            None => UNKNOWN,
-            Some(all) => match rank.checked_sub(1).and_then(|i| all.get(i)) {
-                Some(i) => i,
-                None => {
-                    missing.get_or_insert(format!(
-                        "`t{rank}` names no instant: the run prints {}",
-                        all.len()
-                    ));
-                    UNKNOWN
-                }
-            },
-        };
         out.push_str(&text[last..range.start]);
-        out.push_str(instant);
+        write!(out, "{HELD}{rank:06}Z").expect("a string takes text");
         last = range.end;
     });
     out.push_str(&text[last..]);
-    missing.map_or(Ok(out), Err)
+    out
 }
 
-/// Returns `text` with each instant of `instants` replaced by its token.
+/// Returns `text` with each instant of `instants`, and each a token stands for, as its token.
 pub(super) fn shown(text: &str, instants: &[String]) -> String {
     let mut out = text.to_owned();
-    for (rank, instant) in instants.iter().enumerate().rev() {
-        out = out.replace(instant.as_str(), &format!("t{}", rank + 1));
+    for (i, instant) in instants.iter().enumerate().rev() {
+        out = out.replace(instant.as_str(), &format!("t{}", i + 1));
+    }
+    while let Some(at) = out.find(HELD) {
+        let digits = at + HELD.len();
+        let rank: usize = out[digits..digits + 6].parse().expect("six digits");
+        out.replace_range(at..digits + 7, &format!("t{rank}"));
     }
     out
 }
@@ -182,26 +145,20 @@ pub(super) fn shown(text: &str, instants: &[String]) -> String {
 #[test]
 fn tokens_rank_the_instants_in_time_order() {
     let printed = vec![
-        "[2026-01-01T04:00:00.1Z, 2026-01-01T00:00:00.143200Z]".to_owned(),
+        "[2026-01-01T04:00:00.100000Z, 2026-01-01T00:00:00.143200Z]".to_owned(),
         "Retired { at: 2026-01-01T00:00:00.143200Z }".to_owned(),
-        "[2026-01-01T00:00:01Z]".to_owned(),
+        "[2026-01-01T00:00:01.000000Z]".to_owned(),
     ];
     let instants = ranked(&printed);
     assert_eq!(
         vec![
             "2026-01-01T00:00:00.143200Z",
-            "2026-01-01T00:00:01Z",
-            "2026-01-01T04:00:00.1Z"
+            "2026-01-01T00:00:01.000000Z",
+            "2026-01-01T04:00:00.100000Z"
         ],
         instants
     );
-    assert_eq!(
-        Ok("[2026-01-01T04:00:00.1Z, \"t1\", t1x]".to_owned()),
-        placed("[t3, \"t1\", t1x]", Some(&instants))
-    );
-    assert_eq!(
-        Err("`t4` names no instant: the run prints 3".to_owned()),
-        placed("t4", Some(&instants))
-    );
+    let placed = placed("[t3, \"t1\", t1x]");
+    assert_eq!("[t3, \"t1\", t1x]", shown(&placed, &instants));
     assert_eq!("[t3, t1]", shown(&printed[0], &instants));
 }

@@ -333,10 +333,11 @@
 //! that match the longer.
 //!
 //! An instant is compared by rank, not value: `tN` in a row or an expected error, outside a text
-//! literal, stands for the instant of rank N, in time order, among the distinct instants the run
-//! produces where the script's tokens stand. A script with a token refuses one in a body. In a
-//! difference of such a script each instant produced appears as its token. Every instant a
-//! script compares is written as a token.
+//! literal or after `at: ` in one, stands for the instant of rank N, in time order, among the
+//! distinct instants the run produces where the script's tokens stand. A script with a token
+//! refuses one in a body. In a difference of such a script each instant produced appears as its
+//! token. An instant a step compares is written as a token when it lies in the half year after the
+//! clock's start, and is refused written otherwise.
 //!
 //! `pins N` with no hash in a header or body gains the hash of the first N migrations of the log:
 //! of that open's in a bundle file, else of the script's, each `log` step's included.

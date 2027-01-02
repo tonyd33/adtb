@@ -17,7 +17,7 @@ register web-1.0 pins 1 edition "2026-10"
 command
   apply migrations "migrations/0002-colour.adt"
 ----
-Migration { version: migrations.key(2), hash: 0xffe8fd7c1e4f38053d62a7013110e11ff4b63374ac5f1d83640996e51fb4f7e1, text: "module app\nadd type Colour = Red | Blue\nadd field V.c: Colour fill Red\n", applied: 2026-01-01T00:00:00.323781Z }
+Migration { version: migrations.key(2), hash: 0xffe8fd7c1e4f38053d62a7013110e11ff4b63374ac5f1d83640996e51fb4f7e1, text: "module app\nadd type Colour = Red | Blue\nadd field V.c: Colour fill Red\n", applied: t1 }
 
 call web-1.0 1
 ----
