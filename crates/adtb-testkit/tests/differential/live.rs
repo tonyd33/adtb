@@ -95,29 +95,25 @@ const OPERATORS: [(char, &str, &str); 9] = [
 fn opened(
     rt: SimRuntime,
     log: &[String],
-    bundle: &Registration,
+    options: &OpenOptions,
 ) -> Result<Database<SimRuntime>, OpenError> {
-    let options = OpenOptions {
-        registrations: vec![bundle.clone()],
-        ..creating()
-    };
-    Database::open_in(rt, "differential.adt", &Log::new(log.to_vec()), &options)
+    Database::open_in(rt, "differential.adt", &Log::new(log.to_vec()), options)
 }
 
-/// Returns the answers of `bundle` over `log` on an open after the one that applies its last
+/// Returns the answers of the bundle of `options` over `log` on an open after the one that applies its last
 /// migration, and the rows each of `wrong` returns; the refusal of that migration.
 fn reopened(
     sim: &mut Sim,
     log: &[String],
-    bundle: &Registration,
+    options: &OpenOptions,
     wrong: &[String],
 ) -> Result<(Vec<String>, Vec<String>), OpenError> {
-    process(sim, |rt| opened(rt, log, bundle).map(close))?;
+    process(sim, |rt| opened(rt, log, options).map(close))?;
     let shown = log.join("\n");
     Ok(process(sim, |rt| {
-        let db = opened(rt, log, bundle)
+        let db = opened(rt, log, options)
             .unwrap_or_else(|e| panic!("no open after a commit: {e:?}\n{shown}"));
-        let got = called(&db, bundle.name()).unwrap_or_else(|e| panic!("{e}\n{shown}"));
+        let got = called(&db, "web-1.0").unwrap_or_else(|e| panic!("{e}\n{shown}"));
         let rows = |w: &String| ad_hoc(&db, w).unwrap_or_else(|| panic!("`{w}` fails\n{shown}"));
         let left = wrong.iter().flat_map(rows).collect();
         close(db);
@@ -127,8 +123,6 @@ fn reopened(
 
 #[test]
 fn a_migration_under_a_live_bundle_leaves_a_file_that_opens_and_serves_it() {
-    let source = adtb_lang::signature::replay([FIRST]).expect("the log replays");
-    let hash = migrations::hex(&adtb::version_hash(&source).expect("the log resolves"));
     let mut reached = std::collections::BTreeMap::new();
     for (seed, at) in seeds_of(1).flat_map(|s| (0..BUNDLES.len()).map(move |b| (s, b))) {
         let (queries, field) = BUNDLES[at];
@@ -136,15 +130,15 @@ fn a_migration_under_a_live_bundle_leaves_a_file_that_opens_and_serves_it() {
         let rng = &mut Rng::new(seed * 7 + at as u64);
         let mut sim = Sim::new(seed, Config::default());
         let mut log = vec![FIRST.to_owned()];
-        let mut text = format!("bundle b-1.0 pins 1 ({hash}) edition \"2026-10\"\nimport app\n");
+        let mut text = String::new();
         for (i, (result, query, _)) in queries.iter().enumerate() {
             text.push_str(&format!("query q{i} () -> Set {result} = {query}\n"));
         }
-        let bundle = Registration::bundle(&text).expect("the bundle parses");
+        let options = pinned::pinned_to(FIRST, &text);
         let first = process(&mut sim, |rt| {
-            let db = opened(rt, &log, &bundle).expect("the bundle registers");
+            let db = opened(rt, &log, &options).expect("the bundle registers");
             write(&db, &ROWS.map(str::to_owned));
-            let got = called(&db, bundle.name()).expect("the bundle is served");
+            let got = called(&db, "web-1.0").expect("the bundle is served");
             close(db);
             got
         });
@@ -169,15 +163,15 @@ fn a_migration_under_a_live_bundle_leaves_a_file_that_opens_and_serves_it() {
                 let lines: Vec<&str> = ops[at].lines().collect();
                 let (op, why) = if moved.is_some() {
                     let i = queries.iter().position(|q| q.2 == drawn[at].0).expect("a query");
-                    (lines[0], format!("bundle b-1.0 pins 1: `q{i}` has no translation: it reaches what the operator changes, and this engine does not translate across it"))
+                    (lines[0], format!("bundle web-1.0 pins 1: `q{i}` has no translation: it reaches what the operator changes, and this engine does not translate across it"))
                 } else {
                     let ctor = lines[1].trim_start_matches("enable ");
-                    (lines[1], format!("`enable {ctor}` is refused: bundle b-1.0, pinned at version 1, reads {field}, whose type reaches {ctor}; a bundle stops blocking only when it is released"))
+                    (lines[1], format!("`enable {ctor}` is refused: bundle web-1.0, pinned at version 1, reads {field}, whose type reaches {ctor}; a bundle stops blocking only when it is released"))
                 };
                 format!("migration {} is refused: `{op}`: {why}", log.len())
             });
             let shown = || format!("seed {seed} under {queries:?}:\n{}", log.join("\n"));
-            let got = reopened(&mut sim, &log, &bundle, &wrong).map_err(|e| e.to_string());
+            let got = reopened(&mut sim, &log, &options, &wrong).map_err(|e| e.to_string());
             let want = refusal.clone().map_or(Ok((first.clone(), Vec::new())), Err);
             assert_eq!(want, got, "{}", shown());
             if refusal.is_some() {
@@ -207,5 +201,114 @@ fn a_migration_under_a_live_bundle_leaves_a_file_that_opens_and_serves_it() {
             reached.get(&(kind, true)).copied().unwrap_or(0),
             1,
         );
+    }
+}
+
+const CTORS: [&str; 3] = ["A", "B", "C"];
+
+/// The constructors of `R` with field `f`, in its header where `up`, and what a row of each takes.
+#[derive(Clone, Default)]
+struct Placed {
+    up: bool,
+    at: Vec<usize>,
+    takes: [u64; 3],
+}
+
+impl Placed {
+    /// Draw an operator on the field, its fill numbers from `v` on, and apply it. Returns its text
+    /// and its kind.
+    fn step(&mut self, rng: &mut Rng, v: u64) -> (String, &'static str) {
+        let one = rng.below(3) as usize;
+        if self.up {
+            self.at = (0..=rng.below(3) as usize).map(|i| (one + i) % 3).collect();
+            self.up = false;
+            let to: Vec<&str> = self.at.iter().map(|&c| CTORS[c]).collect();
+            return (format!("move field R.f to R.({})", to.join(" | ")), "down");
+        }
+        let Some(&c) = self.at.first() else {
+            (self.at, self.takes) = (vec![one], [v; 3]);
+            return (format!("add field R.{}.f: I64 fill {v}", CTORS[one]), "add");
+        };
+        if self.at.len() > 1 {
+            self.at.remove(0);
+            return (format!("drop field R.{}.f", CTORS[c]), "drop");
+        }
+        (
+            format!("move field R.{}.f to R fill {}", CTORS[c], self.raise(v)),
+            "up",
+        )
+    }
+
+    /// Put the field in the header. Returns the fill of each constructor that lacks it.
+    fn raise(&mut self, v: u64) -> String {
+        let mut fill = "match".to_owned();
+        for c in (0..3).filter(|c| !self.at.contains(c)) {
+            self.takes[c] = v + c as u64;
+            fill += &format!(" | {} _ -> {}", CTORS[c], self.takes[c]);
+        }
+        (self.up, self.at) = (true, vec![0, 1, 2]);
+        fill
+    }
+}
+
+#[test]
+fn a_pinned_insert_takes_what_the_operator_that_gave_its_constructor_the_field_fills() {
+    let first = "module app
+add module app
+add type R { id: I64 } = A { n: I64 } | B { n: I64 } | C { n: I64 }
+add relation rs : R key id
+";
+    let rows = "insert rs from [A { id: 1, n: 1 }, B { id: 2, n: 1 }, C { id: 3, n: 1 }]";
+    let text = format!("txn w () -> I64 = transact\n  {rows}\n  return 0\n");
+    let options = pinned::pinned_to(first, &text);
+    let mut reached = std::collections::BTreeMap::new();
+    for seed in seeds_of(1) {
+        let rng = &mut Rng::new(seed);
+        let mut sim = Sim::new(seed, Config::default());
+        let mut log = vec![first.to_owned()];
+        let mut placed = Placed::default();
+        let mut undo: Option<(Placed, &str)> = None;
+        let mut undone = Vec::new();
+        for v in (100..800).step_by(100) {
+            let (text, kind) = if let Some((was, kind)) = undo.take() {
+                let mut text = format!("revert {:04}", log.len());
+                if kind == "down" && placed.at.len() < 3 {
+                    text += &format!("\n  fill R.{}.f = ", CTORS[placed.at[0]]);
+                    text += &placed.raise(v);
+                } else {
+                    placed = was;
+                }
+                (text, format!("revert {kind}"))
+            } else {
+                let before = placed.clone();
+                let (text, kind) = placed.step(rng, v);
+                // The revert of a move that names a later constructor first takes no fill.
+                let whole = placed.at.len() == 3 || placed.at.is_sorted();
+                let new = !undone.contains(&kind);
+                if whole && new && (kind == "down" || kind == "up") {
+                    undo = Some((before, kind));
+                    undone.push(kind);
+                }
+                (text, kind.to_owned())
+            };
+            *reached.entry(kind).or_insert(0) += 1;
+            log.push(format!("module app\n{text}\n"));
+            let shown = || format!("seed {seed}:\n{}", log.join("\n"));
+            process(&mut sim, |rt| {
+                let db = opened(rt, &log, &options).unwrap_or_else(|e| panic!("{e}\n{}", shown()));
+                called(&db, "web-1.0").unwrap_or_else(|e| panic!("{e}\n{}", shown()));
+                for &c in &placed.at {
+                    let text = format!("from r in rs.{} select r.f", CTORS[c]);
+                    let want = Some(vec![format!("Int({})", placed.takes[c])]);
+                    assert_eq!(want, ad_hoc(&db, &text), "{} {}", CTORS[c], shown());
+                }
+                write(&db, &["delete r in rs".to_owned()]);
+                close(db);
+            });
+        }
+    }
+    println!("{reached:?}");
+    for kind in ["down", "up", "revert down", "revert up"] {
+        profile::assert_reached(kind, reached.get(kind).copied().unwrap_or(0), 1);
     }
 }

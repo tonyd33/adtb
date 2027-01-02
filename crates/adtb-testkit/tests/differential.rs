@@ -1181,9 +1181,14 @@ fn drawing(op: Operator) -> Vec<u64> {
 }
 
 /// Sweep the walks drawing `op` with `check`.
-fn take_back(op: Operator, check: fn(u64, &Walk) -> Option<String>) {
+fn take_back(op: Operator, check: impl Fn(u64, &Walk) -> Option<String>) {
     let name = format!("{op:?}");
     sweep_seeds(&name, drawing(op), TAKE_BACK_STEPS, &[], check);
+}
+
+/// Sweep the walks drawing `op` with the laws of each migration that draws it.
+fn take_back_laws(op: Operator) {
+    take_back(op, |seed, w| laws_across(seed, w, |ops| ops.contains(&op)));
 }
 
 /// Returns the first query of `case` on which `db` disagrees with the reference, named by
@@ -1587,11 +1592,19 @@ fn rewritten(db: &Database<SimRuntime>, rewrites: &[&Pinned], names: &[String]) 
 
 /// Returns the first migration of walk `w` that breaks the pinned-query law.
 fn laws(seed: u64, w: &Walk) -> Option<String> {
-    w.steps.iter().enumerate().find_map(|(k, step)| {
-        panic::catch_unwind(AssertUnwindSafe(|| pinned_law(seed, w, k)))
-            .unwrap_or_else(|p| Some(format!("panics: {}", panic_message(&*p))))
-            .map(|m| format!("migration {} of {:?}: {m}", k + 2, step.operators))
-    })
+    laws_across(seed, w, |_| true)
+}
+
+/// Returns what [`laws`] does of the migrations of `w` whose operators `of` holds of.
+fn laws_across(seed: u64, w: &Walk, of: impl Fn(&[Operator]) -> bool) -> Option<String> {
+    let steps = w.steps.iter().enumerate();
+    steps
+        .filter(|(_, t)| of(&t.operators))
+        .find_map(|(k, step)| {
+            panic::catch_unwind(AssertUnwindSafe(|| pinned_law(seed, w, k)))
+                .unwrap_or_else(|p| Some(format!("panics: {}", panic_message(&*p))))
+                .map(|m| format!("migration {} of {:?}: {m}", k + 2, step.operators))
+        })
 }
 
 /// The walks per default run of a law sweep, [`profile::deep`] sized, unless `ADTB_DIFF_CASES` says
@@ -1616,7 +1629,7 @@ fn sweep_seeds(
     seeds: Vec<u64>,
     steps: usize,
     skip: &[Operator],
-    check: fn(u64, &Walk) -> Option<String>,
+    check: impl Fn(u64, &Walk) -> Option<String>,
 ) {
     let mut found = Vec::new();
     for &seed in &seeds {
@@ -1774,7 +1787,7 @@ fn removing_a_constructor_keeps_engine_equal_to_reference() {
 
 #[test]
 fn removing_a_constructor_keeps_its_laws() {
-    take_back(Operator::RemoveConstructor, laws);
+    take_back_laws(Operator::RemoveConstructor);
 }
 
 #[test]
@@ -1784,7 +1797,7 @@ fn dropping_a_unique_keeps_engine_equal_to_reference() {
 
 #[test]
 fn dropping_a_unique_keeps_its_laws() {
-    take_back(Operator::DropUnique, laws);
+    take_back_laws(Operator::DropUnique);
 }
 
 #[test]
@@ -1794,7 +1807,7 @@ fn dropping_a_check_keeps_engine_equal_to_reference() {
 
 #[test]
 fn dropping_a_check_keeps_its_laws() {
-    take_back(Operator::DropCheck, laws);
+    take_back_laws(Operator::DropCheck);
 }
 
 #[test]

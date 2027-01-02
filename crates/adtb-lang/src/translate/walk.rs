@@ -48,6 +48,8 @@ pub(super) struct Lacked<'s> {
     k: u32,
     name: &'s str,
     ty: &'s Ty,
+    /// The operator whose fill gives it, by position.
+    filler: Option<usize>,
 }
 
 /// One pass over an arena of terms at one version, building terms at the later version.

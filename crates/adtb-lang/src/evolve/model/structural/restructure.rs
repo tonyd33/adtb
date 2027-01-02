@@ -283,7 +283,7 @@ impl Model {
             (Some(x), None) => RowMap::Route {
                 def: def_in(schema, t),
                 from: sources.iter().map(|&c| ctor_in(schema, c)).collect(),
-                routing: x.rows,
+                routing: Arc::new(x.rows),
             },
             (None, Some(map)) => map,
             (None, None) => image.held_map(schema)?,

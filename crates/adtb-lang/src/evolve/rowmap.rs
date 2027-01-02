@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use super::*;
 use crate::ids::{CatCtorId, CatFieldId, CatIndexId};
@@ -67,7 +67,7 @@ pub enum RowMap {
         def: TypeId,
         ctors: Vec<u32>,
         field: CatFieldId,
-        fill: RowFn,
+        fill: Arc<RowFn>,
     },
     /// Each row of a constructor takes into field `to` the value of its field `from`, for each of
     /// `copied`.
@@ -80,7 +80,7 @@ pub enum RowMap {
     Route {
         def: TypeId,
         from: Vec<u32>,
-        routing: RowFn,
+        routing: Arc<RowFn>,
     },
     /// Each row of a constructor of `rows` becomes a row of constructor `into`, field
     /// `discriminator` holding the constructor of the discriminator's sum `rows` pairs it with,

@@ -65,7 +65,8 @@ impl Walk<'_, '_> {
     /// Returns the value of constructor `k` with the fields `given` and those it lacks, at type `ty`,
     /// inside the bindings of its fields. Where it is a row an insert at `site` stores, each field it
     /// lacks is instead that of the row of `k` the snapshot holds at its key, if any: the one it
-    /// replaces, or one the insert fails on.
+    /// replaces, or one the insert fails on. Refuse a value that lacks a field its constructor has
+    /// at the earlier version, which the write may state.
     pub(super) fn value(
         &mut self,
         out: &mut Terms,
@@ -77,7 +78,7 @@ impl Walk<'_, '_> {
         let Ty::Data { def, args, .. } = &ty else {
             unreachable!("a declared type maps to a declared type");
         };
-        let mut lacks = Vec::new();
+        let mut missing = Vec::new();
         for (n, ty) in Map::fields(self.map.to, *def, args, k) {
             if let Some(&value) = given.fields.get(&n) {
                 let (held, schema) = (out.ty(value), self.map.to);
@@ -88,8 +89,20 @@ impl Walk<'_, '_> {
                 }
                 continue;
             }
-            let (def, name, ty) = (*def, &n, &ty);
-            let value = self.missing(out, site, &Lacked { def, k, name, ty }, &mut given)?;
+            missing.push((self.p.filler(*def, k, &n)?, n, ty));
+        }
+        // A fill may read a field an operator before its own gave.
+        missing.sort_by_key(|m| m.0);
+        let mut lacks = Vec::new();
+        for (filler, n, ty) in missing {
+            let lacked = Lacked {
+                def: *def,
+                k,
+                name: &n,
+                ty: &ty,
+                filler,
+            };
+            let value = self.missing(out, site, &lacked, &mut given)?;
             given.give(n.clone(), value);
             lacks.push(n);
         }
@@ -193,8 +206,8 @@ impl Walk<'_, '_> {
 
     /// Returns the value of field `lacked` that a write at `site` of a value with the fields
     /// `given` lacks: the replaced row's when it has the field's constructor, else the
-    /// relation's default, else the fill of the operator that added the field. At no site, the
-    /// fill.
+    /// relation's default, else the fill of the operator that gave the constructor the field. At no
+    /// site, the fill.
     pub(super) fn missing(
         &mut self,
         out: &mut Terms,
@@ -202,8 +215,8 @@ impl Walk<'_, '_> {
         lacked: &Lacked<'_>,
         given: &mut Fields,
     ) -> R<Tm> {
-        let fallback = self.fallback(out, site.map(|s| s.rel), lacked, given)?;
         let (def, k, name, fty) = (lacked.def, lacked.k, lacked.name, lacked.ty);
+        let fallback = self.fallback(out, site.map(|s| s.rel), lacked, given)?;
         let old = site.and_then(|s| s.old);
         let old_ty = old.map_or(Ty::Unit, |x| out.var_info(x).ty.clone());
         let mut set = Map::ctor_set(self.map.to, &old_ty).unwrap_or_default();
@@ -246,8 +259,9 @@ impl Walk<'_, '_> {
 
     /// Returns the value of field `lacked` that a write into `rel` of a value with the fields
     /// `given` lacks when no replaced row gives it: the relation's default, else the fill of the
-    /// operator that added the field. With no `rel`, the fill, refused when two values of one row
-    /// may differ or it may fault, or where it would decide an order the pin knows.
+    /// operator that gave the constructor the field. With no `rel`, the fill, refused when two
+    /// values of one row may differ or it may fault, or where it would decide an order the pin
+    /// knows.
     fn fallback(
         &mut self,
         out: &mut Terms,
@@ -288,7 +302,7 @@ impl Walk<'_, '_> {
             text: op,
             written,
             ahead,
-        }) = self.p.fill(def, k, name)?
+        }) = lacked.filler.map(|o| self.p.fill(o)).transpose()?.flatten()
         else {
             return Err(refused(
                 self.p.blame_field(id, true),

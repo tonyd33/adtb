@@ -1690,7 +1690,10 @@ order:
 2. otherwise the relation's current default for the field in that
    constructor
    ([derived.md §4](derived.md#4-defaults));
-3. otherwise, the fill of the operator that added or moved the field.
+3. otherwise, the fill of the operator that gave the constructor the
+   field: the last that added the field to the constructor, or moved it
+   there with a fill. A move that carries the constructor's own field is
+   passed over: an operator before it gave the field.
 
 ```adt fragment
 -- 0033, from version 32
@@ -1702,6 +1705,10 @@ add default identities.EmailPass.verified = true
 -- it updates an EmailPass row: verified keeps the row's value
 -- it deletes an EmailPass row and inserts one at its key: the same
 ```
+
+After `add field R.B.f: I64 fill 6` and
+`move field R.B.f to R fill match | A a -> 2`, a bundle pinned before
+both inserts a `B` with `f` 6 and an `A` with `f` 2.
 
 Rulings: surface/version-serving/translate, surface/version-serving/untranslatable/translate-at-apply, engine/pinned-version, surface/lease-policy/translate-stale, spec/evolution/translatable/semantic-via-triggers, spec/evolution/translated-fields/same-ctor
 

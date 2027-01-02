@@ -10,15 +10,15 @@ use walk::Spliced;
 
 use crate::check::Compiled;
 use crate::evolve::{
-    Code, Does, Failed, Logged, Reached, Resolved, ResolvedBody, ResolvedField, ResolvedOp, RowFn,
-    RowMap, Source,
+    Code, Does, Failed, Logged, Reached, Resolved, ResolvedBody, ResolvedOp, RowFn, RowMap, Source,
+    Step,
 };
 use crate::ids::{CatCtorId, CatFieldId, CatFunctionId, CatRelId, CatTypeId, Space};
 use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, NormalProgram, NormalQuery};
 use crate::permission::{ReadNeeds, Requirement};
 use crate::reads::{Charge, ReadSet};
-use crate::schema::{AheadRelation, Committed, FieldRef, Schema, Stage};
+use crate::schema::{AheadRelation, Committed, CtorRef, FieldRef, Schema, Stage};
 use crate::span::{Diag, FileDiag, Span};
 use crate::types::*;
 
@@ -100,10 +100,10 @@ struct Op {
     reverts: bool,
 }
 
-/// The fill of an operator that adds a field.
+/// The fill of an operator that gives a field.
 struct Fill {
     /// The fill, a function of the row before the operator.
-    fun: Rc<RowFn>,
+    fun: Arc<RowFn>,
     /// The operator's text.
     text: String,
     /// The source the fill was written at.
@@ -116,8 +116,8 @@ struct Fill {
 enum Origin {
     /// Operator `.1` of migration `.0` of the log.
     Logged(usize, usize),
-    /// A step of a revert, with the fill of the field it adds and the source it leaves.
-    Reverted(Option<(Rc<RowFn>, Rc<Source>)>),
+    /// A step of a revert.
+    Reverted(Rc<Step>),
 }
 
 /// The translation from a pinned version to a later one.
@@ -136,6 +136,9 @@ pub struct Pinned<'a> {
 }
 
 type R<T> = Result<T, Failed<Untranslatable>>;
+
+const UNCROSSED: &str =
+    "it reaches what the operator changes, and this engine does not translate across it";
 
 /// The constructors at the later version new since the pin a translation reaches, each with its
 /// relation.
@@ -619,11 +622,7 @@ impl<'a> Pinned<'a> {
         for o in self.ops.iter() {
             let hit = o.touches.iter().any(crosses);
             if hit {
-                return Err(refused(
-                    Some(o.text.clone()),
-                    "it reaches what the operator changes, and this engine does not translate \
-                     across it",
-                ));
+                return Err(refused(Some(o.text.clone()), UNCROSSED));
             }
         }
         Ok(())
@@ -681,37 +680,80 @@ impl<'a> Pinned<'a> {
         Ok(n)
     }
 
-    /// Returns the fill of the operator that added field `name` of constructor `c` of `def`, at
-    /// the later version.
-    fn fill(&self, def: TypeId, c: u32, name: &str) -> R<Option<Fill>> {
-        let Some(id) = map::field_id(self.map.to, def, c, name) else {
+    /// Returns the position of the operator whose fill gives constructor `c` of `def` its field
+    /// `name`, at the later version: the last that added the field to it or moved the field there
+    /// with a fill, a field a move copied followed back to the one it was. Returns `None` when none
+    /// does. Refuse a field followed back to one of the earlier version, whose value the
+    /// constructor may state.
+    ///
+    /// Preconditions:
+    /// - The constructor at the earlier version gives the field no value.
+    fn filler(&self, def: TypeId, c: u32, name: &str) -> R<Option<usize>> {
+        let to = self.map.to;
+        let ctor = to.ty(def).ctor_at(c).and_then(|c| to.ids().ctor_id(c));
+        let (Some(ctor), Some(mut id)) = (ctor, map::field_id(to, def, c, name)) else {
             return Ok(None);
         };
-        let Some(o) = self
-            .ops
-            .iter()
-            .find(|o| o.touches.contains(&field(Does::Adds, id)))
-        else {
-            return Ok(None);
-        };
-        let found = match &o.from {
-            Origin::Logged(i, k) => {
-                let logged = &self.to_source.log()[*i];
-                let (_, steps) = logged
-                    .stepped(*k)
-                    .map_err(|f| failed(Some(o.text.clone()), f))?;
-                let after = steps.last().map(|s| s.after.source().clone());
-                filled(steps.into_iter().flat_map(|s| s.maps)).zip(after)
+        for (i, o) in self.ops.iter().enumerate().rev() {
+            if o.touches.contains(&field(Does::Adds, id)) {
+                return Ok(Some(i));
             }
-            Origin::Reverted(fill) => fill
-                .as_ref()
-                .map(|(f, after)| (f.clone(), (**after).clone())),
+            if !o.touches.iter().any(|t| t.0 == Does::Moves) {
+                continue;
+            }
+            let step = self.step(o)?;
+            let after = step.after.schema().map_err(|ds| {
+                let ds = ds.into_iter().map(|d| d.diag).collect();
+                failed(Some(o.text.clone()), Failed::Refused(ds))
+            })?;
+            let at = after.ids().ctor_of(ctor).map(CtorRef::index);
+            let taken = step.maps.iter().find_map(|m| match m {
+                RowMap::Copy { copied, .. } => copied
+                    .iter()
+                    .find(|x| x.to.raw() == id && Some(x.ctor) == at)
+                    .map(|x| Some(x.from)),
+                RowMap::Fill { field, .. } if field.raw() == id => Some(None),
+                _ => None,
+            });
+            match taken {
+                Some(None) => return Ok(Some(i)),
+                Some(Some(f)) if self.map.from.ids().field_of(f).is_some() => {
+                    return Err(refused(Some(o.text.clone()), UNCROSSED));
+                }
+                Some(Some(f)) => id = f.raw(),
+                None => {}
+            }
+        }
+        Ok(None)
+    }
+
+    /// Returns the last step of `o`, an operator after the pin.
+    fn step(&self, o: &Op) -> R<Rc<Step>> {
+        let (i, k) = match &o.from {
+            Origin::Logged(i, k) => (*i, *k),
+            Origin::Reverted(step) => return Ok(step.clone()),
         };
-        Ok(found.map(|(f, written)| Fill {
-            ahead: self.ahead_at(&f.schema, &o.from),
-            fun: f,
+        let fail = |f| failed(Some(o.text.clone()), f);
+        let (_, mut steps) = self.to_source.log()[i].stepped(k).map_err(fail)?;
+        let last = steps
+            .pop()
+            .ok_or_else(|| refused(Some(o.text.clone()), "the operator takes no step"))?;
+        Ok(Rc::new(last))
+    }
+
+    /// Returns the fill of operator `at`, one that gives a field.
+    fn fill(&self, at: usize) -> R<Option<Fill>> {
+        let o = &self.ops[at];
+        let step = self.step(o)?;
+        let fun = step.maps.iter().find_map(|m| match m {
+            RowMap::Fill { fill, .. } => Some(fill.clone()),
+            _ => None,
+        });
+        Ok(fun.map(|fun| Fill {
+            ahead: self.ahead_at(&fun.schema, &o.from),
+            fun,
             text: o.text.clone(),
-            written,
+            written: step.after.source().clone(),
         }))
     }
 
@@ -780,13 +822,6 @@ fn failed(operator: Option<String>, f: Failed<Vec<Diag>>) -> Failed<Untranslatab
     })
 }
 
-fn filled(maps: impl IntoIterator<Item = RowMap>) -> Option<Rc<RowFn>> {
-    maps.into_iter().find_map(|m| match m {
-        RowMap::Fill { fill, .. } => Some(Rc::new(fill)),
-        _ => None,
-    })
-}
-
 /// Returns each operator that revert `k` of `logged`, whose text is `text`, applies, as applying
 /// it resolved it.
 fn reverted(logged: &Logged, k: usize, text: &str) -> R<Vec<Op>> {
@@ -796,18 +831,11 @@ fn reverted(logged: &Logged, k: usize, text: &str) -> R<Vec<Op>> {
     let mut out = Vec::new();
     for s in steps {
         if let Some(a) = &s.applied {
-            let r = a.clone();
-            let fill = match r.op {
-                Resolved::Field(ResolvedField::Add { .. }) => {
-                    filled(s.maps).map(|f| (f, Rc::new(s.after.source().clone())))
-                }
-                _ => None,
-            };
             out.push(Op {
-                from: Origin::Reverted(fill),
                 text: text.to_string(),
-                touches: r.objects(),
-                reverts: matches!(r.op, Resolved::Revert { .. }),
+                touches: a.objects(),
+                reverts: matches!(a.op, Resolved::Revert { .. }),
+                from: Origin::Reverted(Rc::new(s)),
             });
         }
     }

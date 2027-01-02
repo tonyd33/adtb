@@ -338,7 +338,7 @@ impl Model {
             def,
             ctors: filling.ctors.unwrap_or(all),
             field: cat_field(field),
-            fill: row_fn,
+            fill: Arc::new(row_fn),
         })
     }
 

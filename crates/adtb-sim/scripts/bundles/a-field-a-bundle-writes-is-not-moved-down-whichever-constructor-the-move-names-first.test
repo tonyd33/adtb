@@ -1,0 +1,15 @@
+schema
+  module app
+  type R { k: I64, f: I64 } = A | B { n: I64 }
+  relation rs : R key k
+    default f = 9
+
+register w-1.0 pins 1 edition "2026-10"
+  import app
+  txn t (k: I64) -> I64 = transact
+    insert rs.B { k: k, n: 1, f: 50 }
+    return 0
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "move field R.f to R.(B | A)", detail: "bundle w-1.0 pins 1: `t` has no translation: it reaches what the operator changes, and this engine does not translate across it" } } }
+  module app
+  move field R.f to R.(B | A)
