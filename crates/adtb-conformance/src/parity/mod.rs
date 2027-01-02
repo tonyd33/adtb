@@ -228,6 +228,8 @@ pub(crate) struct Run {
     /// The steps with no wire form, by kind.
     pub(crate) skipped: BTreeMap<String, usize>,
     pub(crate) messages: BTreeSet<Message>,
+    /// The command that runs only in process, by each line whose text is one.
+    pub(crate) local: BTreeMap<usize, &'static str>,
     /// Why the run stopped short, when it did.
     pub(crate) stopped: Option<String>,
     /// Each operation the client made, as a trace states it.
@@ -352,10 +354,16 @@ pub(crate) fn open_settings<R: adtb::runtime::Runtime>(
     Ok(out)
 }
 
+/// Each command that runs only in process.
+#[cfg(feature = "scripts")]
+const LOCAL: [&str; 3] = ["compact into", "apply migrations", "restore"];
+
 #[cfg(feature = "scripts")]
 impl Run {
-    /// Take `text`, one of the case's, for the keys it states.
-    pub(crate) fn state(&mut self, text: &str) {
+    /// Take `text`, one of the case's at `line`, for the keys it states and whether a server runs it.
+    pub(crate) fn state(&mut self, line: usize, text: &str) {
+        let local = (LOCAL.into_iter()).find(|command| text.trim_start().starts_with(command));
+        self.local.extend(local.map(|command| (line, command)));
         self.given.extend(canon::stated(text));
     }
 
@@ -449,7 +457,14 @@ pub(crate) fn compared(process: &Run, wire: &Run) -> Tally {
                 }
                 t.compared += 1;
                 let raw = (&process.observed[i].outcome, &wire.observed[i].outcome);
-                if canon::refused_at_bind(raw.0, raw.1) {
+                let local = process.local.get(&p.line).is_some_and(|command| {
+                    let refused = shown(&w.outcome);
+                    refused.starts_with(
+                        r#"refused {"ctor":"Rejected","fields":{"reason":{"ctor":"Invalid","#,
+                    ) && refused.contains(&format!("`{command}`"))
+                        && refused.contains("in process")
+                });
+                if local || canon::refused_at_bind(raw.0, raw.1) {
                     continue;
                 }
                 if let Some(d) = differs(&p.outcome, &w.outcome) {
@@ -565,12 +580,70 @@ fn differs(p: &Outcome, w: &Outcome) -> Option<String> {
         }
         (Outcome::Failed { value: a, .. }, Outcome::Failed { value: b, .. }) if a == b => None,
         (p, w) if p == w => None,
-        (p, w) => Some(format!(
-            "{} in process, {} over the wire",
-            shown(p),
-            shown(w)
-        )),
+        (p, w) => Some(halves(&shown(p), &shown(w))),
     }
+}
+
+/// The keys of a manifest's lines whose value moves with the format, the log or the clock.
+#[cfg(feature = "scripts")]
+const MOVING: [&str; 16] = [
+    "catalog_version",
+    "checkpoint",
+    "checksum",
+    "damage_list_page",
+    "end",
+    "end_time",
+    "file_id",
+    "file_pages",
+    "format",
+    "lives_page",
+    "log_block",
+    "page_formats",
+    "parent",
+    "quarantine_page",
+    "snapshot",
+    "start",
+];
+
+/// Returns `text` with the name of each value that moves in its place, and the values by name: a
+/// line of [`MOVING`] or a part of a manifest, and a number of six digits or more, such as a
+/// log position or the id of a transaction.
+#[cfg(feature = "scripts")]
+fn moving(text: &str) -> (String, BTreeMap<String, Vec<String>>) {
+    let mut held = BTreeMap::<String, Vec<String>>::new();
+    let mut hide = |name: &str, value: &str| {
+        (held.entry(name.to_owned()).or_default()).push(value.to_owned());
+        name.to_owned()
+    };
+    let mut line = |line: &str| match line.split_once(' ') {
+        Some((key, value)) if MOVING.contains(&key) => hide(key, value),
+        Some(("part", value)) => hide("part", value),
+        _ => (line.split_inclusive(|c: char| !c.is_alphanumeric()))
+            .map(|piece| {
+                let word = piece.trim_end_matches(|c: char| !c.is_alphanumeric());
+                if word.len() < 6 || word.contains(|c: char| !c.is_ascii_digit()) {
+                    return piece.to_owned();
+                }
+                hide("number", word) + &piece[word.len()..]
+            })
+            .collect(),
+    };
+    let lines: Vec<String> = text.split("\\n").map(&mut line).collect();
+    (lines.join("\\n"), held)
+}
+
+/// Returns the message that `p` in process is `w` over the wire, each value that moves by its
+/// name, and the names both hold with other values.
+#[cfg(feature = "scripts")]
+fn halves(p: &str, w: &str) -> String {
+    let ((p, held), (w, other)) = (moving(p), moving(w));
+    let differs = |name: &&String| other.get(*name).is_some_and(|o| *o != held[*name]);
+    let names: Vec<&str> = held.keys().filter(differs).map(String::as_str).collect();
+    let names = match names[..] {
+        [] => String::new(),
+        _ => format!(", which differ in {}", names.join(", ")),
+    };
+    format!("{p} in process, {w} over the wire{names}")
 }
 
 #[cfg(feature = "scripts")]
@@ -584,8 +657,9 @@ fn items_differ(p: &Item, w: &Item) -> Option<String> {
     }
     let (mut a, mut b) = (p.rows.clone(), w.rows.clone());
     if p.ordered != Some(true) {
-        a.sort();
-        b.sort();
+        for rows in [&mut a, &mut b] {
+            rows.sort_by_cached_key(|r| (moving(&String::from_utf8_lossy(r)).0, r.clone()));
+        }
     }
     (a != b).then(|| {
         let each = |rows: &[Vec<u8>]| {
@@ -593,9 +667,8 @@ fn items_differ(p: &Item, w: &Item) -> Option<String> {
             shown.collect::<Vec<_>>().join(", ")
         };
         format!(
-            "rows [{}] in process, [{}] over the wire",
-            each(&a),
-            each(&b)
+            "rows {}",
+            halves(&format!("[{}]", each(&a)), &format!("[{}]", each(&b)))
         )
     })
 }

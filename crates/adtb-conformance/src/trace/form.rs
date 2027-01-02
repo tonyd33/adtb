@@ -1,17 +1,11 @@
 //! Whether the differences a replay found at a line are those the lists state for it.
 
-use adtb_wire::wire::Type;
-
 use crate::runner::ServeLine;
-
-use super::json::{ErrorNames, error_names, unhex};
 
 /// What an outcome over the wire is, without the keys, clocks and hashes that differ from one
 /// server to another.
 #[derive(Debug, PartialEq, Eq)]
 enum Form<'a> {
-    /// Refused with an error of this class and reason.
-    Refused(String, String),
     /// Refused before Ready, for this reason.
     Unbound(&'a str),
     /// As many results.
@@ -24,28 +18,10 @@ enum Form<'a> {
     Other(&'a str),
 }
 
-/// Returns the form of `wire`, what a difference states over the wire, an error's value read as
-/// `error`, the prelude sum's type.
-fn form<'a>(wire: &'a str, error: &Type) -> Form<'a> {
-    let other = Form::Other(wire);
+/// Returns the form of `wire`, what a difference states over the wire.
+fn form(wire: &str) -> Form<'_> {
     if let Some(reason) = wire.strip_prefix("refused before Ready with ") {
         return Form::Unbound(reason);
-    }
-    if let Some(refused) = wire.strip_prefix("refused ") {
-        let names = match refused.split_once(" (") {
-            Some((_, value)) => (value.strip_suffix(')'))
-                .and_then(unhex)
-                .and_then(|value| error_names(error, &value)),
-            None => (refused.split_once(' ')).and_then(|(class, reason)| {
-                Some(ErrorNames {
-                    class: unquoted(class)?,
-                    reason: unquoted(reason)?,
-                })
-            }),
-        };
-        return names.map_or(other, |ErrorNames { class, reason }| {
-            Form::Refused(class, reason)
-        });
     }
     if let Some(count) = wire.strip_suffix(" results") {
         return Form::Results(count);
@@ -56,12 +32,7 @@ fn form<'a>(wire: &'a str, error: &Type) -> Form<'a> {
     if let Some(completion) = wire.strip_prefix("Some(").and_then(|w| w.strip_suffix(')')) {
         return Form::Completes(completion.split('(').next().unwrap_or_default());
     }
-    other
-}
-
-fn unquoted(name: &str) -> Option<String> {
-    let name = name.strip_prefix('"')?.strip_suffix('"')?;
-    Some(name.to_owned())
+    Form::Other(wire)
 }
 
 /// Returns how many rows `rows` prints, one after the other with a comma between: the commas
@@ -89,21 +60,20 @@ const HALVES: &str = " in process, ";
 /// Returns whether `got`, a difference a replay found, is `listed`, one the parity over the
 /// simulated network finds: what the run in process observed is the same, and what came over the
 /// wire has the same form. A message of no two halves is the same whole.
-fn agrees(listed: &str, got: &str, error: &Type) -> bool {
+fn agrees(listed: &str, got: &str) -> bool {
     let Some(at) = listed.find(HALVES) else {
         return listed == got;
     };
     let (process, wire) = listed.split_at(at + HALVES.len());
-    let halves = |wire: &str| wire.strip_suffix(" over the wire").map(str::to_owned);
+    let halves = |wire: &'_ str| Some(wire.rsplit_once(" over the wire")?.0.to_owned());
     match (halves(wire), got.strip_prefix(process).and_then(halves)) {
-        (Some(want), Some(got)) => form(&want, error) == form(&got, error),
+        (Some(want), Some(got)) => form(&want) == form(&got),
         _ => false,
     }
 }
 
-/// Returns whether the differences `got` at a line are those `line` states, an error's value read
-/// as `error`, the prelude sum's type.
-pub(super) fn admits(line: &ServeLine, got: &[&str], error: &Type) -> bool {
+/// Returns whether the differences `got` at a line are those `line` states.
+pub(super) fn admits(line: &ServeLine, got: &[&str]) -> bool {
     match line {
         ServeLine::Differs(want) => {
             let (mut want, mut got) = (want.clone(), got.to_vec());
@@ -115,7 +85,7 @@ pub(super) fn admits(line: &ServeLine, got: &[&str], error: &Type) -> bool {
         ServeLine::Parity(listed) => {
             let mut left = got.to_vec();
             let found = listed.iter().all(|l| {
-                let at = left.iter().position(|g| agrees(l, g, error));
+                let at = left.iter().position(|g| agrees(l, g));
                 at.map(|i| left.swap_remove(i)).is_some()
             });
             found && left.is_empty()
@@ -126,16 +96,14 @@ pub(super) fn admits(line: &ServeLine, got: &[&str], error: &Type) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::trace::json;
 
     /// A listed line passes while its run in process states the same and what comes over the wire
     /// is alike but for keys, clocks and hashes.
     #[test]
     fn a_listed_line_admits_its_run_in_process_whole_and_its_wire_form_alone() {
-        let error = json::error_type().expect("the edition is known");
         let two = r#"CallText: result 1: rows [(1, Text("a, b"))] in process, [(1, Text("a")), (2, Text("]"))] over the wire"#;
-        let refused = "Call: 1 results in process, refused Rejected reason 73 (32490161) over the \
-                       wire";
+        let refused =
+            "Call: 1 results in process, refused Rejected Invalid (Text(\"a\")) over the wire";
         let position = "Commit: completes Some(Commit((0, 0))) in process, Some(Commit((1, 0))) \
                         over the wire";
         let unsent = "Call: 1 results in process, refused by the client before it is sent over the \
@@ -164,17 +132,17 @@ mod tests {
             ),
             (
                 refused,
-                r#"Call: 1 results in process, refused "Rejected" "Invalid" over the wire"#,
-                true,
-            ),
-            (
-                refused,
-                r#"Call: 1 results in process, refused "Rejected" "Denied" over the wire"#,
+                "Call: 1 results in process, refused Rejected Invalid (Text(\"b\")) over the wire",
                 false,
             ),
             (
                 refused,
-                r#"Call: 1 results in process, refused "Fatal" "Invalid" over the wire"#,
+                "Call: 1 results in process, refused Rejected Denied over the wire",
+                false,
+            ),
+            (
+                refused,
+                "Call: 1 results in process, refused Fatal Invalid (Text(\"a\")) over the wire",
                 false,
             ),
             (
@@ -206,11 +174,11 @@ mod tests {
             ("the runs part: x", "the runs part: y", false),
         ] {
             let line = ServeLine::Parity(vec![listed]);
-            assert_eq!(admitted, admits(&line, &[got], &error), "{got}");
+            assert_eq!(admitted, admits(&line, &[got]), "{got}");
         }
         let both = ServeLine::Parity(vec![refused, unsent]);
-        assert!(admits(&both, &[unsent, refused], &error));
-        assert!(!admits(&both, &[unsent, unsent], &error));
-        assert!(!admits(&both, &[refused], &error));
+        assert!(admits(&both, &[unsent, refused]));
+        assert!(!admits(&both, &[unsent, unsent]));
+        assert!(!admits(&both, &[refused]));
     }
 }

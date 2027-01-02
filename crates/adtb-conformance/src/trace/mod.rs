@@ -20,7 +20,7 @@ use adtb::runtime::Clock;
 use adtb_sys::os::{Backend, OsRuntime};
 use serde_json::{Map, Value as Json, json};
 
-use crate::parity::{CLIENT, Export, Outcome, Run, hex, password};
+use crate::parity::{CLIENT, Export, Run, hex, password};
 use crate::runner::slow;
 
 use json::DescribedBundle;
@@ -191,11 +191,8 @@ fn traced(
             let o = paired
                 .next()
                 .ok_or("an operation observed past the run in process")?;
-            let mut expected = json::outcome(&o.outcome, &error)
+            let expected = json::outcome(&o.outcome, error)
                 .map_err(|why| format!("line {}: not run in process: {why}", o.line))?;
-            if let Outcome::Failed { shown, .. } = &o.outcome {
-                expected["failed"]["shown"] = json!(shown);
-            }
             op.insert("expected".into(), expected);
         }
         if op["op"] == "call" {

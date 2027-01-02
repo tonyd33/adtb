@@ -596,8 +596,7 @@ session), and one of:
 Each operation carries `expected`, the in-process outcome in the form
 the parity notes it: result items (ResultType bytes, ordered flag, row
 bytes and row value JSON), completion and attempts; or the Error value's
-bytes with its class and reason name and, as `shown`, the text the
-parity prints of it; or a refusal before Ready by reason; or bound,
+bytes with its class and reason name; or a refusal before Ready by reason; or bound,
 opened or `unsent`. A value JSON is the rendering of a wire value by its
 type: integers of at most 32 bits and `Date` as JSON numbers; `I64`,
 decimal unscaled values and the microsecond counts as decimal strings;
@@ -617,8 +616,7 @@ Each SDK's runner, for each trace: copies `setup/`, starts `adtb
 serve --only-asked` on the copy (§6), generates the code of each descriptor
 under `bundles/` with its own generator, makes each operation through
 its client and the generated functions, and writes `observed-LANG.json`
-holding, for each operation, its outcome in the form of `expected`,
-`shown` left out, with
+holding, for each operation, its outcome in the form of `expected`, with
 each row's value JSON rendered from the value its decoder returned (the
 generated decoder for a call, the dynamic one for text), and the
 messages its client sent. Before a call, it decodes `args` with the
@@ -690,8 +688,13 @@ included, or that a line the parity lists agrees. A line only
 `parity-differs.txt` lists differs with the messages it lists. What each
 states in process is the same whole, since the run in process is
 deterministic; what it states over the wire has the same form, a
-refusal's class and reason, or how many results or rows came, since keys,
-clocks and hashes differ from one server to another. A section of that
+refusal whole, or how many results or rows came, since keys, clocks and
+hashes differ from one server to another. A message prints a log
+position, a transaction id and each line of a manifest that moves with
+the format or the log by its kind, and names each kind both runs hold
+with other values. A text that is a command only the program runs is no
+difference where the server refuses it as `Invalid`, naming the command and
+that it runs in process. A section of that
 list awaiting a ruling fails the comparison, and one that lists no
 difference does not read. A Cancel sent with its request is compared
 exactly; a case whose Cancel loses the race to its call's end against

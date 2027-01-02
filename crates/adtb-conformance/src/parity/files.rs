@@ -37,7 +37,7 @@ pub(crate) fn checked(
     };
     process.stopped = stopped;
     for d in script.directives() {
-        process.state(d.body());
+        process.state(d.line(), d.body());
     }
     let schemas = (script.directives().iter()).filter(|d| *d.kind() == Kind::Schema);
     for _ in schemas {

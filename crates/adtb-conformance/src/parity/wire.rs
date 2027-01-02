@@ -291,12 +291,7 @@ pub(crate) fn failed(e: &Error) -> Outcome {
 pub(crate) fn refused(e: ClientError, what: &str) -> Outcome {
     match e {
         ClientError::Server(f) => Outcome::Failed {
-            shown: format!(
-                "{:?} reason {} ({})",
-                f.class,
-                f.reason,
-                super::hex(&f.value)
-            ),
+            shown: String::new(),
             value: f.value,
         },
         ClientError::Handshake(r) => Outcome::Unbound(format!("{:?}", r.reason)),

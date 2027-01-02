@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use adtb_wire::wire::{self, Limits, Reader, ResultType, Value};
 
 use super::{Item, Observed, Outcome, Pos, hex};
+use crate::trace::json;
 
 /// The constructor ids of `RejectReason`'s `Violated` and `RetryReason`'s `Serialization`.
 const VIOLATED: u64 = 66;
@@ -133,6 +134,13 @@ pub(super) fn refused_at_bind(p: &Outcome, w: &Outcome) -> bool {
         .is_some_and(|r| r.class == 50 && BIND.iter().any(|(id, n)| *id == r.reason && n == name))
 }
 
+/// Returns the error `value` encodes, with the names of its constructors and fields.
+fn named(value: &[u8]) -> Option<String> {
+    let error = json::error_type().ok()?;
+    let read = json::values(&[error], value)?.pop()?;
+    Some(json::value(error, &read)?.to_string())
+}
+
 fn limits(bytes: &[u8]) -> Limits {
     Limits {
         bytes: bytes.len(),
@@ -237,7 +245,7 @@ impl Read {
                 completion: *completion,
                 attempts: *attempts,
             },
-            (Read::Error(Some(e)), Outcome::Failed { shown, .. }) => {
+            (Read::Error(Some(e)), Outcome::Failed { value: raw, .. }) => {
                 let mut rows: Vec<String> = e.rows.iter().map(|v| ranks.canon(v)).collect();
                 rows.sort();
                 let txn = e.txn.map(|t| ranks.txn(t));
@@ -252,7 +260,7 @@ impl Read {
                 );
                 Outcome::Failed {
                     value: value.into_bytes(),
-                    shown: shown.clone(),
+                    shown: named(raw).unwrap_or_else(|| hex(raw)),
                 }
             }
             (_, o) => o.clone(),

@@ -449,7 +449,7 @@ struct Conns<'t> {
     proven: BTreeSet<String>,
     sent: BTreeSet<Message>,
     /// The edition's `Error` type.
-    error: Type,
+    error: &'static Type,
 }
 
 /// Replay the trace at `at` in `slot`, writing its observed file and leaving none of an earlier
@@ -578,7 +578,7 @@ impl Conns<'_> {
                 "an operation of no kind this replayer makes: {kind}"
             )),
         };
-        json::outcome(&out, &self.error)
+        json::outcome(&out, self.error)
     }
 
     /// Connect as `key`'s role, bound as `bind` states, setting the role's password first when

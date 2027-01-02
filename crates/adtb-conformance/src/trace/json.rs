@@ -2,6 +2,7 @@
 //! values rendered by their type, and the outcome of each operation.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use adtb_wire::wire::{self, Ctor, Field, Limits, Reader, ResultType, Type, Value};
 use serde_json::{Map, Value as Json, json};
@@ -45,9 +46,12 @@ pub(crate) fn parsed(text: &str) -> Result<Json, String> {
 }
 
 /// Returns the type of the prelude sum `Error` of the newest edition.
-pub(crate) fn error_type() -> Result<Type, String> {
-    let edition = adtb::edition_descriptor(adtb::EDITIONS[0])?;
-    Ok(descriptor(&edition)?.error)
+pub(crate) fn error_type() -> Result<&'static Type, String> {
+    static ERROR: LazyLock<Result<Type, String>> = LazyLock::new(|| {
+        let edition = adtb::edition_descriptor(adtb::EDITIONS[0])?;
+        Ok(descriptor(&edition)?.error)
+    });
+    ERROR.as_ref().map_err(Clone::clone)
 }
 
 /// Returns the descriptor `text` holds, refusing one whose `format` is another or whose `version`
@@ -468,8 +472,7 @@ pub(crate) fn outcome_of(j: &Json) -> Result<Outcome, String> {
         Json::Object(o) => match o.iter().next() {
             Some((k, f)) if k == "failed" && o.len() == 1 => Outcome::Failed {
                 value: hexed(&f["value"])?,
-                shown: (f["shown"].as_str())
-                    .map_or_else(|| format!("{} {}", f["class"], f["reason"]), str::to_owned),
+                shown: String::new(),
             },
             Some((k, Json::String(r))) if k == "unbound" => Outcome::Unbound(r.clone()),
             Some((k, d)) if k == "done" => {

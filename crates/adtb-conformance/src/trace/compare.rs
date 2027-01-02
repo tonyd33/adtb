@@ -132,10 +132,10 @@ pub(crate) fn compare(
         };
         let mut tally = compared(&process, &replay);
         ops += tally.compared;
-        tally.differences.extend(decoded(&t, &observed, &error));
+        tally.differences.extend(decoded(&t, &observed, error));
         let cut = t["cut"]["line"].as_u64().map(|l| l as usize);
         let listed = serve_listed(case, cut).map_err(str::to_owned)?;
-        let unlisted = unlisted(&listed, &tally.differences, &replay, &error);
+        let unlisted = unlisted(&listed, &tally.differences, &replay);
         if unlisted.is_empty() {
             passed += 1;
         }
@@ -213,7 +213,6 @@ fn unlisted(
     listed: &BTreeMap<usize, ServeLine>,
     got: &[(usize, String)],
     replay: &Run,
-    error: &Type,
 ) -> Vec<String> {
     let mut out = Vec::new();
     let mut lines: BTreeSet<usize> = got.iter().map(|d| d.0).collect();
@@ -224,7 +223,7 @@ fn unlisted(
             .map(|d| d.1.as_str())
             .collect();
         let admitted = match listed.get(&line) {
-            Some(want) => admits(want, &at, error),
+            Some(want) => admits(want, &at),
             None => at.is_empty(),
         };
         if !admitted {
@@ -256,7 +255,9 @@ fn runs(t: &Json, observed: &Json) -> Result<Runs, String> {
         process.observed.push(observation(op, expected)?);
         let mut sent = op.clone();
         sent["expected"] = Json::Null;
-        process.state(&sent.to_string());
+        let line = op["line"].as_u64().unwrap_or_default() as usize;
+        process.state(line, &sent.to_string());
+        process.state(line, op["text"].as_str().unwrap_or_default());
     }
     let mut replay = Run::default();
     for o in observed["ops"]
@@ -356,9 +357,8 @@ mod tests {
 
     fn found(case: &str, got: &[(usize, &str)], lines: &[usize]) -> usize {
         let listed = serve_listed(case, None).expect("the lists read");
-        let error = json::error_type().expect("the edition is known");
         let got: Vec<(usize, String)> = got.iter().map(|(l, m)| (*l, (*m).to_owned())).collect();
-        unlisted(&listed, &got, &replay(lines), &error).len()
+        unlisted(&listed, &got, &replay(lines)).len()
     }
 
     /// A line `serve-differs.txt` lists as differing passes only with exactly its messages; one it
@@ -368,13 +368,11 @@ mod tests {
     #[test]
     fn a_replay_passes_only_with_the_differences_listed_for_each_line() {
         let fixed = "conformance/queries/11-fix-bounded.test";
-        let limit = "CallText: refused Rejected { reason: StatementLimit { limit: Rounds { rounds: 200 \
-                     } } } in process, refused \"Rejected\" \"StatementLimit\" over the wire";
+        let limit = r#"CallText: refused {"ctor":"Rejected","fields":{"reason":{"ctor":"StatementLimit","fields":{"limit":{"ctor":"Rounds","fields":{"rounds":"200"}}}}}} in process, refused {"ctor":"Rejected","fields":{"reason":{"ctor":"StatementLimit","fields":{"limit":{"ctor":"Rounds","fields":{"rounds":"10000"}}}}}} over the wire"#;
         let lines = [5, 10, 12, 15];
         let listed = [(10, limit), (12, limit), (15, limit)];
         assert_eq!(0, found(fixed, &listed, &lines));
-        let other = "CallText: 1 results in process, refused \"Rejected\" \"StatementLimit\" over \
-                     the wire";
+        let other = r#"CallText: 1 results in process, refused {"ctor":"Rejected","fields":{"reason":{"ctor":"StatementLimit","fields":{"limit":{"ctor":"Rounds","fields":{"rounds":"10000"}}}}}} over the wire"#;
         for got in [
             vec![(10, other), (12, limit), (15, limit)],
             vec![(10, limit), (12, limit), (12, limit), (15, limit)],
@@ -389,25 +387,21 @@ mod tests {
             "line 15 holds no operation"
         );
         let varies = "scripts/api/cancelled-call-leaves-transaction-open.test";
-        let lost = "CallText: refused Rejected { reason: Cancelled } in process, 0 results over \
-                    the wire";
+        let lost = r#"CallText: refused {"ctor":"Rejected","fields":{"reason":{"ctor":"Cancelled","fields":{}}}} in process, 0 results over the wire"#;
         let lines = [10, 13, 23];
         assert_eq!(0, found(varies, &[], &lines));
         assert_eq!(0, found(varies, &[(10, lost)], &lines));
         assert_eq!(1, found(varies, &[(10, other)], &lines));
         let parity = "scripts/bundles/a-transaction-runs-every-statement-at-one-version.test";
-        let mixed = "Call: refused Rejected { reason: MixedVersions } in process, 1 results over \
-                     the wire";
+        let mixed = r#"Call: refused {"ctor":"Rejected","fields":{"reason":{"ctor":"MixedVersions","fields":{}}}} in process, 1 results over the wire"#;
         assert_eq!(0, found(parity, &[(29, mixed)], &[29]));
         assert_eq!(1, found(parity, &[(29, mixed), (29, mixed)], &[29]));
         assert_eq!(1, found(parity, &[], &[29]));
         for other in [
-            "Call: refused Rejected { reason: Cancelled } in process, 1 results over the wire",
-            "Call: refused Rejected { reason: MixedVersions } in process, 2 results over the wire",
-            "Call: refused Rejected { reason: MixedVersions } in process, refused \"Rejected\" \
-             \"Cancelled\" over the wire",
-            "Call: refused Rejected { reason: MixedVersions } in process, not run: the request \
-             fails over the wire",
+            r#"Call: refused {"ctor":"Rejected","fields":{"reason":{"ctor":"Cancelled","fields":{}}}} in process, 1 results over the wire"#,
+            r#"Call: refused {"ctor":"Rejected","fields":{"reason":{"ctor":"MixedVersions","fields":{}}}} in process, 2 results over the wire"#,
+            r#"Call: refused {"ctor":"Rejected","fields":{"reason":{"ctor":"MixedVersions","fields":{}}}} in process, refused {"ctor":"Rejected","fields":{"reason":{"ctor":"Cancelled","fields":{}}}} over the wire"#,
+            r#"Call: refused {"ctor":"Rejected","fields":{"reason":{"ctor":"MixedVersions","fields":{}}}} in process, not run: the request fails over the wire"#,
         ] {
             assert_eq!(1, found(parity, &[(29, other)], &[29]), "{other}");
         }
