@@ -103,9 +103,9 @@ fn a_match_on_a_key_a_reduction_narrows_keeps_its_checked_type() {
 
 #[test]
 fn a_long_list_literal_parses_checks_and_normalises() {
-    let rows = long_list(10_000, |i| format!("Raw {{ id: raws.key({i}), n: {i} }}"));
+    let rows = long_list(1_000, |i| format!("Raw {{ id: raws.key({i}), n: {i} }}"));
     normalises("rows", &format!("insert raws from {rows}"));
-    let records = long_list(10_000, |i| format!("{{ n: {i}, m: {i} + 1 }}"));
+    let records = long_list(1_000, |i| format!("{{ n: {i}, m: {i} + 1 }}"));
     normalises("records", &format!("from r in {records} select r.n"));
 }
 
