@@ -306,42 +306,6 @@ fn a_listener_serves_its_bound_and_closes_the_oldest_silent_connection() {
     );
 }
 
-/// A role that may make neither call is answered Denied, with a row of the audit for each, where
-/// the arguments or the options it sent do not read.
-#[test]
-fn a_role_without_the_right_is_denied_before_what_it_sent_is_read() {
-    const DENIED: u64 = 72;
-    served_db(
-        45,
-        0,
-        Ending::Shutdown,
-        |_| (),
-        |rt, addr, db| {
-            let (mut c, _) = ready(rt, addr, bound());
-            let authority = db.role_authority();
-            let owner = authority.session("owner").expect("the owner");
-            for right in ["adhoc".into(), format!("call {BUNDLE}")] {
-                let text = format!("revoke {right} from web");
-                authority.revoke(&owner, &text).expect("it revokes");
-            }
-            let below = CallOptions {
-                limit: Some(-1),
-                ..CallOptions::default()
-            };
-            let bad = call(2, &[0xff], CREDIT, CallOptions::default());
-            c.message(1, Kind::Call, &bad);
-            c.message(2, Kind::CallText, &text_with("1", vec![], CREDIT, below));
-            for _ in 0..2 {
-                let m = c.next();
-                assert!(has_detail(&m, REJECTED, DENIED), "{m:?}");
-            }
-            let rows = query(&db, "from a in catalog::audit.Denied select a.seq");
-            assert_eq!(2, rows.len());
-            c.close();
-        },
-    );
-}
-
 /// Returns `db` open again with a constraint no customer keeps, whose report names each five times.
 fn low(rt: &SimRuntime, db: Database<SimRuntime>) -> Database<SimRuntime> {
     const LOW: &str = "module shop
@@ -415,18 +379,17 @@ fn a_client_that_reads_gets_each_report_whole_and_one_answer_to_a_message_too_lo
     });
 }
 
-/// Contract: a parameter is read only from a role that may send its text, and values that take more
-/// memory than a call may wait with are refused by that bound, a parameter's and an argument's.
+/// Contract: values that take more memory than a call may wait with are refused by that bound, a
+/// parameter's and an argument's.
 #[test]
-fn values_are_decoded_for_a_role_that_may_send_them_and_within_the_largest_call() {
-    const DENIED: u64 = 72;
+fn values_are_decoded_within_the_largest_call() {
     let _largest = adtb_exec::exec::LARGEST_CALL.hold(1 << 18);
     served_db(
         49,
         0,
         Ending::Shutdown,
         |_| (),
-        |rt, addr, db| {
+        |rt, addr, _| {
             let (mut c, _) = ready(rt, addr, bound());
             let many = Param {
                 name: "p".into(),
@@ -445,18 +408,88 @@ fn values_are_decoded_for_a_role_that_may_send_them_and_within_the_largest_call(
                 let most = (1i64 << 18).to_le_bytes();
                 assert!(past.windows(8).any(|w| w == most), "{past:?}");
             }
+            c.close();
+        },
+    );
+}
 
-            let mut cut = text("1", vec![], CREDIT);
-            *cut.last_mut().expect("a count") = 1;
-            c.message(3, Kind::CallText, &cut);
-            assert!(is_malformed(&c.next()));
+/// Contract: a role is judged, with a row of the audit, before the values and the options of its
+/// request are read, but for a request sent again, which its record answers. A request of a
+/// transaction that is not open is answered alike with values and without.
+#[test]
+fn a_role_is_judged_before_its_request_is_read_but_for_a_request_sent_again() {
+    const DENIED: u64 = 72;
+    const REQUEST_COMMITTED: u64 = 491;
+    const INSERT: &str = "insert shop::customers { name: p }";
+    served_db(
+        45,
+        0,
+        Ending::Shutdown,
+        |_| (),
+        |rt, addr, db| {
+            let mut c = Client::connect(rt, addr);
+            c.greet(&Hello {
+                client_id: [7; 16],
+                ..hello(bound(), "peer", "web")
+            });
+            assert_eq!(Kind::Ready, c.next().kind);
+            let called = |ordinal, args: &[u8], o| (Kind::Call, call(ordinal, args, CREDIT, o));
+            let sent = |t, params, o| (Kind::CallText, text_with(t, params, CREDIT, o));
+            let plain = CallOptions::default;
+            let numbered = |n| {
+                let [a, b] = [n, n + 1].map(|n| CallOptions {
+                    request: Some(n),
+                    ..plain()
+                });
+                let bob = param("bob".into());
+                [called(3, &text_arg("ann"), a), sent(INSERT, bob, b)]
+            };
+            let unopened = || CallOptions {
+                txn: Some(99),
+                ..plain()
+            };
+            let inside = [
+                called(1, &[], unopened()),
+                called(2, &text_arg("x"), unopened()),
+                sent("1", vec![], unopened()),
+                sent("p", param("x".into()), unopened()),
+            ];
+            let mut stream = 0;
+            let mut refused = |(kind, body): &(Kind, Vec<u8>)| {
+                stream += 1;
+                c.message(stream, *kind, body);
+                let last = until_final(&mut c, stream).1;
+                (last.kind == Kind::Error).then(|| error_of(&last))
+            };
+            let starts = |e: Option<Vec<u8>>, why| {
+                let e = e.expect("it is refused");
+                assert!(e.starts_with(&reason(REJECTED, why, &[])), "{why}: {e:?}");
+            };
+            assert_eq!([None, None], numbered(1).map(|r| refused(&r)));
+            for r in &inside {
+                starts(refused(r), UNKNOWN_TRANSACTION);
+            }
             let authority = db.role_authority();
             let owner = authority.session("owner").expect("the owner");
-            let revoked = authority.revoke(&owner, "revoke adhoc from web");
-            revoked.expect("it revokes");
-            c.message(4, Kind::CallText, &cut);
-            let m = c.next();
-            assert!(has_detail(&m, REJECTED, DENIED), "{m:?}");
+            for right in ["adhoc".to_owned(), format!("call {BUNDLE}")] {
+                let revoked = authority.revoke(&owner, &format!("revoke {right} from web"));
+                revoked.expect("it revokes");
+            }
+            for r in &numbered(1) {
+                starts(refused(r), REQUEST_COMMITTED);
+            }
+            let below = CallOptions {
+                limit: Some(-1),
+                ..plain()
+            };
+            let mut cut = sent("p", vec![], plain());
+            *cut.1.last_mut().expect("a count") = 1;
+            let unread = [called(2, &[0xff], plain()), sent("1", vec![], below), cut];
+            for r in numbered(3).iter().chain(&inside).chain(&unread) {
+                starts(refused(r), DENIED);
+            }
+            let rows = query(&db, "from a in catalog::audit.Denied select a.seq");
+            assert_eq!(2 + 9, rows.len());
             c.close();
         },
     );

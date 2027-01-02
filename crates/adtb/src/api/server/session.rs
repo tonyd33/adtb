@@ -24,6 +24,8 @@ use super::super::wire::{change_set, from_wire, migration_change_set, structure}
 use super::super::{Engine, Entered, Error, OWNER_ROLE, TxnId};
 use super::activity::Live;
 use super::ending::{CallRow, served, undecoded};
+use super::gate::judges;
+use super::requests::RequestId;
 use super::store::{self, Changes};
 use super::tables::{CallOrigin, CommitBy, RoleId, Stated, Tables, owner_principal, service};
 use super::{Capability, RoleAuthority, require};
@@ -121,39 +123,43 @@ impl<R: Runtime> RoleSession<R> {
             .collect()
     }
 
-    /// Refuse `text`, recording that, from a role that may send no text.
-    pub fn may_send(&self, text: &str) -> Result<(), Error> {
-        self.judged(CallOrigin::AdHoc(text_hash(text)), |row| {
-            self.authority().admit_caller(self, row, None)
+    /// Refuse `text`, recording that, from a role that may send no text, but not one `request` sends
+    /// again, which its parameters match to its record.
+    pub fn may_send(&self, text: &str, request: Option<RequestId>) -> Result<(), Error> {
+        self.judged(CallOrigin::AdHoc(text_hash(text)), request, |row| {
+            let looking = RoleAuthority {
+                looks: true,
+                ..self.authority()
+            };
+            looking.admit_caller(self, row, None)
         })
         .map(drop)
         .map_err(served)
     }
 
-    /// Returns what to answer a request to run `text` with, which did not read for `err`: a refusal
-    /// of the role, recorded as one of text that reads is, before `err`.
-    pub fn unread(&self, text: &str, err: Error) -> Error {
-        self.may_send(text).err().unwrap_or(err)
-    }
-
-    /// Admit the role by `admit`, recording a refusal as one of a request from `origin`. Returns
-    /// the row of the request.
+    /// Admit the role by `admit`, recording a refusal as one of a request from `origin`, or let a
+    /// refused one on when `request` is known. Returns the row of the request.
     pub(super) fn judged(
         &self,
         origin: CallOrigin,
+        request: Option<RequestId>,
         admit: impl FnOnce(&mut CallRow) -> Result<(), Error>,
     ) -> Result<CallRow, Error> {
         let e = self.engine.upgrade().ok_or_else(Error::closed)?;
         let mut row = CallRow::new(self, origin)?;
-        match admit(&mut row) {
-            Ok(()) => Ok(row),
-            Err(refused) => Err(row.refuse(&e, refused.into())),
+        let Err(refused) = admit(&mut row) else {
+            return Ok(row);
+        };
+        match request {
+            Some(id) if judges(&refused) && self.known(&e, id)? => Ok(row),
+            _ => Err(row.refuse(&e, refused.into())),
         }
     }
 
     pub(super) fn authority(&self) -> RoleAuthority<R> {
         RoleAuthority {
             engine: self.engine.clone(),
+            looks: false,
         }
     }
 }

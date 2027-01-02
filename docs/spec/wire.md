@@ -566,7 +566,9 @@ txn sign_up (n: Text, g: Text) -> Key identities = ... -- ordinal 3
 | 11 | `compress` | empty | Compress this stream's result frames (§12) |
 
 An unknown ordinal is answered with Error `UnknownQuery`. A call the
-role holds no call grant for is answered with Error `Denied`. A call
+role holds no call grant for is answered with Error `Denied`, whatever
+its `args` hold and whether or not its `txn` is open, unless it is a
+request sent again (§6.5). A call
 grant on the whole bundle covers its registered queries and
 transactions; a call of an imported function needs `grant call fn
 NAME` on that function. `args` whose length differs from what the
@@ -1030,7 +1032,9 @@ has run a CallText, are refused.
 | options | `list option`, with keys 1 `txn`, 2 `request`, 3 `deadline`, 4 `trace`, 5 `assert`, 6 `durability`, 7 `after`, 8 `limit`, 9 `priority` and 11 `compress` as in Call, and refused with `txn` as in Call |
 | `params` | `list` of (`text` name, type descriptor (§7.2), value encoded as §4) |
 
-The role is judged before a parameter is read. A CallText holds at most
+A role that may send no text is answered with Error `Denied`, whatever the
+parameters hold and whether or not the `txn` is open, unless the CallText is a
+request sent again (§6.5). A CallText holds at most
 65,536 parameters, and is refused from their count before any is read; the
 type descriptor of each takes at most 65,536 bytes. A CallText past either is
 answered with Error `Malformed` naming the limit. Parameters that would take
@@ -1485,9 +1489,9 @@ value of one or of an option that its call does not take, is told only to a
 role that may make the call: any other is answered with `Denied`
 ([security.md](security.md)). A message of which anything else does not read
 is `Malformed` to every role, as one with an option this protocol lacks,
-another `format` or too little `credit` is, and a call in a transaction that
-is not open is
-`UnknownTransaction`. A malformed frame header, a malformed message on
+another `format` or too little `credit` is. A call in a transaction that
+is not open is `UnknownTransaction`, and `Denied` to a role that may not
+make it. A malformed frame header, a malformed message on
 stream 0, or any malformed message before Ready is answered with Error
 `Malformed` on stream 0, after which the server closes the connection. A client that receives a
 malformed message must close the connection.

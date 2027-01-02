@@ -748,7 +748,8 @@ impl<R: Runtime> Through<'_, R> {
 
     /// Returns a claim on transaction `txn` for a call of `origin` by the session, and the options
     /// it runs under, `opts` its own. One refused has its audit row, for the transaction's
-    /// principal, unless another session's request runs, which the row would wait for.
+    /// principal, unless another session's request runs, which the row would wait for. A role
+    /// `judge` refuses is told that before what refuses its call here.
     fn call_in(
         &self,
         e: &Handle<R>,
@@ -756,6 +757,7 @@ impl<R: Runtime> Through<'_, R> {
         opts: TaskOptions,
         origin: CallOrigin,
         args: impl FnOnce() -> Option<[u8; 32]>,
+        judge: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(Claim<R>, TaskOptions), Error> {
         let claimed = self.claimed(e, txn, Naming::Call);
         let error = match claimed.and_then(|c| c.open().options(opts).map(|opts| (c, opts))) {
@@ -765,6 +767,7 @@ impl<R: Runtime> Through<'_, R> {
         if error == Error::rejected(RejectReason::TransactionBusy) {
             return Err(error);
         }
+        judge()?;
         let mut row = CallRow::new(self.session, origin)?;
         row.args = args();
         if let Some(open) = e.enter().activity.registry.held(txn, &self.key()) {
@@ -783,10 +786,12 @@ impl<R: Runtime> Through<'_, R> {
         let e = self.engine()?;
         let _open = e.within()?;
         let origin = CallOrigin::AdHoc(text_hash(text));
-        let (claim, opts) = self.call_in(&e, txn, opts, origin, || {
+        let hashed = || {
             let given = params.iter().map(|(n, t, v)| (*n, t, v)).collect();
             Some(unchecked_args(e.enter().schema(), text, given))
-        })?;
+        };
+        let judge = || self.session.may_send(text, None);
+        let (claim, opts) = self.call_in(&e, txn, opts, origin, hashed, judge)?;
         unchecked::submit(&e, self.session, claim, text, params, opts)
     }
 }
@@ -914,9 +919,9 @@ impl<R: Runtime> RoleBinding<R> {
             let _open = e.within()?;
             let origin = self.origin(ordinal)?;
             let mut row = CallRow::new(self.session(), origin.clone())?;
-            let (claim, opts) = t.call_in(&e, txn, opts, origin, || {
-                self.registered().arguments(ordinal, &args).ok()
-            })?;
+            let hashed = || self.registered().arguments(ordinal, &args).ok();
+            let judge = || self.may_call(ordinal, None);
+            let (claim, opts) = t.call_in(&e, txn, opts, origin, hashed, judge)?;
             let read_only = Some(claim.open().read_only);
             let admitted = self.admit_registered(&e, ordinal, &args, &opts, read_only, &mut row);
             submit_admitted(&e, self.session(), row, admitted, opts, Some(claim), None)

@@ -585,9 +585,13 @@ Hello naming none. `RoleBinding::arguments` decodes a Call's `args`
 against the callable's parameter types at the pinned version, refusing
 `Malformed` naming the first argument that is no value of its type or
 the bytes past the last, and `UnknownQuery` past the callables.
-`RoleSession::text_params` decodes a CallText's parameters, once
-`RoleSession::may_send` lets the role send the text, into the ones
-`submit_text` takes. Both stop decoding with the statement limit before the
+`RoleSession::text_params` decodes a CallText's parameters into the ones
+`submit_text` takes. `RoleSession::may_send` judges the role before
+parameters are read, and `RoleBinding::may_call` before a failure to
+read arguments is told. A judgement that admits writes nothing. It lets
+on a refused role whose request number runs, has a record or has
+expired, as only the values tell whether the request matches its
+record. Both decoders stop decoding with the statement limit before the
 values take more bytes than the admission queue lets one call hold.
 `text_params` takes base types, sets and anonymous records of
 them and refuses any other with `Invalid`. `Layout::rows` returns each

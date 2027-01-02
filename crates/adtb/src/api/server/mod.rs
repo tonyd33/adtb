@@ -73,6 +73,8 @@ pub use task::{Observation, Task, TaskOptions};
 #[derive(Clone, Debug)]
 pub struct RoleAuthority<R: Runtime = adtb_sys::os::OsRuntime> {
     engine: WeakHandle<R>,
+    /// Whether it only reads, leaving no trace in the log.
+    looks: bool,
 }
 
 impl<R: Runtime> Database<R> {
@@ -80,6 +82,7 @@ impl<R: Runtime> Database<R> {
     pub fn role_authority(&self) -> RoleAuthority<R> {
         RoleAuthority {
             engine: self.engine.downgrade(),
+            looks: false,
         }
     }
 }
@@ -309,6 +312,13 @@ impl<R: Runtime> RoleAuthority<R> {
     ) -> Result<T, Error> {
         let engine = self.engine.upgrade().ok_or_else(Error::closed)?;
         let engine = &engine.call()?;
+        if self.looks {
+            let id = engine.txn_id();
+            let tx = (engine.db.begin_untracked()).map_err(|e| engine.write_error(id, e))?;
+            let looked = body(engine, &tx, id, &mut Changes::default());
+            engine.db.end_untracked(tx);
+            return looked;
+        }
         store::run(engine, write, &mut body)
     }
 

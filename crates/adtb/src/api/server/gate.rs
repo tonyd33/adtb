@@ -74,9 +74,7 @@ impl<R: Runtime> RoleSession<R> {
         row: &mut CallRow,
     ) -> Result<AdmittedAs<'e, R>, GateRefusal> {
         let Coming { temps, own, args } = coming;
-        let authority = RoleAuthority {
-            engine: self.engine.clone(),
-        };
+        let authority = self.authority();
         let assertion = opts.call.assert.clone();
         authority.admit_caller(self, row, assertion.as_ref())?;
         let caller = row.caller.clone();
@@ -258,7 +256,7 @@ impl<R: Runtime> RoleBinding<R> {
         row: &mut CallRow,
     ) -> Result<AdmittedAs<'e, R>, GateRefusal> {
         let assertion = opts.call.assert.clone();
-        if let Err(refused) = self.admit_call(ordinal, assertion.as_ref(), row) {
+        if let Err(refused) = self.admit_call(ordinal, assertion.as_ref(), row, false) {
             return self.session().replays(e, row, refused.into());
         }
         let work = Work::Registered(Box::new(self.registered().unadmitted(ordinal)));
@@ -285,7 +283,7 @@ impl<R: Runtime> RoleBinding<R> {
     ) -> Result<AdmittedAs<'e, R>, GateRefusal> {
         let session = self.session();
         let assertion = opts.call.assert.clone();
-        self.admit_call(ordinal, assertion.as_ref(), row)?;
+        self.admit_call(ordinal, assertion.as_ref(), row, false)?;
         let entered = e.call()?;
         let e = &entered;
         if row.args.is_none() {
@@ -324,7 +322,7 @@ impl<R: Runtime> RoleBinding<R> {
         assertion: Option<&Val>,
         row: &mut CallRow,
     ) -> Result<bool, Error> {
-        self.admit_call(ordinal, assertion, row)?;
+        self.admit_call(ordinal, assertion, row, false)?;
         e.admit(self.registered().name(), self.callee(ordinal).name)
     }
 
@@ -336,11 +334,15 @@ impl<R: Runtime> RoleBinding<R> {
         ordinal: u32,
         assertion: Option<&Val>,
         row: &mut CallRow,
+        looks: bool,
     ) -> Result<(), Error> {
         let session = self.session();
         let bundle = self.registered().name();
         let callee = self.callee(ordinal);
-        let authority = session.authority();
+        let authority = RoleAuthority {
+            looks,
+            ..session.authority()
+        };
         let observed = authority.access(false, |e, tx, id, _| {
             let t = Tables::new(e.schema(), id, None);
             let principal = authority.derive(session, &t, e, tx, assertion)?;

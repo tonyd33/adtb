@@ -16,6 +16,7 @@ use super::super::wire::{from_wire, result_type};
 use super::super::{Engine, Error, OWNER_ID, RejectReason};
 use super::ending::{CallRow, GateRefusal, served, undecoded};
 use super::grant::Calls;
+use super::requests::RequestId;
 use super::tables::{CallOrigin, Grant, Tables};
 use super::task::{Task, TaskOptions, submit_admitted};
 use super::{RoleAuthority, RoleSession, denied};
@@ -362,13 +363,15 @@ impl<R: Runtime> RoleBinding<R> {
         Ok(args)
     }
 
-    /// Returns what to answer a call of `ordinal` with, whose request did not read for `err`: a
-    /// refusal of the role, recorded as one of a call that reads is, before `err`.
-    pub fn unread(&self, ordinal: u32, err: Error) -> Error {
+    /// Refuse a call of `ordinal`, recording that, from a role that may not make it, but not one
+    /// `request` sends again, which its arguments match to its record.
+    pub fn may_call(&self, ordinal: u32, request: Option<RequestId>) -> Result<(), Error> {
         (self.origin(ordinal))
-            .and_then(|o| (self.session).judged(o, |row| self.admit_call(ordinal, None, row)))
-            .err()
-            .map_or(err, served)
+            .and_then(|o| {
+                (self.session).judged(o, request, |row| self.admit_call(ordinal, None, row, true))
+            })
+            .map(drop)
+            .map_err(served)
     }
 
     pub(super) fn session(&self) -> &RoleSession<R> {

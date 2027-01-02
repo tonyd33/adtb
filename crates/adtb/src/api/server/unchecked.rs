@@ -56,7 +56,7 @@ pub(super) fn submit<R: Runtime>(
     params: &[(&str, Ty, Val)],
     opts: TaskOptions,
 ) -> Result<Task<R>, Error> {
-    let row = session.judged(CallOrigin::AdHoc(text_hash(text)), |row| {
+    let row = session.judged(CallOrigin::AdHoc(text_hash(text)), None, |row| {
         (session.authority()).admit_caller(session, row, opts.call.assert.as_ref())
     })?;
     let held: usize = params.iter().map(|(_, _, v)| v.size()).sum();

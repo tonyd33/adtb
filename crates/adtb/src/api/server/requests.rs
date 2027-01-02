@@ -683,6 +683,14 @@ impl<R: Runtime> Entered<'_, R> {
 }
 
 impl<R: Runtime> RoleSession<R> {
+    /// Returns whether request `id` runs, has a record or has expired, each of which answers it
+    /// before its rights do.
+    pub(super) fn known(&self, e: &Handle<R>, id: RequestId) -> Result<bool, Error> {
+        let e = e.call()?;
+        let (_came, running) = e.activity.requests.come(id);
+        Ok(running.is_some() || !matches!(e.record_of(id)?, Record::None))
+    }
+
     /// Returns the request a call of `origin` carrying number `id`, if any, is sent under, with
     /// arguments hashing to `args`: the one gate a request number passes first, before the call's
     /// text, bundle or rights are judged.

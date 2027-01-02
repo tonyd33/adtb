@@ -849,9 +849,10 @@ fn open_stream<R: Runtime>(
             };
             let ordinal =
                 u32::try_from(call.ordinal).map_err(|_| rejected(RejectReason::UnknownQuery))?;
-            let (opts, args) = options(&call.options, call.format, s.client)
-                .and_then(|opts| Ok((opts, binding.arguments(ordinal, &call.args)?)))
-                .map_err(|e| binding.unread(ordinal, e))?;
+            let opts = options(&call.options, call.format, s.client)
+                .map_err(|e| binding.may_call(ordinal, None).err().unwrap_or(e))?;
+            let args = (binding.arguments(ordinal, &call.args))
+                .map_err(|e| (binding.may_call(ordinal, opts.request).err()).unwrap_or(e))?;
             let task: Task<R> = match call.options.txn {
                 Some(t) => binding.submit_in(txn(t)?, ordinal, args, opts)?,
                 None => binding.submit(ordinal, args, opts)?,
@@ -859,12 +860,12 @@ fn open_stream<R: Runtime>(
             (task, call.credit)
         }
         Request::CallText(text) => {
+            let opts = options(&text.options, text.format, s.client)
+                .map_err(|e| s.role.may_send(&text.text, None).err().unwrap_or(e))?;
             if text.has_params() {
-                s.role.may_send(&text.text)?;
+                s.role.may_send(&text.text, opts.request)?;
             }
-            let (opts, params) = options(&text.options, text.format, s.client)
-                .and_then(|opts| Ok((opts, s.role.text_params(text)?)))
-                .map_err(|e| s.role.unread(&text.text, e))?;
+            let params = s.role.text_params(text)?;
             let named: Vec<_> = (params.iter())
                 .map(|(n, t, v)| (n.as_str(), t.clone(), v.clone()))
                 .collect();
