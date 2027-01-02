@@ -1,0 +1,44 @@
+# The revert of a split gives a role back the fields it was granted, and not the one the split routed by.
+schema
+  module app
+  type P { id: I64, name: Text } = Dog { good: Bool, tag: Text } | Fish
+  relation pets : P key id
+
+role ops
+
+grant
+  grant adhoc to ops
+
+migrate
+  module app
+  grant read pets (id, name) to ops
+
+run
+  insert pets.Dog { id: 2, name: "b", good: True, tag: "t" }
+
+as ops query
+  from p in pets.Dog select p.name
+----
+"b"
+
+as ops error Denied { detail: "role `ops` may not run this text" }
+  from p in pets.Dog select p.good
+
+migrate
+  module app
+  split constructor P.Dog into Good { tag: Text } | Bad { tag: Text }
+    by match
+      | Dog { good: True, tag } -> Good { tag: tag }
+      | Dog { good: False, tag } -> Bad { tag: tag }
+
+migrate
+  module app
+  revert 0003
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+----
+"ops read app::pets (id, name)"
+
+as ops error Denied { detail: "role `ops` may not run this text" }
+  from p in pets.Dog select p.good

@@ -243,11 +243,17 @@ impl Source {
 ///
 /// Fail with the refusals of its operators that do not apply.
 ///
+/// Each grant of the source before it has its place there as its row id, in each state it stays in.
+///
 /// Fail with an internal diagnostic when the source before it does not lift or the model fails
 /// on it.
 pub(in crate::evolve) fn replay(logged: &Logged) -> Replaying<Replay> {
     let m = logged_file(logged);
-    let got = migrated(logged.before(), &m, logged.text(), true).map_err(Failed::Broken)?;
+    let mut before = logged.before().clone();
+    for (g, row) in before.grants.iter_mut().zip(0..) {
+        g.row = Some(row);
+    }
+    let got = migrated(&before, &m, logged.text(), true).map_err(Failed::Broken)?;
     let refused: Vec<Diag> = got.refusals(&m).into_iter().map(|(_, d)| d).collect();
     if !refused.is_empty() || got.ops().iter().any(Result::is_err) {
         return Err(Failed::Refused(refused));
@@ -679,7 +685,7 @@ impl Model {
                 ));
             }
         };
-        let mut sub = Run::new(&m, &full).nested();
+        let mut sub = Run::new(&m, &full).inverse();
         let n = m.operators.len();
         for (k, op) in m.operators.iter().enumerate() {
             sub.begin(k, op.span);

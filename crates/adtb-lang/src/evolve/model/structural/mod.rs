@@ -382,9 +382,16 @@ impl Model {
     }
 
     /// Carry the grants across the structural operator of `image` by `plan`, whose products the
-    /// model now holds, `decided` the source fields its routing decides by, and note those it
+    /// model now holds, `decided` the source fields its routing decides by and `told` the product
+    /// fields that tell its sources apart which a grant may come to cover, and note those it
     /// could not carry.
-    pub(super) fn carry_grants(&mut self, plan: Plan, image: &Image, decided: &[u64]) {
+    pub(super) fn carry_grants(
+        &mut self,
+        plan: Plan,
+        image: &Image,
+        decided: &[u64],
+        told: &[u64],
+    ) {
         if self.grants.is_empty() {
             return;
         }
@@ -396,7 +403,7 @@ impl Model {
             .map(|&p| (self.ctors[&p].name.clone(), p))
             .collect();
         let (reaches, given) = image.given(self);
-        let carry = Carry::new(&plan, reaches, given, &image.told(), image.matched(decided));
+        let carry = Carry::new(&plan, reaches, given, told, image.matched(decided));
         assert!(
             plan.carries(&self.grants),
             "a structural operator changes no grant between its plan and its carry"

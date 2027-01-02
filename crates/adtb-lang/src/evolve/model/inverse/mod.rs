@@ -1,9 +1,10 @@
 use crate::canon::TiedName;
 use crate::evolve::expected::ExpectedParts;
-use crate::evolve::grant::{HeldAs, HeldGrant};
+use crate::evolve::grant::{HeldGrant, IdKind};
 use crate::evolve::model::inverse::of_op::Modelled;
 use crate::evolve::resolved::Reached;
 use crate::evolve::*;
+use crate::ids::FIRST_LOG_ID;
 use crate::ids::Space;
 use crate::schema::{KeyKind, Owner, is_named};
 
@@ -192,40 +193,23 @@ struct GrantSteps {
 /// the ids of `after`, and runs before the operator's inverse; the second restores what `before`
 /// held, named by the ids of `before`, and runs after it. Either is `None` when it changes
 /// nothing.
-fn grants_back(before: &Source, after: &Source) -> GrantSteps {
-    let held = |grants: &[LogGrant], g: &LogGrant| {
-        grants
-            .iter()
-            .position(|x| x.role == g.role && x.privilege == g.privilege)
-            .map(|i| HeldAs {
-                place: i,
-                grant_option: grants[i].grant_option,
-                dormant: grants[i].dormant,
-            })
+fn grants_back(before: &[LogGrant], after: &[LogGrant]) -> GrantSteps {
+    let held =
+        |g: &LogGrant| (before.iter()).any(|x| x.role == g.role && x.privilege == g.privilege);
+    let step = |back: Vec<HeldGrant>| (!back.is_empty()).then_some(Inverse::Grants { back });
+    let of = |grant: &LogGrant, place| HeldGrant {
+        grant: grant.clone(),
+        place,
     };
-    let mut back = Vec::new();
-    for g in before.grants.iter().chain(&after.grants) {
-        let was = held(&before.grants, g);
-        let is = held(&after.grants, g);
-        let flags = |h: HeldAs| (h.grant_option, h.dormant);
-        let changed = was.map(flags) != is.map(flags);
-        if changed
-            && !back
-                .iter()
-                .any(|h: &HeldGrant| h.role == g.role && h.privilege == g.privilege)
-        {
-            back.push(HeldGrant {
-                role: g.role.clone(),
-                privilege: g.privilege.clone(),
-                held: was,
-            });
-        }
-    }
-    let (gone, kept): (Vec<HeldGrant>, Vec<HeldGrant>) =
-        back.into_iter().partition(|h| h.held.is_none());
+    let gone = after.iter().filter(|g| !held(g)).map(|g| of(g, None));
+    let kept = before.iter().zip((0..).map(Some));
     GrantSteps {
-        before: (!gone.is_empty()).then(|| Inverse::Grants { back: gone }),
-        after: (!kept.is_empty()).then(|| Inverse::Grants { back: kept }),
+        before: step(gone.collect()),
+        after: step(
+            kept.filter(|(g, _)| !after.contains(g))
+                .map(|(g, at)| of(g, at))
+                .collect(),
+        ),
     }
 }
 
@@ -650,6 +634,24 @@ impl Cx<'_> {
         let cell = std::cell::OnceCell::from(spelling);
         let fills = Fills::new(fills);
         let transient = Transient::of(&states, &named);
+        let end = states.last().map_or(&[][..], |s| &s.grants);
+        let (held, now) = (holding(&self.src.ids), &self.src.grants);
+        let mut lives = |k: IdKind, id| {
+            (id < FIRST_LOG_ID || held.contains(&k.key_kind().space().obj(id))).then_some(id)
+        };
+        // A later migration took a grant when no grant now covers what lives of what it became.
+        let mut untaken = |s: &Source| -> Vec<LogGrant> {
+            let stands = |g: &&LogGrant| {
+                let of = |x: &&LogGrant| x.role == g.role;
+                let became = |x: &&LogGrant| {
+                    (x.row.is_some() && x.row == g.row) || g.privilege.covers(&x.privilege)
+                };
+                (end.iter().filter(of).filter(became))
+                    .filter_map(|x| x.privilege.mapped(&mut lives))
+                    .all(|p| now.iter().filter(of).any(|x| x.privilege.covers(&p)))
+            };
+            s.grants.iter().filter(stands).cloned().collect()
+        };
         for (i, op) in logged.operators().iter().enumerate() {
             let (before, state) = (&states[i], &states[i + 1]);
             if i > 0 && before.built().is_ok() {
@@ -675,7 +677,7 @@ impl Cx<'_> {
                 let GrantSteps {
                     before: gone,
                     after: kept,
-                } = grants_back(before, state);
+                } = grants_back(&untaken(before), &untaken(state));
                 if let Some(gone) = gone {
                     step.insert(0, gone);
                 }

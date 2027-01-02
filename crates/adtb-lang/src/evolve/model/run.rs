@@ -114,6 +114,8 @@ pub(super) struct Run<'a> {
     /// Whether the run applies the migration's own operators, whose copies of its text are
     /// named; false for the operators of an inverse.
     copying: bool,
+    /// Whether the operators undo those of a migration.
+    inverts: bool,
     /// The names the fills, routings, grants and scripts of its applied operators resolve, by
     /// span of the text.
     noted: Names,
@@ -193,6 +195,7 @@ impl<'a> Run<'a> {
             wrote: Wrote::default(),
             late: Vec::new(),
             copying: true,
+            inverts: false,
             noted: Names::default(),
         }
     }
@@ -203,6 +206,20 @@ impl<'a> Run<'a> {
             copying: false,
             ..self
         }
+    }
+
+    /// Returns the nested run of operators that undo those of a migration, where `nested` alone
+    /// also gives the run of those applied again.
+    pub(super) fn inverse(self) -> Run<'a> {
+        Run {
+            inverts: true,
+            ..self.nested()
+        }
+    }
+
+    /// Returns whether the operators of the run undo those of a migration.
+    pub(super) fn inverts(&self) -> bool {
+        self.inverts
     }
 
     /// Returns whether the run names the copies of its text.

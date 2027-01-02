@@ -78,6 +78,7 @@ setup
   grant insert ts.S to support
   grant update ts.(A | B) (A.x, n) to support
   grant call fn f to support
+  grant read ts (id, n, o) to web
 
 setup
   add constructor T.D { w: Text }
@@ -1201,6 +1202,28 @@ migrate
 fill T.C.y = "y"
 fill T.C.typo = "y"
 refused no inverse of migration {case} needs `fill T.C.typo`
+
+case a revert of a split leaves taken a grant a later migration took
+migrate
+  split constructor T.A into A1 { x: Text, z: Text } | A2 { x: Text, z: Text }
+    by match
+      | A { q: Q1, x, z } -> A1 { x: x, z: z }
+      | A { q: Q2, x, z } -> A2 { x: x, z: z }
+    arm f: A1 a -> a.x
+    arm f: A2 a -> a.x
+then
+  revoke read ts from support
+expect
+  revoke read ts from support
+
+case a revert of a drop leaves taken a grant a later migration took
+migrate
+  drop field T.C.y
+then
+  revoke read ts from support
+expect
+  revoke read ts from support
+fill T.C.y = ""
 
 case a revert of a drop gives back the grants on what it dropped
 migrate

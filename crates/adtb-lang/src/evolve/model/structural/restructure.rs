@@ -272,7 +272,12 @@ impl Model {
             Structural::Unnest => armed,
         };
         self.settle_ids(run);
-        self.carry_grants(carried.plan, &image, &carried.decided);
+        let told = if run.inverts() {
+            Vec::new()
+        } else {
+            image.told()
+        };
+        self.carry_grants(carried.plan, &image, &carried.decided, &told);
         let schema = r.built.schema();
         let map = match (routing, r.map) {
             (Some(x), None) => RowMap::Route {

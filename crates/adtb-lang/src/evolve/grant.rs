@@ -235,6 +235,18 @@ impl Granted {
         })
     }
 
+    /// Returns whether this, less each constructor and field `other` does not name, is `other`.
+    pub(super) fn covers(&self, other: &Granted) -> bool {
+        let mut ids = Vec::new();
+        let _ = other.mapped(&mut |k, x| {
+            ids.push((k, x));
+            Some(x)
+        });
+        self.mapped(&mut |k, x| ids.contains(&(k, x)).then_some(x))
+            .as_ref()
+            == Some(other)
+    }
+
     /// Returns each object the privilege's text names, by kind and id, each target's relation
     /// variable before its selection, a field list's fields only when it is written.
     pub(super) fn named(&self) -> Vec<(IdKind, u64)> {
@@ -271,67 +283,27 @@ impl Granted {
     }
 }
 
-/// A grant held.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct HeldAs {
-    /// Its place among the grants.
-    pub(super) place: usize,
-    pub(super) grant_option: bool,
-    pub(super) dormant: bool,
-}
-
-/// What a role holds of a privilege: its place among the grants, its grant option and its
-/// dormancy, `None` when it holds nothing.
+/// A grant a role holds at a place among the grants, or with none the one it does not hold.
 #[derive(Clone, Debug)]
 pub(super) struct HeldGrant {
-    pub(super) role: String,
-    pub(super) privilege: Granted,
-    pub(super) held: Option<HeldAs>,
+    pub(super) grant: LogGrant,
+    pub(super) place: Option<usize>,
 }
 
 /// Set what each role of `back` holds of its privilege in `grants` to what it states, putting a
-/// grant it lacks back at its place.
+/// grant it lacks back at its place, in order.
 pub(super) fn hold(grants: &mut Vec<LogGrant>, back: Vec<HeldGrant>) {
-    let (gone, mut kept): (Vec<HeldGrant>, Vec<HeldGrant>) =
-        back.into_iter().partition(|h| h.held.is_none());
-    kept.sort_by_key(|h| h.held.map(|h| h.place));
-    for h in gone.into_iter().chain(kept) {
-        let privilege = h.privilege;
-        let at = grants
-            .iter()
-            .position(|x| x.role == h.role && x.privilege == privilege);
-        match (at, h.held) {
-            (
-                Some(i),
-                Some(HeldAs {
-                    grant_option,
-                    dormant,
-                    ..
-                }),
-            ) => {
-                grants[i].grant_option = grant_option;
-                grants[i].dormant = dormant;
+    for HeldGrant { grant, place } in back {
+        let same = |x: &LogGrant| x.role == grant.role && x.privilege == grant.privilege;
+        match (grants.iter().position(same), place) {
+            (Some(i), Some(_)) => {
+                grants[i].grant_option = grant.grant_option;
+                grants[i].dormant = grant.dormant;
             }
             (Some(i), None) => {
                 grants.remove(i);
             }
-            (
-                None,
-                Some(HeldAs {
-                    place: i,
-                    grant_option,
-                    dormant,
-                }),
-            ) => grants.insert(
-                i.min(grants.len()),
-                LogGrant {
-                    role: h.role,
-                    privilege,
-                    grant_option,
-                    row: None,
-                    dormant,
-                },
-            ),
+            (None, Some(i)) => grants.insert(i.min(grants.len()), LogGrant { row: None, ..grant }),
             (None, None) => {}
         }
     }

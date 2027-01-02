@@ -573,7 +573,9 @@ the `retag` grants that state those pairs.
 A merge's discriminator, and the nesting field of a nest of several
 sources, is covered by a `read` grant that covers every source, and by
 an `update` grant only when the role also holds `retag` between every
-ordered pair of the sources.
+ordered pair of the sources. The merge or nest that undoes a split or
+unnest at a `revert` covers it by no grant: a role reads it again only by
+a grant the revert gives back.
 
 A role reading a product of a split or unnest learns from the
 product's constructor which arm of the routing each row took, whether

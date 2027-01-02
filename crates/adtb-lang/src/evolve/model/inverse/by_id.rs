@@ -159,7 +159,10 @@ impl Inverse {
                 }
             }
             Inverse::Grants { back } => {
-                out.extend(back.iter_mut().map(|h| Part::Privilege(&mut h.privilege)));
+                out.extend(
+                    back.iter_mut()
+                        .map(|h| Part::Privilege(&mut h.grant.privilege)),
+                );
             }
             Inverse::Restructure {
                 drops,

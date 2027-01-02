@@ -1349,6 +1349,11 @@ schema or to the rows before it, is refused naming that operator as
 the inverse spells it and its own refusal; nothing of the revert
 applies.
 
+A revert gives back each log grant that migration `n` changed as it was
+before `n`, its fields included, and takes each it gave, wherever no later
+migration took the grant: one a later `revoke` removed stays removed
+([security.md §3.6](security.md#36-grants-across-schema-changes)).
+
 Rulings: evolution/smo, evolution/revert, evolution/merge-tag/discriminator, evolution/hoist/default, spec/evolution/enable-inverse/prior-state, spec/evolution/revert-identity/by-id, spec/evolution/revert-gate/undone-releases, spec/evolution/product-position/first-source, spec/evolution/revert-fill/per-field, spec/evolution/field-action/field-type-and-alter
 
 ## 6. Constraints and grants under evolution
