@@ -1702,6 +1702,10 @@ order:
    there with a fill. A move that carries the constructor's own field is
    passed over: an operator before it gave the field.
 
+The fill reads the row as this order completes it: a field the write
+lacks that has a default is read as that default, not as what its own
+fill gives.
+
 ```adt fragment
 -- 0033, from version 32
 module auth

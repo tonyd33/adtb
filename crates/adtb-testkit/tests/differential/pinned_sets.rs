@@ -13,6 +13,7 @@
 
 use adtb_testkit::refused_as;
 
+use super::pinned::{at_the_pin, called_got, stated};
 use super::*;
 
 /// The fields of `Link` that hold a key of `ids`: typed by the set `Fed`, by the set `Oth`, by a
@@ -390,13 +391,11 @@ fn blocks(asked: &Asked, sets: &[&str]) -> Option<&'static str> {
 /// The bundle that asks [`Sets::passed`] and runs [`Sets::written`].
 const PASSING: &str = "passes-1.0";
 
-/// Returns the rows of `ids` and those a write put into `copies` and `boxed`, and empties these.
-fn copied(db: &Database<SimRuntime>) -> Vec<String> {
-    let names = ["ids", "copies", "boxed"].map(str::to_owned);
-    let rows = contents(db, &names).unwrap_or_else(|e| panic!("{e}"));
-    write(db, &["copies", "boxed"].map(|r| format!("delete r in {r}")));
-    rows
-}
+/// The relations a write of [`Sets::written`] may change.
+const COPIED: [&str; 3] = ["ids", "copies", "boxed"];
+
+/// The writes that empty the relations of [`COPIED`] a write fills.
+const EMPTIED: [&str; 2] = ["delete r in copies", "delete r in boxed"];
 
 impl Sets {
     /// Returns the bundle [`PASSING`], pinned at the version of hash `hash`, which hides new
@@ -420,23 +419,22 @@ impl Sets {
         Registration::bundle(&text).unwrap_or_else(|e| panic!("no bundle: {e:?}\n{text}"))
     }
 
-    /// Returns what each of [`Sets::passed`] and then of [`Sets::written`] gives ad hoc on `db`,
-    /// at the pin.
-    fn at_the_pin(&self, db: &Database<SimRuntime>) -> Vec<Vec<String>> {
-        let ask = |(_, q): (String, String)| {
-            ad_hoc(db, &q).unwrap_or_else(|| panic!("`{q}` fails at the pin"))
-        };
-        let run = |w: String| {
-            write(db, &[w]);
-            copied(db)
-        };
-        let mut out: Vec<Vec<String>> = self.passed().into_iter().map(ask).collect();
-        out.extend(self.written().into_iter().map(run));
+    /// Returns what each of [`Sets::passed`] and then of [`Sets::written`] gives on the reference
+    /// `fx` at the pin.
+    fn at_the_pin(&self, mut fx: Fixture) -> Vec<Vec<Got>> {
+        let asked = self.passed().into_iter();
+        let mut out: Vec<Vec<Got>> = asked.map(|(_, q)| vec![stated(&fx, &q)]).collect();
+        for w in self.written() {
+            fx.ok(&w);
+            let rows = COPIED.map(|r| stated(&fx, &format!("from x in {r} select x")));
+            EMPTIED.iter().for_each(|w| drop(fx.ok(w)));
+            out.push(rows.into());
+        }
         out
     }
 
     /// Fail unless [`PASSING`] gives on `db` what `pinned` holds.
-    fn passes(&self, db: &Database<SimRuntime>, pinned: &[Vec<String>]) {
+    fn passes(&self, db: &Database<SimRuntime>, pinned: &[Vec<Got>]) {
         let texts: Vec<String> = (self.passed().into_iter().map(|(_, q)| q))
             .chain(self.written())
             .collect();
@@ -445,19 +443,17 @@ impl Sets {
             pinned.len(),
             "each text has its rows at the pin"
         );
-        let bundle = db.registered(PASSING).expect("it is served");
+        let queries = self.passed().len();
         for (i, (text, want)) in (1..).zip(texts.iter().zip(pinned)) {
-            let got = match bundle.call(i, &[], &CallOptions::default()) {
-                Ok(Called::Rows(rows)) => rows_of(rows.value).map_err(|e| e.to_string()),
-                Ok(Called::Committed(_)) => Ok(copied(db)),
-                other => Err(format!("{other:?}")),
-            };
-            assert_eq!(
-                Ok(want),
-                got.as_ref(),
-                "`{text}` over\n{}",
-                self.log().join("\n")
-            );
+            let mut got = vec![called_got(db, PASSING, i)];
+            if i as usize > queries {
+                assert_eq!(got, [Got::Rows(vec![Value::Int(0)])], "`{text}`");
+                got = COPIED
+                    .map(|r| engine_eval(db, &format!("from x in {r} select x")))
+                    .into();
+                write(db, &EMPTIED.map(str::to_owned));
+            }
+            assert_eq!(*want, got, "`{text}` over\n{}", self.log().join("\n"));
         }
     }
 }
@@ -504,38 +500,28 @@ fn an_added_constructor_changes_no_pinned_answer_and_its_enable_is_refused_for_e
                 &options,
             )
         };
-        let answers = |db: &Database<SimRuntime>, i: usize| {
-            let bundle = db.registered(&name(i)).expect("it is served");
-            match bundle.call(1, &[], &CallOptions::default()) {
-                Ok(Called::Rows(rows)) => rows_of(rows.value).map_err(|e| e.to_string()),
-                other => Err(format!("{other:?}")),
-            }
-        };
         let mut sim = Sim::new(seed, Config::default());
         let forms = sets.forms(&hash);
-        let (want, pinned): (Vec<Option<Vec<String>>>, Vec<_>) = process(&mut sim, |rt| {
+        let fx = at_the_pin(&log[..1], &sets.rows());
+        let want: Vec<Option<Got>> = (asked.iter())
+            .map(|a| {
+                let q = if a.pin.is_empty() { &a.text } else { a.pin };
+                a.params.is_empty().then(|| stated(&fx, q))
+            })
+            .collect();
+        let pinned = sets.at_the_pin(fx);
+        process(&mut sim, |rt| {
             let db = open(rt, &log[..1]);
             write(&db, &sets.rows());
-            let want = (asked.iter())
-                .map(|a| {
-                    let text = &a.text;
-                    let q = if a.pin.is_empty() { text } else { a.pin };
-                    a.params.is_empty().then(|| {
-                        ad_hoc(&db, q).unwrap_or_else(|| panic!("seed {seed}: `{text}` fails"))
-                    })
-                })
-                .collect();
-            let pinned = sets.at_the_pin(&db);
             close(db);
-            (want, pinned)
         });
         let held = |db: &Database<SimRuntime>, when: &str, kept: &dyn Fn(&Asked) -> bool| {
             for (i, (a, want)) in asked.iter().zip(&want).enumerate() {
                 if let Some(want) = want.as_ref().filter(|_| kept(a)) {
-                    let got = answers(db, i);
+                    let got = called_got(db, &name(i), 1);
                     assert_eq!(
-                        Ok(want),
-                        got.as_ref(),
+                        *want,
+                        got,
                         "seed {seed}, {when}: `{}` over\n{}",
                         a.text,
                         log.join("\n")

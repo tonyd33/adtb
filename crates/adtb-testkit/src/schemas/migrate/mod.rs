@@ -1019,6 +1019,63 @@ impl Case {
         })
     }
 
+    /// Returns a migration adding a field whose fill copies another of its constructor,
+    /// and the migration as it acts on a row written after it without the field: with `default`, one
+    /// that takes the default the migration also adds. With `held`, the constructor
+    /// is one of [`super::SUMS`], whose new field the declarations of the case after it lack. `None`
+    /// when no constructor has a field to copy.
+    pub fn copying(&self, seed: u64, held: bool, default: bool) -> Option<(Migration, Migration)> {
+        let mut rng = Rng::new(seed);
+        let mut m = Model {
+            s: self.schema.clone(),
+            keys: self.keys.clone(),
+            version: 0,
+            unbuilt: false,
+            want: None,
+            way: None,
+        };
+        let to = m.fresh("g");
+        let (path, ty, from) = *rng.pick(&[
+            ("V0.S.", "I64", "v"),
+            ("V0.W.", "Text", "t"),
+            ("V1.N.", "V0", "w"),
+        ]);
+        let (mut path, mut ty) = (format!("{path}{to}"), ty.to_owned());
+        let (mut of, mut from) = (None, from.to_owned());
+        let (mut added, mut given) = (String::new(), None);
+        if !held {
+            let mut fields = m.own_fields();
+            fields.retain(|(i, c, f)| {
+                f.ty.literal() && f.ty.target().is_none() && !m.retag_target(*i, *c)
+            });
+            let (i, c, f) = rng.pick_some(&fields)?.clone();
+            (path, ty) = (m.field_path(i, Some(c), &to), m.s.ty_name(&f.ty));
+            let r = &mut m.s.rels[i];
+            if default {
+                let value = literal(&f.ty, false);
+                added = format!("\nadd default {}.{to} = {value}", r.target(Some(&vec![c])));
+                given = Some(rows::literal_value(&f.ty, false));
+                r.defaults.push((c, to.clone(), value));
+            }
+            (of, from) = (Some((r.name.clone(), r.ctors[c].name.clone())), f.name);
+            r.ctors[c].fields.push(Field::new(&to, f.ty));
+        }
+        let ctor = path.rsplit('.').nth(1).expect("a field of a constructor");
+        let text = format!("add field {path}: {ty} fill match | {ctor} x -> x.{from}{added}");
+        let migration = |given| Migration {
+            steps: Vec::new(),
+            ops: vec![op(Kind::AddField, text.clone()).with(Effect::Copy {
+                of: of.clone(),
+                from: from.clone(),
+                to: to.clone(),
+                given,
+            })],
+            after: m.s.clone(),
+            keys: self.keys.clone(),
+        };
+        Some((migration(None), migration(given)))
+    }
+
     /// Returns, for each unique, two texts whose order rests on it and one whose conflict target
     /// names it.
     pub fn resting(&self) -> Vec<String> {

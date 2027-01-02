@@ -1,7 +1,7 @@
 //! Contract: a live bundle returns after a migration what it returned before it, whatever its
 //! queries unite, list, compare, group and count whole: two values that differ only in a field
-//! the bundle's version lacks are one value to it. The expected rows are those of the same text
-//! ad hoc at the pinned version.
+//! the bundle's version lacks are one value to it. The expected rows are those the reference gives
+//! the same text at the pinned version.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -506,6 +506,35 @@ fn drawn(rng: &mut Rng, rows: u64) -> [Vec<String>; 2] {
     [pin, later].map(|rows| vec![format!("insert orders from [{}]", rows.join(", "))])
 }
 
+/// Returns the reference at the version `log` leaves, holding what `writes` write there.
+pub(super) fn at_the_pin(log: &[String], writes: &[String]) -> Fixture {
+    let source = adtb_lang::signature::replay(log.iter().map(String::as_str));
+    let compiled = source.expect("the log replays").check();
+    let schema = compiled.expect("the version checks").commit();
+    let mut fx = Fixture::of_schema(schema.expect("a replayed log settles"));
+    for w in writes {
+        fx.ok(w);
+    }
+    fx
+}
+
+/// Returns the rows the reference `fx` gives `text`, which must end with rows.
+pub(super) fn stated(fx: &Fixture, text: &str) -> Got {
+    let got = reference_eval(fx, text);
+    assert!(matches!(got, Got::Rows(_)), "`{text}` gives {got:?}");
+    got
+}
+
+/// Returns how call `i` of bundle `name` on `db` ends.
+pub(super) fn called_got(db: &Database<SimRuntime>, name: &str, i: u32) -> Got {
+    let bundle = db.registered(name).expect("it is served");
+    match bundle.call(i, &[], &CallOptions::default()) {
+        Ok(Called::Rows(rows)) => got_of(rows.value),
+        Ok(Called::Committed(c)) => got_of(c.value),
+        Err(e) => engine_failed(e),
+    }
+}
+
 /// Returns the options of a database that serves bundle `web-1.0` of `items`, pinned to migration
 /// `log` alone.
 pub(super) fn pinned_to(log: &str, items: &str) -> OpenOptions {
@@ -549,19 +578,16 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
                 COPIES.join("\n  ")
             ),
         );
-        let want = process(&mut sim, |rt| {
-            let db = open(rt, &log[..1]);
-            write(&db, &pin);
-            write(&db, &COPIES.map(str::to_owned));
-            let want = NESTED.map(|q| ad_hoc(&db, q).unwrap_or_else(|| panic!("`{q}` fails")));
-            write(
-                &db,
-                &["orders", "helds", "told"].map(|r| format!("delete r in {r}")),
-            );
-            close(db);
-            assert_eq!(16, want[10].len(), "each row is rejected");
-            want
-        });
+        let fx = at_the_pin(
+            &log[..1],
+            &[pin, COPIES.map(str::to_owned).to_vec()].concat(),
+        );
+        let want = NESTED.map(|q| stated(&fx, q));
+        let count = |got: &Got| match got {
+            Got::Rows(rows) => rows.len(),
+            other => panic!("no rows: {other:?}"),
+        };
+        assert_eq!(16, count(&want[10]), "each row is rejected");
         let (got, raw) = process(&mut sim, |rt| {
             let db = Database::open_in(rt, "differential.adt", &Log::new(log.to_vec()), &opts)
                 .unwrap_or_else(|e| panic!("seed {seed}: a whole form is refused: {e:?}"));
@@ -579,18 +605,13 @@ fn values_that_differ_in_a_field_the_pin_lacks_are_one_value_to_it() {
                 held("from h in helds select h.quoted"),
             );
             assert_eq!(before, after, "a copy keeps what the pin does not see");
-            let got = std::array::from_fn(|i| {
-                match nested.call(i as u32 + 1, &[], &CallOptions::default()) {
-                    Ok(Called::Rows(rows)) => rows_of(rows.value),
-                    other => panic!("`{}` ends as {other:?}", NESTED[i]),
-                }
-            });
+            let got = std::array::from_fn(|i| called_got(&db, "web-1.0", i as u32 + 1));
             let raw = ad_hoc(&db, &sales(NESTED[0])).map_or(0, |values| values.len());
             close(db);
             (got, raw)
         });
-        merged += raw - want[0].len();
-        assert_eq!(want.map(Ok), got, "seed {seed}, over {later:?}");
+        merged += raw - count(&want[0]);
+        assert_eq!(want, got, "seed {seed}, over {later:?}");
     }
     profile::assert_reached("a value that is another's at the pin alone", merged, 2);
 }

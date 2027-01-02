@@ -1,8 +1,9 @@
 //! The engine's answers under a grid of memory grants and spill bounds against its own answers
-//! under the default grant, over drawn cases at two sizes of data and corpus cases, each query
-//! read in the present and at a commit position: each query gives the same rows or is refused for
-//! its grant, a refusal at a grant is one at half of it too, spill space never turns an answer
-//! into a refusal, a query with spill space is refused only past what it holds with no bound, and
+//! under the default grant, which the reference judges, over drawn cases at two sizes of data and
+//! corpus cases, each query read in the present and at a commit position: each query gives the
+//! same rows or is refused for its grant, a refusal at a grant is one at half of it too, spill
+//! space never turns an answer into a refusal, a query with spill space is refused only past what
+//! it holds with no bound, and
 //! a call holds outside its grant no more than the spill buffers and the simulated disk's copies
 //! of its spill past what it holds under the default grant and over half the data.
 
@@ -11,7 +12,8 @@ use adtb::{TxnCallOptions, TxnOptions};
 
 use super::{
     Case, CreateOptions, Database, Error, Got, Limit, Log, OpenOptions, QUERIES, RejectReason, Rng,
-    Sim, SimRuntime, close, conformance, got_of, process, profile, seeds_of, texts, write,
+    Sim, SimRuntime, close, conformance, got_of, process, profile, reference, reference_eval,
+    seeds_of, texts, write,
 };
 use adtb_sim::Config;
 use adtb_testkit::cases::case_doubled;
@@ -121,6 +123,9 @@ struct Reached {
 /// The runs of one case: each text's run under the default grant and at each point.
 struct Grid {
     texts: Vec<String>,
+    /// What the reference gives each query's text, read in the present.
+    stated: Vec<Got>,
+    tolerance: f64,
     want: Vec<Run>,
     at: Vec<(Point, Vec<Run>)>,
 }
@@ -189,7 +194,16 @@ fn grid(seed: u64, case: &Case) -> Grid {
             at.push(((g, spill), runs));
             close(db);
         }
-        Grid { texts, want, at }
+        let fx = reference(case);
+        let present = texts.iter().step_by(2);
+        let stated = present.map(|t| reference_eval(&fx, t)).collect();
+        Grid {
+            texts,
+            stated,
+            tolerance: case.tolerance,
+            want,
+            at,
+        }
     })
 }
 
@@ -207,6 +221,10 @@ fn disagreement(grid: &Grid, reached: &mut Reached) -> Option<String> {
                 ));
             }
         };
+        let stated = &grid.stated[i / 2];
+        if !w.agrees(stated, grid.tolerance) {
+            return Some(format!("`{t}` gives {w:?}, the reference {stated:?}"));
+        }
         for ((g, spill), runs) in &grid.at {
             let r = &runs[i];
             match &r.ran {

@@ -1,0 +1,31 @@
+# A pinned insert lacks a field with a default and one added later whose fill copies it: the fill
+# reads the default, true, not what the first field's own fill gives, false.
+seed 31
+use auth
+log
+  module auth
+  add field Identity.EmailPass.verified: Bool fill false
+  module auth
+  add default identities.EmailPass.verified = true
+  module auth
+  add field Identity.EmailPass.copied: Bool fill match | EmailPass i -> i.verified
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  txn put (e: Text) -> Text =
+    transact
+      insert identities.EmailPass { user: users.key(1), email: e }
+      return e
+reopen
+
+run
+  insert users { name: "ann", tier: Free }
+
+call web-1.0 1 committed
+  "a@x"
+----
+"a@x"
+
+query
+  from i in identities.EmailPass select i.email ++ ":" ++ (if i.verified then "t" else "f") ++ (if i.copied then "t" else "f")
+----
+"a@x:tt"

@@ -118,6 +118,14 @@ pub(super) enum Effect {
         field: String,
         value: Literal,
     },
+    /// Rows of the relation and constructor `of` gain field `to` holding what `from` does, or
+    /// `given`; when `of` is `None`, so does each value a row holds that has a field `from`.
+    Copy {
+        of: Option<(String, String)>,
+        from: String,
+        to: String,
+        given: Option<Literal>,
+    },
     /// Rows of `ctor`, or of every constructor when `None`, lose `field`.
     DropField {
         rel: String,
@@ -364,6 +372,12 @@ impl Effect {
                 }
                 (c, fs)
             })?,
+            Effect::Copy {
+                of,
+                from,
+                to,
+                given,
+            } => copy(rows, of.as_ref(), (from, to), given.as_ref())?,
             Effect::DropField { rel, ctor, field } => rows.map(rel, |(c, mut fs)| {
                 if ctor.as_ref().is_none_or(|d| *d == c) {
                     fs.remove(field);
@@ -390,6 +404,43 @@ impl Effect {
             Effect::Unknown(what) => return Err(what.clone()),
         }
         Ok(())
+    }
+}
+
+/// Apply [`Effect::Copy`] to `rows`.
+fn copy(
+    rows: &mut Rows,
+    of: Option<&(String, String)>,
+    (from, to): (&str, &str),
+    given: Option<&Literal>,
+) -> Result<(), String> {
+    for rel in rows.0.keys().cloned().collect::<Vec<_>>() {
+        rows.map(&rel, |(c, mut fs)| {
+            match of {
+                Some((r, ctor)) if *r == rel && *ctor == c => {
+                    let value = given.map_or_else(|| fs[from].clone(), Literal::value);
+                    fs.insert(to.to_owned(), value);
+                }
+                Some(_) => {}
+                None => fs.values_mut().for_each(|v| gain(v, from, to)),
+            }
+            (c, fs)
+        })?;
+    }
+    Ok(())
+}
+
+/// Give each constructor value in `v` with a field `from` a field `to` after its others that holds
+/// what `from` does.
+fn gain(v: &mut Value, from: &str, to: &str) {
+    match v {
+        Value::Ctor(_, fs) | Value::Record(fs) => {
+            fs.iter_mut().for_each(|(_, v)| gain(v, from, to));
+            let copied = fs.iter().find(|(f, _)| f == from).map(|(_, v)| v.clone());
+            fs.extend(copied.map(|v| (to.to_owned(), v)));
+        }
+        Value::Key(v) => gain(v, from, to),
+        _ => {}
     }
 }
 

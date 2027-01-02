@@ -35,6 +35,8 @@ use shape::shape;
 use super::schemas::{Reached as Written, statements};
 use super::{Got, close, engine_eval, panic_message, process, seeds_of, try_open};
 
+#[path = "migrations/bundled.rs"]
+mod bundled;
 #[path = "migrations/earlier.rs"]
 pub(super) mod earlier;
 #[path = "migrations/kept.rs"]

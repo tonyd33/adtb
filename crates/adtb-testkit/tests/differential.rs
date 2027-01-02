@@ -25,7 +25,7 @@ use adtb_testkit::cases::{Case, Forms, Operator, Query, Walk, case, walk, walk_o
 use adtb_testkit::corpus::{Corpus, Script};
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::{Rng, profile};
-use pinned::{LETS, Pinned, REPLACED, law_bundles};
+use pinned::{LETS, Pinned, REPLACED, called_got, law_bundles};
 
 #[path = "differential/calls.rs"]
 mod calls;
@@ -1342,22 +1342,18 @@ fn pinned_law(seed: u64, w: &Walk, k: usize) -> Option<String> {
             close(db);
         });
     }
-    let expected: Vec<(String, Vec<String>)> = process(&mut sim, |rt| {
-        let db = open(rt, &log[..=k]);
-        let out = laws
-            .iter()
-            .filter_map(|l| Some((l.name.clone(), ad_hoc(&db, &l.query.as_ref()?.1)?)))
-            .collect();
-        close(db);
-        out
-    });
+    let fx = reference(before);
+    let expected: Vec<(String, Got)> = (laws.iter())
+        .filter_map(|l| Some((l.name.clone(), reference_eval(&fx, &l.query.as_ref()?.1))))
+        .filter(|(_, want)| matches!(want, Got::Rows(_)))
+        .collect();
     let names = match relations(&log[..k + 2]) {
         Ok(names) => names,
         Err(e) => return Some(e),
     };
     let after = process(&mut sim, |rt| {
         let db = open_translated(&rt, &log[..k + 2], &mut laws)?;
-        if let Some(found) = carried(&db, &laws, &expected, &names) {
+        if let Some(found) = carried(&db, &laws, (&expected, before.tolerance), &names) {
             close(db);
             return Err(found);
         }
@@ -1448,19 +1444,15 @@ fn relations(log: &[String]) -> Result<Vec<String>, String> {
 fn carried(
     db: &Database<SimRuntime>,
     laws: &[Pinned],
-    expected: &[(String, Vec<String>)],
+    (expected, tolerance): (&[(String, Got)], f64),
     names: &[String],
 ) -> Option<String> {
     laws.iter().find_map(|l| match &l.query {
         Some((i, q)) => {
             let want = &expected.iter().find(|(n, _)| *n == l.name)?.1;
-            match called(db, &l.name) {
-                Ok(got) if got == *want => None,
-                Ok(got) => Some(format!(
-                    "query {i} pinned before it returns {got:?}, not {want:?}: {q}"
-                )),
-                Err(e) => Some(format!("query {i} pinned before it fails: {e}: {q}")),
-            }
+            let got = called_got(db, &l.name, 1);
+            (!got.agrees(want, tolerance))
+                .then(|| format!("query {i} pinned before it gives {got:?}, not {want:?}: {q}"))
         }
         None => rewritten(db, &[l], names),
     })
