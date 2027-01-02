@@ -876,13 +876,16 @@ limit.
   most an eighth of the grant in memory and writes the rest as sorted
   runs. Sinks read the set back in order, a morsel at a time, merging
   at most 64 runs at once.
-- A build holds at most a quarter of the grant in memory. Past that its
-  elements are partitioned by key hash into 16 partitions of the spill
-  file, or one when it has no key. A row that probes a partitioned
-  build waits in its partition, with its key and the variables its
-  frame binds row by row. When the query's pipelines have run, each
-  partition is loaded in chunks of at most half the grant's room, and
-  its waiting rows resume after the probe against each chunk in turn.
+- The builds of a query hold at most a quarter of the grant's room
+  together, each an even part of it as the room is when the build is
+  made, so they leave the rest to the steps after them however many they
+  are. Past its part a build's elements are partitioned by key hash into
+  16 partitions of the spill file, or one when it has no key. A row that
+  probes a partitioned build waits in its partition, with its key and the
+  variables its frame binds row by row. When the query's pipelines have
+  run, each partition is loaded in chunks of at most a quarter of the
+  grant's room, and its waiting rows resume after the probe against each
+  chunk in turn.
 - A `Group` sink passes key and element pairs through a spilling
   distinct set and forms one group at a time; one group's elements must
   fit the grant.

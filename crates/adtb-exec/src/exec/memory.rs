@@ -416,6 +416,11 @@ impl Grant {
         self.used.load(Ordering::Acquire)
     }
 
+    /// Returns the bytes the query has left to take.
+    pub(super) fn room(&self) -> usize {
+        self.limit.saturating_sub(self.used())
+    }
+
     /// Returns the most the query held at once.
     pub fn peak(&self) -> usize {
         self.peak.load(Ordering::Acquire)

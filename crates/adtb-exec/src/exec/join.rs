@@ -103,7 +103,8 @@ impl<R: Runtime> Ctx<R> {
         for p in &build.pipelines {
             self.pipeline(run, p, &run.env, None, &mut out)?;
         }
-        let (t, rows) = self.hash(build, &run.env, out)?;
+        let share = self.grant.room() / 4 / run.builds.len();
+        let (t, rows) = self.hash(build, &run.env, out, share)?;
         self.meter(build, since, rows);
         let t = Arc::new(t);
         *slot = Some(t.clone());
@@ -111,11 +112,16 @@ impl<R: Runtime> Ctx<R> {
     }
 
     /// Returns the table of `elems` keyed by `build`'s key, in memory while it holds at most
-    /// a quarter of the grant and partitioned in the spill file past that.
+    /// `cap` bytes and partitioned in the spill file past that.
     /// Returns the table and the number of elements it holds.
-    fn hash(&self, build: &Build, env: &Frame, elems: Distinct) -> Result<(Table, usize), Error> {
+    fn hash(
+        &self,
+        build: &Build,
+        env: &Frame,
+        elems: Distinct,
+        cap: usize,
+    ) -> Result<(Table, usize), Error> {
         let parts = if build.key.is_empty() { 1 } else { PARTS };
-        let cap = self.grant.limit() / 4;
         let mut rows: HashMap<Vec<Val>, Vec<Val>> = HashMap::new();
         let mut arena = self.grant.arena();
         let mut spilled: Option<Vec<Writer>> = None;
@@ -294,14 +300,14 @@ impl<R: Runtime> Ctx<R> {
         }
     }
 
-    /// Returns the next elements of a partition that fit half the grant's room, and whether
+    /// Returns the next elements of a partition that fit a quarter of the grant's room, and whether
     /// more remain. `next` carries a record read past the chunk to the next call.
     fn load(
         &self,
         elems: &mut Records<'_, R>,
         next: &mut Option<Vec<Val>>,
     ) -> Result<(Chunk, bool), Error> {
-        let cap = self.grant.limit().saturating_sub(self.grant.used()) / 2;
+        let cap = self.grant.room() / 4;
         let mut arena = self.grant.arena();
         let mut rows: HashMap<Vec<Val>, Vec<Val>> = HashMap::new();
         let more = loop {
