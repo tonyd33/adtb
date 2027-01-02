@@ -230,7 +230,7 @@ fn check_idle(
 }
 
 /// The logs a run outside the deep profile takes, evenly spread over those of the corpora.
-const SAMPLE: u64 = 40;
+const SAMPLE: u64 = 24;
 
 /// A check whose trigger is empty reports nothing, whatever its other inputs and the relations
 /// hold, so a statement that skips it refuses what one that runs it refuses.

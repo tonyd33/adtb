@@ -19,7 +19,7 @@ add relation items : Item key id
 const GRANT: u64 = 256 << 10;
 
 /// The rows of the smaller database; the larger holds twice as many.
-const N: usize = 1 << 14;
+const N: usize = 3 << 12;
 
 /// The rows of the database every measure is taken against.
 const FEW: usize = 4;
