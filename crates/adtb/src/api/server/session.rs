@@ -4,23 +4,24 @@ use std::time::{Duration, SystemTime};
 
 use crate::api::entered::{Enters, RETRY, WeakHandle};
 use adtb_lang::types::{RelId, Ty};
-use adtb_wire::wire::{self, Type};
+use adtb_wire::wire::{self, Space, Type};
 
 use adtb_lang::ids::engine_ctor as k;
 
 use crate::catalog::{
     AUDIT, COMMIT_CHANGES, COMMIT_HEAD, COMMIT_ORIGIN, COMMIT_POSITION, Numbered, Rewritten,
 };
-use crate::exec::{Grant, Val};
+use crate::exec::{Allotment, Declined, Grant, Val};
 use crate::runtime::Runtime;
 use crate::write::{self, Broken, Recorded, Txn, Waited};
 use adtb_store::storage::Position;
 
+use super::super::admitted::types_bytes;
 use super::super::bundle::BundleWriter;
 use super::super::door::OwnEntrance;
 use super::super::error_value::Sums;
 use super::super::stop::Stops;
-use super::super::wire::{change_set, from_wire, migration_change_set, structure};
+use super::super::wire::{change_set, copied, from_wire, migration_change_set, structure};
 use super::super::{Engine, Entered, Error, OWNER_ROLE, TxnId};
 use super::activity::Live;
 use super::ending::{CallRow, served, undecoded};
@@ -29,6 +30,48 @@ use super::requests::RequestId;
 use super::store::{self, Changes};
 use super::tables::{CallOrigin, CommitBy, RoleId, Stated, Tables, owner_principal, service};
 use super::{Capability, RoleAuthority, require};
+
+/// The memory a message of a session decodes to, of what every message may. Dropped, it gives the
+/// memory back.
+#[derive(Debug)]
+pub struct Decoding(Allotment);
+
+impl Decoding {
+    /// Returns what `decode` makes of a message in this room, or `None` where it must wait for its
+    /// turn to decode it from the start.
+    ///
+    /// `judge` is asked before the message takes more than asks for no room, and before its failure
+    /// is told, and its refusal goes before either.
+    pub fn decoded<T>(
+        &self,
+        judge: impl Fn() -> Result<(), Error>,
+        decode: impl Fn() -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        if self.0.waits() {
+            return Ok(None);
+        }
+        let mut read = decode();
+        if self.0.asks() {
+            judge()?;
+            self.0.admit();
+            read = decode();
+        }
+        match read {
+            Ok(read) => Ok(Some(read)),
+            Err(_) if self.0.declined() => Ok(None),
+            Err(err) => Err(judge().err().unwrap_or(err)),
+        }
+    }
+}
+
+impl Space for Decoding {
+    fn take(&self, bytes: usize) -> wire::Result<()> {
+        self.0.take(bytes).map_err(|declined| match declined {
+            Declined::Overloaded => wire::Error::NoRoom,
+            Declined::TooLarge { most } => wire::Error::Memory { most },
+        })
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct RoleSession<R: Runtime = adtb_sys::os::OsRuntime> {
@@ -82,15 +125,35 @@ impl<R: Runtime> RoleSession<R> {
         let e = self.engine.upgrade().ok_or_else(Error::closed)?;
         let entered = (self.entrance).come(&e.enter().rt, |entrance| e.step(entrance));
         if let Ok(None) = entered {
-            self.live.open()?;
-            let stops = Stops {
-                deadline,
-                ..Stops::default()
-            };
-            stops.check(&e.enter().rt)?;
-            return Ok(Err(RETRY));
+            return self.waits(deadline, RETRY).map(Err);
         }
         Ok(Ok(f()))
+    }
+
+    /// Returns how soon to look again at a request of `deadline` that waits, `after` at most. Fail
+    /// with what ends it, as [`RoleSession::step`] does.
+    pub fn waits(&self, deadline: Option<SystemTime>, after: Duration) -> Result<Duration, Error> {
+        let e = self.engine.upgrade().ok_or_else(Error::closed)?;
+        self.live.open()?;
+        let stops = Stops {
+            deadline,
+            ..Stops::default()
+        };
+        let e = e.enter();
+        stops.check(&e.rt)?;
+        let left = deadline.and_then(|by| by.duration_since(e.rt.wall()).ok());
+        Ok(left.map_or(after, |left| left.min(after)))
+    }
+
+    /// Returns what a message of the session decodes in, to drop once its call is submitted or
+    /// refused. Where it waits for its turn, `waker` is told when that comes.
+    pub fn decoding(&self, waker: &Waker) -> Result<Decoding, Error> {
+        let e = self.engine.upgrade().ok_or_else(Error::closed)?;
+        Ok(Decoding(e.enter().db.allotment(
+            self.id.0,
+            self.id(),
+            waker,
+        )))
     }
 
     /// Returns the parameters of `text` as the names, types and values
@@ -98,15 +161,20 @@ impl<R: Runtime> RoleSession<R> {
     ///
     /// Fail with `Malformed` naming a parameter whose value no value of its type encodes as, and
     /// with `Invalid` naming one whose type is not a base type, a set or an anonymous record of
-    /// them, which the engine does not take as a parameter yet. Fail with the statement limit of
-    /// the most bytes a call may wait with before they take more.
-    ///
-    /// Precondition: [`RoleSession::may_send`] lets the role send the text.
-    pub fn text_params(&self, text: &wire::TextCall) -> Result<Vec<(String, Ty, Val)>, Error> {
+    /// them, which the engine does not take as a parameter yet. Fail before they take memory that
+    /// `decoding` does not give: with `Overloaded` when it may later, and with the statement limit of
+    /// the most bytes a call may wait with when they take more than one message may.
+    pub fn text_params(
+        &self,
+        text: &wire::TextCall,
+        decoding: &Decoding,
+    ) -> Result<Vec<(String, Ty, Val)>, Error> {
         let e = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = e.enter();
         let schema = e.schema().clone();
-        let params = text.params(e.db.largest_call()).map_err(undecoded)?;
+        let params = text.params(decoding).map_err(undecoded)?;
+        let slots = 2 * params.len() * size_of::<(String, Ty, Val)>();
+        decoding.take(slots).map_err(undecoded)?;
         (params.iter())
             .map(|p| {
                 let ty = param_ty(&p.ty).ok_or_else(|| {
@@ -115,6 +183,8 @@ impl<R: Runtime> RoleSession<R> {
                         p.name
                     ))
                 })?;
+                let typed = types_bytes(&[(&p.name, ty.clone(), Val::Int(0))]);
+                (decoding.take(2 * typed + copied(&p.value))).map_err(undecoded)?;
                 let v = from_wire(&schema, &ty, &p.ty, &p.value).ok_or_else(|| {
                     Error::malformed(format!("parameter `{}` is no value of its type", p.name))
                 })?;

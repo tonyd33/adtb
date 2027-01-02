@@ -2,7 +2,8 @@ extern crate adtb_heap_cap as _;
 
 use std::collections::BTreeMap;
 
-use adtb_testkit::profile;
+use adtb_testkit::wire_values::{Asked, gen_type, gen_value};
+use adtb_testkit::{Rng, profile};
 use adtb_wire::wire::{
     Ctor, DEPTH, Error, Field, Limits, Reader, ResultType, TextCall, Type, Value, Writer, decode,
     encode,
@@ -18,44 +19,6 @@ const CASES: u64 = 3000;
 
 /// The altered copies of each descriptor and value read, each with one bit flipped.
 const ALTERED: usize = 8;
-
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
-    fn int(&mut self, min: i64, max: i64) -> i64 {
-        match self.below(4) {
-            0 => min,
-            1 => max,
-            _ => {
-                let span = max.abs_diff(min).saturating_add(1);
-                min.wrapping_add_unsigned(if span == 0 {
-                    self.next()
-                } else {
-                    self.below(span)
-                })
-            }
-        }
-    }
-
-    fn name(&mut self) -> String {
-        const PARTS: [&str; 6] = ["a", "b", "é", "zz", "ñame", "x1"];
-        (0..=self.below(2))
-            .map(|_| PARTS[self.below(6) as usize])
-            .collect()
-    }
-}
 
 /// Returns the name of `ty`'s kind, which the floors count.
 fn kind(ty: &Type) -> &'static str {
@@ -114,141 +77,6 @@ const KINDS: [&str; 25] = [
     "Newtype",
     "Unit",
 ];
-
-fn gen_fields(rng: &mut Rng, depth: u32) -> Vec<Field> {
-    (0..rng.below(4))
-        .map(|i| Field {
-            name: format!("{}{i}", rng.name()),
-            ty: gen_type(rng, depth + 1),
-        })
-        .collect()
-}
-
-fn gen_type(rng: &mut Rng, depth: u32) -> Type {
-    let leaf = depth >= 4;
-    match rng.below(if leaf { 18 } else { 24 }) {
-        0 => Type::I8,
-        1 => Type::I16,
-        2 => Type::I32,
-        3 => Type::I64,
-        4 => Type::F32,
-        5 => Type::F64,
-        6 => Type::Decimal(rng.below(39) as u8),
-        7 => Type::Text,
-        8 => Type::Bytes,
-        9 => Type::Instant,
-        10 => Type::Date,
-        11 => Type::Time,
-        12 => Type::DateTime,
-        13 => Type::ZonedDateTime,
-        14 => Type::Duration,
-        15 => Type::Period,
-        16 => Type::SortKey,
-        17 => Type::Uuid,
-        18 | 19 => Type::Record {
-            name: if rng.below(2) == 0 {
-                String::new()
-            } else {
-                rng.name()
-            },
-            fields: gen_fields(rng, depth),
-        },
-        20 => {
-            let mut tags: Vec<u64> = Vec::new();
-            while tags.len() < 1 + rng.below(4) as usize {
-                let t = [1, 2, 3, 127, 128, 1040, 16384, u64::MAX][rng.below(8) as usize];
-                if !tags.contains(&t) {
-                    tags.push(t);
-                }
-            }
-            Type::Sum {
-                name: rng.name(),
-                ctors: tags
-                    .into_iter()
-                    .map(|tag| Ctor {
-                        tag,
-                        name: rng.name(),
-                        fields: gen_fields(rng, depth),
-                    })
-                    .collect(),
-            }
-        }
-        21 => Type::Set(Box::new(gen_type(rng, depth + 1))),
-        22 => Type::Key {
-            relation: rng.name(),
-            ctors: (0..rng.below(3)).map(|i| 1024 + i).collect(),
-            value: Box::new(gen_type(rng, depth + 1)),
-        },
-        _ => Type::Newtype {
-            name: rng.name(),
-            inner: Box::new(gen_type(rng, depth + 1)),
-        },
-    }
-}
-
-fn gen_text(rng: &mut Rng) -> String {
-    (0..rng.below(4)).map(|_| rng.name()).collect()
-}
-
-fn gen_bytes(rng: &mut Rng) -> Vec<u8> {
-    (0..rng.below(5)).map(|_| rng.next() as u8).collect()
-}
-
-fn gen_value(rng: &mut Rng, ty: &Type) -> Value {
-    match ty {
-        Type::I8 => Value::Int(rng.int(i8::MIN.into(), i8::MAX.into())),
-        Type::I16 => Value::Int(rng.int(i16::MIN.into(), i16::MAX.into())),
-        Type::I32 => Value::Int(rng.int(i32::MIN.into(), i32::MAX.into())),
-        Type::I64 => Value::Int(rng.int(i64::MIN, i64::MAX)),
-        Type::F32 => Value::F32(
-            [f32::NAN, f32::INFINITY, 0.0, -1.5, f32::MIN_POSITIVE][rng.below(5) as usize],
-        ),
-        Type::F64 => {
-            Value::F64([f64::NAN, f64::NEG_INFINITY, 0.0, 2.25, f64::MAX][rng.below(5) as usize])
-        }
-        Type::Decimal(_) => Value::Decimal(i128::from(rng.int(i64::MIN, i64::MAX)) << 32),
-        Type::Text => Value::Text(gen_text(rng)),
-        Type::Bytes => Value::Bytes(gen_bytes(rng)),
-        Type::SortKey => Value::SortKey(gen_bytes(rng)),
-        Type::Instant => Value::Instant(rng.int(i64::MIN, i64::MAX)),
-        Type::Date => Value::Date(rng.int(i32::MIN.into(), i32::MAX.into()) as i32),
-        Type::Time => Value::Time(rng.int(0, 86_399_999_999)),
-        Type::DateTime => Value::DateTime(rng.int(i64::MIN, i64::MAX)),
-        Type::ZonedDateTime => Value::Zoned {
-            local: rng.int(i64::MIN, i64::MAX),
-            zone: ["UTC", "Europe/Paris", "America/St_Johns"][rng.below(3) as usize].to_owned(),
-            offset: rng.int(-50_400, 50_400) as i32,
-        },
-        Type::Duration => Value::Duration(rng.int(i64::MIN, i64::MAX)),
-        Type::Period => Value::Period {
-            months: rng.int(i32::MIN.into(), i32::MAX.into()) as i32,
-            days: rng.int(-31, 31) as i32,
-        },
-        Type::Uuid => Value::Uuid(std::array::from_fn(|_| rng.next() as u8)),
-        Type::Record { fields, .. } => {
-            Value::Record(fields.iter().map(|f| gen_value(rng, &f.ty)).collect())
-        }
-        Type::Sum { ctors, .. } => {
-            let c = &ctors[rng.below(ctors.len() as u64) as usize];
-            Value::Ctor {
-                tag: c.tag,
-                fields: c.fields.iter().map(|f| gen_value(rng, &f.ty)).collect(),
-            }
-        }
-        Type::Set(elem) => {
-            let mut xs: Vec<Value> = Vec::new();
-            for _ in 0..rng.below(4) {
-                let x = gen_value(rng, elem);
-                if !xs.contains(&x) {
-                    xs.push(x);
-                }
-            }
-            Value::Set(xs)
-        }
-        Type::Key { value, .. } => gen_value(rng, value),
-        Type::Newtype { inner, .. } => gen_value(rng, inner),
-    }
-}
 
 /// Returns whether `a` and `b` are one value, each set compared as a set.
 fn same(a: &Value, b: &Value) -> bool {
@@ -366,7 +194,7 @@ fn values_and_descriptors_round_trip_and_altered_bytes_refuse_or_reencode() {
     let mut reached: BTreeMap<&str, usize> = BTreeMap::new();
     let mut outcomes: BTreeMap<String, usize> = BTreeMap::new();
     for seed in 0..profile::deep(CASES) {
-        let mut rng = Rng(seed);
+        let mut rng = Rng::new(seed);
         let ty = gen_type(&mut rng, 0);
         let v = gen_value(&mut rng, &ty);
         walk(&ty, &mut |t| {
@@ -432,10 +260,10 @@ fn values_and_descriptors_round_trip_and_altered_bytes_refuse_or_reencode() {
 }
 
 /// Contract: the parameters of a text are read up to 65,536 of them, each of a type of at most 65,536
-/// bytes, and no more memory than the reader may take is taken for them.
+/// bytes.
 #[test]
 fn a_text_holds_no_more_parameters_or_bytes_of_a_type_than_its_limits() {
-    let read = |count: usize, params: &[u8], most: usize| {
+    let read = |count: usize, params: &[u8]| {
         let mut w = Writer::new();
         w.text("").expect("no text");
         w.u8(0);
@@ -444,7 +272,7 @@ fn a_text_holds_no_more_parameters_or_bytes_of_a_type_than_its_limits() {
         w.uvarint(count as u64);
         w.fixed(params);
         let call = TextCall::read(&w.into_bytes()).expect("its head reads");
-        call.params(most).map(|params| params.len())
+        call.params(&Asked::default()).map(|params| params.len())
     };
     let over = |resource| Error::Limit {
         resource,
@@ -452,9 +280,8 @@ fn a_text_holds_no_more_parameters_or_bytes_of_a_type_than_its_limits() {
         max: 65_536,
     };
     let flag = [0, 1, 0];
-    let most = usize::MAX;
-    assert_eq!(Ok(65_536), read(65_536, &flag.repeat(65_536), most));
-    assert_eq!(Err(over("parameters")), read(65_537, &[], most));
+    assert_eq!(Ok(65_536), read(65_536, &flag.repeat(65_536)));
+    assert_eq!(Err(over("parameters")), read(65_537, &[]));
     let typed = |bytes: usize| {
         let ty = |name: usize| Type::Record {
             name: "n".repeat(name),
@@ -465,15 +292,8 @@ fn a_text_holds_no_more_parameters_or_bytes_of_a_type_than_its_limits() {
         assert_eq!(bytes, ty.len());
         [&[0][..], &ty].concat()
     };
-    assert_eq!(Ok(1), read(1, &typed(65_536), most));
-    assert_eq!(Err(over("type descriptor")), read(1, &typed(65_537), most));
-
-    let set = Type::Set(Box::new(Type::I8));
-    let value = Value::Set((0..100).map(Value::Int).collect());
-    let set = [vec![0], described(&set), encoded(&set, &value)].concat();
-    let most = 100 * size_of::<Value>();
-    assert_eq!(Err(Error::Memory { most }), read(1, &set, most));
-    assert_eq!(Ok(1), read(1, &set, 2 * most));
+    assert_eq!(Ok(1), read(1, &typed(65_536)));
+    assert_eq!(Err(over("type descriptor")), read(1, &typed(65_537)));
 }
 
 /// The examples of the wire value encoding, written from the specification by hand.

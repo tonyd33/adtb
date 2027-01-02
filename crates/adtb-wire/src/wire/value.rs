@@ -361,8 +361,15 @@ fn decode_at(ty: &Type, r: &mut Reader<'_>) -> Result<Value> {
 }
 
 fn decode_fields(fields: &[Field], r: &mut Reader<'_>) -> Result<Vec<Value>> {
-    r.charge(fields.len().saturating_mul(size_of::<Value>()))?;
-    fields.iter().map(|f| decode_at(&f.ty, r)).collect()
+    if fields.is_empty() {
+        return Ok(Vec::new());
+    }
+    r.charge(fields.len() * size_of::<Value>())?;
+    let mut values = Vec::with_capacity(fields.len());
+    for f in fields {
+        values.push(decode_at(&f.ty, r)?);
+    }
+    Ok(values)
 }
 
 fn array<const N: usize>(r: &mut Reader<'_>) -> Result<[u8; N]> {

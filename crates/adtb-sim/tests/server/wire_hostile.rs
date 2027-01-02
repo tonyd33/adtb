@@ -1,9 +1,13 @@
 //! Clients that take no reply, beside a second client whose calls are answered within a stated
 //! time.
 
+use std::collections::BTreeSet;
 use std::sync::Mutex;
+use std::task::Waker;
 
 use adtb_simkit::api::query;
+
+use adtb_wire::wire::Space;
 
 use super::credit::param;
 use super::stop::{nap, served_db};
@@ -568,5 +572,175 @@ fn a_terminated_client_that_sends_on_and_takes_little_is_closed_at_the_drain_lim
         );
         c.close();
         other.close();
+    });
+}
+
+/// The most bytes a call waits with in the tests of the room messages decode in.
+const LARGEST: usize = 1 << 18;
+const DEADLINE_EXCEEDED: u64 = 80;
+
+/// Take all of the room messages decode in, for a session of its own.
+fn whole(db: &Database<SimRuntime>) -> [adtb::Decoding; 2] {
+    let other = (db.role_authority().session("owner")).expect("the owner");
+    [3 * LARGEST, 3 * LARGEST / 2].map(|bytes| {
+        let room = other.decoding(Waker::noop()).expect("the database is open");
+        let taken = room.decoded(|| Ok(()), || Ok(Space::take(&room, bytes).is_ok()));
+        assert_eq!(Ok(Some(true)), taken, "all of the room is free");
+        room
+    })
+}
+
+/// Returns the options of a call of transaction `txn` that has `d` from now.
+fn within(rt: &SimRuntime, d: Duration, txn: Option<u64>) -> CallOptions {
+    let by = (rt.wall() + d).duration_since(std::time::UNIX_EPOCH);
+    CallOptions {
+        deadline: Some(by.expect("after the epoch").as_micros() as i64),
+        txn,
+        ..CallOptions::default()
+    }
+}
+
+/// Contract: a transaction is not idle while a request of it that was received waits to be let in,
+/// for room or behind another of its connection, and its idle time starts anew once none does. Each
+/// request that waits is answered at its own deadline.
+#[test]
+fn a_transaction_is_not_idle_while_its_request_waits_and_each_keeps_its_deadline() {
+    const TRANSACTION_EXPIRED: u64 = 82;
+    let _largest = adtb_exec::exec::LARGEST_CALL.hold(LARGEST);
+    let limit = 4 * PROMPT;
+    let prepare = move |db: &Database<SimRuntime>| {
+        write(db, "set setting TransactionLimit = { limit: None }");
+        let ms = limit.as_millis();
+        write(
+            db,
+            &format!("set setting IdleLimit = {{ limit: Some {{ value: {ms}ms }} }}"),
+        );
+    };
+    served_db(53, 0, Ending::Shutdown, prepare, move |rt, addr, db| {
+        let (mut c, _) = ready(rt, addr, None);
+        let [x, y] = [1, 2].map(|stream| {
+            c.message(stream, Kind::Begin, &wire::Begin::default().write());
+            wire::read_txn(&c.next().body).expect("a transaction id")
+        });
+        let inside = |txn| CallOptions {
+            txn: Some(txn),
+            ..CallOptions::default()
+        };
+        let sent = |c: &mut Client, stream, n, options| {
+            let body = text_with("1", param("x".repeat(n)), CREDIT, options);
+            c.message(stream, Kind::CallText, &body);
+        };
+        let refused = |m: Option<Message>, why| {
+            let e = error_of(&m.expect("it is answered"));
+            assert!(e.starts_with(&reason(REJECTED, why, &[])), "{why}: {e:?}");
+        };
+        let held = whole(&db);
+        sent(&mut c, 3, 100_000, inside(x));
+        sent(&mut c, 4, 10, within(rt, 2 * PROMPT, Some(y)));
+        sent(&mut c, 5, 10, within(rt, PROMPT, Some(x)));
+        for (stream, after) in [(5, PROMPT), (4, PROMPT)] {
+            let m = c.next_within(after + PROMPT / 2);
+            assert_eq!(Some(stream), m.as_ref().map(|m| m.stream.0));
+            refused(m, DEADLINE_EXCEEDED);
+        }
+        sent(&mut c, 6, 10, inside(y));
+        assert!(c.next_within(3 * limit).is_none(), "both wait");
+        drop(held);
+        let mut ended = BTreeSet::new();
+        while ended.len() < 2 {
+            let m = c.next();
+            if !matches!(m.kind, Kind::ResultType | Kind::Rows) {
+                end_of(&m);
+                ended.insert(m.stream.0);
+            }
+        }
+        assert_eq!(BTreeSet::from([3, 6]), ended);
+        let held = whole(&db);
+        sent(&mut c, 7, 100_000, inside(x));
+        assert!(c.next_within(2 * limit).is_none(), "it waits");
+        c.message(7, Kind::Cancel, &[]);
+        refused(c.next_within(PROMPT), CANCELLED);
+        nap(rt, limit - PROMPT);
+        sent(&mut c, 8, 10, inside(x));
+        end_of(&until_final(&mut c, 8).1);
+        sent(&mut c, 9, 100_000, inside(x));
+        assert!(c.next_within(2 * limit).is_none(), "it waits");
+        c.message(9, Kind::Cancel, &[]);
+        refused(c.next_within(PROMPT), CANCELLED);
+        nap(rt, limit + PROMPT);
+        for (stream, txn) in [(10, x), (11, y)] {
+            sent(&mut c, stream, 10, inside(txn));
+            refused(c.next_within(PROMPT), TRANSACTION_EXPIRED);
+        }
+        drop(held);
+        c.close();
+    });
+}
+
+/// Contract: a message that finds no room to decode in waits for its turn, every other request being
+/// answered meanwhile, and holds none when it reads no further, its client is gone, it is cancelled
+/// or its deadline passes. One that waits as the server shuts down is told so.
+#[test]
+fn a_message_that_finds_no_room_waits_for_its_turn_until_something_ends_it() {
+    let largest = adtb_exec::exec::LARGEST_CALL.hold(LARGEST);
+    let db = Arc::new(Mutex::new(None));
+    let kept = db.clone();
+    let prepare = move |_: &SimRuntime, db: Database<SimRuntime>| {
+        *kept.lock().expect("unpoisoned") = Some(db.clone());
+        db
+    };
+    served_to(51, 0, Ending::Prompt, prepare, move |rt, addr| {
+        let db = db.lock().expect("unpoisoned").take().expect("prepared");
+        let sized = |n| text("1", param("x".repeat(n)), CREDIT);
+        let held = whole(&db);
+        let [
+            mut first,
+            mut gone,
+            mut cancelled,
+            mut late,
+            mut last,
+            mut small,
+        ] = [(); 6].map(|()| ready(rt, addr, bound()).0);
+        for c in [&mut first, &mut gone, &mut cancelled, &mut last] {
+            c.message(1, Kind::CallText, &sized(100_000));
+        }
+        let soon = within(rt, 2 * PROMPT, None);
+        let timed = text_with("1", param("x".repeat(100_000)), CREDIT, soon);
+        late.message(1, Kind::CallText, &timed);
+        for stream in 1..5 {
+            small.message(0, Kind::Ping, &[7; 8]);
+            assert_eq!(Some(Kind::Pong), small.next_within(PROMPT).map(|m| m.kind));
+            small.message(stream, Kind::CallText, &sized(100));
+            end_of(&until_final(&mut small, stream).1);
+        }
+        cancelled.message(1, Kind::Cancel, &[]);
+        let ended = |c: &mut Client, why| {
+            let m = c.next_within(3 * PROMPT).expect("it is answered");
+            assert_eq!(reason(REJECTED, why, &[]), error_of(&m));
+        };
+        ended(&mut cancelled, CANCELLED);
+        ended(&mut late, DEADLINE_EXCEEDED);
+        gone.close();
+        for c in [&mut first, &mut last] {
+            assert!(c.next_within(PROMPT).is_none(), "it waits");
+        }
+        drop(held);
+        for c in [&mut first, &mut last] {
+            end_of(&until_final(c, 1).1);
+        }
+        first.message(2, Kind::CallText, &[sized(100_000), vec![0]].concat());
+        assert!(is_malformed(&first.next()));
+        let held = whole(&db);
+        last.message(2, Kind::CallText, &sized(100_000));
+        assert!(last.next_within(PROMPT).is_none(), "it waits");
+        [first, cancelled, late, small]
+            .into_iter()
+            .for_each(Client::close);
+        vec![rt.spawn("client", move || {
+            let m = last.next_within(IDLE).expect("it is answered");
+            assert_eq!(reason(RETRY, SHUTDOWN, &[]), error_of(&m));
+            last.close();
+            drop((held, largest));
+        })]
     });
 }

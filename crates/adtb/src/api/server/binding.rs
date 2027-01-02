@@ -4,7 +4,7 @@ use std::sync::Arc;
 use adtb_lang::evolve::{Granted, Privilege, RowTarget, target_covers};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
-use adtb_wire::wire;
+use adtb_wire::wire::{self, Space};
 
 use crate::catalog::{GrantKind, saturated};
 use crate::exec::Val;
@@ -12,11 +12,12 @@ use crate::runtime::Runtime;
 
 use super::super::bundle::{Callable, EDITION, Row, Stored};
 use super::super::registered::Registered;
-use super::super::wire::{from_wire, result_type};
+use super::super::wire::{copied, from_wire, result_type};
 use super::super::{Engine, Error, OWNER_ID, RejectReason};
 use super::ending::{CallRow, GateRefusal, served, undecoded};
 use super::grant::Calls;
 use super::requests::RequestId;
+use super::session::Decoding;
 use super::tables::{CallOrigin, Grant, Tables};
 use super::task::{Task, TaskOptions, submit_admitted};
 use super::{RoleAuthority, RoleSession, denied};
@@ -323,9 +324,14 @@ impl<R: Runtime> RoleBinding<R> {
     /// parameter's type at the pinned version, in declared order, as the wire encodes them.
     ///
     /// Fail with `UnknownQuery` for an ordinal past the bundle's callables, and with `Malformed`
-    /// naming the first argument that is no value of its type, or the bytes past the last. Fail with
-    /// the statement limit of the most bytes a call may wait with before they take more.
-    pub fn arguments(&self, ordinal: u32, bytes: &[u8]) -> Result<Vec<Val>, Error> {
+    /// naming the first argument that is no value of its type, or the bytes past the last. Fail
+    /// before they take memory that `decoding` does not give, as [`RoleSession::text_params`] does.
+    pub fn arguments(
+        &self,
+        ordinal: u32,
+        bytes: &[u8],
+        decoding: &Decoding,
+    ) -> Result<Vec<Val>, Error> {
         let callee = (self.registered.callee(ordinal))
             .ok_or_else(|| Error::rejected(RejectReason::UnknownQuery))?;
         let schema = self.registered.schema();
@@ -333,9 +339,7 @@ impl<R: Runtime> RoleBinding<R> {
             bytes: bytes.len(),
             items: bytes.len().saturating_add(1),
         };
-        let e = self.session.engine.upgrade().ok_or_else(Error::closed)?;
-        let most = e.enter().db.largest_call();
-        let mut r = wire::Reader::new(bytes, limits).taking(most);
+        let mut r = wire::Reader::new(bytes, limits).within(decoding);
         let malformed = |i: usize| {
             Error::malformed(format!(
                 "argument {} of `{}` is not a value of its declared parameter type",
@@ -347,9 +351,10 @@ impl<R: Runtime> RoleBinding<R> {
             .map(|(i, ty)| {
                 let w = result_type(schema, ty).ok_or_else(|| malformed(i))?;
                 let v = wire::decode(&w, &mut r).map_err(|err| match err {
-                    wire::Error::Memory { .. } => undecoded(err),
+                    wire::Error::Memory { .. } | wire::Error::NoRoom => undecoded(err),
                     _ => malformed(i),
                 })?;
+                decoding.take(copied(&v)).map_err(undecoded)?;
                 from_wire(schema, ty, &w, &v).ok_or_else(|| malformed(i))
             })
             .collect::<Result<Vec<Val>, Error>>()?;

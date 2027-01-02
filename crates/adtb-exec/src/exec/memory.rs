@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
 
+use super::allotment::Decoding;
 use super::ledger::{Admission, Caller, Fits, Ledger, Unfit};
 use super::sched::{Entry, Priority};
 use super::{Error, Exceeded};
@@ -16,6 +17,8 @@ use crate::runtime::Instant;
 pub struct Budget {
     limit: usize,
     queue: Mutex<Queue>,
+    /// What the messages now decoded take.
+    decoding: Mutex<Decoding>,
 }
 
 /// Highest class first, then highest rank, then the oldest transaction, then the earliest
@@ -134,6 +137,7 @@ impl Budget {
                 bundles: BTreeMap::new(),
                 keys: BTreeMap::new(),
             }),
+            decoding: Mutex::new(Decoding::new(bound)),
         })
     }
 
@@ -163,6 +167,10 @@ impl Budget {
     #[cfg(any(test, feature = "testing"))]
     pub fn waiting(&self) -> usize {
         self.lock().waiting.len()
+    }
+
+    pub(super) fn decoding(&self) -> MutexGuard<'_, Decoding> {
+        (self.decoding.lock()).unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, Queue> {
@@ -544,7 +552,7 @@ pub(super) fn block(bytes: usize) -> usize {
 }
 
 /// Returns what an `Arc` of `bytes` takes, its counts included.
-pub(super) fn shared(bytes: usize) -> usize {
+pub fn shared(bytes: usize) -> usize {
     block(2 * size_of::<usize>() + bytes)
 }
 
@@ -553,7 +561,7 @@ type Leaf<K, V> = (usize, [u16; 2], [K; 11], [V; 11]);
 
 /// Returns the most the nodes of a B-tree of `len` entries take: each node but the root holds at
 /// least 5 of its 11 entries, and each inner one has at least 6 edges of its 12.
-fn nodes<K, V>(len: usize) -> usize {
+pub fn nodes<K, V>(len: usize) -> usize {
     let all = len.div_ceil(5);
     let edges = 12 * size_of::<usize>();
     all * block(size_of::<Leaf<K, V>>()) + all.div_ceil(6) * edges

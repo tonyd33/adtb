@@ -573,8 +573,8 @@ grant on the whole bundle covers its registered queries and
 transactions; a call of an imported function needs `grant call fn
 NAME` on that function. `args` whose length differs from what the
 signature implies are answered with Error `Malformed` on the stream, and
-arguments that would take more memory than a call may wait with (§8) as that
-call is.
+arguments whose values take more memory than there is for them as §8
+states.
 `assert`, `durability`, `after`, `request` and `retry` are refused
 with Error `Malformed` when `txn` is present: `assert`, `durability`
 and `after` belong to Begin, a request number to Commit, and a call
@@ -828,8 +828,11 @@ any connection with the same role and binding.
 
 A transaction open longer than the interactive transaction time limit,
 or idle between requests longer than the idle limit, is aborted by the
-engine; later calls naming it, and its Commit, are
-answered with Error `TransactionExpired`. The limits are the `TransactionLimit` and
+engine; later calls naming it, and its Commit, are answered with Error
+`TransactionExpired`. It is not idle while a request naming it that the
+server received waits to be let in (§8). When a Cancel, the request's
+deadline or the loss of the connection ends that wait, its idle time
+starts anew. The limits are the `TransactionLimit` and
 `IdleLimit` file settings ([catalog.md](catalog.md#102-file-settings));
 `TransactionLimit` is 5 seconds by default, and Ready sends both
 (§3.4). Losing a connection does not end a
@@ -1037,8 +1040,8 @@ parameters hold and whether or not the `txn` is open, unless the CallText is a
 request sent again (§6.5). A CallText holds at most
 65,536 parameters, and is refused from their count before any is read; the
 type descriptor of each takes at most 65,536 bytes. A CallText past either is
-answered with Error `Malformed` naming the limit. Parameters that would take
-more memory than a call may wait with (§8) are refused as that call is.
+answered with Error `Malformed` naming the limit. Parameters whose types and
+values take more memory than there is for them are refused as §8 states.
 
 A free name in the text is a parameter: `params` must supply it, with
 its type descriptor, and a free name with no supplied parameter is
@@ -1211,8 +1214,20 @@ of milliseconds the server suggests the client wait before retrying; 0
 means the server gives no hint. A call that holds more than half the
 byte bound, which no queue admits, is answered at once with `Rejected {
 reason: StatementLimit { limit: Memory { bytes } } }`, `bytes` that
-half, never with `Retry`, and is not executed. A waiting call keeps its
-stream open and may be cancelled. A text of an interactive transaction
+half, never with `Retry`, and is not executed.
+
+The arguments of a Call and the parameters of a CallText are decoded
+before the call joins the queue. What the messages being decoded take in
+memory is bounded in all, by three times the byte bound of the queue, in
+which one message at least is always decoded whole. One that finds no
+room waits for its turn ([catalog.md](catalog.md#81-admission)), and ends
+its wait as a waiting call does: by a Cancel, by its deadline or by the
+server's shutdown. It counts meanwhile in the bytes of its connection's
+requests that have not reached the queue. One that would take more than
+half the bound is answered as a call past half the queue's is
+([catalog.md](catalog.md#81-admission)), and its connection goes on.
+
+A waiting call keeps its stream open and may be cancelled. A text of an interactive transaction
 that waits for the transaction's earlier requests counts against these
 bounds, for its session, until its turn comes. The first Commit and the
 first Rollback sent for a transaction are admitted past these bounds,

@@ -1,6 +1,6 @@
 //! Values of the schema's types in the wire value encoding, through the codec of `adtb_wire`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use adtb_lang::refs::CtorRef;
@@ -11,7 +11,7 @@ use adtb_wire::wire::{self, Field, ResultType, Type, Value, Writer};
 
 pub(in crate::api) use crate::catalog::result_type;
 use crate::catalog::wire_tag;
-use crate::exec::{F32, F64, Val, zoned_offset};
+use crate::exec::{F32, F64, Val, nodes, shared, zoned_offset};
 use crate::write::ChangeRows;
 use crate::write::ChangedRows;
 
@@ -636,6 +636,43 @@ pub(in crate::api) fn from_wire(schema: &Schema, ty: &Ty, w: &Type, v: &Value) -
     back(schema, ty, &[], w, v)
 }
 
+/// Returns what [`from_wire`] takes at once to make the value of `v`, outside its own slot.
+pub(in crate::api) fn copied(v: &Value) -> usize {
+    /// Returns what the value holds, and what the lists it is built from take beside it.
+    fn of(v: &Value) -> (usize, usize) {
+        let all = |xs: &[Value], held: usize, list: usize| {
+            (xs.iter().map(of)).fold((held, list), |(held, lists), (h, l)| {
+                (held + h, lists.max(list + l))
+            })
+        };
+        let slots = |n: usize| shared(n * size_of::<Val>());
+        match v {
+            Value::Text(t) | Value::Zoned { zone: t, .. } => (shared(t.len()), 0),
+            Value::Bytes(b) | Value::SortKey(b) => (shared(b.len()), 0),
+            Value::Uuid(b) => (shared(b.len()), 0),
+            Value::Record(xs) | Value::Ctor { fields: xs, .. } => {
+                all(xs, slots(xs.len()), slots(xs.len()))
+            }
+            Value::Set(xs) => {
+                let held = shared(size_of::<BTreeSet<Val>>()) + nodes::<Val, ()>(xs.len());
+                all(xs, held, 2 * slots(xs.len()))
+            }
+            Value::Int(_)
+            | Value::F32(_)
+            | Value::F64(_)
+            | Value::Decimal(_)
+            | Value::Instant(_)
+            | Value::Date(_)
+            | Value::Time(_)
+            | Value::DateTime(_)
+            | Value::Duration(_)
+            | Value::Period { .. } => (0, 0),
+        }
+    }
+    let (held, lists) = of(v);
+    held + lists
+}
+
 fn back(schema: &Schema, ty: &Ty, env: &[Ty], w: &Type, v: &Value) -> Option<Val> {
     Some(match (ty, bare(ty, w), v) {
         (Ty::Base(Base::Bytes), Type::Uuid, Value::Uuid(b)) => Val::Bytes(Arc::from(&b[..])),
@@ -775,12 +812,12 @@ fn unname(
     xs: &[Value],
 ) -> Option<Vec<Val>> {
     (fs.len() == xs.len() && fs.len() == wfs.len()).then_some(())?;
-    (fs.iter())
-        .map(|(name, ty)| {
-            let at = wfs.iter().position(|f| f.name == *name)?;
-            back(schema, ty, env, &wfs.get(at)?.ty, xs.get(at)?)
-        })
-        .collect()
+    let mut made = Vec::with_capacity(fs.len());
+    for (name, ty) in fs {
+        let at = wfs.iter().position(|f| f.name == *name)?;
+        made.push(back(schema, ty, env, &wfs.get(at)?.ty, xs.get(at)?)?);
+    }
+    Some(made)
 }
 
 fn back_key(schema: &Schema, rel: RelRef, w: &Type, v: &Value) -> Option<Val> {
@@ -853,3 +890,7 @@ fn unscalar(b: Base, v: &Value) -> Option<Val> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+#[path = "tests/wire.rs"]
+mod tests;

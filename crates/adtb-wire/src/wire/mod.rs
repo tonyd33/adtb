@@ -12,7 +12,7 @@ pub use message::{
     HANDSHAKE_FRAME, Hello, LEAST_CREDIT, PREFACE, Param, Proto, Ready, Refusal, Refused, TextCall,
     auth_body, read_auth, read_nonce, read_opened, read_txn, rows_body,
 };
-pub use primitives::{Limits, Position, Reader, Version, Writer};
+pub use primitives::{Limits, Position, Reader, Space, Version, Writer};
 pub use reassembly::{Message, MessageLimits, Reassembler};
 pub use value::{Ctor, Ctors, DEPTH, Field, ResultType, Type, Value, decode, encode, levels};
 
@@ -40,6 +40,8 @@ pub enum Error {
     Memory {
         most: usize,
     },
+    /// What was read takes memory its reader may not have now.
+    NoRoom,
     InvalidFlags(u8),
     Reserved(u16),
     UnknownKind(u8),

@@ -18,7 +18,7 @@ use crate::write::{Txn, either};
 use super::super::admitted::{CALL_BYTES, Queued};
 use super::super::carried::{Carried, Carrying, RunsAt};
 use super::super::command::outside_transaction;
-use super::super::expiry::{Expiry, Lent, Slot, Took};
+use super::super::expiry::{Coming, Expiry, Lent, Slot, Took};
 use super::super::stop::Stops;
 use super::super::text::Prepared;
 use super::super::txn::{TxnOptions, expired};
@@ -829,6 +829,19 @@ impl<R: Runtime> RoleSession<R> {
             session: self,
             binding: None,
         }
+    }
+
+    /// Keep the idle limit of transaction `txn` of the role from running while the request holding
+    /// what this returns waits to be let in. Returns `None` where the role has no such transaction.
+    pub fn coming(&self, txn: u64) -> Option<Coming<R>> {
+        let e = self.engine.upgrade()?;
+        let registry = &e.enter().activity.registry;
+        let open = registry
+            .open
+            .lock(&registry.rt)
+            .get(&TxnId::from_wire(txn)?)
+            .cloned()?;
+        (open.key.role == self.id).then(|| Coming::new(&open.slot))
     }
 
     /// Begin an interactive transaction of the session's role, unbound, as a task whose

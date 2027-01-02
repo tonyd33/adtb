@@ -66,7 +66,7 @@ pub use credential::Credential;
 pub use peer::TxnLimits;
 pub use requests::RequestId;
 pub use result::{Completion, Format, Kept, Layout, ResultBatch};
-pub use session::RoleSession;
+pub use session::{Decoding, RoleSession};
 pub use tables::Login;
 pub use task::{Observation, Task, TaskOptions};
 

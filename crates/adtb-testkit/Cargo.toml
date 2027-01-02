@@ -15,6 +15,7 @@ adtb-lang.workspace = true
 adtb-reference.workspace = true
 adtb-sim.workspace = true
 adtb-sys.workspace = true
+adtb-wire.workspace = true
 libc = "0.2.186"
 ring = "0.17.14"
 unicode-normalization = { version = "0.1.26", default-features = false }

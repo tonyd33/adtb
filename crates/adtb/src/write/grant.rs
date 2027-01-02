@@ -364,8 +364,14 @@ impl<R: Runtime> Database<R> {
         Ok(())
     }
 
+    /// Returns room for a message of `connection` of `role` to decode, `waker` told when its
+    /// turn in line comes.
+    pub(crate) fn allotment(&self, role: i64, connection: u64, waker: &Waker) -> exec::Allotment {
+        exec::Allotment::new(&self.budget, role, connection, waker)
+    }
+
     /// Returns the most bytes a call may wait with.
-    pub(crate) fn largest_call(&self) -> usize {
+    fn largest_call(&self) -> usize {
         self.budget.largest_call()
     }
 }

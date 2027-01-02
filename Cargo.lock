@@ -265,6 +265,7 @@ dependencies = [
  "adtb-sim",
  "adtb-sys",
  "adtb-testkit",
+ "adtb-wire",
  "libc",
  "ring",
  "unicode-normalization",

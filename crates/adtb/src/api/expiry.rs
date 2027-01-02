@@ -106,11 +106,31 @@ pub(super) struct Slot<R: Runtime> {
 struct Held {
     state: State,
     expiry: Expiry,
+    /// The requests received that wait to be let in, beside which the transaction is not idle.
+    coming: isize,
     /// The failure of the abort record of a transaction the reaper ended, its damage mapped,
     /// owed to the next call, commit or rollback of it.
     unrecorded: Option<Error>,
     /// The threads waiting for the reaper to end the transaction.
     waiting: Vec<ThreadId>,
+}
+
+/// A request of a transaction that waits to be let in, beside which the transaction is not idle.
+/// Dropped, it starts the idle limit anew.
+#[derive(Debug)]
+pub struct Coming<R: Runtime>(Arc<Slot<R>>);
+
+impl<R: Runtime> Coming<R> {
+    pub(super) fn new(slot: &Arc<Slot<R>>) -> Coming<R> {
+        slot.comes(1);
+        Coming(slot.clone())
+    }
+}
+
+impl<R: Runtime> Drop for Coming<R> {
+    fn drop(&mut self) {
+        self.0.comes(-1);
+    }
 }
 
 /// What a call found of its transaction.
@@ -141,6 +161,7 @@ impl<R: Runtime> Slot<R> {
             held: Lock::new(Held {
                 state: State::Open(Box::new(tx)),
                 expiry,
+                coming: 0,
                 unrecorded: None,
                 waiting: Vec::new(),
             }),
@@ -192,6 +213,13 @@ impl<R: Runtime> Slot<R> {
     /// ends.
     pub(super) fn rest(&self, now: Instant) {
         self.held.lock(&self.rt).expiry.rest(now);
+    }
+
+    /// Count `n` more requests that wait to be let in, and start the idle limit again.
+    fn comes(&self, n: isize) {
+        let mut h = self.held.lock(&self.rt);
+        h.coming += n;
+        h.expiry.rest(self.rt.now());
     }
 
     /// Have the reaper end the transaction now, or as the call that holds it ends.
@@ -285,6 +313,9 @@ impl<R: Runtime> Slot<R> {
                 State::Open(_) => {}
                 State::Running => return Watched::Due(None),
                 State::Ending | State::Ended(_) | State::Closed => return Watched::Done,
+            }
+            if h.coming > 0 {
+                h.expiry.rest(now);
             }
             let Some(cause) = h.expiry.passed(now) else {
                 return Watched::Due(h.expiry.due());

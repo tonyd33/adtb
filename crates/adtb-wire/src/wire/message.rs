@@ -1,5 +1,5 @@
 use super::frame::Kind;
-use super::primitives::{Limits, Position, Reader, Version, Writer};
+use super::primitives::{Limits, Position, Reader, Space, Version, Writer};
 use super::value::{Type, Value, decode, encode};
 use super::{Error, Result, limit};
 
@@ -569,17 +569,13 @@ impl TextCall {
         })
     }
 
-    pub fn has_params(&self) -> bool {
-        self.params != [0]
-    }
-
     /// Returns its parameters.
     ///
     /// Errors: those of [`Type::read`] and of [`decode`], `TrailingBytes`, `Limit` for more than
-    /// 65,536 parameters, before any is read, and for a type of more bytes than that, and `Memory`
-    /// before they take more than `most` bytes.
-    pub fn params(&self, most: usize) -> Result<Vec<Param>> {
-        let mut r = reader(&self.params).taking(most);
+    /// 65,536 parameters, before any is read, and for a type of more bytes than that, and those of
+    /// `space` before they take memory it does not give.
+    pub fn params(&self, space: &dyn Space) -> Result<Vec<Param>> {
+        let mut r = reader(&self.params).within(space);
         let count = usize::try_from(r.clone().uvarint()?).map_err(|_| Error::Overflow)?;
         limit("parameters", count, MOST_PARAMS)?;
         let params = r.list(|r| {

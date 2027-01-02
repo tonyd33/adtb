@@ -1911,6 +1911,27 @@ parameters of ad hoc text, and of a fixed overhead per call, as the call
 is admitted; the batches of an Append that arrive after it is admitted
 are not counted.
 
+Before a call of a connection joins, its arguments or parameters are
+decoded, and the memory the messages then decoded take is bounded too,
+at three times the byte bound of the calls that have not started. A
+message counts for what its values take as they were sent and as the
+engine holds them, while both exist, until its call has joined or is
+refused. Three times is the most the two take for each byte the values
+then count for, so a message alone may decode to any values a call may
+join with. Half the bound is shared: a message is decoded in it while
+what it takes is free. A message that finds too little free takes the
+other half, which one message has at a time. Where another has it, or
+waits for it, the message takes nothing and waits for its turn in that
+half, and is then decoded from its start. A connection has one place in
+that line, and its other messages that take more than 64 KiB wait behind
+the one that has it. The next turn is of the role that had one longest
+ago, and of its connection that came to wait first, so a message at its
+connection's place waits for at most one turn of each other role before
+its own role has one. A message that would take more than half the bound
+is answered as a call past half the byte bound is, and writes no row of
+the audit. The bytes of messages as received are outside the bound: 16 MiB
+at most for each connection.
+
 A running call that needs more memory than its grant spills first to
 pages of the pool within the grant, then, when the pool has none to
 spare, to spill files in the spill directory, encrypted as
@@ -1962,7 +1983,7 @@ with `Rejected { reason: Invalid {..} }`.
 | --- | --- | --- | --- |
 | statement | one query or write execution | the statement fails; an interactive transaction may continue or roll back | `Rejected { reason: StatementLimit { limit: Time {..} } }` |
 | transaction | an interactive transaction from begin to commit | the transaction aborts | `Rejected { reason: TransactionExpired {..} }` |
-| idle | an interactive transaction with no call running | the transaction aborts; the session continues | `Rejected { reason: TransactionExpired { idle: true, .. } }` |
+| idle | an interactive transaction with no call running and no request received that waits to be let in | the transaction aborts; the session continues | `Rejected { reason: TransactionExpired { idle: true, .. } }` |
 | deadline | one call, as an absolute instant sent by the caller | the call fails; a registered transaction aborts | `Rejected { reason: DeadlineExceeded }` |
 
 A registered transaction is one call: it is bounded by the statement

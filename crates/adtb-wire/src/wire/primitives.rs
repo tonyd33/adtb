@@ -23,14 +23,22 @@ pub struct Limits {
 
 type Options<'a> = Vec<(u64, &'a [u8])>;
 
+/// What a reader asks before it takes memory.
+pub trait Space: std::fmt::Debug {
+    /// Hold `bytes` more until the space is dropped, or fail with why they may not be taken.
+    fn take(&self, bytes: usize) -> Result<()>;
+}
+
+/// Returns what malloc takes for a block of `bytes`.
+pub(super) fn block(bytes: usize) -> usize {
+    (bytes + size_of::<usize>()).next_multiple_of(16).max(32)
+}
+
 #[derive(Clone, Debug)]
 pub struct Reader<'a> {
     input: &'a [u8],
     limits: Limits,
-    /// The bytes of memory what it read takes.
-    decoded: usize,
-    /// The most of them it may take.
-    most: usize,
+    space: Option<&'a dyn Space>,
 }
 
 impl<'a> Reader<'a> {
@@ -38,24 +46,22 @@ impl<'a> Reader<'a> {
         Self {
             input,
             limits,
-            decoded: 0,
-            most: usize::MAX,
+            space: None,
         }
     }
 
-    /// Returns the reader failing with `Memory` before what it reads takes more than `most` bytes:
+    /// Returns the reader asking `space` for the memory of what it reads before it is taken: of
     /// the elements of its lists and values and the bytes of its texts.
-    pub fn taking(self, most: usize) -> Self {
-        Self { most, ..self }
+    pub fn within(self, space: &'a dyn Space) -> Self {
+        Self {
+            space: Some(space),
+            ..self
+        }
     }
 
-    /// Count `bytes` of memory about to be taken.
-    pub(super) fn charge(&mut self, bytes: usize) -> Result<()> {
-        self.decoded = self.decoded.saturating_add(bytes);
-        if self.decoded > self.most {
-            return Err(Error::Memory { most: self.most });
-        }
-        Ok(())
+    /// Ask for a block of `bytes` of memory about to be taken.
+    pub(super) fn charge(&self, bytes: usize) -> Result<()> {
+        self.space.map_or(Ok(()), |s| s.take(block(bytes)))
     }
 
     /// Returns the unconsumed bytes.
@@ -167,8 +173,11 @@ impl<'a> Reader<'a> {
             let count = usize::try_from(reader.uvarint()?).map_err(|_| Error::Overflow)?;
             limit("items", count, reader.limits.items)?;
             let mut values = Vec::new();
+            if reader.space.is_some() && count > 0 {
+                reader.charge(count.saturating_mul(size_of::<T>()))?;
+                values.reserve_exact(count);
+            }
             for _ in 0..count {
-                reader.charge(size_of::<T>())?;
                 values.push(read(reader)?);
             }
             Ok(values)

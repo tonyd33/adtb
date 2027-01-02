@@ -36,8 +36,9 @@ pub use api::{
     proof_in, prove_in, restore_in, restore_report_in,
 };
 pub use api::{
-    Binding, CallDescriptor, CallKind, Completion, Credential, Format, Kept, Layout, Login,
-    Observation, Pins, RequestId, ResultBatch, RoleBinding, Task, TaskOptions, TxnLimits,
+    Binding, CallDescriptor, CallKind, Coming, Completion, Credential, Decoding, Format, Kept,
+    Layout, Login, Observation, Pins, RequestId, ResultBatch, RoleBinding, Task, TaskOptions,
+    TxnLimits,
 };
 pub use api::{BundleDef, Callable, CtorRelation, Key, Pending, Rows, typed};
 pub use api::{

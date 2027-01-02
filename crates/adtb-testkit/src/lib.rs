@@ -35,6 +35,7 @@ pub mod search;
 pub mod sections;
 pub mod seeds;
 pub mod spec;
+pub mod wire_values;
 pub mod writes;
 
 mod rng;

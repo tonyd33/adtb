@@ -1056,6 +1056,7 @@ pub(super) fn refuse(unqueued: Unqueued) -> Error {
 pub(super) fn undecoded(err: wire::Error) -> Error {
     match err {
         wire::Error::Memory { most } => refusal(Refusal::TooLarge { most }),
+        wire::Error::NoRoom => refusal(Refusal::Overloaded),
         other => Error::malformed(other.to_string()),
     }
 }

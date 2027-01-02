@@ -1,5 +1,6 @@
 //! Compile physical plans and run them on morsels of batches.
 
+mod allotment;
 mod broken;
 mod class;
 mod code;
@@ -34,6 +35,7 @@ mod wide;
 mod tests;
 
 pub use crate::mvcc::StopsEarly;
+pub use allotment::Allotment;
 pub use broken::Broken;
 pub use class::Class;
 pub use code::StopCheck;
@@ -53,7 +55,7 @@ pub use ledger::{Caller, LARGEST_CALL};
 pub use links::{Connection, Cx, Linked, Submitted};
 pub use memory::{
     Arena, Budget, Declined, Footprint, Grant, Held, Quota, Released, Requested, Shared, Ticket,
-    Turn, slot,
+    Turn, nodes, shared, slot,
 };
 pub use meter::{Meters, Tallies, Tally};
 pub use prim::{print, zoned_offset};

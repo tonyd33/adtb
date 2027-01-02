@@ -225,7 +225,8 @@ Postconditions of a connection:
   a Pong or the error of a refused request, pass the bound of its
   outbound buffer, which a client that does not read reaches.
 - What it makes the server hold is one count: the partial messages, the
-  requests the engine has not let in, those queued messages and, apart
+  requests the engine has not let in or that wait for room to decode
+  in, those queued messages and, apart
   from them, the result data and final messages not yet framed, which
   the grants of their calls bound. A call that violated a constraint
   keeps its grant until its Error is framed, or until its client has kept the
@@ -586,13 +587,27 @@ against the callable's parameter types at the pinned version, refusing
 `Malformed` naming the first argument that is no value of its type or
 the bytes past the last, and `UnknownQuery` past the callables.
 `RoleSession::text_params` decodes a CallText's parameters into the ones
-`submit_text` takes. `RoleSession::may_send` judges the role before
-parameters are read, and `RoleBinding::may_call` before a failure to
-read arguments is told. A judgement that admits writes nothing. It lets
-on a refused role whose request number runs, has a record or has
-expired, as only the values tell whether the request matches its
-record. Both decoders stop decoding with the statement limit before the
-values take more bytes than the admission queue lets one call hold.
+`submit_text` takes. Both decode within a `Decoding`, the room of one
+message in the bound of
+[catalog.md §8.1](../spec/catalog.md#81-admission), and ask it for the
+memory of the wire's values, of the engine's and of their types, each
+before it is taken. The first 64 KiB of a message ask for no room: a
+message is decoded within one step of its connection, so what all
+messages take past the bound is at most 64 KiB for each worker.
+`Decoding::decoded` runs the decoder, and the judgement of the role,
+`RoleSession::may_send` or `RoleBinding::may_call`, before a message
+takes more than that and before its failure is told. A judgement that
+admits writes nothing. It lets on a refused role whose request number
+runs, has a record or has expired, as only the values tell whether the
+request matches its record. Where the message finds no room, `decoded`
+returns none: the request stays with those of its connection that the
+engine has not let in, holding its bytes as received and no worker,
+until the connection is woken for its turn or its soonest deadline.
+While a request naming a transaction waits so, or behind another, the
+server holds what `RoleSession::coming` returns, which keeps the
+transaction's idle limit from running and starts it anew when dropped.
+The server drops the `Decoding` once the call is submitted or refused, or the connection
+ends, which gives up the room or the place in line.
 `text_params` takes base types, sets and anonymous records of
 them and refuses any other with `Invalid`. `Layout::rows` returns each
 element of a rows batch in the wire encoding, which the server packs

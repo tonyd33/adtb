@@ -7,12 +7,13 @@ mod stream;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
+use std::task::Waker;
 use std::time::{Duration, SystemTime};
 
 use adtb::runtime::{FatalIo, Instant, Length, Runtime};
 use adtb::{
-    CallOptions, Database, Error, FatalReason, Format, Login, Pins, RejectReason, RequestId,
-    RetryReason, RoleBinding, RoleSession, Task, TaskOptions, TxnId, TxnOptions,
+    CallOptions, Coming, Database, Decoding, Error, FatalReason, Format, Login, Pins, RejectReason,
+    RequestId, RetryReason, RoleBinding, RoleSession, Task, TaskOptions, TxnId, TxnOptions,
 };
 use adtb_wire::cert::Presented;
 use adtb_wire::wire::{
@@ -66,14 +67,15 @@ impl Request {
         }
     }
 
-    /// Returns whether it names an open transaction.
-    fn is_within(&self) -> bool {
+    /// Returns the open transaction it names.
+    fn txn(&self) -> Option<u64> {
         match self {
             Request::Call(Call { options, .. }) | Request::CallText(TextCall { options, .. }) => {
-                options.txn.is_some()
+                options.txn
             }
-            Request::Begin(_) => false,
-            Request::Commit(_) | Request::Rollback(_) => true,
+            Request::Begin(_) => None,
+            Request::Commit(c) => Some(c.txn),
+            Request::Rollback(txn) => Some(*txn),
         }
     }
 
@@ -91,13 +93,17 @@ impl Request {
 }
 
 /// A request the engine has not let in yet.
-struct Waiting {
+struct Waiting<R: Runtime> {
     stream: StreamId,
     request: Request,
     /// The bytes of its message.
     bytes: usize,
     /// The credit that arrived since.
     credit: u64,
+    /// What it decodes in, its place in line while it waits for that.
+    decoding: Option<Decoding>,
+    /// What keeps the transaction it names from being idle.
+    coming: Option<Coming<R>>,
 }
 
 /// A connection's session once Ready is sent.
@@ -110,7 +116,7 @@ struct Session<R: Runtime> {
     max_frame: u32,
     streams: BTreeMap<u32, Stream<R>>,
     /// The requests the engine has not let in yet, in order.
-    waiting: VecDeque<Waiting>,
+    waiting: VecDeque<Waiting<R>>,
     /// The highest stream id a request used.
     highest: u32,
     /// The stream whose frame the next round sends first.
@@ -413,22 +419,24 @@ impl<R: Runtime> Wire<R> {
             request: r,
             bytes,
             credit: 0,
+            decoding: None,
+            coming: None,
         });
         self.open(turn);
     }
 
-    /// Open the stream of each request waiting that the engine lets in, or answer it with its final
-    /// message, those naming a transaction in order.
-    /// Returns how soon to try again where the engine lets no request in yet.
+    /// Open the stream of each request waiting that the engine lets in and that finds room to decode
+    /// in, or answer it with its final message, those naming a transaction in order.
+    /// Returns how soon to try again where one waits yet and nothing else wakes the connection.
     fn open(&mut self, turn: &Turn<'_>) -> Option<Duration> {
         let Phase::Serving(s) = &mut self.phase else {
             return None;
         };
-        let mut again = None;
+        let mut again: Option<Duration> = None;
         // How soon to try the requests of open transactions, which go in in order.
         let mut within = None;
         let mut at = 0;
-        while let Some(w) = s.waiting.remove(at) {
+        while let Some(mut w) = s.waiting.remove(at) {
             let id = w.stream.0;
             let opened = if let Err(e) = s.serves() {
                 Err(e)
@@ -436,23 +444,36 @@ impl<R: Runtime> Wire<R> {
                 Err(shutdown())
             } else {
                 let authority = self.config.db.role_authority();
+                let (is_within, deadline) = (w.request.txn().is_some(), w.request.deadline());
                 let open = || {
                     (authority.stream_idle_limit())
-                        .and_then(|limit| open_stream(s, &w.request, limit))
+                        .and_then(|limit| open_stream(s, &mut w, limit, turn.waker))
                 };
                 self.opening = Some(id);
-                let opened = match (w.request.is_within(), within) {
+                let opened = match (is_within, within) {
                     (true, Some(after)) => Ok(Err(after)),
                     (true, None) => Ok(authority.step(open)),
-                    (false, _) => s.role.step(w.request.deadline(), open),
+                    (false, _) => s.role.step(deadline, open),
                 };
                 self.opening = None;
-                match opened {
-                    Ok(Ok(opened)) => opened,
+                let opened = opened.and_then(|o| {
+                    o.unwrap_or_else(|after| {
+                        w.decoding = None;
+                        Ok(Err(after))
+                    })
+                });
+                match opened.and_then(|o| match o {
+                    Ok(opened) => Ok(Ok(opened)),
+                    Err(after) => s.role.waits(deadline, after).map(Err),
+                }) {
+                    Ok(Ok(opened)) => Ok(opened),
                     Err(ended) => Err(ended),
                     Ok(Err(after)) => {
-                        within = within.or(w.request.is_within().then_some(after));
-                        again = Some(after);
+                        if let (None, Some(txn)) = (&w.coming, w.request.txn()) {
+                            w.coming = s.role.coming(txn);
+                        }
+                        within = within.or(is_within.then_some(after));
+                        again = Some(again.map_or(after, |a| a.min(after)));
                         s.waiting.insert(at, w);
                         at += 1;
                         continue;
@@ -835,13 +856,20 @@ fn frame(
     Some(len)
 }
 
-/// Returns the stream of the request `m`, its task submitted and kept waiting by its client,
+/// Returns the stream of the request `w`, its task submitted and kept waiting by its client,
 /// without credit or with bytes not taken, for at most `limit`, or the error to answer it with.
+/// Where it waits for room to decode in, return how soon to look again: `waker` is told sooner.
 fn open_stream<R: Runtime>(
     s: &Session<R>,
-    r: &Request,
+    w: &mut Waiting<R>,
     limit: Duration,
-) -> Result<Stream<R>, Error> {
+    waker: &Waker,
+) -> Result<Result<Stream<R>, Duration>, Error> {
+    let r = &w.request;
+    let decoding = match &mut w.decoding {
+        Some(decoding) => decoding,
+        none => none.insert(s.role.decoding(waker)?),
+    };
     let (task, credit) = match r {
         Request::Call(call) => {
             let Some(binding) = &s.binding else {
@@ -851,8 +879,13 @@ fn open_stream<R: Runtime>(
                 u32::try_from(call.ordinal).map_err(|_| rejected(RejectReason::UnknownQuery))?;
             let opts = options(&call.options, call.format, s.client)
                 .map_err(|e| binding.may_call(ordinal, None).err().unwrap_or(e))?;
-            let args = (binding.arguments(ordinal, &call.args))
-                .map_err(|e| (binding.may_call(ordinal, opts.request).err()).unwrap_or(e))?;
+            let Some(args) = decoding.decoded(
+                || binding.may_call(ordinal, opts.request),
+                || binding.arguments(ordinal, &call.args, decoding),
+            )?
+            else {
+                return Ok(Err(limit));
+            };
             let task: Task<R> = match call.options.txn {
                 Some(t) => binding.submit_in(txn(t)?, ordinal, args, opts)?,
                 None => binding.submit(ordinal, args, opts)?,
@@ -862,10 +895,13 @@ fn open_stream<R: Runtime>(
         Request::CallText(text) => {
             let opts = options(&text.options, text.format, s.client)
                 .map_err(|e| s.role.may_send(&text.text, None).err().unwrap_or(e))?;
-            if text.has_params() {
-                s.role.may_send(&text.text, opts.request)?;
-            }
-            let params = s.role.text_params(text)?;
+            let Some(params) = decoding.decoded(
+                || s.role.may_send(&text.text, opts.request),
+                || s.role.text_params(text, decoding),
+            )?
+            else {
+                return Ok(Err(limit));
+            };
             let named: Vec<_> = (params.iter())
                 .map(|(n, t, v)| (n.as_str(), t.clone(), v.clone()))
                 .collect();
@@ -904,12 +940,8 @@ fn open_stream<R: Runtime>(
             (task, CONTROL_CREDIT)
         }
     };
-    Ok(Stream::new(
-        task,
-        matches!(r, Request::CallText(_)),
-        credit,
-        limit,
-    ))
+    let text = matches!(r, Request::CallText(_));
+    Ok(Ok(Stream::new(task, text, credit, limit)))
 }
 
 /// Returns the task options of a call's `o`, its request number one of client `client`, or the
